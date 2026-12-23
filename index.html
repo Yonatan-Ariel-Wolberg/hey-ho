@@ -4011,7 +4011,7 @@ window.HH_APP = (function () {
     );
     const grid = $('sym-grid');
     if (grid) {
-      grid.innerHTML = items.slice(0, 160).map((s, i) =>
+      grid.innerHTML = items.map((s, i) =>
         '<button type="button" class="sym-btn" data-sym-idx="' + i + '" title="' + ENG.escHtml(s.name + ' (' + s.latex + ')') + '"><span class="sym-ch">' + ENG.escHtml(s.ch) + '</span><span class="sym-nm">' + ENG.escHtml(s.name.slice(0, 14)) + '</span></button>'
       ).join('');
       grid.querySelectorAll('[data-sym-idx]').forEach(b => {
@@ -4200,11 +4200,15 @@ window.HH_APP = (function () {
       triggerExport(b.getAttribute('data-export'));
     }));
 
+    const baseUrl = (typeof window !== 'undefined' && window.location && /^https?:$/i.test(window.location.protocol))
+      ? (window.location.origin + window.location.pathname.replace(/index\.html$/i, '').replace(/\/?$/, '/'))
+      : 'https://yonatan-ariel-wolberg.github.io/hey-ho/';
     const qsCmds = {
-      unix: 'curl -fsSL https://yonatan-ariel-wolberg.github.io/hey-ho/install.sh | bash',
-      win: 'irm https://yonatan-ariel-wolberg.github.io/hey-ho/install.ps1 | iex',
+      unix: 'curl -fsSL ' + baseUrl + 'install.sh | bash',
+      win: 'irm ' + baseUrl + 'install.ps1 | iex',
       cargo: 'git clone https://github.com/Yonatan-Ariel-Wolberg/hey-ho && cd hey-ho && cargo build --release --offline'
     };
+    if ($('qs-cmd-text')) $('qs-cmd-text').textContent = qsCmds.unix;
     qsa('[data-qs]').forEach(b => b.addEventListener('click', () => {
       qsa('[data-qs]').forEach(x => x.classList.toggle('active', x === b));
       if ($('qs-cmd-text')) $('qs-cmd-text').textContent = qsCmds[b.getAttribute('data-qs')] || qsCmds.unix;
