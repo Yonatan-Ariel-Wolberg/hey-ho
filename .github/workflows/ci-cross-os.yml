@@ -1,0 +1,196 @@
+name: Cross-OS Resilience & Crypto Verification
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  cross-os-matrix:
+    name: Cross-OS Build, Test & Verifier (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-14, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run full offline workspace tests (-D warnings)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test --workspace --offline
+
+      - name: Build optimized release binary (offline, zero external deps)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo build --release --offline --bin hey-ho
+
+      - name: Verify macOS script lint & simulated Darwin verification (Ubuntu Linux)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/verify_macos.sh
+          shellcheck scripts/verify_macos.sh
+          bash scripts/verify_macos.sh --simulate-os darwin --binary ./target/release/hey-ho --dry-run
+          bash scripts/verify_macos.sh --simulate-os darwin --binary ./target/release/hey-ho
+
+      - name: Run native macOS verification suite (macOS 14)
+        if: matrix.os == 'macos-14'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/verify_macos.sh
+          bash scripts/verify_macos.sh --binary ./target/release/hey-ho
+
+      - name: Run native Windows verification suite (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          & .\scripts\verify_windows.ps1 -BinaryPath .\target\release\hey-ho.exe
+
+      - name: Cross-implementation Python OpenSSL vs Rust CipherGate differential verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="./target/release/hey-ho"
+          if [[ "${RUNNER_OS:-}" == "Windows" ]]; then
+            BIN="./target/release/hey-ho.exe"
+          fi
+          python3 - "$BIN" <<'PY'
+          import hashlib, hmac, io, os, struct, subprocess, sys, tempfile, zipfile
+
+          heyho_bin = sys.argv[1]
+
+          def hkdf_extract(salt: bytes, ikm: bytes) -> bytes:
+              if not salt:
+                  salt = b"\x00" * 32
+              return hmac.new(salt, ikm, hashlib.sha256).digest()
+
+          def hkdf_expand(prk: bytes, info: bytes, length: int) -> bytes:
+              t = b""
+              okm = bytearray()
+              counter = 1
+              while len(okm) < length:
+                  t = hmac.new(prk, t + info + bytes([counter]), hashlib.sha256).digest()
+                  okm.extend(t)
+                  counter += 1
+              return bytes(okm[:length])
+
+          def sha256_ctr_xor(enc_key: bytes, nonce: bytes, data: bytes) -> bytes:
+              out = bytearray(len(data))
+              for idx, offset in enumerate(range(0, len(data), 32)):
+                  chunk = data[offset:offset + 32]
+                  ks = hmac.new(enc_key, b"HHCTR1" + nonce + struct.pack(">Q", idx), hashlib.sha256).digest()
+                  for j, b in enumerate(chunk):
+                      out[offset + j] = b ^ ks[j]
+              return bytes(out)
+
+          # 1. Cross-check OpenSSL against published NIST/RFC vectors embedded in vault.rs
+          with open("crates/heyho-core/src/vault.rs", "r", encoding="utf-8") as fh:
+              vault_src = fh.read()
+
+          expected_digests = [
+              # FIPS 180-4 SHA-256
+              hashlib.sha256(b"").hexdigest(),
+              hashlib.sha256(b"abc").hexdigest(),
+              hashlib.sha256(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq").hexdigest(),
+              # RFC 4231 HMAC-SHA256 TC 1, 2, 3, 4, 6, 7
+              hmac.new(b"\x0b" * 20, b"Hi There", hashlib.sha256).hexdigest(),
+              hmac.new(b"Jefe", b"what do ya want for nothing?", hashlib.sha256).hexdigest(),
+              hmac.new(b"\xaa" * 20, b"\xdd" * 50, hashlib.sha256).hexdigest(),
+              hmac.new(bytes(range(1, 26)), b"\xcd" * 50, hashlib.sha256).hexdigest(),
+              hmac.new(b"\xaa" * 131, b"Test Using Larger Than Block-Size Key - Hash Key First", hashlib.sha256).hexdigest(),
+              hmac.new(b"\xaa" * 131, b"This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.", hashlib.sha256).hexdigest(),
+              # RFC 6070 PBKDF2-HMAC-SHA256 c=1, 2, 4096
+              hashlib.pbkdf2_hmac("sha256", b"password", b"salt", 1, 32).hex(),
+              hashlib.pbkdf2_hmac("sha256", b"password", b"salt", 2, 32).hex(),
+              hashlib.pbkdf2_hmac("sha256", b"password", b"salt", 4096, 32).hex(),
+              # RFC 5869 HKDF-SHA256 TC 1, 2, 3 (PRK & OKM)
+              hkdf_extract(bytes.fromhex("000102030405060708090a0b0c"), b"\x0b" * 22).hex(),
+              hkdf_expand(hkdf_extract(bytes.fromhex("000102030405060708090a0b0c"), b"\x0b" * 22), bytes.fromhex("f0f1f2f3f4f5f6f7f8f9"), 42).hex(),
+              hkdf_extract(bytes(range(0x60, 0xb0)), bytes(range(0x00, 0x50))).hex(),
+              hkdf_expand(hkdf_extract(bytes(range(0x60, 0xb0)), bytes(range(0x00, 0x50))), bytes(range(0xb0, 0x100)), 82).hex(),
+              hkdf_extract(b"", b"\x0b" * 22).hex(),
+              hkdf_expand(hkdf_extract(b"", b"\x0b" * 22), b"", 42).hex(),
+          ]
+          for digest in expected_digests:
+              assert digest in vault_src, f"OpenSSL vector missing from vault.rs: {digest}"
+
+          # 2. Bidirectional live interoperability: Rust -> Python OpenSSL AND Python OpenSSL (v1 & v2 HKDF) -> Rust
+          with tempfile.TemporaryDirectory() as tmp:
+              secret_path = os.path.join(tmp, "diff_payload.txt")
+              rust_vault = os.path.join(tmp, "rust_sealed.hhvault")
+              payload = b"Cross-implementation CipherGate differential check (OpenSSL <-> Rust std).\n"
+              passphrase = "Differential-Check-Passphrase-2026!"
+              with open(secret_path, "wb") as f:
+                  f.write(payload)
+
+              subprocess.run(
+                  [heyho_bin, "vault", "seal", secret_path, "-o", rust_vault, "--pass", passphrase],
+                  check=True,
+              )
+              raw = open(rust_vault, "rb").read()
+              assert raw[:8] == b"HHVAULT1"
+              version, iters = struct.unpack(">HI", raw[8:14])
+              salt, nonce = raw[14:30], raw[30:46]
+              ct_len, = struct.unpack(">Q", raw[46:54])
+              header, ct, tag = raw[:54], raw[54:54 + ct_len], raw[54 + ct_len:]
+              master = hashlib.pbkdf2_hmac("sha256", passphrase.encode(), salt, iters, 32)
+              if version == 1:
+                  enc_key = hmac.new(master, b"HHVAULT-ENC-V1", hashlib.sha256).digest()
+                  mac_key = hmac.new(master, b"HHVAULT-MAC-V1", hashlib.sha256).digest()
+              elif version == 2:
+                  prk = hkdf_extract(salt, master)
+                  enc_key = hkdf_expand(prk, b"heyho-ciphergate-v2-enc", 32)
+                  mac_key = hkdf_expand(prk, b"heyho-ciphergate-v2-mac", 32)
+              else:
+                  raise AssertionError(f"Unexpected vault version {version}")
+              calc_tag = hmac.new(mac_key, header + ct, hashlib.sha256).digest()
+              assert hmac.compare_digest(calc_tag, tag), "Python OpenSSL MAC verification failed on Rust vault"
+              zip_bytes = sha256_ctr_xor(enc_key, nonce, ct)
+              with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+                  assert zf.read("diff_payload.txt") == payload
+
+              # Now build both v1 and v2 HKDF vaults in Python OpenSSL and unseal with Rust hey-ho!
+              for target_ver in (1, 2):
+                  zbuf = io.BytesIO()
+                  with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                      zf.writestr(f"from_py_v{target_ver}.txt", payload)
+                  plain_zip = zbuf.getvalue()
+                  py_salt = os.urandom(16)
+                  py_nonce = os.urandom(16)
+                  py_iters = 4096
+                  py_master = hashlib.pbkdf2_hmac("sha256", passphrase.encode(), py_salt, py_iters, 32)
+                  if target_ver == 1:
+                      k_enc = hmac.new(py_master, b"HHVAULT-ENC-V1", hashlib.sha256).digest()
+                      k_mac = hmac.new(py_master, b"HHVAULT-MAC-V1", hashlib.sha256).digest()
+                  else:
+                      prk = hkdf_extract(py_salt, py_master)
+                      k_enc = hkdf_expand(prk, b"heyho-ciphergate-v2-enc", 32)
+                      k_mac = hkdf_expand(prk, b"heyho-ciphergate-v2-mac", 32)
+                  py_ct = sha256_ctr_xor(k_enc, py_nonce, plain_zip)
+                  py_hdr = b"HHVAULT1" + struct.pack(">HI", target_ver, py_iters) + py_salt + py_nonce + struct.pack(">Q", len(py_ct))
+                  py_tag = hmac.new(k_mac, py_hdr + py_ct, hashlib.sha256).digest()
+                  py_vault = os.path.join(tmp, f"py_v{target_ver}.hhvault")
+                  with open(py_vault, "wb") as f:
+                      f.write(py_hdr + py_ct + py_tag)
+                  out_dir = os.path.join(tmp, f"rust_unsealed_v{target_ver}")
+                  subprocess.run(
+                      [heyho_bin, "vault", "unseal", py_vault, "-o", out_dir, "--pass", passphrase],
+                      check=True,
+                  )
+                  assert open(os.path.join(out_dir, f"from_py_v{target_ver}.txt"), "rb").read() == payload
+
+          print("Differential crypto verification PASSED (18 OpenSSL vectors + bidirectional v1 & v2 HKDF vaults).")
+          PY

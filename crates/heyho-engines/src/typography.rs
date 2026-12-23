@@ -1,6 +1,7 @@
 //! Pure-Rust SIL OFL 1.1 Commercial-Safe Font Picker, Full 8-72 pt Font Size Scale,
 //! 40 Code-Syntax Languages + Lightweight Offline Syntax Highlighter, and
-//! 350+ 12-Category Cross-Editor Symbol Catalog.
+//! 535-Symbol 15-Category Cross-Editor Symbol Catalog (including Hebrew Letters,
+//! Niqqud Vowelisation, and Rashi Script).
 
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::json::JsonValue;
@@ -39,8 +40,8 @@ pub struct FontEntry {
     pub is_office_alias: bool,
 }
 
-/// Expanded SIL OFL 1.1 commercial-safe Font Catalog + Office system-ref aliases.
-pub const FONT_CATALOG: [FontEntry; 23] = [
+/// Expanded SIL OFL 1.1 commercial-safe Font Catalog (including Hebrew & Rashi Script) + Office system-ref aliases.
+pub const FONT_CATALOG: [FontEntry; 26] = [
     // SIL OFL 1.1 / Apache-2.0 open publication fonts
     FontEntry { name: "Carlito", category: "sans", license: "SIL OFL 1.1", css_stack: "'Carlito', 'Calibri', sans-serif", latex_font: "carlito", is_office_alias: false },
     FontEntry { name: "Caladea", category: "serif", license: "SIL OFL 1.1", css_stack: "'Caladea', 'Cambria', Georgia, serif", latex_font: "caladea", is_office_alias: false },
@@ -60,6 +61,10 @@ pub const FONT_CATALOG: [FontEntry; 23] = [
     FontEntry { name: "Source Code Pro", category: "mono", license: "SIL OFL 1.1", css_stack: "'Source Code Pro', ui-monospace, monospace", latex_font: "Source Code Pro", is_office_alias: false },
     FontEntry { name: "Noto Sans", category: "sans", license: "SIL OFL 1.1", css_stack: "'Noto Sans', sans-serif", latex_font: "Noto Sans", is_office_alias: false },
     FontEntry { name: "Noto Serif", category: "serif", license: "SIL OFL 1.1", css_stack: "'Noto Serif', serif", latex_font: "Noto Serif", is_office_alias: false },
+    // SIL OFL 1.1 Hebrew & Rashi Script publication fonts
+    FontEntry { name: "Noto Rashi Hebrew", category: "hebrew-rashi", license: "SIL OFL 1.1", css_stack: "'Noto Rashi Hebrew', 'Rashi', serif", latex_font: "Noto Rashi Hebrew", is_office_alias: false },
+    FontEntry { name: "Noto Serif Hebrew", category: "hebrew-serif", license: "SIL OFL 1.1", css_stack: "'Noto Serif Hebrew', 'Frank Ruhl Libre', serif", latex_font: "Noto Serif Hebrew", is_office_alias: false },
+    FontEntry { name: "Frank Ruhl Libre", category: "hebrew-serif", license: "SIL OFL 1.1", css_stack: "'Frank Ruhl Libre', 'Noto Serif Hebrew', serif", latex_font: "Frank Ruhl Libre", is_office_alias: false },
     // Office system-reference aliases
     FontEntry { name: "Calibri", category: "sans", license: "System-Ref Alias (Carlito-compatible)", css_stack: "'Calibri', 'Carlito', sans-serif", latex_font: "Carlito", is_office_alias: true },
     FontEntry { name: "Times New Roman", category: "serif", license: "System-Ref Alias (Liberation Serif-compatible)", css_stack: "'Times New Roman', 'Liberation Serif', serif", latex_font: "Liberation Serif", is_office_alias: true },
@@ -221,7 +226,7 @@ pub fn highlight_code_html(code: &str, lang: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// 350+ 12-Category Cross-Editor Symbol Picker
+// 535-Symbol 15-Category Cross-Editor Symbol Picker & Rashi Script Formatters
 // ---------------------------------------------------------------------------
 
 /// One symbol entry usable in Markdown/Word (Unicode) and LaTeX (`latex`).
@@ -233,8 +238,8 @@ pub struct SymbolEntry {
     pub category: &'static str,
 }
 
-/// The 12 canonical Cross-Editor Symbol Picker categories.
-pub const SYMBOL_CATEGORIES: [&str; 12] = [
+/// The 15 canonical Cross-Editor Symbol Picker categories.
+pub const SYMBOL_CATEGORIES: [&str; 15] = [
     "Greek Lower/Upper",
     "Operators",
     "Relations",
@@ -247,9 +252,52 @@ pub const SYMBOL_CATEGORIES: [&str; 12] = [
     "Typographic & Legal",
     "Currency",
     "Super/Subscripts & Fractions",
+    "Hebrew Letters & Punctuation",
+    "Hebrew Vowelisation (Niqqud & Vocalised)",
+    "Hebrew Rashi Script (27 Letters)",
 ];
 
-/// Full 360+ entry 12-Category Cross-Editor Symbol Catalog.
+/// Formats Hebrew text as a LaTeX `\rashi{...}` command (escaping TeX metacharacters safely).
+#[must_use]
+pub fn format_rashi_latex(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\textbackslash{}"),
+            '{' => escaped.push_str("\\{"),
+            '}' => escaped.push_str("\\}"),
+            '%' => escaped.push_str("\\%"),
+            '$' => escaped.push_str("\\$"),
+            '&' => escaped.push_str("\\&"),
+            '#' => escaped.push_str("\\#"),
+            '_' => escaped.push_str("\\_"),
+            '^' => escaped.push_str("\\textasciicircum{}"),
+            '~' => escaped.push_str("\\textasciitilde{}"),
+            c => escaped.push(c),
+        }
+    }
+    format!("\\rashi{{{escaped}}}")
+}
+
+/// Wraps Hebrew text in an XSS-safe RTL Rashi-script HTML `<span>` using SIL OFL `Noto Rashi Hebrew`.
+#[must_use]
+pub fn format_rashi_html(text: &str) -> String {
+    format!(
+        "<span class=\"rashi-hebrew\" style=\"font-family:'Noto Rashi Hebrew','Rashi',serif\" dir=\"rtl\">{}</span>",
+        xml_escape(text)
+    )
+}
+
+/// Wraps Hebrew text in an XML-safe OOXML WordprocessingML `<w:r>` run styled with SIL OFL `Noto Rashi Hebrew` and `<w:rtl/>`.
+#[must_use]
+pub fn format_rashi_ooxml_run(text: &str) -> String {
+    format!(
+        "<w:r><w:rPr><w:rFonts w:cs=\"Noto Rashi Hebrew\" w:ascii=\"Noto Rashi Hebrew\" w:hAnsi=\"Noto Rashi Hebrew\"/><w:rtl/><w:lang w:bidi=\"he-IL\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
+        xml_escape(text)
+    )
+}
+
+/// Full 535-entry 15-Category Cross-Editor Symbol Catalog.
 #[must_use]
 pub fn symbol_catalog() -> &'static [SymbolEntry] {
     SYMBOL_ENTRIES
@@ -277,7 +325,7 @@ pub fn search_symbols(query: &str, category_filter: Option<&str>) -> Vec<SymbolE
         .collect()
 }
 
-/// Exports the full font catalog, font size scale, 40 code languages, and 350+ symbol catalog as JSON.
+/// Exports the full font catalog, font size scale, 40 code languages, and 535-symbol 15-category catalog as JSON.
 #[must_use]
 pub fn typography_catalog_to_json() -> JsonValue {
     let mut root = BTreeMap::new();
@@ -781,22 +829,168 @@ const SYMBOL_ENTRIES: &[SymbolEntry] = &[
     sym!("⅕", "\\frac{1}{5}", "one fifth", "Super/Subscripts & Fractions"),
     sym!("⅛", "\\frac{1}{8}", "one eighth", "Super/Subscripts & Fractions"),
     sym!("⅜", "\\frac{3}{8}", "three eighths", "Super/Subscripts & Fractions"),
+    // 13. Hebrew Letters & Punctuation (32: 22 letters + 5 Sofit finals + 5 punctuation/currency)
+    sym!("\u{05D0}", "\\texthebrew{\u{05D0}}", "Alef / Aleph (אלף, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05D1}", "\\texthebrew{\u{05D1}}", "Bet / Vet (בית, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05D2}", "\\texthebrew{\u{05D2}}", "Gimel (גימל, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05D3}", "\\texthebrew{\u{05D3}}", "Dalet (דלת, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05D4}", "\\texthebrew{\u{05D4}}", "He / Hey (הא, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05D5}", "\\texthebrew{\u{05D5}}", "Vav / Waw (וו, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05D6}", "\\texthebrew{\u{05D6}}", "Zayin (זין, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05D7}", "\\texthebrew{\u{05D7}}", "Chet / Het (חית, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05D8}", "\\texthebrew{\u{05D8}}", "Tet (טית, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05D9}", "\\texthebrew{\u{05D9}}", "Yod / Yud (יוד, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05DB}", "\\texthebrew{\u{05DB}}", "Kaf / Khaf (כף, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05DC}", "\\texthebrew{\u{05DC}}", "Lamed (למד, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05DE}", "\\texthebrew{\u{05DE}}", "Mem (מם, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05E0}", "\\texthebrew{\u{05E0}}", "Nun (נון, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05E1}", "\\texthebrew{\u{05E1}}", "Samekh / Samech (סמך, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05E2}", "\\texthebrew{\u{05E2}}", "Ayin (עין, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05E4}", "\\texthebrew{\u{05E4}}", "Pe / Fe (פא, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05E6}", "\\texthebrew{\u{05E6}}", "Tsadi / Tzadi (צדי, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05E7}", "\\texthebrew{\u{05E7}}", "Qof / Kuf (קוף, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05E8}", "\\texthebrew{\u{05E8}}", "Resh (ריש, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05E9}", "\\texthebrew{\u{05E9}}", "Shin / Sin (שין, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05EA}", "\\texthebrew{\u{05EA}}", "Tav / Taf (תו, Hebrew letter)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05DA}", "\\texthebrew{\u{05DA}}", "Kaf Sofit / Final Kaf (כף סופית, Hebrew final)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05DD}", "\\texthebrew{\u{05DD}}", "Mem Sofit / Final Mem (מם סופית, Hebrew final)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05DF}", "\\texthebrew{\u{05DF}}", "Nun Sofit / Final Nun (נון סופית, Hebrew final)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05E3}", "\\texthebrew{\u{05E3}}", "Pe Sofit / Final Pe (פא סופית, Hebrew final)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05E5}", "\\texthebrew{\u{05E5}}", "Tsadi Sofit / Final Tzadi (צדי סופית, Hebrew final)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05F3}", "\\texthebrew{\u{05F3}}", "Geresh (גרש, Hebrew abbreviation punctuation)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05F4}", "\\texthebrew{\u{05F4}}", "Gershayim (גרשיים, Hebrew acronym punctuation)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05BE}", "\\texthebrew{\u{05BE}}", "Maqaf / Maqqef (מקף, Hebrew hyphen punctuation)", "Hebrew Letters & Punctuation"),
+    sym!("\u{05C3}", "\\texthebrew{\u{05C3}}", "Sof Pasuq (סוף פסוק, Hebrew verse end punctuation)", "Hebrew Letters & Punctuation"),
+    sym!("\u{20AA}", "\\texthebrew{\u{20AA}}", "Shekel / NIS (שקל חדש, Israeli New Shekel)", "Hebrew Letters & Punctuation"),
+    // 14. Hebrew Vowelisation (Niqqud & Vocalised) (76: 16 standalone combining marks + 60 pre-vocalised letters)
+    // 14a. All 16 standalone combining Niqqud / Dagesh / Shin-Sin / Rafe / Meteg marks (U+05B0..U+05C2)
+    sym!("\u{05B0}", "\\texthebrew{\u{05B0}}", "Shva / Sheva (שווא, niqqud nikud combining U+05B0)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05B1}", "\\texthebrew{\u{05B1}}", "Chataf Segol / Hataf Segol (חטף סגול, niqqud combining U+05B1)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05B2}", "\\texthebrew{\u{05B2}}", "Chataf Patach / Hataf Patah (חטף פתח, niqqud combining U+05B2)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05B3}", "\\texthebrew{\u{05B3}}", "Chataf Kamatz / Hataf Qamats (חטף קמץ, niqqud combining U+05B3)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05B4}", "\\texthebrew{\u{05B4}}", "Chirik / Hiriq (חיריק, niqqud vowel i, U+05B4)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05B5}", "\\texthebrew{\u{05B5}}", "Tzere / Tsere (צירה, niqqud vowel e, U+05B5)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05B6}", "\\texthebrew{\u{05B6}}", "Segol (סגול, niqqud vowel e, U+05B6)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05B7}", "\\texthebrew{\u{05B7}}", "Patach / Patah (פתח, niqqud vowel a, U+05B7)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05B8}", "\\texthebrew{\u{05B8}}", "Kamatz / Qamats (קמץ, niqqud vowel a/o, U+05B8)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05B9}", "\\texthebrew{\u{05B9}}", "Cholam / Holam (חולם, niqqud vowel o, U+05B9)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05BB}", "\\texthebrew{\u{05BB}}", "Kubutz / Qubuts (קובוץ, niqqud vowel u, U+05BB)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05BC}", "\\texthebrew{\u{05BC}}", "Dagesh / Mapiq / Shuruq (דגש ומפיק, niqqud dot, U+05BC)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05BD}", "\\texthebrew{\u{05BD}}", "Meteg / Siluq (מתג, Hebrew stress mark, U+05BD)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05BF}", "\\texthebrew{\u{05BF}}", "Rafe / Raphe (רפה, Hebrew fricative bar, U+05BF)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05C1}", "\\texthebrew{\u{05C1}}", "Shin Dot Right (נקודת שין ימנית, niqqud sh, U+05C1)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05C2}", "\\texthebrew{\u{05C2}}", "Sin Dot Left (נקודת שין שמאלית, niqqud s, U+05C2)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    // 14b. Pre-vocalised Alef with all 11 vowels (11)
+    sym!("\u{05D0}\u{05B8}", "\\texthebrew{\u{05D0}\u{05B8}}", "Alef Kamatz (אלף קמץ, a, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D0}\u{05B7}", "\\texthebrew{\u{05D0}\u{05B7}}", "Alef Patach (אלף פתח, a, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D0}\u{05B5}", "\\texthebrew{\u{05D0}\u{05B5}}", "Alef Tzere (אלף צירה, e, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D0}\u{05B6}", "\\texthebrew{\u{05D0}\u{05B6}}", "Alef Segol (אלף סגול, e, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D0}\u{05B4}", "\\texthebrew{\u{05D0}\u{05B4}}", "Alef Chirik (אלף חיריק, i, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D0}\u{05B9}", "\\texthebrew{\u{05D0}\u{05B9}}", "Alef Cholam (אלף חולם, o, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D0}\u{05BB}", "\\texthebrew{\u{05D0}\u{05BB}}", "Alef Kubutz (אלף קובוץ, u, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D0}\u{05B0}", "\\texthebrew{\u{05D0}\u{05B0}}", "Alef Shva (אלף שווא, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D0}\u{05B1}", "\\texthebrew{\u{05D0}\u{05B1}}", "Alef Chataf Segol (אלף חטף סגול, e, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D0}\u{05B2}", "\\texthebrew{\u{05D0}\u{05B2}}", "Alef Chataf Patach (אלף חטף פתח, a, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D0}\u{05B3}", "\\texthebrew{\u{05D0}\u{05B3}}", "Alef Chataf Kamatz (אלף חטף קמץ, o, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    // 14c. Begadkefat with Dagesh & Rafe (12)
+    sym!("\u{05D1}\u{05BC}", "\\texthebrew{\u{05D1}\u{05BC}}", "Bet Dagesh (בית דגושה, b, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D1}\u{05BF}", "\\texthebrew{\u{05D1}\u{05BF}}", "Bet Rafe / Vet (בית רפה, v, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D2}\u{05BC}", "\\texthebrew{\u{05D2}\u{05BC}}", "Gimel Dagesh (גימל דגושה, g, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D3}\u{05BC}", "\\texthebrew{\u{05D3}\u{05BC}}", "Dalet Dagesh (דלת דגושה, d, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05DB}\u{05BC}", "\\texthebrew{\u{05DB}\u{05BC}}", "Kaf Dagesh (כף דגושה, k, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05DA}\u{05BC}", "\\texthebrew{\u{05DA}\u{05BC}}", "Kaf Sofit Dagesh (כף סופית דגושה, final k)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05DB}\u{05BF}", "\\texthebrew{\u{05DB}\u{05BF}}", "Kaf Rafe / Khaf (כף רפה, kh, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E4}\u{05BC}", "\\texthebrew{\u{05E4}\u{05BC}}", "Pe Dagesh (פא דגושה, p, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E3}\u{05BC}", "\\texthebrew{\u{05E3}\u{05BC}}", "Pe Sofit Dagesh (פא סופית דגושה, final p)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E4}\u{05BF}", "\\texthebrew{\u{05E4}\u{05BF}}", "Pe Rafe / Fe (פא רפה, f, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05EA}\u{05BC}", "\\texthebrew{\u{05EA}\u{05BC}}", "Tav Dagesh (תו דגושה, t, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05EA}\u{05BF}", "\\texthebrew{\u{05EA}\u{05BF}}", "Tav Rafe (תו רפה, th/s, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    // 14d. Vav, Shin/Sin, He Mapiq, Yod (10)
+    sym!("\u{05D5}\u{05BC}", "\\texthebrew{\u{05D5}\u{05BC}}", "Vav Shuruq (שורוק, u, Vav Dagesh)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D5}\u{05B9}", "\\texthebrew{\u{05D5}\u{05B9}}", "Vav Cholam Male (חולם מלא, o, Vav Cholam)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E9}\u{05C1}", "\\texthebrew{\u{05E9}\u{05C1}}", "Shin with Right Dot (שין ימנית, sh)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E9}\u{05C2}", "\\texthebrew{\u{05E9}\u{05C2}}", "Sin with Left Dot (שין שמאלית, s)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E9}\u{05BC}\u{05C1}", "\\texthebrew{\u{05E9}\u{05BC}\u{05C1}}", "Shin with Dagesh (שין ימנית דגושה, sh)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E9}\u{05BC}\u{05C2}", "\\texthebrew{\u{05E9}\u{05BC}\u{05C2}}", "Sin with Dagesh (שין שמאלית דגושה, s)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D4}\u{05BC}", "\\texthebrew{\u{05D4}\u{05BC}}", "He Mapiq (הא במפיק, pronounced final h)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D9}\u{05B4}", "\\texthebrew{\u{05D9}\u{05B4}}", "Yod Chirik (יוד חיריק, yi)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D9}\u{05BC}", "\\texthebrew{\u{05D9}\u{05BC}}", "Yod Dagesh (יוד דגושה, yy)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D9}\u{05B0}", "\\texthebrew{\u{05D9}\u{05B0}}", "Yod Shva (יוד שווא, prefix ye-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    // 14e. Common vocalised letters, guttural Chatafim, and prefixes (27)
+    sym!("\u{05DC}\u{05B8}", "\\texthebrew{\u{05DC}\u{05B8}}", "Lamed Kamatz (למד קמץ, la)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05DC}\u{05B0}", "\\texthebrew{\u{05DC}\u{05B0}}", "Lamed Shva (למד שווא, prefix le-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05DC}\u{05B6}", "\\texthebrew{\u{05DC}\u{05B6}}", "Lamed Segol (למד סגול, le)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05DC}\u{05B4}", "\\texthebrew{\u{05DC}\u{05B4}}", "Lamed Chirik (למד חיריק, li)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05DE}\u{05B8}", "\\texthebrew{\u{05DE}\u{05B8}}", "Mem Kamatz (מם קמץ, ma)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05DE}\u{05B0}", "\\texthebrew{\u{05DE}\u{05B0}}", "Mem Shva (מם שווא, me)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05DE}\u{05B4}", "\\texthebrew{\u{05DE}\u{05B4}}", "Mem Chirik (מם חיריק, prefix mi-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05DE}\u{05B5}", "\\texthebrew{\u{05DE}\u{05B5}}", "Mem Tzere (מם צירה, me)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E0}\u{05B8}", "\\texthebrew{\u{05E0}\u{05B8}}", "Nun Kamatz (נון קמץ, na)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E0}\u{05B0}", "\\texthebrew{\u{05E0}\u{05B0}}", "Nun Shva (נון שווא, ne)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E0}\u{05B4}", "\\texthebrew{\u{05E0}\u{05B4}}", "Nun Chirik (נון חיריק, ni)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E8}\u{05B8}", "\\texthebrew{\u{05E8}\u{05B8}}", "Resh Kamatz (ריש קמץ, ra)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E8}\u{05B0}", "\\texthebrew{\u{05E8}\u{05B0}}", "Resh Shva (ריש שווא, re)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E8}\u{05B4}", "\\texthebrew{\u{05E8}\u{05B4}}", "Resh Chirik (ריש חיריק, ri)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D7}\u{05B2}", "\\texthebrew{\u{05D7}\u{05B2}}", "Chet Chataf Patach (חית חטף פתח, cha)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D7}\u{05B1}", "\\texthebrew{\u{05D7}\u{05B1}}", "Chet Chataf Segol (חית חטף סגול, che)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D7}\u{05B3}", "\\texthebrew{\u{05D7}\u{05B3}}", "Chet Chataf Kamatz (חית חטף קמץ, cho)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E2}\u{05B2}", "\\texthebrew{\u{05E2}\u{05B2}}", "Ayin Chataf Patach (עין חטף פתח, a)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E2}\u{05B1}", "\\texthebrew{\u{05E2}\u{05B1}}", "Ayin Chataf Segol (עין חטף סגול, e)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E2}\u{05B3}", "\\texthebrew{\u{05E2}\u{05B3}}", "Ayin Chataf Kamatz (עין חטף קמץ, o)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D4}\u{05B7}", "\\texthebrew{\u{05D4}\u{05B7}}", "He Patach (הא פתח, definite article ha-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D4}\u{05B8}", "\\texthebrew{\u{05D4}\u{05B8}}", "He Kamatz (הא קמץ, definite article ha-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D4}\u{05B2}", "\\texthebrew{\u{05D4}\u{05B2}}", "He Chataf Patach (הא חטף פתח, interrogative ha-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D5}\u{05B0}", "\\texthebrew{\u{05D5}\u{05B0}}", "Vav Shva (וו שווא, conjunction ve-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05D1}\u{05B0}\u{05BC}", "\\texthebrew{\u{05D1}\u{05B0}\u{05BC}}", "Bet Dagesh Shva (בית דגושה שווא, prefix be-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05DB}\u{05B0}\u{05BC}", "\\texthebrew{\u{05DB}\u{05B0}\u{05BC}}", "Kaf Dagesh Shva (כף דגושה שווא, prefix ke-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!("\u{05E9}\u{05B6}\u{05C1}", "\\texthebrew{\u{05E9}\u{05B6}\u{05C1}}", "Shin Segol (שין סגול, relative prefix she-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    // 15. Hebrew Rashi Script (27 Letters: 22 letters + 5 Sofit finals, Noto Rashi Hebrew)
+    sym!("\u{05D0}", "\\rashi{\u{05D0}}", "Rashi Alef / Aleph (רש״י אלף)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05D1}", "\\rashi{\u{05D1}}", "Rashi Bet / Vet (רש״י בית)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05D2}", "\\rashi{\u{05D2}}", "Rashi Gimel (רש״י גימל)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05D3}", "\\rashi{\u{05D3}}", "Rashi Dalet (רש״י דלת)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05D4}", "\\rashi{\u{05D4}}", "Rashi He / Hey (רש״י הא)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05D5}", "\\rashi{\u{05D5}}", "Rashi Vav / Waw (רש״י וו)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05D6}", "\\rashi{\u{05D6}}", "Rashi Zayin (רש״י זין)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05D7}", "\\rashi{\u{05D7}}", "Rashi Chet / Het (רש״י חית)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05D8}", "\\rashi{\u{05D8}}", "Rashi Tet (רש״י טית)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05D9}", "\\rashi{\u{05D9}}", "Rashi Yod / Yud (רש״י יוד)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05DB}", "\\rashi{\u{05DB}}", "Rashi Kaf / Khaf (רש״י כף)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05DC}", "\\rashi{\u{05DC}}", "Rashi Lamed (רש״י למד)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05DE}", "\\rashi{\u{05DE}}", "Rashi Mem (רש״י מם)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05E0}", "\\rashi{\u{05E0}}", "Rashi Nun (רש״י נון)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05E1}", "\\rashi{\u{05E1}}", "Rashi Samekh / Samech (רש״י סמך)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05E2}", "\\rashi{\u{05E2}}", "Rashi Ayin (רש״י עין)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05E4}", "\\rashi{\u{05E4}}", "Rashi Pe / Fe (רש״י פא)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05E6}", "\\rashi{\u{05E6}}", "Rashi Tsadi / Tzadi (רש״י צדי)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05E7}", "\\rashi{\u{05E7}}", "Rashi Qof / Kuf (רש״י קוף)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05E8}", "\\rashi{\u{05E8}}", "Rashi Resh (רש״י ריש)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05E9}", "\\rashi{\u{05E9}}", "Rashi Shin / Sin (רש״י שין)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05EA}", "\\rashi{\u{05EA}}", "Rashi Tav / Taf (רש״י תו)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05DA}", "\\rashi{\u{05DA}}", "Rashi Kaf Sofit / Final Kaf (רש״י כף סופית)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05DD}", "\\rashi{\u{05DD}}", "Rashi Mem Sofit / Final Mem (רש״י מם סופית)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05DF}", "\\rashi{\u{05DF}}", "Rashi Nun Sofit / Final Nun (רש״י נון סופית)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05E3}", "\\rashi{\u{05E3}}", "Rashi Pe Sofit / Final Pe (רש״י פא סופית)", "Hebrew Rashi Script (27 Letters)"),
+    sym!("\u{05E5}", "\\rashi{\u{05E5}}", "Rashi Tsadi Sofit / Final Tzadi (רש״י צדי סופית)", "Hebrew Rashi Script (27 Letters)"),
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
     fn catalogs_meet_symbol_font_size_and_language_counts() {
-        assert!(symbol_catalog().len() >= 350, "got {}", symbol_catalog().len());
-        assert_eq!(SYMBOL_CATEGORIES.len(), 12);
+        assert!(symbol_catalog().len() >= 534, "got {}", symbol_catalog().len());
+        assert_eq!(symbol_catalog().len(), 535);
+        assert_eq!(SYMBOL_CATEGORIES.len(), 15);
         for cat in SYMBOL_CATEGORIES {
             let count = search_symbols("", Some(cat)).len();
             assert!(count >= 20, "category '{cat}' had only {count} symbols");
         }
         assert_eq!(FONT_SIZES_PT.len(), 19);
         assert_eq!(CODE_LANGUAGES.len(), 40);
+        assert_eq!(FONT_CATALOG.len(), 26);
         assert!(FONT_CATALOG.iter().any(|f| f.name == "Carlito"));
         assert!(FONT_CATALOG.iter().any(|f| f.name == "STIX Two Text"));
         assert!(FONT_CATALOG.iter().any(|f| f.name == "JetBrains Mono"));
@@ -814,5 +1008,216 @@ mod tests {
         assert!(!rust_hl.contains("tok-cmt"));
         assert!(rust_hl.contains("tok-kw"));
         assert!(rust_hl.contains(r#"<span class="tok-str">&apos;z&apos;</span>"#));
+    }
+
+    #[test]
+    fn hebrew_sil_ofl_fonts_and_original_12_categories_intact() {
+        // Verify SIL OFL 1.1 Hebrew fonts including Noto Rashi Hebrew
+        for required_font in ["Noto Rashi Hebrew", "Noto Serif Hebrew", "Frank Ruhl Libre"] {
+            let entry = FONT_CATALOG
+                .iter()
+                .find(|f| f.name == required_font)
+                .unwrap_or_else(|| panic!("missing SIL OFL font '{required_font}'"));
+            assert_eq!(entry.license, "SIL OFL 1.1");
+            assert!(!entry.is_office_alias);
+            assert_eq!(entry.latex_font, required_font);
+        }
+        let rashi_font = FONT_CATALOG
+            .iter()
+            .find(|f| f.name == "Noto Rashi Hebrew")
+            .unwrap();
+        assert!(rashi_font.css_stack.contains("Noto Rashi Hebrew"));
+
+        // Verify all 12 original categories and 400 original symbols remain 100% intact
+        let original_counts: [(&str, usize); 12] = [
+            ("Greek Lower/Upper", 56),
+            ("Operators", 34),
+            ("Relations", 36),
+            ("Sets & Logic", 34),
+            ("Calculus & Linear Algebra", 28),
+            ("Arrows", 36),
+            ("Accents", 24),
+            ("Delimiters", 24),
+            ("Science & Units", 30),
+            ("Typographic & Legal", 30),
+            ("Currency", 24),
+            ("Super/Subscripts & Fractions", 44),
+        ];
+        let mut original_total = 0usize;
+        for (cat, expected) in original_counts {
+            let got = search_symbols("", Some(cat)).len();
+            assert_eq!(got, expected, "original category '{cat}' count changed");
+            original_total += got;
+        }
+        assert_eq!(original_total, 400);
+    }
+
+    #[test]
+    fn hebrew_letters_and_punctuation_complete() {
+        let hebrew = search_symbols("", Some("Hebrew Letters & Punctuation"));
+        assert_eq!(hebrew.len(), 32);
+
+        let unicodes: HashSet<&str> = hebrew.iter().map(|s| s.unicode).collect();
+        assert_eq!(unicodes.len(), 32, "duplicate unicode in Hebrew Letters & Punctuation");
+
+        // All 27 Hebrew letters (U+05D0..=U+05EA: 22 letters + 5 Sofit finals)
+        for cp in 0x05D0u32..=0x05EAu32 {
+            let ch = char::from_u32(cp).unwrap().to_string();
+            let entry = hebrew
+                .iter()
+                .find(|s| s.unicode == ch)
+                .unwrap_or_else(|| panic!("missing Hebrew letter U+{cp:04X}"));
+            assert_eq!(entry.latex, format!("\\texthebrew{{{ch}}}"));
+        }
+
+        // All 5 required punctuation & currency symbols
+        for (sym_u, tag) in [
+            ("\u{05F3}", "Geresh"),
+            ("\u{05F4}", "Gershayim"),
+            ("\u{05BE}", "Maqaf"),
+            ("\u{05C3}", "Sof Pasuq"),
+            ("\u{20AA}", "Shekel"),
+        ] {
+            let entry = hebrew
+                .iter()
+                .find(|s| s.unicode == sym_u)
+                .unwrap_or_else(|| panic!("missing Hebrew punctuation {tag}"));
+            assert_eq!(entry.latex, format!("\\texthebrew{{{sym_u}}}"));
+            assert!(entry.name.contains(tag), "missing tag '{tag}' in '{}'", entry.name);
+        }
+    }
+
+    #[test]
+    fn hebrew_vowelisation_niqqud_and_prevocalised_complete() {
+        let niqqud = search_symbols("", Some("Hebrew Vowelisation (Niqqud & Vocalised)"));
+        assert!(niqqud.len() >= 52, "got {}", niqqud.len());
+        assert_eq!(niqqud.len(), 76);
+
+        let unicodes: HashSet<&str> = niqqud.iter().map(|s| s.unicode).collect();
+        assert_eq!(unicodes.len(), niqqud.len(), "duplicate unicode in Hebrew Vowelisation");
+
+        // All 16 standalone combining Niqqud / Dagesh / Shin-Sin / Rafe / Meteg marks
+        let expected_marks: [char; 16] = [
+            '\u{05B0}', '\u{05B1}', '\u{05B2}', '\u{05B3}', '\u{05B4}', '\u{05B5}', '\u{05B6}',
+            '\u{05B7}', '\u{05B8}', '\u{05B9}', '\u{05BB}', '\u{05BC}', '\u{05BD}', '\u{05BF}',
+            '\u{05C1}', '\u{05C2}',
+        ];
+        for mark in expected_marks {
+            let s = mark.to_string();
+            let entry = niqqud
+                .iter()
+                .find(|e| e.unicode == s)
+                .unwrap_or_else(|| panic!("missing combining mark U+{:04X}", mark as u32));
+            assert_eq!(entry.latex, format!("\\texthebrew{{{s}}}"));
+        }
+
+        // Count ready-to-insert pre-vocalised Hebrew letters (base Hebrew letter + >=1 combining mark)
+        let prevocalised: Vec<&SymbolEntry> = niqqud
+            .iter()
+            .filter(|e| {
+                let mut chars = e.unicode.chars();
+                let first_is_letter = chars
+                    .next()
+                    .map(|c| ('\u{05D0}'..='\u{05EA}').contains(&c))
+                    .unwrap_or(false);
+                first_is_letter && chars.next().is_some()
+            })
+            .collect();
+        assert!(
+            prevocalised.len() >= 36,
+            "expected >= 36 pre-vocalised letters, got {}",
+            prevocalised.len()
+        );
+        assert_eq!(prevocalised.len(), 60);
+
+        // Spot-check all explicitly required pre-vocalised clusters
+        let required_clusters = [
+            "\u{05D0}\u{05B8}", "\u{05D0}\u{05B7}", "\u{05D0}\u{05B5}", "\u{05D0}\u{05B6}",
+            "\u{05D0}\u{05B4}", "\u{05D0}\u{05B9}", "\u{05D0}\u{05BB}", "\u{05D0}\u{05B0}",
+            "\u{05D0}\u{05B1}", "\u{05D0}\u{05B2}", "\u{05D0}\u{05B3}",
+            "\u{05D1}\u{05BC}", "\u{05D1}\u{05BF}", "\u{05D2}\u{05BC}", "\u{05D3}\u{05BC}",
+            "\u{05DB}\u{05BC}", "\u{05DA}\u{05BC}", "\u{05DB}\u{05BF}", "\u{05E4}\u{05BC}",
+            "\u{05E3}\u{05BC}", "\u{05E4}\u{05BF}", "\u{05EA}\u{05BC}", "\u{05EA}\u{05BF}",
+            "\u{05D5}\u{05BC}", "\u{05D5}\u{05B9}",
+            "\u{05E9}\u{05C1}", "\u{05E9}\u{05C2}", "\u{05E9}\u{05BC}\u{05C1}", "\u{05E9}\u{05BC}\u{05C2}",
+            "\u{05D4}\u{05BC}", "\u{05D9}\u{05B4}", "\u{05D9}\u{05BC}",
+            "\u{05DC}\u{05B8}", "\u{05DE}\u{05B8}", "\u{05E0}\u{05B8}", "\u{05E8}\u{05B8}",
+            "\u{05D7}\u{05B2}", "\u{05E2}\u{05B2}",
+        ];
+        for cluster in required_clusters {
+            assert!(
+                unicodes.contains(cluster),
+                "missing required pre-vocalised Hebrew cluster {cluster:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hebrew_rashi_script_letters_and_formatters() {
+        let rashi = search_symbols("", Some("Hebrew Rashi Script (27 Letters)"));
+        assert_eq!(rashi.len(), 27);
+
+        let unicodes: HashSet<&str> = rashi.iter().map(|s| s.unicode).collect();
+        assert_eq!(unicodes.len(), 27, "duplicate unicode in Hebrew Rashi Script");
+
+        // All 22 Hebrew letters + 5 Sofit finals (U+05D0..=U+05EA) with \rashi{<char>}
+        for cp in 0x05D0u32..=0x05EAu32 {
+            let ch = char::from_u32(cp).unwrap().to_string();
+            let entry = rashi
+                .iter()
+                .find(|s| s.unicode == ch)
+                .unwrap_or_else(|| panic!("missing Rashi letter U+{cp:04X}"));
+            assert_eq!(entry.latex, format!("\\rashi{{{ch}}}"));
+            assert_eq!(format_rashi_latex(&ch), entry.latex);
+        }
+
+        // LaTeX formatter (normal + injection-safe escaping)
+        assert_eq!(format_rashi_latex("בראשית"), "\\rashi{בראשית}");
+        assert_eq!(format_rashi_latex("א}\\cmd{x}"), "\\rashi{א\\}\\textbackslash{}cmd\\{x\\}}");
+
+        // HTML wrapper helper (exact class, Noto Rashi Hebrew font-family, dir="rtl", XSS escaping)
+        let html = format_rashi_html("רש״י <script>&");
+        assert_eq!(
+            html,
+            "<span class=\"rashi-hebrew\" style=\"font-family:'Noto Rashi Hebrew','Rashi',serif\" dir=\"rtl\">רש״י &lt;script&gt;&amp;</span>"
+        );
+
+        // OOXML DOCX run helper (Noto Rashi Hebrew complex-script font + <w:rtl/> + XML escaping)
+        let ooxml = format_rashi_ooxml_run("בראשית & <1>");
+        assert!(ooxml.starts_with("<w:r><w:rPr>"));
+        assert!(ooxml.contains("w:rFonts w:cs=\"Noto Rashi Hebrew\""));
+        assert!(ooxml.contains("<w:rtl/>"));
+        assert!(ooxml.contains("<w:lang w:bidi=\"he-IL\"/>"));
+        assert!(ooxml.contains("<w:t xml:space=\"preserve\">בראשית &amp; &lt;1&gt;</w:t></w:r>"));
+
+        // JSON catalog export reflects 15 categories, 535 symbols, and SIL OFL Hebrew fonts
+        let catalog = typography_catalog_to_json();
+        assert_eq!(catalog.get("symbol_count").and_then(JsonValue::as_u64), Some(535));
+        assert_eq!(
+            catalog
+                .get("symbol_categories")
+                .and_then(JsonValue::as_array)
+                .map(|a| a.len()),
+            Some(15)
+        );
+        assert_eq!(
+            catalog
+                .get("fonts")
+                .and_then(JsonValue::as_array)
+                .map(|a| a.len()),
+            Some(26)
+        );
+        let json = catalog.to_pretty_string();
+        assert!(json.contains("Noto Rashi Hebrew"));
+        assert!(json.contains("Noto Serif Hebrew"));
+        assert!(json.contains("Frank Ruhl Libre"));
+        assert!(json.contains("Hebrew Letters & Punctuation"));
+        assert!(json.contains("Hebrew Vowelisation (Niqqud & Vocalised)"));
+        assert!(json.contains("Hebrew Rashi Script (27 Letters)"));
+
+        // Search helper finds Hebrew, Niqqud, and Rashi symbols cleanly
+        assert!(!search_symbols("kamatz", None).is_empty());
+        assert!(!search_symbols("rashi", None).is_empty());
+        assert!(!search_symbols("sofit", Some("Hebrew Letters & Punctuation")).is_empty());
     }
 }

@@ -5,7 +5,8 @@
 //! - `.md` / `.markdown` / `.txt` (UTF-8 BOM stripped)
 //! - `.tex` / `.ltx` (single-file or multi-file `\input`/`\include` project via `overleaf`)
 //! - `.zip` (hardened Overleaf / Markdown ZIP reader via `heyho_core::zip`, blocking Zip-Slip/Zip-Bomb)
-//! - `.docx` / `.dotx` (OOXML ZIP reader) AND legacy binary `.dot`/`.doc` (graceful OLE2/UTF-16LE/ASCII extraction)
+//! - `.docx` / `.dotx` (OOXML ZIP reader) AND legacy binary `.dot`/`.doc` (pure-Rust MS-CFB OLE2 `[MS-DOC]` FIB/PlcPcd parser with fail-closed encryption guard)
+//! - `.pdf` (pure-Rust PDF text extractor supporting uncompressed and `/FlateDecode` `BT...ET` streams, with fail-closed `/Encrypt` password-protection guard)
 //! - `.odt` / `.ott` (ODF `content.xml` headings, paragraphs, lists, tables, links)
 //! - `.scriv` (Scrivener 3 bundle via `import_scriv`)
 //! - `.pptx` / `.potx` (`ppt/slides/slide*.xml` titles/bullets/tables + `ppt/notesSlides/notesSlide*.xml` notes)
@@ -20,10 +21,12 @@ use crate::docx::import_docx_to_markdown;
 use crate::epub::import_epub_to_markdown;
 use crate::html::html_to_markdown;
 use crate::odt::import_odt_to_markdown;
+use crate::ole2::{cp1252_byte_to_char, extract_ole2_word_text};
 use crate::overleaf::{parse_bibtex_entries, BibEntry, OverleafProject};
 use crate::pptx::import_pptx_to_markdown;
 use crate::scrivener::{import_scriv, rtf_bytes_to_markdown};
 use crate::xlsx::{import_xlsx_to_markdown, parse_csv_records};
+use heyho_core::deflate::inflate_raw;
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::json::{parse_json, JsonValue};
 use heyho_core::zip::{validate_zip_entry_name, ZipReader};
@@ -51,6 +54,7 @@ pub enum InputFormat {
     Ipynb,
     BibTex,
     Ris,
+    Pdf,
 }
 
 /// Normalized Markdown import result with detected format, title, and diagnostics.
@@ -107,11 +111,15 @@ pub fn detect_format(path: &Path, bytes: Option<&[u8]>) -> Result<InputFormat> {
         "ipynb" => return Ok(InputFormat::Ipynb),
         "bib" | "bibtex" => return Ok(InputFormat::BibTex),
         "ris" => return Ok(InputFormat::Ris),
+        "pdf" => return Ok(InputFormat::Pdf),
         _ => {}
     }
 
     // Fallback magic-byte sniffing
     if let Some(b) = bytes {
+        if find_bytes(&b[..b.len().min(1024)], b"%PDF-").is_some() {
+            return Ok(InputFormat::Pdf);
+        }
         if b.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
             return Ok(InputFormat::LegacyDocDot);
         }
@@ -266,13 +274,24 @@ pub fn import_bytes_to_markdown(
         }
         InputFormat::OverleafZip => import_zip_project_to_markdown(bytes, &mut warnings)?,
         InputFormat::Docx => import_docx_to_markdown(bytes)?,
-        InputFormat::LegacyDocDot => {
-            warnings.push(
-                "Legacy binary OLE2 .doc/.dot imported via graceful UTF-16LE/ASCII text extraction"
-                    .into(),
-            );
-            extract_legacy_ole2_text(bytes)
-        }
+        InputFormat::LegacyDocDot => match extract_ole2_word_text(bytes) {
+            Ok(text) => text,
+            Err(e @ HeyHoError::SecurityViolation(_)) => return Err(e),
+            Err(e) => {
+                // Preserve backwards compatibility for tiny (<512 B) truncated legacy fixtures
+                // without a full MS-CFB header, while still failing closed on encrypted markers
+                // and rejecting malformed full-size CFB containers.
+                if bytes.len() < 512 && !contains_encryption_marker_raw(bytes) {
+                    warnings.push(
+                        "Truncated legacy .doc/.dot imported via graceful UTF-16LE/ASCII fallback"
+                            .into(),
+                    );
+                    extract_legacy_ole2_text(bytes)
+                } else {
+                    return Err(e);
+                }
+            }
+        },
         InputFormat::Odt => import_odt_to_markdown(bytes)?,
         InputFormat::Scrivener => {
             return Err(HeyHoError::InvalidFormat(
@@ -309,6 +328,7 @@ pub fn import_bytes_to_markdown(
             let entries = parse_ris_entries(&text);
             format_bib_entries_markdown("RIS References", &entries)
         }
+        InputFormat::Pdf => import_pdf_to_markdown(bytes)?,
     };
 
     Ok(ImportedDocument {
@@ -705,6 +725,680 @@ fn format_bib_entries_markdown(heading: &str, entries: &[BibEntry]) -> String {
     out
 }
 
+const MAX_PDF_INFLATE_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+const MAX_PDF_INFLATE_STREAM_BYTES: usize = 8 * 1024 * 1024;
+const MAX_PDF_STREAMS: usize = 2_048;
+
+fn contains_encryption_marker_raw(bytes: &[u8]) -> bool {
+    let lower = String::from_utf8_lossy(bytes).to_ascii_lowercase();
+    lower.contains("encryptedpackage") || lower.contains("encryptioninfo")
+}
+
+/// Imports an unencrypted PDF into Markdown using pure-Rust `BT ... ET` content stream
+/// parsing (supporting both uncompressed and `/FlateDecode`-compressed streams).
+///
+/// Fails closed with [`HeyHoError::SecurityViolation`] if an `/Encrypt` dictionary or
+/// reference is detected in the PDF trailer, cross-reference stream, or object streams.
+pub fn import_pdf_to_markdown(bytes: &[u8]) -> Result<String> {
+    if find_bytes(&bytes[..bytes.len().min(1024)], b"%PDF-").is_none() {
+        return Err(HeyHoError::InvalidFormat(
+            "missing %PDF- header signature".into(),
+        ));
+    }
+
+    // 1. Fail closed immediately if raw PDF dictionaries/trailer reference an /Encrypt dictionary
+    if has_pdf_encrypt_dict(bytes) {
+        return Err(HeyHoError::SecurityViolation(
+            "password-encrypted PDF cannot be imported without decryption (/Encrypt dictionary detected)".into(),
+        ));
+    }
+
+    // 2. Walk every `stream ... endstream` block, inspect its preceding dictionary,
+    //    check /XRef & /ObjStm compressed streams for /Encrypt, and extract text from content streams.
+    let mut page_texts: Vec<String> = Vec::new();
+    let mut total_inflated = 0usize;
+    let mut stream_count = 0usize;
+    let mut pos = 0usize;
+
+    while pos < bytes.len() && stream_count < MAX_PDF_STREAMS {
+        let Some(s_rel) = find_pdf_keyword(&bytes[pos..], b"stream") else {
+            break;
+        };
+        let kw_pos = pos + s_rel;
+        let mut data_start = kw_pos + b"stream".len();
+        if bytes.get(data_start) == Some(&b'\r') {
+            data_start += 1;
+        }
+        if bytes.get(data_start) == Some(&b'\n') {
+            data_start += 1;
+        } else {
+            pos = kw_pos + b"stream".len();
+            continue;
+        }
+        let Some(e_rel) = find_bytes(&bytes[data_start..], b"endstream") else {
+            break;
+        };
+        let mut raw_stream = &bytes[data_start..data_start + e_rel];
+        while matches!(raw_stream.last(), Some(b'\n' | b'\r')) {
+            raw_stream = &raw_stream[..raw_stream.len() - 1];
+        }
+        stream_count += 1;
+
+        let dict_start = kw_pos.saturating_sub(2048);
+        let dict_bytes = &bytes[dict_start..kw_pos];
+        let dict_str = String::from_utf8_lossy(dict_bytes);
+
+        let is_xref_or_objstm = dict_str.contains("/Type /XRef")
+            || dict_str.contains("/Type/XRef")
+            || dict_str.contains("/Type /ObjStm")
+            || dict_str.contains("/Type/ObjStm");
+        let is_non_text_binary = dict_str.contains("/Subtype /Image")
+            || dict_str.contains("/Subtype/Image")
+            || dict_str.contains("/DCTDecode")
+            || dict_str.contains("/JPXDecode")
+            || dict_str.contains("/JBIG2Decode")
+            || dict_str.contains("/CCITTFaxDecode")
+            || dict_str.contains("/Type /Metadata")
+            || dict_str.contains("/Type/Metadata");
+        let is_flate = dict_str.contains("/FlateDecode")
+            || dict_str.contains("/Fl ")
+            || dict_str.contains("/Fl]")
+            || dict_str.contains("/Fl>");
+        let has_other_filter = dict_str.contains("/Filter") && !is_flate;
+
+        if is_non_text_binary || has_other_filter {
+            pos = data_start + e_rel + b"endstream".len();
+            continue;
+        }
+
+        let decoded_owned: Option<Vec<u8>> = if is_flate {
+            let remaining = MAX_PDF_INFLATE_TOTAL_BYTES.saturating_sub(total_inflated);
+            if remaining == 0 {
+                return Err(HeyHoError::SecurityViolation(
+                    "PDF FlateDecode streams exceeded 32 MiB decompression limit".into(),
+                ));
+            }
+            let cap = remaining.min(MAX_PDF_INFLATE_STREAM_BYTES);
+            match inflate_pdf_flate_stream(raw_stream, cap) {
+                Ok(buf) => {
+                    total_inflated = total_inflated.saturating_add(buf.len());
+                    Some(buf)
+                }
+                Err(e @ HeyHoError::SecurityViolation(_)) => return Err(e),
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
+
+        let content: &[u8] = decoded_owned.as_deref().unwrap_or(raw_stream);
+
+        if is_xref_or_objstm {
+            if has_pdf_encrypt_dict(content) {
+                return Err(HeyHoError::SecurityViolation(
+                    "password-encrypted PDF cannot be imported without decryption (/Encrypt detected in compressed PDF object stream)".into(),
+                ));
+            }
+        } else {
+            let extracted = extract_text_from_pdf_content_stream(content);
+            if !extracted.trim().is_empty() {
+                page_texts.push(extracted);
+            }
+        }
+
+        pos = data_start + e_rel + b"endstream".len();
+    }
+
+    // 3. Fallback for bare BT...ET blocks in minimalist PDFs without stream wrappers
+    if page_texts.is_empty() {
+        let bare = extract_text_from_pdf_content_stream(bytes);
+        if !bare.trim().is_empty() {
+            page_texts.push(bare);
+        }
+    }
+
+    if page_texts.is_empty() {
+        return Ok("*(PDF contained no extractable text streams)*\n".to_string());
+    }
+    Ok(page_texts.join("\n\n") + "\n")
+}
+
+/// Detects whether `bytes` contains a PDF `/Encrypt` dictionary entry (either inline
+/// `/Encrypt << ... >>` or indirect reference `/Encrypt N G R`), avoiding false positives
+/// on literal prose text inside `(...)` strings.
+fn has_pdf_encrypt_dict(bytes: &[u8]) -> bool {
+    let needle = b"/Encrypt";
+    let mut pos = 0usize;
+    while pos + needle.len() <= bytes.len() {
+        let Some(rel) = find_bytes(&bytes[pos..], needle) else {
+            break;
+        };
+        let hit = pos + rel;
+        let after_idx = hit + needle.len();
+        pos = after_idx;
+
+        // Must be followed by PDF whitespace or '<' (not letters like `/EncryptedNote`)
+        let Some(&next_b) = bytes.get(after_idx) else {
+            continue;
+        };
+        if !matches!(next_b, b' ' | b'\t' | b'\r' | b'\n' | b'<' | b'\x0C' | 0) {
+            continue;
+        }
+        // Skip whitespace after `/Encrypt`
+        let mut i = after_idx;
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\r' | b'\n' | b'\x0C' | 0) {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            continue;
+        }
+        // Case 1: Inline dictionary `/Encrypt << ... >>`
+        if bytes.get(i..i + 2) == Some(b"<<") {
+            return true;
+        }
+        // Case 2: Indirect object reference `/Encrypt <obj_num> <gen_num> R`
+        if bytes[i].is_ascii_digit() {
+            let mut j = i;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            let ws1 = j;
+            while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\r' | b'\n') {
+                j += 1;
+            }
+            if j == ws1 || j >= bytes.len() || !bytes[j].is_ascii_digit() {
+                continue;
+            }
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            let ws2 = j;
+            while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\r' | b'\n') {
+                j += 1;
+            }
+            if j > ws2 && bytes.get(j) == Some(&b'R') {
+                let after_r = bytes.get(j + 1).copied();
+                if after_r.is_none_or(|c| !c.is_ascii_alphanumeric()) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Decompresses a PDF `/FlateDecode` stream (zlib RFC 1950 header or raw RFC 1951 DEFLATE)
+/// via `heyho_core::deflate::inflate_raw` with strict output capping.
+fn inflate_pdf_flate_stream(stream: &[u8], max_out: usize) -> Result<Vec<u8>> {
+    // Trim leading whitespace occasionally inserted by lax PDF writers
+    let mut s = stream;
+    while matches!(s.first(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+        s = &s[1..];
+    }
+    if s.len() >= 2 {
+        let cmf = s[0];
+        let flg = s[1];
+        let is_zlib = (cmf & 0x0F) == 8 && ((u16::from(cmf) * 256 + u16::from(flg)) % 31 == 0);
+        if is_zlib {
+            let hdr_len = if (flg & 0x20) != 0 { 6 } else { 2 };
+            if s.len() > hdr_len {
+                return inflate_raw(&s[hdr_len..], max_out);
+            }
+        }
+    }
+    inflate_raw(s, max_out)
+}
+
+#[derive(Clone, Debug)]
+enum PdfToken {
+    Str(Vec<u8>),
+    Array(Vec<PdfToken>),
+    Num(f64),
+    Op(String),
+}
+
+/// Parses PDF `BT ... ET` text operators (`Tj`, `TJ`, `'`, `"`, `Td`, `TD`, `T*`, `Tm`)
+/// from a decompressed or uncompressed PDF content stream into clean text lines.
+fn extract_text_from_pdf_content_stream(content: &[u8]) -> String {
+    let tokens = tokenize_pdf_stream(content);
+    let mut in_text = false;
+    let mut operands: Vec<PdfToken> = Vec::new();
+    let mut out = String::new();
+    let mut cur_line = String::new();
+    let mut cur_y: Option<f64> = None;
+    let mut prev_emitted_y: Option<f64> = None;
+
+    let flush_line = |cur_line: &mut String, out: &mut String, blank_after: bool| {
+        let trimmed = cur_line.trim();
+        if !trimmed.is_empty() {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(trimmed);
+            if blank_after {
+                out.push('\n');
+            }
+        }
+        cur_line.clear();
+    };
+
+    let append_decoded = |cur_line: &mut String, text: &str| {
+        if text.is_empty() {
+            return;
+        }
+        if !cur_line.is_empty()
+            && !cur_line.ends_with(' ')
+            && !text.starts_with(' ')
+            && !matches!(
+                text.chars().next(),
+                Some('.' | ',' | ';' | ':' | '!' | '?' | ')' | ']')
+            )
+        {
+            cur_line.push(' ');
+        }
+        cur_line.push_str(text);
+    };
+
+    for tok in tokens {
+        match tok {
+            PdfToken::Op(op) => {
+                match op.as_str() {
+                    "BT" => {
+                        in_text = true;
+                        operands.clear();
+                    }
+                    "ET" => {
+                        in_text = false;
+                        operands.clear();
+                    }
+                    "Tm" if in_text => {
+                        // a b c d e f Tm -> f is y coordinate
+                        if let Some(PdfToken::Num(new_y)) = operands.last() {
+                            if let Some(py) = prev_emitted_y {
+                                let dy = (py - *new_y).abs();
+                                if dy > 22.0 {
+                                    flush_line(&mut cur_line, &mut out, true);
+                                } else if dy > 1.5 {
+                                    flush_line(&mut cur_line, &mut out, false);
+                                }
+                            }
+                            cur_y = Some(*new_y);
+                        }
+                        operands.clear();
+                    }
+                    "Td" | "TD" if in_text => {
+                        if let Some(PdfToken::Num(ty)) = operands.last() {
+                            if ty.abs() > 22.0 {
+                                flush_line(&mut cur_line, &mut out, true);
+                            } else if ty.abs() > 0.5 {
+                                flush_line(&mut cur_line, &mut out, false);
+                            }
+                            cur_y = Some(cur_y.unwrap_or(0.0) + *ty);
+                        }
+                        operands.clear();
+                    }
+                    "T*" if in_text => {
+                        flush_line(&mut cur_line, &mut out, false);
+                        operands.clear();
+                    }
+                    "Tj" if in_text => {
+                        if let Some(PdfToken::Str(raw)) = operands.last() {
+                            let s = decode_pdf_string_bytes(raw);
+                            append_decoded(&mut cur_line, &s);
+                            if let Some(y) = cur_y {
+                                prev_emitted_y = Some(y);
+                            }
+                        }
+                        operands.clear();
+                    }
+                    "'" | "\"" if in_text => {
+                        flush_line(&mut cur_line, &mut out, false);
+                        if let Some(PdfToken::Str(raw)) = operands.last() {
+                            let s = decode_pdf_string_bytes(raw);
+                            append_decoded(&mut cur_line, &s);
+                            if let Some(y) = cur_y {
+                                prev_emitted_y = Some(y);
+                            }
+                        }
+                        operands.clear();
+                    }
+                    "TJ" if in_text => {
+                        if let Some(PdfToken::Array(arr)) = operands.last() {
+                            let mut piece = String::new();
+                            for elem in arr {
+                                match elem {
+                                    PdfToken::Str(raw) => {
+                                        piece.push_str(&decode_pdf_string_bytes(raw));
+                                    }
+                                    PdfToken::Num(adj) => {
+                                        if *adj < -120.0 && !piece.ends_with(' ') {
+                                            piece.push(' ');
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            append_decoded(&mut cur_line, &piece);
+                            if let Some(y) = cur_y {
+                                prev_emitted_y = Some(y);
+                            }
+                        }
+                        operands.clear();
+                    }
+                    _ => {
+                        operands.clear();
+                    }
+                }
+            }
+            other => {
+                if in_text {
+                    if operands.len() < 32 {
+                        operands.push(other);
+                    }
+                }
+            }
+        }
+    }
+
+    flush_line(&mut cur_line, &mut out, false);
+    out
+}
+
+fn tokenize_pdf_stream(bytes: &[u8]) -> Vec<PdfToken> {
+    let mut tokens = Vec::new();
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'\x0C' | 0) {
+            i += 1;
+            continue;
+        }
+        // PDF comment `% ... \n`
+        if b == b'%' {
+            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
+                i += 1;
+            }
+            continue;
+        }
+        // Literal string `(...)`
+        if b == b'(' {
+            let (s, next) = parse_pdf_literal_string(bytes, i);
+            tokens.push(PdfToken::Str(s));
+            i = next;
+            continue;
+        }
+        // Dict delimiter `<<` / `>>` vs hex string `<...>`
+        if b == b'<' {
+            if bytes.get(i + 1) == Some(&b'<') {
+                i += 2;
+                continue;
+            }
+            let (s, next) = parse_pdf_hex_string(bytes, i);
+            tokens.push(PdfToken::Str(s));
+            i = next;
+            continue;
+        }
+        if b == b'>' {
+            i += if bytes.get(i + 1) == Some(&b'>') { 2 } else { 1 };
+            continue;
+        }
+        // Array `[ ... ]` (used for `TJ`)
+        if b == b'[' {
+            let (arr, next) = parse_pdf_array(bytes, i);
+            tokens.push(PdfToken::Array(arr));
+            i = next;
+            continue;
+        }
+        if b == b']' || b == b'{' || b == b'}' {
+            i += 1;
+            continue;
+        }
+        // Name `/FontName`
+        if b == b'/' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && !is_pdf_delim_or_ws(bytes[i]) {
+                i += 1;
+            }
+            tokens.push(PdfToken::Op(
+                String::from_utf8_lossy(&bytes[start..i]).into_owned(),
+            ));
+            continue;
+        }
+        // Number or operator
+        let start = i;
+        while i < bytes.len() && !is_pdf_delim_or_ws(bytes[i]) {
+            i += 1;
+        }
+        let word = String::from_utf8_lossy(&bytes[start..i]);
+        if let Ok(num) = word.parse::<f64>() {
+            tokens.push(PdfToken::Num(num));
+        } else {
+            tokens.push(PdfToken::Op(word.into_owned()));
+        }
+    }
+    tokens
+}
+
+fn is_pdf_delim_or_ws(b: u8) -> bool {
+    matches!(
+        b,
+        b' ' | b'\t'
+            | b'\r'
+            | b'\n'
+            | b'\x0C'
+            | 0
+            | b'('
+            | b')'
+            | b'<'
+            | b'>'
+            | b'['
+            | b']'
+            | b'{'
+            | b'}'
+            | b'/'
+            | b'%'
+    )
+}
+
+fn parse_pdf_literal_string(bytes: &[u8], start: usize) -> (Vec<u8>, usize) {
+    let mut out = Vec::new();
+    let mut i = start + 1;
+    let mut depth = 1usize;
+
+    while i < bytes.len() && depth > 0 {
+        let b = bytes[i];
+        match b {
+            b'\\' => {
+                i += 1;
+                if i >= bytes.len() {
+                    break;
+                }
+                match bytes[i] {
+                    b'n' => {
+                        out.push(b'\n');
+                        i += 1;
+                    }
+                    b'r' => {
+                        out.push(b'\r');
+                        i += 1;
+                    }
+                    b't' => {
+                        out.push(b'\t');
+                        i += 1;
+                    }
+                    b'b' => {
+                        out.push(0x08);
+                        i += 1;
+                    }
+                    b'f' => {
+                        out.push(0x0C);
+                        i += 1;
+                    }
+                    b'(' | b')' | b'\\' => {
+                        out.push(bytes[i]);
+                        i += 1;
+                    }
+                    b'\r' => {
+                        i += 1;
+                        if bytes.get(i) == Some(&b'\n') {
+                            i += 1;
+                        }
+                    }
+                    b'\n' => {
+                        i += 1;
+                    }
+                    d @ b'0'..=b'7' => {
+                        let mut val: u16 = u16::from(d - b'0');
+                        i += 1;
+                        for _ in 0..2 {
+                            if let Some(&nd @ b'0'..=b'7') = bytes.get(i) {
+                                val = val * 8 + u16::from(nd - b'0');
+                                i += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        out.push((val & 0xFF) as u8);
+                    }
+                    other => {
+                        out.push(other);
+                        i += 1;
+                    }
+                }
+            }
+            b'(' => {
+                depth += 1;
+                out.push(b'(');
+                i += 1;
+            }
+            b')' => {
+                depth -= 1;
+                if depth > 0 {
+                    out.push(b')');
+                }
+                i += 1;
+            }
+            other => {
+                out.push(other);
+                i += 1;
+            }
+        }
+    }
+    (out, i)
+}
+
+fn parse_pdf_hex_string(bytes: &[u8], start: usize) -> (Vec<u8>, usize) {
+    let mut nibbles = Vec::new();
+    let mut i = start + 1;
+    while i < bytes.len() {
+        let b = bytes[i];
+        i += 1;
+        if b == b'>' {
+            break;
+        }
+        if let Some(v) = hex_val(b) {
+            nibbles.push(v);
+        }
+    }
+    if nibbles.len() % 2 == 1 {
+        nibbles.push(0);
+    }
+    let mut out = Vec::with_capacity(nibbles.len() / 2);
+    for pair in nibbles.chunks_exact(2) {
+        out.push((pair[0] << 4) | pair[1]);
+    }
+    (out, i)
+}
+
+fn parse_pdf_array(bytes: &[u8], start: usize) -> (Vec<PdfToken>, usize) {
+    let mut items = Vec::new();
+    let mut i = start + 1;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'\x0C' | 0) {
+            i += 1;
+            continue;
+        }
+        if b == b']' {
+            i += 1;
+            break;
+        }
+        if b == b'(' {
+            let (s, next) = parse_pdf_literal_string(bytes, i);
+            items.push(PdfToken::Str(s));
+            i = next;
+        } else if b == b'<' && bytes.get(i + 1) != Some(&b'<') {
+            let (s, next) = parse_pdf_hex_string(bytes, i);
+            items.push(PdfToken::Str(s));
+            i = next;
+        } else {
+            let w_start = i;
+            while i < bytes.len() && !is_pdf_delim_or_ws(bytes[i]) {
+                i += 1;
+            }
+            if i == w_start {
+                i += 1;
+                continue;
+            }
+            let word = String::from_utf8_lossy(&bytes[w_start..i]);
+            if let Ok(n) = word.parse::<f64>() {
+                items.push(PdfToken::Num(n));
+            }
+        }
+    }
+    (items, i)
+}
+
+fn decode_pdf_string_bytes(raw: &[u8]) -> String {
+    if raw.len() >= 2 && raw[0] == 0xFE && raw[1] == 0xFF {
+        let units = raw[2..]
+            .chunks_exact(2)
+            .map(|p| u16::from_be_bytes([p[0], p[1]]));
+        return char::decode_utf16(units)
+            .map(|r| r.unwrap_or('\u{FFFD}'))
+            .collect();
+    }
+    let mut out = String::with_capacity(raw.len());
+    for &b in raw {
+        out.push(cp1252_byte_to_char(b));
+    }
+    out
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+fn find_pdf_keyword(haystack: &[u8], kw: &[u8]) -> Option<usize> {
+    let mut pos = 0usize;
+    while pos + kw.len() <= haystack.len() {
+        let rel = find_bytes(&haystack[pos..], kw)?;
+        let abs = pos + rel;
+        let left_ok = abs == 0 || is_pdf_delim_or_ws(haystack[abs - 1]);
+        let right_ok = abs + kw.len() == haystack.len()
+            || matches!(haystack[abs + kw.len()], b'\r' | b'\n');
+        if left_ok && right_ok {
+            return Some(abs);
+        }
+        pos = abs + 1;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -908,6 +1602,132 @@ mod tests {
         let r_ris = import_any_to_markdown(&ris_path).unwrap();
         assert_eq!(r_ris.format, InputFormat::Ris);
         assert!(r_ris.markdown.contains("Éxome CNV"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn zlib_compress(raw: &[u8]) -> Vec<u8> {
+        let mut out = vec![0x78u8, 0x9Cu8];
+        out.extend_from_slice(&heyho_core::deflate::deflate_raw(raw));
+        // RFC 1950 Adler-32 trailer
+        let mut s1: u32 = 1;
+        let mut s2: u32 = 0;
+        for &b in raw {
+            s1 = (s1 + u32::from(b)) % 65521;
+            s2 = (s2 + s1) % 65521;
+        }
+        let adler = (s2 << 16) | s1;
+        out.extend_from_slice(&adler.to_be_bytes());
+        out
+    }
+
+    #[test]
+    fn universal_import_parses_real_ole2_doc_and_fails_closed_on_encrypted_doc() {
+        let dir = tmp_dir("ole2_real");
+
+        // 1. Valid MS-CFB v3 .doc with mixed CP1252 and UTF-16LE piece tables
+        let cp1252 = b"Real OLE2 Word Document \x97 CP1252 run.\r";
+        let mut utf16 = Vec::new();
+        for u in "Second paragraph in UTF-16LE with Zan\u{00E9}.\r".encode_utf16() {
+            utf16.extend_from_slice(&u.to_le_bytes());
+        }
+        let doc_bytes = crate::ole2::test_helpers::build_synthetic_word_doc(
+            3,
+            &[(true, cp1252), (false, &utf16)],
+            true,
+            false,
+            0,
+        );
+        let doc_path = dir.join("manuscript.doc");
+        fs::write(&doc_path, &doc_bytes).unwrap();
+        let imported = import_any_to_markdown(&doc_path).unwrap();
+        assert_eq!(imported.format, InputFormat::LegacyDocDot);
+        assert!(imported.markdown.contains("Real OLE2 Word Document \u{2014} CP1252 run."));
+        assert!(imported.markdown.contains("Second paragraph in UTF-16LE with Zan\u{00E9}."));
+
+        // 2. Encrypted .doc MUST fail closed with SecurityViolation
+        let enc_bytes = crate::ole2::test_helpers::build_synthetic_word_doc(
+            3,
+            &[(true, b"Confidential\r")],
+            true,
+            true,
+            0,
+        );
+        let enc_path = dir.join("locked.doc");
+        fs::write(&enc_path, &enc_bytes).unwrap();
+        let err = import_any_to_markdown(&enc_path).unwrap_err();
+        assert!(
+            matches!(err, HeyHoError::SecurityViolation(ref m) if m.contains("encrypted .doc/.dot")),
+            "expected SecurityViolation for encrypted .doc, got: {err:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn universal_import_handles_uncompressed_flate_and_encrypted_pdfs() {
+        let dir = tmp_dir("pdf_imp");
+
+        // 1. Roundtrip our own native %PDF-1.4 writer (uncompressed BT...ET + WinAnsi octal escapes)
+        let md = "# Native PDF Roundtrip\n\nThis PDF mentions the /Encrypt keyword in prose by Zan\u{00E9} \u{2014} unencrypted.\n\n| Metric | Value |\n| --- | --- |\n| Precision | 0.98 |\n";
+        let native_pdf = crate::pdf_native::markdown_to_native_pdf_bytes(md, "Roundtrip").unwrap();
+        let pdf_path = dir.join("native.pdf");
+        fs::write(&pdf_path, &native_pdf).unwrap();
+        let imp = import_any_to_markdown(&pdf_path).unwrap();
+        assert_eq!(imp.format, InputFormat::Pdf);
+        assert!(imp.markdown.contains("Native PDF Roundtrip"));
+        assert!(imp.markdown.contains("Zan\u{00E9}"));
+        assert!(imp.markdown.contains("Precision"));
+        assert!(imp.markdown.contains("0.98"));
+
+        // 2. /FlateDecode compressed PDF stream with TJ kerning + hex string + UTF-16BE hex string
+        let stream_src = b"BT /F1 12 Tf 72 720 Td [(Compressed) -200 (FlateDecode)] TJ 0 -18 Td <4865782054657874> Tj 0 -18 Td <FEFF00550054004600310036> Tj ET\n";
+        let compressed = zlib_compress(stream_src);
+        let mut flate_pdf = Vec::new();
+        flate_pdf.extend_from_slice(b"%PDF-1.4\n1 0 obj\n<< /Length ");
+        flate_pdf.extend_from_slice(compressed.len().to_string().as_bytes());
+        flate_pdf.extend_from_slice(b" /Filter /FlateDecode >>\nstream\n");
+        flate_pdf.extend_from_slice(&compressed);
+        flate_pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+        let flate_path = dir.join("compressed.pdf");
+        fs::write(&flate_path, &flate_pdf).unwrap();
+        let imp_flate = import_any_to_markdown(&flate_path).unwrap();
+        assert_eq!(imp_flate.format, InputFormat::Pdf);
+        assert!(imp_flate.markdown.contains("Compressed FlateDecode"));
+        assert!(imp_flate.markdown.contains("Hex Text"));
+        assert!(imp_flate.markdown.contains("UTF16"));
+
+        // 3a. Encrypted PDF (indirect /Encrypt 5 0 R in trailer) -> fail closed with SecurityViolation
+        let enc_indirect = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer\n<< /Size 6 /Root 1 0 R /Encrypt 5 0 R >>\n%%EOF\n";
+        let enc_path = dir.join("encrypted_indirect.pdf");
+        fs::write(&enc_path, enc_indirect).unwrap();
+        let err1 = import_any_to_markdown(&enc_path).unwrap_err();
+        assert!(
+            matches!(err1, HeyHoError::SecurityViolation(ref m) if m.contains("password-encrypted PDF")),
+            "expected SecurityViolation for indirect /Encrypt PDF, got: {err1:?}"
+        );
+
+        // 3b. Encrypted PDF (inline /Encrypt << /Filter /Standard ... >>) -> fail closed
+        let enc_inline = b"%PDF-1.4\ntrailer << /Root 1 0 R /Encrypt << /Filter /Standard /V 2 /R 3 >> >>\n%%EOF\n";
+        let err2 = import_bytes_to_markdown(InputFormat::Pdf, enc_inline, "enc").unwrap_err();
+        assert!(
+            matches!(err2, HeyHoError::SecurityViolation(ref m) if m.contains("password-encrypted PDF")),
+            "expected SecurityViolation for inline /Encrypt PDF, got: {err2:?}"
+        );
+
+        // 3c. Encrypted PDF 1.5+ where /Encrypt lives inside a /FlateDecode /ObjStm stream -> fail closed
+        let hidden_objstm = zlib_compress(b"<< /Root 1 0 R /Encrypt 9 0 R >>");
+        let mut enc_objstm_pdf = Vec::new();
+        enc_objstm_pdf.extend_from_slice(b"%PDF-1.5\n1 0 obj\n<< /Type /ObjStm /Filter /FlateDecode /Length ");
+        enc_objstm_pdf.extend_from_slice(hidden_objstm.len().to_string().as_bytes());
+        enc_objstm_pdf.extend_from_slice(b" >>\nstream\n");
+        enc_objstm_pdf.extend_from_slice(&hidden_objstm);
+        enc_objstm_pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+        let err3 = import_bytes_to_markdown(InputFormat::Pdf, &enc_objstm_pdf, "enc_stm").unwrap_err();
+        assert!(
+            matches!(err3, HeyHoError::SecurityViolation(ref m) if m.contains("password-encrypted PDF")),
+            "expected SecurityViolation for compressed ObjStm /Encrypt PDF, got: {err3:?}"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

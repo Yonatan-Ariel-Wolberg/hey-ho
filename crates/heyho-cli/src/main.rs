@@ -5,31 +5,71 @@
 mod server;
 
 use heyho_core::binder::BinderProject;
+use heyho_core::collab::{
+    create_review_bundle, merge_three_way_labeled, read_review_bundle_file, verify_review_bundle,
+    write_review_bundle_file, LanPairingSession, ReviewComment, DEFAULT_PAIRING_TTL_SECS,
+};
 use heyho_core::error::{HeyHoError, Result};
+use heyho_core::flashcards::{export_apkg_bytes, export_tsv, FlashcardDeck};
 use heyho_core::fs_safe::{atomic_write, atomic_write_bytes};
 use heyho_core::json::{parse_json, JsonValue};
+use heyho_core::kanban::KanbanBoard;
+use heyho_core::knowledge_graph::{KnowledgeGraph, SvgGraphOptions};
 use heyho_core::lan_i18n::{generate_file_associations, I18nCatalog};
 use heyho_core::lock::{is_lock_stale, read_lock_info, LOCK_FILENAME};
+use heyho_core::provenance::{verify_ledger_chain, ProofSealLedger};
 use heyho_core::search::Bm25Index;
 use heyho_core::vault::{
-    scan_phishing_and_scam_links, seal_path_to_vault, unseal_vault_to_dir, GateVerifyOutcome,
-    PhishingFinding, PrivacyPreflightScanner, ProjectPasswordGate, DEFAULT_PBKDF2_ITERS,
+    enforce_rootless_unprivileged, scan_phishing_and_scam_links, seal_path_to_vault,
+    unseal_vault_to_dir, GateVerifyOutcome, PhishingFinding, PrivacyPreflightScanner,
+    ProjectPasswordGate, DEFAULT_PBKDF2_ITERS,
 };
 use heyho_core::versioning::{recover_incomplete_wal, WAL_JOURNAL_REL};
 use heyho_core::zip::{create_backup_zip, verify_backup_zip, ZipReader};
-use heyho_engines::ai_skills::{run_offline_skill, OFFLINE_AI_SKILLS};
+use heyho_engines::ai_runtime::{
+    detect_local_backend, estimate_model_ram_gb, LocalBackendPreference,
+    DEFAULT_MISTRALRS_ENDPOINT, DEFAULT_OLLAMA_ENDPOINT,
+};
+use heyho_engines::ai_skills::{
+    load_custom_skills, run_auto_routed_skill, run_offline_skill, run_skill_with_project,
+    AI_SKILL_SUITES, MAX_AUTO_ROUTE_PROMPT_TOKENS, OFFLINE_AI_SKILLS,
+};
 use heyho_engines::bibtex::{
     clean_mendeley_bibtex, find_duplicates, format_bibliography, parse_bibtex, parse_ris,
     CitationStyle,
 };
+use heyho_engines::budget_templates::{
+    AcademicGrantBudget, InstitutionalTcoComparator, ResearchInvoiceTracker, SampleCostLedger,
+};
 use heyho_engines::csl_pdf::{extract_pdf_highlights, highlights_to_markdown, render_csl_bundle_json};
+use heyho_engines::etl::{DataTable, EtlPipeline};
 use heyho_engines::linter::{lint_text, LintConfig, SpellingLocale};
 use heyho_engines::mermaid::{compile_mermaid, MermaidTheme};
 use heyho_engines::ollama::OllamaClient;
+use heyho_engines::smartart::{
+    parse_smartart_outline, render_smartart, SmartArtLayout, SmartArtPalette,
+};
+use heyho_engines::stats::{
+    benjamini_hochberg, clopper_pearson_ci, descriptive_stats, fisher_exact_2x2, mann_whitney_u,
+    welch_t_test,
+};
 use heyho_engines::typography::typography_catalog_to_json;
+use heyho_engines::vector_scale::{
+    audit_svg_optical_legibility, check_effective_raster_dpi, scale_svg_for_medium,
+    PhysicalMedium, PHYSICAL_MEDIUM_SPECS,
+};
 use heyho_formats::audit::audit_docx;
 use heyho_formats::docx::{markdown_to_docx_bytes, DocxOptions};
 use heyho_formats::epub::markdown_to_epub_bytes;
+use heyho_formats::epub_audit::{
+    audit_epub_bytes, calculate_print_cover, render_cover_template_svg, BindingType,
+    CoverPaperStock, PrintCoverSpec,
+};
+use heyho_formats::fountain_quarto::{
+    export_beamer_tex, export_fountain_docx_bytes, export_fountain_html, export_fountain_latex,
+    export_fountain_markdown, export_reveal_html, export_slides_pptx, parse_fountain,
+    parse_slide_deck,
+};
 use heyho_formats::html::markdown_to_html;
 use heyho_formats::latex::markdown_to_latex;
 use heyho_formats::markdown::{accept_critic_markup, parse_markdown, reject_critic_markup};
@@ -39,11 +79,22 @@ use heyho_formats::overleaf::{
     compile_overleaf_to_pdf, write_overleaf_docx, write_overleaf_split_docx, OverleafPartKind,
     OverleafProject,
 };
+use heyho_formats::pdf_native::markdown_to_native_pdf_bytes;
+use heyho_formats::pdf_toolkit::{
+    add_pdf_annotations, edit_pdf_metadata, extract_pdf_annotations, inspect_pdf_pages, merge_pdfs,
+    parse_page_spec, read_pdf_metadata, reorder_delete_rotate_pages, scrub_pdf_metadata, split_pdf,
+    stamp_pdf, PageTransform, PdfAnnotationKind, PdfAnnotationSpec, PdfMetadata, PdfStampOptions,
+};
 use heyho_formats::pptx::markdown_to_pptx_bytes;
 use heyho_formats::preflight::{
     calculate_kdp_spine, convert_to_pdfa_2b, inspect_pdf_bytes, PaperStock,
 };
 use heyho_formats::scrivener::export_document_to_scriv;
+use heyho_formats::templates::{
+    get_template, list_templates, list_templates_by_category, render_merge_template,
+    run_mail_merge, templates_catalog_json, MailMergeDataFormat, MailMergeEscapeContext,
+    MailMergeFormat, MailMergeOptions, TemplateCategory,
+};
 use heyho_formats::universal_import::{import_any_to_markdown, InputFormat};
 use heyho_formats::write_verified_archive_file;
 use heyho_formats::xlsx::{export_xlsx_bytes, spreadsheet_from_markdown_or_csv};
@@ -53,6 +104,7 @@ use std::fs;
 use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
@@ -105,12 +157,32 @@ fn run(args: &[String]) -> Result<()> {
         return Ok(());
     }
 
+    // Strict Rootless Security Policy: actively refuse root / sudo / Admin execution.
+    enforce_rootless_unprivileged()?;
+
     match args[0].as_str() {
         "init" => cmd_init(&args[1..]),
         "build" => cmd_build(&args[1..]),
         "convert" => cmd_convert(&args[1..]),
         "thesis" => cmd_thesis(&args[1..]),
         "doctor" => cmd_doctor(&args[1..]),
+        "smartart" => cmd_smartart(&args[1..]),
+        "pdf" => cmd_pdf(&args[1..]),
+        "templates" => cmd_templates(&args[1..]),
+        "vector-scale" => cmd_vector_scale(&args[1..]),
+        "dpi-check" => cmd_dpi_check(&args[1..]),
+        "collab" => cmd_collab(&args[1..]),
+        "slides" => cmd_slides(&args[1..]),
+        "screenplay" => cmd_screenplay(&args[1..]),
+        "epub-audit" => cmd_epub_audit(&args[1..]),
+        "print-cover" => cmd_print_cover(&args[1..]),
+        "stats" => cmd_stats(&args[1..]),
+        "etl" => cmd_etl(&args[1..]),
+        "budget" => cmd_budget(&args[1..]),
+        "graph" => cmd_graph(&args[1..]),
+        "flashcards" => cmd_flashcards(&args[1..]),
+        "kanban" => cmd_kanban(&args[1..]),
+        "provenance" => cmd_provenance(&args[1..]),
         "phishing-scan" => cmd_phishing_scan(&args[1..]),
         "gate" => cmd_gate(&args[1..]),
         "wizard" => cmd_wizard(&args[1..]),
@@ -254,6 +326,14 @@ fn build_or_convert(in_path: &Path, out_path: &Path, fmt: &str, critic: &str) ->
             let html = markdown_to_html(&md_source, true);
             atomic_write(out_path, &html)?;
         }
+        "pdf" => {
+            let title = in_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Hey-Ho Document");
+            let bytes = markdown_to_native_pdf_bytes(&md_source, title)?;
+            atomic_write_bytes(out_path, &bytes)?;
+        }
         "md" | "markdown" => {
             atomic_write(out_path, &md_source)?;
         }
@@ -308,6 +388,7 @@ fn input_format_name(fmt: InputFormat) -> &'static str {
         InputFormat::Ipynb => "ipynb",
         InputFormat::BibTex => "bib",
         InputFormat::Ris => "ris",
+        InputFormat::Pdf => "pdf",
     }
 }
 
@@ -532,6 +613,38 @@ fn cmd_doctor(args: &[String]) -> Result<()> {
         .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let as_json = args.iter().any(|a| a == "--json");
     let apply_fix = args.iter().any(|a| a == "--fix");
+    let show_guide = args.iter().any(|a| a == "--guide");
+
+    if show_guide {
+        let guide = collect_doctor_install_guide();
+        if as_json {
+            println!("{}", guide.to_pretty_string());
+        } else {
+            println!(
+                "[CareKit Zero-Sudo User-Space Install Guide] hey-ho {} (ZERO root/sudo/Admin required)",
+                env!("CARGO_PKG_VERSION")
+            );
+            println!("  Note: Every core hey-ho capability runs 100% pure Rust without these optional tools.");
+            if let Some(items) = guide.get("tools").and_then(JsonValue::as_array) {
+                for t in items {
+                    let name = t.get("tool").and_then(JsonValue::as_str).unwrap_or("");
+                    let module = t.get("module").and_then(JsonValue::as_str).unwrap_or("");
+                    let ok = t.get("installed").and_then(JsonValue::as_bool).unwrap_or(false);
+                    let unix_cmd = t.get("linux_macos_cmd").and_then(JsonValue::as_str).unwrap_or("");
+                    let win_cmd = t.get("windows_cmd").and_then(JsonValue::as_str).unwrap_or("");
+                    let fallback = t.get("fallback_when_absent").and_then(JsonValue::as_str).unwrap_or("");
+                    println!(
+                        "\n  * {name} [{module}] — {}",
+                        if ok { "INSTALLED" } else { "OPTIONAL (not detected)" }
+                    );
+                    println!("    Linux/macOS (user-space): {unix_cmd}");
+                    println!("    Windows (user-space):     {win_cmd}");
+                    println!("    Built-in Rust fallback:   {fallback}");
+                }
+            }
+        }
+        return Ok(());
+    }
 
     let report = collect_doctor_report(&root, apply_fix);
     if as_json {
@@ -594,7 +707,7 @@ pub fn collect_doctor_report(root: &Path, apply_fix: bool) -> JsonValue {
         checks.push(JsonValue::Object(m));
     };
 
-    // 1. Binary & Workspace existence
+    // 1. Binary, Rootless Policy & Workspace existence
     let exe_str = env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "hey-ho".to_string());
@@ -608,6 +721,22 @@ pub fn collect_doctor_report(root: &Path, apply_fix: bool) -> JsonValue {
         "",
         "",
     );
+    match enforce_rootless_unprivileged() {
+        Ok(()) => push_check(
+            "Rootless Policy",
+            "ok",
+            "verified non-root unprivileged user-space execution (0 sudo/Admin)".into(),
+            "",
+            "",
+        ),
+        Err(e) => push_check(
+            "Rootless Policy",
+            "error",
+            format!("{e}"),
+            e.code(),
+            e.remediation_hint(),
+        ),
+    }
 
     if !root.exists() {
         push_check(
@@ -775,28 +904,41 @@ pub fn collect_doctor_report(root: &Path, apply_fix: bool) -> JsonValue {
 
     // 5. Optional Local Tools (read-only PATH presence check)
     let mut tools_map = BTreeMap::new();
-    for tool in ["pdflatex", "biber", "python3", "sqlite3", "gs", "tesseract"] {
+    for tool in ["pdflatex", "biber", "python3", "Rscript", "sqlite3", "gs", "tesseract"] {
         let found = find_on_path(tool);
         tools_map.insert(tool.to_string(), JsonValue::Bool(found.is_some()));
         let status = if found.is_some() { "ok" } else { "info" };
         let detail = match found {
             Some(p) => format!("available at {}", p.display()),
-            None => "not found in PATH (optional)".into(),
+            None => "not found in PATH (optional — run `hey-ho doctor --guide` for zero-sudo user-space setup)".into(),
         };
         push_check(&format!("Tool:{tool}"), status, detail, "", "");
     }
 
-    let ollama_up = OllamaClient::new("http://127.0.0.1:11434", 1)
+    let backend = detect_local_backend(
+        LocalBackendPreference::Auto,
+        DEFAULT_MISTRALRS_ENDPOINT,
+        DEFAULT_OLLAMA_ENDPOINT,
+        1,
+    )
+    .ok();
+    let ollama_up = OllamaClient::new(DEFAULT_OLLAMA_ENDPOINT, 1)
         .map(|c| c.is_available())
         .unwrap_or(false);
+    let mistral_up = backend
+        .as_ref()
+        .is_some_and(|b| b.kind.as_str() == "mistral_rs_openai_loopback");
+    tools_map.insert("mistral.rs".into(), JsonValue::Bool(mistral_up));
     tools_map.insert("ollama".into(), JsonValue::Bool(ollama_up));
     push_check(
         "LocalMuse Loopback",
-        if ollama_up { "ok" } else { "info" },
-        if ollama_up {
-            "local loopback engine reachable on 127.0.0.1:11434".into()
+        if mistral_up || ollama_up { "ok" } else { "info" },
+        if mistral_up {
+            format!("native Rust mistral.rs OpenAI loopback reachable on {DEFAULT_MISTRALRS_ENDPOINT} (Turbo-Eco q8_0 ready)")
+        } else if ollama_up {
+            format!("local Ollama loopback reachable on {DEFAULT_OLLAMA_ENDPOINT} (Turbo-Eco q8_0 ready)")
         } else {
-            "not running on 127.0.0.1:11434 (LocalMuse uses built-in deterministic offline fallback)".into()
+            "not running on loopback (LocalMuse uses built-in 66-skill deterministic Zero-LLM pure-Rust analyzer)".into()
         },
         "",
         "",
@@ -812,6 +954,125 @@ pub fn collect_doctor_report(root: &Path, apply_fix: bool) -> JsonValue {
     out.insert("tools".into(), JsonValue::Object(tools_map));
     out.insert("checks".into(), JsonValue::Array(checks));
     JsonValue::Object(out)
+}
+
+/// Builds the **CareKit** zero-sudo user-space installation guide for optional external tools
+/// (`pdflatex`, `biber`, `python3`, `Rscript`, `mistral.rs`, `ollama`).
+pub fn collect_doctor_install_guide() -> JsonValue {
+    let mistral_bin = find_on_path("mistralrs-server").or_else(|| find_on_path("mistralrs-cli"));
+    let ollama_bin = find_on_path("ollama");
+    let backend = detect_local_backend(
+        LocalBackendPreference::Auto,
+        DEFAULT_MISTRALRS_ENDPOINT,
+        DEFAULT_OLLAMA_ENDPOINT,
+        1,
+    )
+    .ok();
+
+    let entries: Vec<(&str, &str, bool, String, &str, &str, &str)> = vec![
+        (
+            "pdflatex",
+            "Typeset Studio",
+            find_on_path("pdflatex").is_some(),
+            find_on_path("pdflatex").map(|p| p.display().to_string()).unwrap_or_default(),
+            "Install TinyTeX in ~/.TinyTeX (zero sudo): curl -sL https://yihui.org/tinytex/install-bin-unix.sh | sh",
+            "Install TinyTeX in %APPDATA%\\TinyTeX (zero Admin): irm https://yihui.org/tinytex/install-bin-windows.bat",
+            "PageLens Zero-TeX Native PDF 1.4 writer (`hey-ho pdf native`) + native OOXML `.docx`",
+        ),
+        (
+            "biber",
+            "Typeset Studio & CiteVault",
+            find_on_path("biber").is_some(),
+            find_on_path("biber").map(|p| p.display().to_string()).unwrap_or_default(),
+            "User-space TinyTeX/TeX Live package: tlmgr install biber biblatex",
+            "User-space TinyTeX/MiKTeX package: tlmgr install biber biblatex",
+            "CiteVault pure-Rust CSL 1.0.2 formatter (APA 7, Nature, Vancouver, IEEE, Chicago, Harvard)",
+        ),
+        (
+            "python3",
+            "LabBench & DataLoom",
+            find_on_path("python3").is_some(),
+            find_on_path("python3").map(|p| p.display().to_string()).unwrap_or_default(),
+            "User-space uv/Python (zero sudo): curl -LsSf https://astral.sh/uv/install.sh | sh && uv python install 3.12",
+            "User-space uv/Python (zero Admin): irm https://astral.sh/uv/install.ps1 | iex; uv python install 3.12",
+            "DataLoom pure-Rust ETL, GridCalc spreadsheet engine, StatLens stats, and VectorPlot SVG",
+        ),
+        (
+            "Rscript",
+            "LabBench & StatLens",
+            find_on_path("Rscript").is_some(),
+            find_on_path("Rscript").map(|p| p.display().to_string()).unwrap_or_default(),
+            "User-space R via rig/conda-forge or user prefix with R_LIBS_USER=~/R/library (zero sudo)",
+            "User-space R installer to %LOCALAPPDATA%\\Programs\\R (zero Admin)",
+            "StatLens pure-Rust statistics (t-test, Mann-Whitney, Fisher, Clopper-Pearson, BH/Holm, OLS, KM, ROC/PR)",
+        ),
+        (
+            "mistral.rs",
+            "LocalMuse (Turbo-Eco q8_0)",
+            mistral_bin.is_some()
+                || backend.as_ref().is_some_and(|b| b.kind.as_str() == "mistral_rs_openai_loopback"),
+            mistral_bin
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| DEFAULT_MISTRALRS_ENDPOINT.to_string()),
+            "cargo install --locked mistralrs-cli && mistralrs-server --port 1234 --isq q8_0 (bind 127.0.0.1 only)",
+            "cargo install --locked mistralrs-cli; mistralrs-server --port 1234 --isq q8_0 (bind 127.0.0.1 only)",
+            "LocalMuse 66-Skill Always-On Auto-Router + Deterministic Zero-LLM pure-Rust analyzer",
+        ),
+        (
+            "ollama",
+            "LocalMuse (Loopback)",
+            ollama_bin.is_some()
+                || backend.as_ref().is_some_and(|b| b.kind.as_str() == "ollama_loopback"),
+            ollama_bin
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| DEFAULT_OLLAMA_ENDPOINT.to_string()),
+            "Extract rootless Linux tarball to ~/.local/bin/ollama; launch with OLLAMA_HOST=127.0.0.1:11434 ollama serve",
+            "User-space Ollama installer to %LOCALAPPDATA%\\Programs\\Ollama; set OLLAMA_HOST=127.0.0.1:11434",
+            "LocalMuse 66-Skill Always-On Auto-Router + Deterministic Zero-LLM pure-Rust analyzer",
+        ),
+    ];
+
+    let tools_json: Vec<JsonValue> = entries
+        .into_iter()
+        .map(|(tool, module, installed, path, unix_cmd, win_cmd, fallback)| {
+            let mut m = BTreeMap::new();
+            m.insert("tool".into(), JsonValue::String(tool.into()));
+            m.insert("module".into(), JsonValue::String(module.into()));
+            m.insert("installed".into(), JsonValue::Bool(installed));
+            m.insert("location".into(), JsonValue::String(path));
+            m.insert("rootless_no_sudo".into(), JsonValue::Bool(true));
+            m.insert("linux_macos_cmd".into(), JsonValue::String(unix_cmd.into()));
+            m.insert("windows_cmd".into(), JsonValue::String(win_cmd.into()));
+            m.insert("fallback_when_absent".into(), JsonValue::String(fallback.into()));
+            JsonValue::Object(m)
+        })
+        .collect();
+
+    let mut root = BTreeMap::new();
+    root.insert("module".into(), JsonValue::String("CareKit".into()));
+    root.insert("version".into(), JsonValue::String(env!("CARGO_PKG_VERSION").into()));
+    root.insert("rootless_policy".into(), JsonValue::String("strict_unprivileged_zero_sudo".into()));
+    root.insert("recommended_quantization".into(), JsonValue::String("q8_0 (Turbo-Eco, <=16 GB RAM)".into()));
+    if let Some(b) = backend {
+        root.insert("detected_ai_backend".into(), b.to_json());
+    }
+    root.insert("tool_count".into(), JsonValue::Number(tools_json.len() as f64));
+    root.insert("tools".into(), JsonValue::Array(tools_json));
+    JsonValue::Object(root)
+}
+
+/// Parses all physical medium names and CLI/API shorthand aliases (`business_card`,
+/// `journal_single`, `journal_double`, `a4_thesis`, `slide_16x9`, `a1_poster`, `a0_poster`).
+pub fn parse_physical_medium(raw: &str) -> Result<PhysicalMedium> {
+    let norm = raw.trim().to_ascii_lowercase().replace('-', "_");
+    let mapped = match norm.as_str() {
+        "journal_single" => "journal_single_col",
+        "journal_double" => "journal_double_col",
+        "a1_poster" => "iso_a1_poster",
+        "a0_poster" => "iso_a0_poster",
+        _ => norm.as_str(),
+    };
+    PhysicalMedium::parse(mapped)
 }
 
 fn scan_orphaned_tmps_readonly(root: &Path, dir: &Path, out: &mut Vec<String>) {
@@ -1705,25 +1966,1341 @@ fn cmd_preflight(args: &[String]) -> Result<()> {
 }
 
 fn cmd_ai_skills(args: &[String]) -> Result<()> {
+    let as_json = args.iter().any(|a| a == "--json");
     if args.is_empty() || args[0] == "list" {
-        println!("[LocalMuse] 15 Offline AI Skills (16 GB RAM-safe loopback tiers):");
-        for s in OFFLINE_AI_SKILLS {
-            println!("  {:22} [{}] {}", s.id, s.category, s.name);
+        let suite_filter = flag_value(args, "--suite");
+        let filtered: Vec<_> = OFFLINE_AI_SKILLS
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                suite_filter
+                    .map(|sf| s.suite.eq_ignore_ascii_case(sf) || s.category.to_ascii_lowercase().contains(&sf.to_ascii_lowercase()))
+                    .unwrap_or(true)
+            })
+            .collect();
+        if as_json {
+            let mut root = BTreeMap::new();
+            root.insert("module".into(), JsonValue::String("LocalMuse".into()));
+            root.insert("count".into(), JsonValue::Number(filtered.len() as f64));
+            root.insert("total_builtin".into(), JsonValue::Number(OFFLINE_AI_SKILLS.len() as f64));
+            root.insert("suite_count".into(), JsonValue::Number(AI_SKILL_SUITES.len() as f64));
+            root.insert("turbo_eco_quantization".into(), JsonValue::String("q8_0".into()));
+            root.insert(
+                "suites".into(),
+                JsonValue::Array(
+                    AI_SKILL_SUITES
+                        .iter()
+                        .map(|su| {
+                            let mut sm = BTreeMap::new();
+                            sm.insert("code".into(), JsonValue::String(su.code.into()));
+                            sm.insert("title".into(), JsonValue::String(su.title.into()));
+                            sm.insert("skill_count".into(), JsonValue::Number(su.skill_count as f64));
+                            JsonValue::Object(sm)
+                        })
+                        .collect(),
+                ),
+            );
+            root.insert(
+                "skills".into(),
+                JsonValue::Array(filtered.iter().map(|(_, s)| s.to_json()).collect()),
+            );
+            println!("{}", JsonValue::Object(root).to_pretty_string());
+        } else {
+            println!(
+                "[LocalMuse] {} Offline AI Skills across {} Suites (Auto-Router + mistral.rs/Ollama/Zero-LLM + Turbo-Eco q8_0):",
+                OFFLINE_AI_SKILLS.len(),
+                AI_SKILL_SUITES.len()
+            );
+            for (idx, s) in filtered {
+                println!("  #{:02} {:34} [{} · {}] {}", idx + 1, s.id, s.suite, s.category, s.name);
+            }
         }
         return Ok(());
     }
-    let skill_id = &args[0];
-    let file = args.get(1).ok_or_else(|| {
-        HeyHoError::InvalidFormat(
-            "usage: hey-ho ai-skills <list|<skill_id> <file> [--model smollm2:1.7b]>".into(),
-        )
-    })?;
-    let model = flag_value(args, "--model").unwrap_or("smollm2:1.7b");
+
+    if args[0] == "auto" {
+        let prompt = args.get(1).ok_or_else(|| {
+            HeyHoError::InvalidFormat(
+                "usage: hey-ho ai-skills auto <prompt> [--file <doc.md>] [--model smollm2:1.7b-q8_0] [--pin <skill_id>] [--root <project_dir>] [--backend auto|mistralrs|ollama|offline] [--json]".into(),
+            )
+        })?;
+        let doc_text = match flag_value(args, "--file") {
+            Some(p) => fs::read_to_string(p)?,
+            None => String::new(),
+        };
+        let model = flag_value(args, "--model").unwrap_or("smollm2:1.7b-q8_0");
+        let pin = flag_value(args, "--pin");
+        let custom_skills = match flag_value(args, "--root") {
+            Some(r) => load_custom_skills(Path::new(r)).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let backend_pref = match flag_value(args, "--backend").unwrap_or("offline") {
+            "auto" => LocalBackendPreference::Auto,
+            "mistralrs" | "mistral.rs" => LocalBackendPreference::PreferMistralRs,
+            "ollama" => LocalBackendPreference::PreferOllama,
+            _ => LocalBackendPreference::OfflineOnly,
+        };
+        let detected = detect_local_backend(
+            backend_pref,
+            DEFAULT_MISTRALRS_ENDPOINT,
+            DEFAULT_OLLAMA_ENDPOINT,
+            1,
+        )?;
+        let ollama_opt = if detected.kind.as_str() == "ollama_loopback" {
+            Some(OllamaClient::default_loopback())
+        } else {
+            None
+        };
+        let res = run_auto_routed_skill(
+            prompt,
+            &doc_text,
+            model,
+            pin,
+            &custom_skills,
+            ollama_opt.as_ref(),
+        )?;
+        let ram = estimate_model_ram_gb(model);
+        let mut obj = match res.to_json() {
+            JsonValue::Object(m) => m,
+            _ => BTreeMap::new(),
+        };
+        obj.insert("module".into(), JsonValue::String("LocalMuse".into()));
+        obj.insert("max_prompt_tokens".into(), JsonValue::Number(MAX_AUTO_ROUTE_PROMPT_TOKENS as f64));
+        obj.insert("backend".into(), detected.to_json());
+        let mut rm = BTreeMap::new();
+        rm.insert("model".into(), JsonValue::String(ram.model));
+        rm.insert("estimated_ram_gb".into(), JsonValue::Number((ram.estimated_ram_gb * 100.0).round() / 100.0));
+        rm.insert("fits_default_16gb".into(), JsonValue::Bool(ram.fits_default_16gb));
+        rm.insert("turbo_eco_quantization".into(), JsonValue::String("q8_0".into()));
+        obj.insert("ram_estimate".into(), JsonValue::Object(rm));
+        println!("{}", JsonValue::Object(obj).to_pretty_string());
+        return Ok(());
+    }
+
+    let (skill_id, file) = if args[0] == "run" {
+        let sid = args.get(1).ok_or_else(|| {
+            HeyHoError::InvalidFormat(
+                "usage: hey-ho ai-skills run <skill_id> <file> [--model smollm2:1.7b-q8_0] [--root <dir>]".into(),
+            )
+        })?;
+        let f = args.get(2).ok_or_else(|| {
+            HeyHoError::InvalidFormat(
+                "usage: hey-ho ai-skills run <skill_id> <file> [--model smollm2:1.7b-q8_0] [--root <dir>]".into(),
+            )
+        })?;
+        (sid.as_str(), f.as_str())
+    } else {
+        let sid = args[0].as_str();
+        let f = args.get(1).ok_or_else(|| {
+            HeyHoError::InvalidFormat(
+                "usage: hey-ho ai-skills <list|auto|run> ...".into(),
+            )
+        })?;
+        (sid, f.as_str())
+    };
+    let model = flag_value(args, "--model").unwrap_or("smollm2:1.7b-q8_0");
     let text = fs::read_to_string(file)?;
-    let client = OllamaClient::default_loopback();
-    let res = run_offline_skill(skill_id, &text, model, Some(&client))?;
+    let root_opt = flag_value(args, "--root").map(Path::new);
+    let client = if args.iter().any(|a| a == "--offline") {
+        None
+    } else {
+        Some(OllamaClient::default_loopback())
+    };
+    let res = if let Some(proj_root) = root_opt {
+        run_skill_with_project(Some(proj_root), skill_id, &text, model, client.as_ref())?
+    } else {
+        run_offline_skill(skill_id, &text, model, client.as_ref())?
+    };
     println!("{}", res.to_json().to_pretty_string());
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Wave Q Subcommands: FlowSketch SmartArt, Multi-Scale Vector, PageLens PDF,
+// FormCast Templates, OmniSync Collab, SlideCraft, SceneScript, PressForge,
+// StatLens, DataLoom, GridCalc Budgets, NexusGraph, MemoDeck, TrackBoard, ProofSeal
+// ---------------------------------------------------------------------------
+
+fn cmd_smartart(args: &[String]) -> Result<()> {
+    let as_json = args.iter().any(|a| a == "--json");
+    if args.is_empty() || args[0] == "list" {
+        let layouts: Vec<JsonValue> = SmartArtLayout::ALL
+            .iter()
+            .map(|l| JsonValue::String(l.as_str().into()))
+            .collect();
+        let palettes: Vec<JsonValue> = SmartArtPalette::ALL
+            .iter()
+            .map(|p| JsonValue::String(p.as_str().into()))
+            .collect();
+        if as_json {
+            let mut m = BTreeMap::new();
+            m.insert("module".into(), JsonValue::String("FlowSketch".into()));
+            m.insert("layout_count".into(), JsonValue::Number(layouts.len() as f64));
+            m.insert("layouts".into(), JsonValue::Array(layouts));
+            m.insert("palettes".into(), JsonValue::Array(palettes));
+            println!("{}", JsonValue::Object(m).to_pretty_string());
+        } else {
+            println!("[FlowSketch] 9 SmartArt Layouts:");
+            for l in SmartArtLayout::ALL {
+                println!("  - {}", l.as_str());
+            }
+            println!("[FlowSketch] 4 Palettes: okabe_ito, clinical_navy, academic_sage, monochrome_print");
+        }
+        return Ok(());
+    }
+
+    let layout_arg = args[0].as_str();
+    let outline_path = args.get(1).ok_or_else(|| {
+        HeyHoError::InvalidFormat(
+            "usage: hey-ho smartart <layout|list> <outline.md> -o <out.svg> [--palette okabe_ito] [--medium a4_thesis] [--bleed]".into(),
+        )
+    })?;
+    let out_path = flag_value(args, "-o")
+        .or_else(|| flag_value(args, "--output"))
+        .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.svg>".into()))?;
+    let md = fs::read_to_string(outline_path)?;
+    let mut spec = parse_smartart_outline(&md)?;
+    if !layout_arg.eq_ignore_ascii_case("auto") {
+        spec.layout = SmartArtLayout::parse(layout_arg)?;
+    }
+    if let Some(pal) = flag_value(args, "--palette") {
+        spec.palette = SmartArtPalette::parse(pal)?;
+    }
+    let rendered = render_smartart(&spec)?;
+    let include_bleed = args.iter().any(|a| a == "--bleed");
+    let (final_svg, audit_json) = if let Some(med_str) = flag_value(args, "--medium") {
+        let med = parse_physical_medium(med_str)?;
+        let scaled = scale_svg_for_medium(&rendered.svg, med, include_bleed)?;
+        let audit = audit_svg_optical_legibility(&scaled, med);
+        (scaled, Some(audit.to_json()))
+    } else {
+        (rendered.svg.clone(), None)
+    };
+    atomic_write(Path::new(out_path), &final_svg)?;
+
+    if as_json {
+        let mut obj = match rendered.to_json() {
+            JsonValue::Object(m) => m,
+            _ => BTreeMap::new(),
+        };
+        obj.insert("output_path".into(), JsonValue::String(out_path.to_string()));
+        if let Some(aj) = audit_json {
+            obj.insert("optical_audit".into(), aj);
+        }
+        println!("{}", JsonValue::Object(obj).to_pretty_string());
+    } else {
+        println!(
+            "[FlowSketch SmartArt] Rendered '{}' ({}) -> {out_path} ({} B)",
+            rendered.layout.as_str(),
+            rendered.palette.as_str(),
+            final_svg.len()
+        );
+    }
+    Ok(())
+}
+
+fn cmd_vector_scale(args: &[String]) -> Result<()> {
+    let as_json = args.iter().any(|a| a == "--json");
+    if args.first().map(String::as_str) == Some("list") {
+        let specs: Vec<JsonValue> = PHYSICAL_MEDIUM_SPECS.iter().map(|s| s.to_json()).collect();
+        println!("{}", JsonValue::Array(specs).to_pretty_string());
+        return Ok(());
+    }
+    let in_svg = args.first().ok_or_else(|| {
+        HeyHoError::InvalidFormat(
+            "usage: hey-ho vector-scale <in.svg> -o <out.svg> --medium <business_card|journal_single|journal_double|a4_thesis|slide_16x9|a1_poster|a0_poster> [--bleed] [--json]".into(),
+        )
+    })?;
+    let out_svg = flag_value(args, "-o")
+        .or_else(|| flag_value(args, "--output"))
+        .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.svg>".into()))?;
+    let med_str = flag_value(args, "--medium").unwrap_or("a4_thesis");
+    let include_bleed = args.iter().any(|a| a == "--bleed");
+    let medium = parse_physical_medium(med_str)?;
+    let raw_svg = fs::read_to_string(in_svg)?;
+    let scaled = scale_svg_for_medium(&raw_svg, medium, include_bleed)?;
+    atomic_write(Path::new(out_svg), &scaled)?;
+    let audit = audit_svg_optical_legibility(&scaled, medium);
+    if as_json {
+        let mut m = BTreeMap::new();
+        m.insert("module".into(), JsonValue::String("VectorPlot".into()));
+        m.insert("output_path".into(), JsonValue::String(out_svg.to_string()));
+        m.insert("medium".into(), medium.spec().to_json());
+        m.insert("include_bleed".into(), JsonValue::Bool(include_bleed));
+        m.insert("optical_audit".into(), audit.to_json());
+        println!("{}", JsonValue::Object(m).to_pretty_string());
+    } else {
+        println!(
+            "[VectorPlot Multi-Scale] Scaled {in_svg} -> {out_svg} ({}, bleed={include_bleed}, audit={})",
+            medium.spec().display_name,
+            if audit.is_pass() { "PASS" } else { "REVIEW" }
+        );
+    }
+    Ok(())
+}
+
+fn cmd_dpi_check(args: &[String]) -> Result<()> {
+    if args.len() < 4 {
+        return Err(HeyHoError::InvalidFormat(
+            "usage: hey-ho dpi-check <img_file> <w_mm> <h_mm> <medium> [--json]".into(),
+        ));
+    }
+    let img_path = &args[0];
+    let w_mm: f64 = args[1]
+        .parse()
+        .map_err(|_| HeyHoError::InvalidFormat(format!("invalid width_mm '{}'", args[1])))?;
+    let h_mm: f64 = args[2]
+        .parse()
+        .map_err(|_| HeyHoError::InvalidFormat(format!("invalid height_mm '{}'", args[2])))?;
+    let medium = parse_physical_medium(&args[3])?;
+    let bytes = fs::read(img_path)?;
+    let rep = check_effective_raster_dpi(&bytes, w_mm, h_mm, medium);
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", rep.to_json().to_pretty_string());
+    } else {
+        println!(
+            "[PressForge DPI Check] {} ({}x{} px @ {:.1}x{:.1} mm on {}): {:.1} DPI (min {}, target {}) — {}",
+            img_path,
+            rep.pixel_width,
+            rep.pixel_height,
+            w_mm,
+            h_mm,
+            medium.spec().display_name,
+            rep.effective_dpi,
+            rep.min_effective_dpi,
+            rep.target_dpi,
+            rep.message
+        );
+    }
+    Ok(())
+}
+
+fn pdf_metadata_to_json(meta: &PdfMetadata) -> JsonValue {
+    let mut m = BTreeMap::new();
+    if let Some(ref v) = meta.title {
+        m.insert("title".into(), JsonValue::String(v.clone()));
+    }
+    if let Some(ref v) = meta.author {
+        m.insert("author".into(), JsonValue::String(v.clone()));
+    }
+    if let Some(ref v) = meta.subject {
+        m.insert("subject".into(), JsonValue::String(v.clone()));
+    }
+    if let Some(ref v) = meta.keywords {
+        m.insert("keywords".into(), JsonValue::String(v.clone()));
+    }
+    if let Some(ref v) = meta.creator {
+        m.insert("creator".into(), JsonValue::String(v.clone()));
+    }
+    if let Some(ref v) = meta.producer {
+        m.insert("producer".into(), JsonValue::String(v.clone()));
+    }
+    JsonValue::Object(m)
+}
+
+fn cmd_pdf(args: &[String]) -> Result<()> {
+    let sub = args.first().map(String::as_str).unwrap_or("");
+    let as_json = args.iter().any(|a| a == "--json");
+    match sub {
+        "native" => {
+            let input = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho pdf native <in.md> -o <out.pdf> [--title TITLE]".into())
+            })?;
+            let out = flag_value(args, "-o")
+                .or_else(|| flag_value(args, "--output"))
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.pdf>".into()))?;
+            let md = fs::read_to_string(input)?;
+            let default_title = Path::new(input)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Document");
+            let title = flag_value(args, "--title").unwrap_or(default_title);
+            let bytes = markdown_to_native_pdf_bytes(&md, title)?;
+            atomic_write_bytes(Path::new(out), &bytes)?;
+            println!("[PageLens Zero-TeX PDF] Wrote native PDF 1.4 -> {out} ({} bytes)", bytes.len());
+            Ok(())
+        }
+        "info" => {
+            let input = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho pdf info <in.pdf> [--json]".into())
+            })?;
+            let bytes = fs::read(input)?;
+            let pages = inspect_pdf_pages(&bytes)?;
+            let meta = read_pdf_metadata(&bytes)?;
+            let annots = extract_pdf_annotations(&bytes).unwrap_or_default();
+            let mut m = BTreeMap::new();
+            m.insert("module".into(), JsonValue::String("PageLens".into()));
+            m.insert("page_count".into(), JsonValue::Number(pages.len() as f64));
+            m.insert("bytes".into(), JsonValue::Number(bytes.len() as f64));
+            m.insert("metadata".into(), pdf_metadata_to_json(&meta));
+            m.insert("annotations_count".into(), JsonValue::Number(annots.len() as f64));
+            m.insert(
+                "pages".into(),
+                JsonValue::Array(
+                    pages
+                        .iter()
+                        .map(|p| {
+                            let mut pm = BTreeMap::new();
+                            pm.insert("page_number".into(), JsonValue::Number(p.page_number as f64));
+                            pm.insert("width_pt".into(), JsonValue::Number((p.media_box[2] - p.media_box[0]).abs()));
+                            pm.insert("height_pt".into(), JsonValue::Number((p.media_box[3] - p.media_box[1]).abs()));
+                            pm.insert("rotate".into(), JsonValue::Number(f64::from(p.rotate)));
+                            pm.insert("annotation_count".into(), JsonValue::Number(p.annotation_count as f64));
+                            JsonValue::Object(pm)
+                        })
+                        .collect(),
+                ),
+            );
+            if as_json {
+                println!("{}", JsonValue::Object(m).to_pretty_string());
+            } else {
+                println!(
+                    "[PageLens] {input}: {} page(s), {} bytes, {} annotation(s)",
+                    pages.len(),
+                    bytes.len(),
+                    annots.len()
+                );
+            }
+            Ok(())
+        }
+        "merge" => {
+            let out = flag_value(args, "-o")
+                .or_else(|| flag_value(args, "--output"))
+                .ok_or_else(|| HeyHoError::InvalidFormat("usage: hey-ho pdf merge <a.pdf> <b.pdf> [...] -o <out.pdf>".into()))?;
+            let mut input_paths = Vec::new();
+            let mut i = 1usize;
+            while i < args.len() {
+                if matches!(args[i].as_str(), "-o" | "--output") {
+                    i += 2;
+                    continue;
+                }
+                if !args[i].starts_with('-') {
+                    input_paths.push(args[i].clone());
+                }
+                i += 1;
+            }
+            if input_paths.len() < 2 {
+                return Err(HeyHoError::InvalidFormat("pdf merge requires at least 2 input PDFs".into()));
+            }
+            let buffers: Vec<Vec<u8>> = input_paths
+                .iter()
+                .map(fs::read)
+                .collect::<std::io::Result<Vec<_>>>()?;
+            let slices: Vec<&[u8]> = buffers.iter().map(Vec::as_slice).collect();
+            let merged = merge_pdfs(&slices)?;
+            atomic_write_bytes(Path::new(out), &merged)?;
+            println!("[PageLens] Merged {} PDFs -> {out} ({} bytes)", slices.len(), merged.len());
+            Ok(())
+        }
+        "split" => {
+            let input = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho pdf split <in.pdf> --pages <1-3,5> -o <out.pdf>".into())
+            })?;
+            let spec = flag_value(args, "--pages")
+                .or_else(|| args.get(2).filter(|s| !s.starts_with('-')).map(String::as_str))
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing --pages <page_spec>".into()))?;
+            let out = flag_value(args, "-o")
+                .or_else(|| flag_value(args, "--output"))
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.pdf>".into()))?;
+            let bytes = fs::read(input)?;
+            let split_bytes = split_pdf(&bytes, spec)?;
+            atomic_write_bytes(Path::new(out), &split_bytes)?;
+            println!("[PageLens] Split pages '{spec}' -> {out} ({} bytes)", split_bytes.len());
+            Ok(())
+        }
+        "rotate" => {
+            let input = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho pdf rotate <in.pdf> --degrees <90|180|270> [--pages <spec>] [--relative] -o <out.pdf>".into())
+            })?;
+            let degrees: i32 = flag_value(args, "--degrees")
+                .or_else(|| flag_value(args, "-d"))
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(90);
+            let out = flag_value(args, "-o")
+                .or_else(|| flag_value(args, "--output"))
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.pdf>".into()))?;
+            let relative = args.iter().any(|a| a == "--relative");
+            let bytes = fs::read(input)?;
+            let total = inspect_pdf_pages(&bytes)?.len();
+            let selected: Vec<usize> = if let Some(spec) = flag_value(args, "--pages") {
+                parse_page_spec(spec, total)?
+            } else {
+                (1..=total).collect()
+            };
+            let ops: Vec<PageTransform> = (1..=total)
+                .map(|p| {
+                    if selected.contains(&p) {
+                        if relative {
+                            PageTransform::add_rotation(p, degrees)
+                        } else {
+                            PageTransform::set_rotation(p, degrees)
+                        }
+                    } else {
+                        PageTransform::keep(p)
+                    }
+                })
+                .collect();
+            let rotated = reorder_delete_rotate_pages(&bytes, &ops)?;
+            atomic_write_bytes(Path::new(out), &rotated)?;
+            println!("[PageLens] Rotated {} page(s) by {degrees} deg -> {out}", selected.len());
+            Ok(())
+        }
+        "annotate" => {
+            let input = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho pdf annotate <in.pdf> --page <N> --text <note> [--kind text|highlight] [--author <name>] -o <out.pdf>".into())
+            })?;
+            let out = flag_value(args, "-o")
+                .or_else(|| flag_value(args, "--output"))
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.pdf>".into()))?;
+            let page: usize = flag_value(args, "--page")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(1);
+            let text = flag_value(args, "--text").unwrap_or("PageLens annotation");
+            let author = flag_value(args, "--author").map(str::to_string);
+            let kind = match flag_value(args, "--kind").unwrap_or("text") {
+                "highlight" => PdfAnnotationKind::Highlight,
+                _ => PdfAnnotationKind::Text,
+            };
+            let rect = [72.0, 680.0, 240.0, 720.0];
+            let annot = PdfAnnotationSpec {
+                page,
+                kind,
+                rect,
+                contents: text.to_string(),
+                author,
+                color: [1.0, 0.92, 0.23],
+                quad_points: None,
+            };
+            let bytes = fs::read(input)?;
+            let out_bytes = add_pdf_annotations(&bytes, &[annot])?;
+            atomic_write_bytes(Path::new(out), &out_bytes)?;
+            println!("[PageLens] Added annotation on page {page} -> {out}");
+            Ok(())
+        }
+        "stamp" => {
+            let input = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho pdf stamp <in.pdf> [--watermark <txt>] [--header <txt>] [--footer <txt>] [--page-numbers] -o <out.pdf>".into())
+            })?;
+            let out = flag_value(args, "-o")
+                .or_else(|| flag_value(args, "--output"))
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.pdf>".into()))?;
+            let opts = PdfStampOptions {
+                watermark_text: flag_value(args, "--watermark").map(str::to_string),
+                header_text: flag_value(args, "--header").map(str::to_string),
+                footer_text: flag_value(args, "--footer").map(str::to_string),
+                include_page_numbers: args.iter().any(|a| a == "--page-numbers"),
+                ..PdfStampOptions::default()
+            };
+            let bytes = fs::read(input)?;
+            let out_bytes = stamp_pdf(&bytes, &opts)?;
+            atomic_write_bytes(Path::new(out), &out_bytes)?;
+            println!("[PageLens] Stamped PDF -> {out} ({} bytes)", out_bytes.len());
+            Ok(())
+        }
+        "metadata" => {
+            let input = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho pdf metadata <in.pdf> [--title T] [--author A] [--subject S] [--keywords K] [-o <out.pdf>] [--json]".into())
+            })?;
+            let bytes = fs::read(input)?;
+            if let Some(out) = flag_value(args, "-o").or_else(|| flag_value(args, "--output")) {
+                let mut meta = read_pdf_metadata(&bytes)?;
+                if let Some(v) = flag_value(args, "--title") {
+                    meta.title = Some(v.to_string());
+                }
+                if let Some(v) = flag_value(args, "--author") {
+                    meta.author = Some(v.to_string());
+                }
+                if let Some(v) = flag_value(args, "--subject") {
+                    meta.subject = Some(v.to_string());
+                }
+                if let Some(v) = flag_value(args, "--keywords") {
+                    meta.keywords = Some(v.to_string());
+                }
+                let updated = edit_pdf_metadata(&bytes, &meta)?;
+                atomic_write_bytes(Path::new(out), &updated)?;
+                println!("[PageLens] Updated PDF metadata -> {out}");
+            } else {
+                let meta = read_pdf_metadata(&bytes)?;
+                println!("{}", pdf_metadata_to_json(&meta).to_pretty_string());
+            }
+            Ok(())
+        }
+        "scrub" => {
+            let input = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho pdf scrub <in.pdf> -o <out.pdf>".into())
+            })?;
+            let out = flag_value(args, "-o")
+                .or_else(|| flag_value(args, "--output"))
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.pdf>".into()))?;
+            let bytes = fs::read(input)?;
+            let scrubbed = scrub_pdf_metadata(&bytes)?;
+            atomic_write_bytes(Path::new(out), &scrubbed)?;
+            println!("[PageLens] Scrubbed PDF metadata -> {out} ({} bytes)", scrubbed.len());
+            Ok(())
+        }
+        _ => Err(HeyHoError::InvalidFormat(
+            "usage: hey-ho pdf <info|merge|split|rotate|annotate|stamp|metadata|scrub|native> ...".into(),
+        )),
+    }
+}
+
+fn cmd_templates(args: &[String]) -> Result<()> {
+    let sub = args.first().map(String::as_str).unwrap_or("list");
+    let as_json = args.iter().any(|a| a == "--json");
+    match sub {
+        "list" => {
+            if let Some(cat_str) = flag_value(args, "--category") {
+                let needle = cat_str.to_ascii_lowercase();
+                let cat = TemplateCategory::all()
+                    .into_iter()
+                    .find(|c| c.label().to_ascii_lowercase().contains(&needle))
+                    .ok_or_else(|| HeyHoError::InvalidFormat(format!("unknown template category '{cat_str}'")))?;
+                let items = list_templates_by_category(cat);
+                if as_json {
+                    println!(
+                        "{}",
+                        JsonValue::Array(items.iter().map(|t| t.to_json(false)).collect())
+                            .to_pretty_string()
+                    );
+                } else {
+                    println!("[FormCast] {} templates in '{}':", items.len(), cat.label());
+                    for t in items {
+                        println!("  {:30} {}", t.id, t.name);
+                    }
+                }
+            } else if as_json {
+                println!("{}", templates_catalog_json().to_pretty_string());
+            } else {
+                let all = list_templates();
+                println!("[FormCast] {} Built-In Commercially-Safe Templates:", all.len());
+                for t in all {
+                    println!("  {:30} [{}] {}", t.id, t.category.label(), t.name);
+                }
+            }
+            Ok(())
+        }
+        "render" => {
+            let id = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho templates render <template_id> [-o <out>] [--var key=val] [--json]".into())
+            })?;
+            let tpl = get_template(id)
+                .ok_or_else(|| HeyHoError::NotFound(format!("FormCast template '{id}' not found")))?;
+            let mut vars = BTreeMap::new();
+            for pair in args.windows(2) {
+                if pair[0] == "--var" {
+                    if let Some((k, v)) = pair[1].split_once('=') {
+                        vars.insert(k.trim().to_string(), v.trim().to_string());
+                    }
+                }
+            }
+            let rendered = if vars.is_empty() {
+                tpl.content.to_string()
+            } else {
+                let (txt, _, _) =
+                    render_merge_template(tpl.content, &vars, MailMergeEscapeContext::Markdown);
+                txt
+            };
+            if let Some(out) = flag_value(args, "-o").or_else(|| flag_value(args, "--output")) {
+                atomic_write(Path::new(out), &rendered)?;
+                println!("[FormCast] Rendered '{}' -> {out}", tpl.id);
+            } else if as_json {
+                println!("{}", tpl.to_json(true).to_pretty_string());
+            } else {
+                print!("{rendered}");
+            }
+            Ok(())
+        }
+        "mail-merge" => {
+            let tpl_arg = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho templates mail-merge <template_file_or_id> --data <data.csv|tsv|json> --out-dir <dir> [--fmt md|html|latex|xml|docx] [--json]".into())
+            })?;
+            let data_path = flag_value(args, "--data")
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing --data <file>".into()))?;
+            let out_dir = flag_value(args, "--out-dir")
+                .or_else(|| flag_value(args, "-o"))
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing --out-dir <dir>".into()))?;
+            let tpl_text = if Path::new(tpl_arg).is_file() {
+                fs::read_to_string(tpl_arg)?
+            } else if let Some(t) = get_template(tpl_arg) {
+                t.content.to_string()
+            } else {
+                return Err(HeyHoError::NotFound(format!("template file or id '{tpl_arg}' not found")));
+            };
+            let data_text = fs::read_to_string(data_path)?;
+            let output_format = match flag_value(args, "--fmt").unwrap_or("md") {
+                "html" => MailMergeFormat::Html,
+                "latex" | "tex" => MailMergeFormat::Latex,
+                "xml" => MailMergeFormat::Xml,
+                "docx" => MailMergeFormat::Docx,
+                _ => MailMergeFormat::Markdown,
+            };
+            let opts = MailMergeOptions {
+                output_format,
+                data_format: MailMergeDataFormat::Auto,
+                filename_pattern: flag_value(args, "--pattern").map(str::to_string),
+                strict_missing_fields: args.iter().any(|a| a == "--strict"),
+                docx_options: DocxOptions::default(),
+            };
+            let rep = run_mail_merge(&tpl_text, &data_text, &opts)?;
+            fs::create_dir_all(out_dir)?;
+            for rec in &rep.outputs {
+                atomic_write_bytes(&Path::new(out_dir).join(&rec.suggested_filename), &rec.rendered_bytes)?;
+            }
+            if as_json {
+                println!("{}", rep.to_json().to_pretty_string());
+            } else {
+                println!(
+                    "[FormCast Mail Merge] Processed {} record(s) ({} substitutions) -> {out_dir}",
+                    rep.records_processed, rep.total_substitutions
+                );
+            }
+            Ok(())
+        }
+        _ => Err(HeyHoError::InvalidFormat(
+            "usage: hey-ho templates <list|render|mail-merge> ...".into(),
+        )),
+    }
+}
+
+fn cmd_collab(args: &[String]) -> Result<()> {
+    let sub = args.first().map(String::as_str).unwrap_or("");
+    let as_json = args.iter().any(|a| a == "--json");
+    match sub {
+        "merge" => {
+            if args.len() < 4 {
+                return Err(HeyHoError::InvalidFormat(
+                    "usage: hey-ho collab merge <base> <ours> <theirs> [-o <out>] [--ours-label L1] [--theirs-label L2] [--json]".into(),
+                ));
+            }
+            let base = fs::read_to_string(&args[1])?;
+            let ours = fs::read_to_string(&args[2])?;
+            let theirs = fs::read_to_string(&args[3])?;
+            let ours_lbl = flag_value(args, "--ours-label").unwrap_or("OURS");
+            let theirs_lbl = flag_value(args, "--theirs-label").unwrap_or("THEIRS");
+            let res = merge_three_way_labeled(&base, &ours, &theirs, ours_lbl, theirs_lbl);
+            if let Some(out) = flag_value(args, "-o").or_else(|| flag_value(args, "--output")) {
+                atomic_write(Path::new(out), &res.merged)?;
+            }
+            if as_json {
+                println!("{}", res.to_json().to_pretty_string());
+            } else {
+                println!(
+                    "[ChronoDiff 3-Way Merge] clean={}, conflicts={}",
+                    res.clean,
+                    res.conflicts.len()
+                );
+            }
+            Ok(())
+        }
+        "review-create" => {
+            let base_path = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat(
+                    "usage: hey-ho collab review-create <base_doc> -o <out.hhreview> --reviewer <name> [--project <title>] [--comment <txt>] [--pass <pw>]".into(),
+                )
+            })?;
+            let out = flag_value(args, "-o")
+                .or_else(|| flag_value(args, "--output"))
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.hhreview>".into()))?;
+            let reviewer = flag_value(args, "--reviewer").unwrap_or("Reviewer");
+            let project = flag_value(args, "--project").unwrap_or("Hey-Ho Project");
+            let base_bytes = fs::read(base_path)?;
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let comments = match flag_value(args, "--comment") {
+                Some(txt) => vec![ReviewComment {
+                    id: "c1".into(),
+                    author: reviewer.into(),
+                    document_path: base_path.clone(),
+                    paragraph_index: 0,
+                    body: txt.into(),
+                    created_epoch: now,
+                    resolved: false,
+                }],
+                None => Vec::new(),
+            };
+            let bundle = create_review_bundle(
+                format!("rev-{now}"),
+                project,
+                reviewer,
+                &base_bytes,
+                comments,
+                Vec::new(),
+                BTreeMap::new(),
+                None,
+            )?;
+            let pass = flag_value(args, "--pass");
+            let iters = flag_value(args, "--iterations")
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(DEFAULT_PBKDF2_ITERS);
+            write_review_bundle_file(Path::new(out), &bundle, pass, iters)?;
+            if as_json {
+                println!("{}", bundle.to_json().to_pretty_string());
+            } else {
+                println!(
+                    "[OmniSync] Wrote .hhreview bundle -> {out} (encrypted={})",
+                    pass.is_some()
+                );
+            }
+            Ok(())
+        }
+        "review-verify" => {
+            let review_path = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat(
+                    "usage: hey-ho collab review-verify <in.hhreview> [--base <base_doc>] [--pass <pw>] [--json]".into(),
+                )
+            })?;
+            let pass = flag_value(args, "--pass");
+            let bundle = read_review_bundle_file(Path::new(review_path), pass)?;
+            let base_bytes = match flag_value(args, "--base") {
+                Some(p) => Some(fs::read(p)?),
+                None => None,
+            };
+            verify_review_bundle(&bundle, base_bytes.as_deref(), None)?;
+            if as_json {
+                println!("{}", bundle.to_json().to_pretty_string());
+            } else {
+                println!(
+                    "[OmniSync] VERIFIED .hhreview '{}' by '{}' ({} comment(s))",
+                    bundle.bundle_id,
+                    bundle.reviewer,
+                    bundle.comments.len()
+                );
+            }
+            Ok(())
+        }
+        "lan-pin" => {
+            let peer = flag_value(args, "--peer-id").unwrap_or("heyho-host");
+            let ip = flag_value(args, "--ip").unwrap_or("127.0.0.1");
+            let ttl: u64 = flag_value(args, "--ttl")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(DEFAULT_PAIRING_TTL_SECS);
+            let sess = LanPairingSession::initiate(peer, ip, ttl)?;
+            let mut m = BTreeMap::new();
+            m.insert("module".into(), JsonValue::String("OmniSync".into()));
+            m.insert("session_id".into(), JsonValue::String(sess.session_id().into()));
+            m.insert("host_peer_id".into(), JsonValue::String(sess.host_peer_id().into()));
+            m.insert("host_ip".into(), JsonValue::String(sess.host_ip().to_string()));
+            m.insert("pin".into(), JsonValue::String(sess.pin().into()));
+            m.insert("challenge_nonce_hex".into(), JsonValue::String(sess.challenge_nonce_hex().into()));
+            m.insert("expires_epoch".into(), JsonValue::Number(sess.expires_epoch() as f64));
+            if as_json {
+                println!("{}", JsonValue::Object(m).to_pretty_string());
+            } else {
+                println!(
+                    "[OmniSync LAN Pairing] Session {} on {} — 6-digit PIN: {} (TTL {}s)",
+                    sess.session_id(),
+                    sess.host_ip(),
+                    sess.pin(),
+                    ttl
+                );
+            }
+            Ok(())
+        }
+        _ => Err(HeyHoError::InvalidFormat(
+            "usage: hey-ho collab <merge|review-create|review-verify|lan-pin> ...".into(),
+        )),
+    }
+}
+
+fn cmd_slides(args: &[String]) -> Result<()> {
+    let input = args.first().ok_or_else(|| {
+        HeyHoError::InvalidFormat(
+            "usage: hey-ho slides <in.md> [--fmt pptx|beamer|html|pacing] [-o <out>] [--json]".into(),
+        )
+    })?;
+    let src = fs::read_to_string(input)?;
+    let deck = parse_slide_deck(&src);
+    let fmt = flag_value(args, "--fmt").unwrap_or("pacing").to_ascii_lowercase();
+    match fmt.as_str() {
+        "pptx" => {
+            let out = flag_value(args, "-o")
+                .or_else(|| flag_value(args, "--output"))
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.pptx>".into()))?;
+            let bytes = export_slides_pptx(&deck)?;
+            write_verified_archive_file(Path::new(out), &bytes)?;
+            println!("[SlideCraft] Exported {} slide(s) -> {out}", deck.slides.len());
+        }
+        "beamer" | "tex" => {
+            let tex = export_beamer_tex(&deck);
+            if let Some(out) = flag_value(args, "-o").or_else(|| flag_value(args, "--output")) {
+                atomic_write(Path::new(out), &tex)?;
+                println!("[SlideCraft] Exported Beamer LaTeX -> {out}");
+            } else {
+                print!("{tex}");
+            }
+        }
+        "html" | "reveal" => {
+            let html = export_reveal_html(&deck);
+            if let Some(out) = flag_value(args, "-o").or_else(|| flag_value(args, "--output")) {
+                atomic_write(Path::new(out), &html)?;
+                println!("[SlideCraft] Exported standalone HTML slides -> {out}");
+            } else {
+                print!("{html}");
+            }
+        }
+        _ => {
+            let rep = deck.estimate_pacing();
+            println!("{}", rep.to_json().to_pretty_string());
+        }
+    }
+    Ok(())
+}
+
+fn cmd_screenplay(args: &[String]) -> Result<()> {
+    let input = args.first().ok_or_else(|| {
+        HeyHoError::InvalidFormat(
+            "usage: hey-ho screenplay <in.fountain> [--fmt html|md|tex|docx] [-o <out>]".into(),
+        )
+    })?;
+    let src = fs::read_to_string(input)?;
+    let script = parse_fountain(&src);
+    let fmt = flag_value(args, "--fmt").unwrap_or("html").to_ascii_lowercase();
+    match fmt.as_str() {
+        "docx" => {
+            let out = flag_value(args, "-o")
+                .or_else(|| flag_value(args, "--output"))
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.docx>".into()))?;
+            let bytes = export_fountain_docx_bytes(&script, &DocxOptions::default())?;
+            write_verified_archive_file(Path::new(out), &bytes)?;
+            println!("[SceneScript] Exported '{}' -> {out}", script.title());
+        }
+        "md" | "markdown" => {
+            let txt = export_fountain_markdown(&script);
+            if let Some(out) = flag_value(args, "-o").or_else(|| flag_value(args, "--output")) {
+                atomic_write(Path::new(out), &txt)?;
+            } else {
+                print!("{txt}");
+            }
+        }
+        "tex" | "latex" => {
+            let txt = export_fountain_latex(&script, true);
+            if let Some(out) = flag_value(args, "-o").or_else(|| flag_value(args, "--output")) {
+                atomic_write(Path::new(out), &txt)?;
+            } else {
+                print!("{txt}");
+            }
+        }
+        _ => {
+            let html = export_fountain_html(&script, true);
+            if let Some(out) = flag_value(args, "-o").or_else(|| flag_value(args, "--output")) {
+                atomic_write(Path::new(out), &html)?;
+            } else {
+                print!("{html}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn cmd_epub_audit(args: &[String]) -> Result<()> {
+    let input = args.first().ok_or_else(|| {
+        HeyHoError::InvalidFormat("usage: hey-ho epub-audit <in.epub> [--json]".into())
+    })?;
+    let bytes = fs::read(input)?;
+    let rep = audit_epub_bytes(&bytes);
+    println!("{}", rep.to_json().to_pretty_string());
+    Ok(())
+}
+
+fn cmd_print_cover(args: &[String]) -> Result<()> {
+    let pages: u32 = flag_value(args, "--pages")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(300);
+    let title = flag_value(args, "--title").unwrap_or("Doctoral Dissertation");
+    let author = flag_value(args, "--author").unwrap_or("Author");
+    let w: f64 = flag_value(args, "--width")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(6.0);
+    let h: f64 = flag_value(args, "--height")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(9.0);
+    let stock = match flag_value(args, "--stock").unwrap_or("white") {
+        "cream" => CoverPaperStock::Cream,
+        "standard_color" | "color" => CoverPaperStock::StandardColor,
+        "premium_color" => CoverPaperStock::PremiumColor,
+        _ => CoverPaperStock::White,
+    };
+    let binding = match flag_value(args, "--binding").unwrap_or("paperback") {
+        "hardcover" | "casewrap" => BindingType::HardcoverCasewrap,
+        "jacket" | "dust_jacket" => BindingType::HardcoverDustJacket,
+        _ => BindingType::Paperback,
+    };
+    let spec = PrintCoverSpec::from_inches(title, author, pages, w, h, stock, binding);
+    let dims = calculate_print_cover(&spec)?;
+    if let Some(svg_out) = flag_value(args, "--svg-out").or_else(|| flag_value(args, "-o")) {
+        let svg = render_cover_template_svg(&spec)?;
+        atomic_write(Path::new(svg_out), &svg)?;
+    }
+    println!("{}", dims.to_json().to_pretty_string());
+    Ok(())
+}
+
+fn parse_csv_f64_list(raw: &str) -> Result<Vec<f64>> {
+    raw.split(',')
+        .map(|s| {
+            s.trim()
+                .parse::<f64>()
+                .map_err(|_| HeyHoError::InvalidFormat(format!("invalid numeric value '{s}'")))
+        })
+        .collect()
+}
+
+fn cmd_stats(args: &[String]) -> Result<()> {
+    let sub = args.first().map(String::as_str).unwrap_or("");
+    match sub {
+        "descriptive" => {
+            let raw = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho stats descriptive <v1,v2,...>".into())
+            })?;
+            let xs = parse_csv_f64_list(raw)?;
+            let st = descriptive_stats(&xs)?;
+            let mut m = BTreeMap::new();
+            m.insert("module".into(), JsonValue::String("StatLens".into()));
+            m.insert("n".into(), JsonValue::Number(st.n as f64));
+            m.insert("mean".into(), JsonValue::Number(st.mean));
+            m.insert("median".into(), JsonValue::Number(st.median));
+            m.insert("std".into(), JsonValue::Number(st.std));
+            m.insert("min".into(), JsonValue::Number(st.min));
+            m.insert("max".into(), JsonValue::Number(st.max));
+            m.insert("iqr".into(), JsonValue::Number(st.iqr));
+            println!("{}", JsonValue::Object(m).to_pretty_string());
+            Ok(())
+        }
+        "ttest" => {
+            if args.len() < 3 {
+                return Err(HeyHoError::InvalidFormat("usage: hey-ho stats ttest <x1,x2,...> <y1,y2,...>".into()));
+            }
+            let x = parse_csv_f64_list(&args[1])?;
+            let y = parse_csv_f64_list(&args[2])?;
+            let r = welch_t_test(&x, &y)?;
+            let mut m = BTreeMap::new();
+            m.insert("module".into(), JsonValue::String("StatLens".into()));
+            m.insert("t_stat".into(), JsonValue::Number(r.t_stat));
+            m.insert("df".into(), JsonValue::Number(r.df));
+            m.insert("p_value".into(), JsonValue::Number(r.p_value));
+            m.insert("cohens_d".into(), JsonValue::Number(r.cohens_d));
+            println!("{}", JsonValue::Object(m).to_pretty_string());
+            Ok(())
+        }
+        "mann-whitney" => {
+            if args.len() < 3 {
+                return Err(HeyHoError::InvalidFormat("usage: hey-ho stats mann-whitney <x1,x2,...> <y1,y2,...>".into()));
+            }
+            let x = parse_csv_f64_list(&args[1])?;
+            let y = parse_csv_f64_list(&args[2])?;
+            let r = mann_whitney_u(&x, &y)?;
+            let mut m = BTreeMap::new();
+            m.insert("module".into(), JsonValue::String("StatLens".into()));
+            m.insert("u_stat".into(), JsonValue::Number(r.u_stat));
+            m.insert("z_score".into(), JsonValue::Number(r.z_score));
+            m.insert("p_value".into(), JsonValue::Number(r.p_value));
+            println!("{}", JsonValue::Object(m).to_pretty_string());
+            Ok(())
+        }
+        "fisher" => {
+            if args.len() < 5 {
+                return Err(HeyHoError::InvalidFormat("usage: hey-ho stats fisher <a> <b> <c> <d>".into()));
+            }
+            let a: u64 = args[1].parse().map_err(|_| HeyHoError::InvalidFormat("invalid a".into()))?;
+            let b: u64 = args[2].parse().map_err(|_| HeyHoError::InvalidFormat("invalid b".into()))?;
+            let c: u64 = args[3].parse().map_err(|_| HeyHoError::InvalidFormat("invalid c".into()))?;
+            let d: u64 = args[4].parse().map_err(|_| HeyHoError::InvalidFormat("invalid d".into()))?;
+            let r = fisher_exact_2x2(a, b, c, d)?;
+            let mut m = BTreeMap::new();
+            m.insert("module".into(), JsonValue::String("StatLens".into()));
+            m.insert("p_two_sided".into(), JsonValue::Number(r.p_two_sided));
+            m.insert("p_less".into(), JsonValue::Number(r.p_less));
+            m.insert("p_greater".into(), JsonValue::Number(r.p_greater));
+            if let Some(or) = r.odds_ratio {
+                m.insert("odds_ratio".into(), JsonValue::Number(or));
+            }
+            println!("{}", JsonValue::Object(m).to_pretty_string());
+            Ok(())
+        }
+        "clopper-pearson" => {
+            if args.len() < 3 {
+                return Err(HeyHoError::InvalidFormat("usage: hey-ho stats clopper-pearson <k> <n> [--confidence 0.95]".into()));
+            }
+            let k: u64 = args[1].parse().map_err(|_| HeyHoError::InvalidFormat("invalid k".into()))?;
+            let n: u64 = args[2].parse().map_err(|_| HeyHoError::InvalidFormat("invalid n".into()))?;
+            let conf: f64 = flag_value(args, "--confidence")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0.95);
+            let ci = clopper_pearson_ci(k, n, conf)?;
+            let mut m = BTreeMap::new();
+            m.insert("module".into(), JsonValue::String("StatLens".into()));
+            m.insert("estimate".into(), JsonValue::Number(ci.estimate));
+            m.insert("lower".into(), JsonValue::Number(ci.lower));
+            m.insert("upper".into(), JsonValue::Number(ci.upper));
+            m.insert("confidence".into(), JsonValue::Number(ci.confidence));
+            println!("{}", JsonValue::Object(m).to_pretty_string());
+            Ok(())
+        }
+        "bh" => {
+            let raw = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho stats bh <p1,p2,...>".into())
+            })?;
+            let ps = parse_csv_f64_list(raw)?;
+            let adj = benjamini_hochberg(&ps)?;
+            let mut m = BTreeMap::new();
+            m.insert("module".into(), JsonValue::String("StatLens".into()));
+            m.insert(
+                "adjusted_p_values".into(),
+                JsonValue::Array(adj.into_iter().map(JsonValue::Number).collect()),
+            );
+            println!("{}", JsonValue::Object(m).to_pretty_string());
+            Ok(())
+        }
+        _ => Err(HeyHoError::InvalidFormat(
+            "usage: hey-ho stats <descriptive|ttest|mann-whitney|fisher|clopper-pearson|bh> ...".into(),
+        )),
+    }
+}
+
+fn cmd_etl(args: &[String]) -> Result<()> {
+    let sub = args.first().map(String::as_str).unwrap_or("");
+    let input = args.get(1).ok_or_else(|| {
+        HeyHoError::InvalidFormat("usage: hey-ho etl <inspect|run> <in.csv|tsv|json> [--pipeline <pipe.json>] [--fmt csv|tsv|json] [-o <out>]".into())
+    })?;
+    let raw = fs::read_to_string(input)?;
+    let ext = Path::new(input)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("csv")
+        .to_ascii_lowercase();
+    let table = match ext.as_str() {
+        "tsv" => DataTable::from_tsv(&raw)?,
+        "json" => DataTable::from_json(&raw)?,
+        _ => DataTable::from_csv(&raw)?,
+    };
+    match sub {
+        "inspect" => {
+            let mut m = BTreeMap::new();
+            m.insert("module".into(), JsonValue::String("DataLoom".into()));
+            m.insert("rows".into(), JsonValue::Number(table.row_count() as f64));
+            m.insert("cols".into(), JsonValue::Number(table.col_count() as f64));
+            m.insert("sha256".into(), JsonValue::String(table.fingerprint_sha256()));
+            m.insert(
+                "columns".into(),
+                JsonValue::Array(table.column_names().into_iter().map(JsonValue::String).collect()),
+            );
+            println!("{}", JsonValue::Object(m).to_pretty_string());
+            Ok(())
+        }
+        "run" => {
+            let pipe_path = flag_value(args, "--pipeline")
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing --pipeline <pipe.json>".into()))?;
+            let pipe = EtlPipeline::from_json(&fs::read_to_string(pipe_path)?)?;
+            let rep = pipe.execute(&table)?;
+            let out_fmt = flag_value(args, "--fmt").unwrap_or("csv");
+            let rendered = match out_fmt {
+                "tsv" => rep.result.to_tsv(),
+                "json" => rep.result.to_json(),
+                _ => rep.result.to_csv(),
+            };
+            if let Some(out) = flag_value(args, "-o").or_else(|| flag_value(args, "--output")) {
+                atomic_write(Path::new(out), &rendered)?;
+                println!(
+                    "[DataLoom] Pipeline '{}' ({} -> {} rows, sha256={}) -> {out}",
+                    rep.pipeline_name, rep.input_rows, rep.output_rows, rep.output_sha256
+                );
+            } else {
+                print!("{rendered}");
+            }
+            Ok(())
+        }
+        _ => Err(HeyHoError::InvalidFormat("usage: hey-ho etl <inspect|run> <file> ...".into())),
+    }
+}
+
+fn cmd_budget(args: &[String]) -> Result<()> {
+    let kind = args.first().map(String::as_str).unwrap_or("grant");
+    let export = match kind {
+        "grant" => AcademicGrantBudget::preset_genomics_grant().build_export()?,
+        "tco" => InstitutionalTcoComparator::preset_hpc_vs_cloud().build_export()?,
+        "invoices" => ResearchInvoiceTracker::preset_lab_invoices().build_export()?,
+        "cohort" => SampleCostLedger::preset_exome_cohort().build_export()?,
+        other => {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "unknown budget preset '{other}' (expected grant|tco|invoices|cohort)"
+            )))
+        }
+    };
+    let fmt = flag_value(args, "--fmt").unwrap_or("json");
+    let content = match fmt {
+        "md" | "markdown" => export.markdown.clone(),
+        "csv" => export.csv.clone(),
+        "tex" | "latex" => export.latex.clone(),
+        _ => export.to_json().to_pretty_string(),
+    };
+    if let Some(out) = flag_value(args, "-o").or_else(|| flag_value(args, "--output")) {
+        atomic_write(Path::new(out), &content)?;
+        println!("[GridCalc Budget] Wrote '{}' ({fmt}) -> {out}", export.template_name);
+    } else {
+        println!("{content}");
+    }
+    Ok(())
+}
+
+fn cmd_graph(args: &[String]) -> Result<()> {
+    let dir = args.first().ok_or_else(|| {
+        HeyHoError::InvalidFormat("usage: hey-ho graph <notes_dir> [--svg-out <out.svg>] [--json]".into())
+    })?;
+    let graph = KnowledgeGraph::scan_dir(Path::new(dir))?;
+    if let Some(svg_out) = flag_value(args, "--svg-out").or_else(|| flag_value(args, "-o")) {
+        let svg = graph.render_svg(&SvgGraphOptions::default())?;
+        atomic_write(Path::new(svg_out), &svg)?;
+    }
+    let orphans = graph.orphan_notes();
+    let hubs = graph.hub_notes(1);
+    let mut m = BTreeMap::new();
+    m.insert("module".into(), JsonValue::String("NexusGraph".into()));
+    m.insert("note_count".into(), JsonValue::Number(graph.notes.len() as f64));
+    m.insert("tag_count".into(), JsonValue::Number(graph.tag_index().len() as f64));
+    m.insert("orphan_count".into(), JsonValue::Number(orphans.len() as f64));
+    m.insert("hub_count".into(), JsonValue::Number(hubs.len() as f64));
+    println!("{}", JsonValue::Object(m).to_pretty_string());
+    Ok(())
+}
+
+fn cmd_flashcards(args: &[String]) -> Result<()> {
+    let sub = args.first().map(String::as_str).unwrap_or("extract");
+    let input = args.get(1).ok_or_else(|| {
+        HeyHoError::InvalidFormat("usage: hey-ho flashcards <extract|export-apkg|export-tsv> <in.md> [-o <out>] [--name <deck>]".into())
+    })?;
+    let text = fs::read_to_string(input)?;
+    let deck_name = flag_value(args, "--name").unwrap_or("MemoDeck");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut deck = FlashcardDeck::new(deck_name);
+    deck.ingest_document(&text, input, now);
+    match sub {
+        "export-apkg" => {
+            let out = flag_value(args, "-o")
+                .or_else(|| flag_value(args, "--output"))
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.apkg>".into()))?;
+            let bytes = export_apkg_bytes(&deck)?;
+            atomic_write_bytes(Path::new(out), &bytes)?;
+            println!("[MemoDeck] Exported {} card(s) -> {out}", deck.cards.len());
+        }
+        "export-tsv" => {
+            let tsv = export_tsv(&deck.cards);
+            if let Some(out) = flag_value(args, "-o").or_else(|| flag_value(args, "--output")) {
+                atomic_write(Path::new(out), &tsv)?;
+                println!("[MemoDeck] Exported {} card(s) -> {out}", deck.cards.len());
+            } else {
+                print!("{tsv}");
+            }
+        }
+        _ => {
+            println!("{}", deck.to_json().to_pretty_string());
+        }
+    }
+    Ok(())
+}
+
+fn cmd_kanban(args: &[String]) -> Result<()> {
+    let sub = args.first().map(String::as_str).unwrap_or("inspect");
+    let input = args.get(1).ok_or_else(|| {
+        HeyHoError::InvalidFormat("usage: hey-ho kanban <inspect|gantt> <board.md|json> [--today YYYY-MM-DD] [-o <out.svg>]".into())
+    })?;
+    let board = if input.ends_with(".json") {
+        KanbanBoard::load_json(Path::new(input))?
+    } else {
+        KanbanBoard::load_markdown(Path::new(input))?
+    };
+    match sub {
+        "gantt" => {
+            let today = flag_value(args, "--today");
+            let svg = board.render_gantt_svg(today)?;
+            if let Some(out) = flag_value(args, "-o").or_else(|| flag_value(args, "--output")) {
+                atomic_write(Path::new(out), &svg)?;
+                println!("[TrackBoard] Rendered Gantt SVG -> {out}");
+            } else {
+                print!("{svg}");
+            }
+        }
+        _ => {
+            println!("{}", board.to_json().to_pretty_string());
+        }
+    }
+    Ok(())
+}
+
+fn cmd_provenance(args: &[String]) -> Result<()> {
+    let sub = args.first().map(String::as_str).unwrap_or("");
+    let ledger_path = args.get(1).ok_or_else(|| {
+        HeyHoError::InvalidFormat("usage: hey-ho provenance <seal|verify> <ledger.json> [--project P] [--tool T] [--command C] [--input F] [--output F] [--root D]".into())
+    })?;
+    match sub {
+        "seal" => {
+            let mut ledger = if Path::new(ledger_path).is_file() {
+                ProofSealLedger::load(Path::new(ledger_path))?
+            } else {
+                ProofSealLedger::new(flag_value(args, "--project").unwrap_or("hey-ho"))
+            };
+            let tool = flag_value(args, "--tool").unwrap_or("hey-ho");
+            let command = flag_value(args, "--command").unwrap_or("hey-ho build");
+            let base_dir = flag_value(args, "--root").map(Path::new);
+            let inputs: Vec<String> = args
+                .windows(2)
+                .filter(|w| w[0] == "--input")
+                .map(|w| w[1].clone())
+                .collect();
+            let outputs: Vec<String> = args
+                .windows(2)
+                .filter(|w| w[0] == "--output")
+                .map(|w| w[1].clone())
+                .collect();
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let rec_json = ledger
+                .record_build(
+                    tool,
+                    env!("CARGO_PKG_VERSION"),
+                    command,
+                    now,
+                    base_dir,
+                    &inputs,
+                    &outputs,
+                    BTreeMap::new(),
+                )?
+                .to_json();
+            ledger.save(Path::new(ledger_path))?;
+            println!("{}", rec_json.to_pretty_string());
+            Ok(())
+        }
+        "verify" => {
+            let ledger = ProofSealLedger::load(Path::new(ledger_path))?;
+            let base_dir = flag_value(args, "--root").map(Path::new);
+            let check_disk = !args.iter().any(|a| a == "--no-disk");
+            let ver = verify_ledger_chain(&ledger, base_dir, check_disk);
+            let mut m = BTreeMap::new();
+            m.insert("module".into(), JsonValue::String("ProofSeal".into()));
+            m.insert("is_valid".into(), JsonValue::Bool(ver.is_valid));
+            m.insert("checked_receipts".into(), JsonValue::Number(ver.checked_receipts as f64));
+            m.insert("checked_files".into(), JsonValue::Number(ver.checked_files as f64));
+            m.insert("finding_count".into(), JsonValue::Number(ver.findings.len() as f64));
+            println!("{}", JsonValue::Object(m).to_pretty_string());
+            if ver.is_valid {
+                Ok(())
+            } else {
+                Err(HeyHoError::IntegrityError(format!(
+                    "ProofSeal verification failed with {} tamper finding(s)",
+                    ver.findings.len()
+                )))
+            }
+        }
+        _ => Err(HeyHoError::InvalidFormat(
+            "usage: hey-ho provenance <seal|verify> <ledger.json> ...".into(),
+        )),
+    }
 }
 
 fn cmd_typography() -> Result<()> {
@@ -2084,12 +3661,32 @@ MODULES & USAGE:
     hey-ho phishing-scan <path> [--json]
     hey-ho privacy <file_or_dir> [--json]
 
-  [CareKit & SafeLedger — Offline Diagnostics, WAL Recovery & Guided Wizards]
-    hey-ho doctor [--root <dir>] [--json] [--fix]
+  [CareKit & SafeLedger — Offline Diagnostics, Zero-Sudo Install Guide, WAL Recovery & Guided Wizards]
+    hey-ho doctor [--root <dir>] [--json] [--fix] [--guide]
     hey-ho wizard [--uninstall] [--dry-run] [--prefix <dir>] [--yes]
     hey-ho install-status [--prefix <dir>] [--json]
     hey-ho uninstall [--prefix <dir>] [--dry-run] [--purge-config] [--yes]
     hey-ho file-assoc [--bin /usr/local/bin/hey-ho]
+
+  [Wave Q — FlowSketch SmartArt · PageLens PDF · Multi-Scale Vector · FormCast · LocalMuse 66 · OmniSync]
+    hey-ho smartart <layout|list> <outline.md> -o <out.svg> [--palette okabe_ito] [--medium a4_thesis] [--bleed]
+    hey-ho vector-scale <in.svg> -o <out.svg> --medium <business_card|journal_single|journal_double|a4_thesis|slide_16x9|a1_poster|a0_poster> [--bleed]
+    hey-ho dpi-check <img_file> <w_mm> <h_mm> <medium> [--json]
+    hey-ho pdf <info|merge|split|rotate|annotate|stamp|metadata|scrub|native> ...
+    hey-ho templates <list|render|mail-merge> ...
+    hey-ho ai-skills <list|auto|run> ...
+    hey-ho collab <merge|review-create|review-verify|lan-pin> ...
+    hey-ho slides <in.md> [--fmt pptx|beamer|html|pacing] [-o <out>]
+    hey-ho screenplay <in.fountain> [--fmt html|md|tex|docx] [-o <out>]
+    hey-ho epub-audit <in.epub> [--json]
+    hey-ho print-cover --pages <N> [--stock white|cream|color] [--binding paperback|hardcover] [--svg-out <out.svg>]
+    hey-ho stats <descriptive|ttest|mann-whitney|fisher|clopper-pearson|bh> ...
+    hey-ho etl <inspect|run> <file> [--pipeline <pipe.json>] [-o <out>]
+    hey-ho budget <grant|tco|invoices|cohort> [--fmt json|md|csv|latex] [-o <out>]
+    hey-ho graph <notes_dir> [--svg-out <out.svg>]
+    hey-ho flashcards <extract|export-apkg|export-tsv> <in.md> [-o <out>]
+    hey-ho kanban <inspect|gantt> <board.md|json> [-o <out.svg>]
+    hey-ho provenance <seal|verify> <ledger.json> ...
 
   [QuillBinder · FlowSketch · Folio Canvas · StyleGuard · CiteVault · PressForge · LocalMuse]
     hey-ho init <dir> [--title TITLE]
@@ -2101,7 +3698,6 @@ MODULES & USAGE:
     hey-ho csl <file.bib|highlights file.pdf> [--style apa7]
     hey-ho omml <latex_or_xml> [--display|--reverse]
     hey-ho preflight <spine --pages N|pdf <in.pdf> [--pdfa-out out.pdf]>
-    hey-ho ai-skills <list|<skill_id> <file> [--model smollm2:1.7b]>
     hey-ho backup <project_dir> -o <out.hhbackup.zip>
     hey-ho verify-backup <archive.hhbackup.zip>
     hey-ho typography
@@ -2444,6 +4040,214 @@ mod tests {
             fake_prefix.display().to_string(),
         ])
         .is_ok());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wave_q_cli_subcommands_end_to_end() {
+        let dir = temp_dir("wave_q_cli");
+        assert_eq!(input_format_name(InputFormat::Pdf), "pdf");
+
+        // 1. CareKit --guide
+        assert!(run(&["doctor".into(), "--guide".into(), "--json".into()]).is_ok());
+
+        // 2. FlowSketch SmartArt + Multi-Scale Vector + DPI Check
+        let outline = dir.join("smartart.md");
+        fs::write(
+            &outline,
+            "# Consensus Pipeline\n- Extract | Read depth\n- Merge | Reciprocal overlap\n- Filter | CatBoost\n",
+        )
+        .unwrap();
+        let sa_svg = dir.join("smartart.svg");
+        assert!(run(&[
+            "smartart".into(),
+            "chevron".into(),
+            outline.display().to_string(),
+            "-o".into(),
+            sa_svg.display().to_string(),
+            "--palette".into(),
+            "okabe_ito".into(),
+            "--medium".into(),
+            "a0_poster".into(),
+            "--bleed".into(),
+        ])
+        .is_ok());
+        assert!(fs::read_to_string(&sa_svg).unwrap().contains("<svg"));
+
+        let scaled_svg = dir.join("card.svg");
+        assert!(run(&[
+            "vector-scale".into(),
+            sa_svg.display().to_string(),
+            "-o".into(),
+            scaled_svg.display().to_string(),
+            "--medium".into(),
+            "business_card".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+        assert!(scaled_svg.is_file());
+
+        // Minimal PNG header for dpi-check
+        let png_path = dir.join("tiny.png");
+        let tiny_png: [u8; 29] = [
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R',
+            0, 0, 0x04, 0xB0, 0, 0, 0x03, 0x20, 8, 2, 0, 0, 0,
+        ];
+        fs::write(&png_path, tiny_png).unwrap();
+        assert!(run(&[
+            "dpi-check".into(),
+            png_path.display().to_string(),
+            "85".into(),
+            "55".into(),
+            "business_card".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+
+        // 3. PageLens PDF native + info + merge + split + rotate + annotate + stamp + metadata + scrub
+        let md_a = dir.join("a.md");
+        let md_b = dir.join("b.md");
+        fs::write(&md_a, "# Alpha Document\n\nFirst page body.\n").unwrap();
+        fs::write(&md_b, "# Beta Document\n\nSecond page body.\n").unwrap();
+        let pdf_a = dir.join("a.pdf");
+        let pdf_b = dir.join("b.pdf");
+        let pdf_m = dir.join("merged.pdf");
+        let pdf_s = dir.join("split.pdf");
+        let pdf_r = dir.join("rot.pdf");
+        let pdf_an = dir.join("annot.pdf");
+        let pdf_st = dir.join("stamp.pdf");
+        let pdf_md = dir.join("meta.pdf");
+        let pdf_sc = dir.join("scrub.pdf");
+        assert!(run(&["pdf".into(), "native".into(), md_a.display().to_string(), "-o".into(), pdf_a.display().to_string()]).is_ok());
+        assert!(run(&["pdf".into(), "native".into(), md_b.display().to_string(), "-o".into(), pdf_b.display().to_string()]).is_ok());
+        assert!(run(&["pdf".into(), "info".into(), pdf_a.display().to_string(), "--json".into()]).is_ok());
+        assert!(run(&["pdf".into(), "merge".into(), pdf_a.display().to_string(), pdf_b.display().to_string(), "-o".into(), pdf_m.display().to_string()]).is_ok());
+        assert!(run(&["pdf".into(), "split".into(), pdf_m.display().to_string(), "--pages".into(), "1".into(), "-o".into(), pdf_s.display().to_string()]).is_ok());
+        assert!(run(&["pdf".into(), "rotate".into(), pdf_s.display().to_string(), "--degrees".into(), "90".into(), "-o".into(), pdf_r.display().to_string()]).is_ok());
+        assert!(run(&["pdf".into(), "annotate".into(), pdf_r.display().to_string(), "--page".into(), "1".into(), "--text".into(), "Review note".into(), "-o".into(), pdf_an.display().to_string()]).is_ok());
+        assert!(run(&["pdf".into(), "stamp".into(), pdf_an.display().to_string(), "--watermark".into(), "DRAFT".into(), "--page-numbers".into(), "-o".into(), pdf_st.display().to_string()]).is_ok());
+        assert!(run(&["pdf".into(), "metadata".into(), pdf_st.display().to_string(), "--title".into(), "Edited".into(), "-o".into(), pdf_md.display().to_string()]).is_ok());
+        assert!(run(&["pdf".into(), "scrub".into(), pdf_md.display().to_string(), "-o".into(), pdf_sc.display().to_string()]).is_ok());
+        assert!(pdf_sc.is_file());
+
+        // 4. FormCast 50 templates + mail-merge
+        assert!(run(&["templates".into(), "list".into(), "--json".into()]).is_ok());
+        let first_tpl_id = list_templates()[0].id.to_string();
+        let rendered_tpl = dir.join("tpl_out.md");
+        assert!(run(&["templates".into(), "render".into(), first_tpl_id, "-o".into(), rendered_tpl.display().to_string()]).is_ok());
+        let mm_tpl = dir.join("letter.md");
+        let mm_csv = dir.join("people.csv");
+        let mm_out = dir.join("merged_docs");
+        fs::write(&mm_tpl, "Dear {{name}}, score={{score}}.\n").unwrap();
+        fs::write(&mm_csv, "name,score\nAlice,98\nBob,94\n").unwrap();
+        assert!(run(&[
+            "templates".into(),
+            "mail-merge".into(),
+            mm_tpl.display().to_string(),
+            "--data".into(),
+            mm_csv.display().to_string(),
+            "--out-dir".into(),
+            mm_out.display().to_string(),
+            "--json".into(),
+        ])
+        .is_ok());
+        assert!(mm_out.is_dir());
+
+        // 5. LocalMuse 66 skills + Always-On Auto-Router
+        assert_eq!(OFFLINE_AI_SKILLS.len(), 66);
+        assert!(run(&["ai-skills".into(), "list".into(), "--json".into()]).is_ok());
+        assert!(run(&[
+            "ai-skills".into(),
+            "auto".into(),
+            "check citations and readability".into(),
+            "--file".into(),
+            md_a.display().to_string(),
+            "--backend".into(),
+            "offline".into(),
+        ])
+        .is_ok());
+
+        // 6. OmniSync / ChronoDiff Collab
+        let f_base = dir.join("base.txt");
+        let f_ours = dir.join("ours.txt");
+        let f_theirs = dir.join("theirs.txt");
+        let f_merged = dir.join("merged.txt");
+        fs::write(&f_base, "line1\nline2\nline3\n").unwrap();
+        fs::write(&f_ours, "line1_ours\nline2\nline3\n").unwrap();
+        fs::write(&f_theirs, "line1\nline2\nline3_theirs\n").unwrap();
+        assert!(run(&[
+            "collab".into(),
+            "merge".into(),
+            f_base.display().to_string(),
+            f_ours.display().to_string(),
+            f_theirs.display().to_string(),
+            "-o".into(),
+            f_merged.display().to_string(),
+            "--json".into(),
+        ])
+        .is_ok());
+        let rev_file = dir.join("pack.hhreview");
+        assert!(run(&[
+            "collab".into(),
+            "review-create".into(),
+            f_base.display().to_string(),
+            "-o".into(),
+            rev_file.display().to_string(),
+            "--reviewer".into(),
+            "Dr. Supervisor".into(),
+            "--comment".into(),
+            "Looks crisp".into(),
+        ])
+        .is_ok());
+        assert!(run(&[
+            "collab".into(),
+            "review-verify".into(),
+            rev_file.display().to_string(),
+            "--base".into(),
+            f_base.display().to_string(),
+        ])
+        .is_ok());
+        assert!(run(&["collab".into(), "lan-pin".into(), "--json".into()]).is_ok());
+
+        // 7. SlideCraft, SceneScript, PressForge, StatLens, DataLoom, Budgets, NexusGraph, MemoDeck, TrackBoard, ProofSeal
+        let deck_md = dir.join("deck.md");
+        fs::write(&deck_md, "---\ntitle: Talk\n---\n# Slide 1\n- Point A\n").unwrap();
+        assert!(run(&["slides".into(), deck_md.display().to_string(), "--fmt".into(), "pacing".into()]).is_ok());
+        let fout = dir.join("script.fountain");
+        fs::write(&fout, "Title: Demo\n\nINT. LAB - DAY\n\nALICE\nReady.\n").unwrap();
+        assert!(run(&["screenplay".into(), fout.display().to_string(), "--fmt".into(), "md".into()]).is_ok());
+        let epub_path = dir.join("book.epub");
+        assert!(run(&["convert".into(), md_a.display().to_string(), "-o".into(), epub_path.display().to_string()]).is_ok());
+        assert!(run(&["epub-audit".into(), epub_path.display().to_string()]).is_ok());
+        let cov_svg = dir.join("cover.svg");
+        assert!(run(&["print-cover".into(), "--pages".into(), "240".into(), "--svg-out".into(), cov_svg.display().to_string()]).is_ok());
+        assert!(run(&["stats".into(), "descriptive".into(), "1,2,3,4,5".into()]).is_ok());
+        assert!(run(&["stats".into(), "clopper-pearson".into(), "9".into(), "10".into()]).is_ok());
+        assert!(run(&["etl".into(), "inspect".into(), mm_csv.display().to_string()]).is_ok());
+        assert!(run(&["budget".into(), "grant".into(), "--fmt".into(), "md".into()]).is_ok());
+        let notes_dir = dir.join("notes");
+        fs::create_dir_all(&notes_dir).unwrap();
+        fs::write(notes_dir.join("n1.md"), "# Note One\nLinks to [[n2]] #genomics\n").unwrap();
+        fs::write(notes_dir.join("n2.md"), "# Note Two\nQ: What is F1?\nA: Harmonic mean of precision and recall.\n").unwrap();
+        assert!(run(&["graph".into(), notes_dir.display().to_string()]).is_ok());
+        let tsv_out = dir.join("cards.tsv");
+        assert!(run(&["flashcards".into(), "export-tsv".into(), notes_dir.join("n2.md").display().to_string(), "-o".into(), tsv_out.display().to_string()]).is_ok());
+        let kb_md = dir.join("board.md");
+        fs::write(&kb_md, "# Thesis Board\n\n## Todo\n- [ ] Write Ch4 [due:2026-12-30]\n").unwrap();
+        assert!(run(&["kanban".into(), "inspect".into(), kb_md.display().to_string()]).is_ok());
+        let ledger = dir.join("proofseal.json");
+        assert!(run(&[
+            "provenance".into(),
+            "seal".into(),
+            ledger.display().to_string(),
+            "--input".into(),
+            md_a.display().to_string(),
+            "--output".into(),
+            pdf_a.display().to_string(),
+        ])
+        .is_ok());
+        assert!(run(&["provenance".into(), "verify".into(), ledger.display().to_string()]).is_ok());
 
         let _ = fs::remove_dir_all(&dir);
     }

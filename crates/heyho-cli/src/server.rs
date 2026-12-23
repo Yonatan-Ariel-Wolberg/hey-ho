@@ -12,17 +12,22 @@
 //! - CipherGate: Enforces `423 Locked` across all protected `/api/*` endpoints whenever
 //!   `ProjectPasswordGate::is_enabled(&root_dir)` is active and the session is locked.
 
+use heyho_core::collab::merge_three_way_labeled;
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::fs_safe::{atomic_write_bytes, safe_join};
 use heyho_core::json::{parse_json, JsonValue};
 use heyho_core::lan_i18n::I18nCatalog;
 use heyho_core::planning::PlanningWorkspace;
 use heyho_core::vault::{
-    csprng_bytes, ct_eq, scan_phishing_and_scam_links, GateVerifyOutcome, PrivacyPreflightScanner,
-    ProjectPasswordGate,
+    csprng_bytes, ct_eq, enforce_rootless_unprivileged, scan_phishing_and_scam_links,
+    GateVerifyOutcome, PrivacyPreflightScanner, ProjectPasswordGate,
 };
 use heyho_core::versioning::WalTransaction;
-use heyho_engines::ai_skills::{chunk_manuscript, get_skill, run_offline_skill, OFFLINE_AI_SKILLS};
+use heyho_engines::ai_runtime::{estimate_model_ram_gb, DEFAULT_MISTRALRS_ENDPOINT, DEFAULT_OLLAMA_ENDPOINT};
+use heyho_engines::ai_skills::{
+    chunk_manuscript, get_skill, load_custom_skills, run_auto_routed_skill, run_offline_skill,
+    AI_SKILL_SUITES, MAX_AUTO_ROUTE_PROMPT_TOKENS, OFFLINE_AI_SKILLS,
+};
 use heyho_engines::bibtex::{
     clean_mendeley_bibtex, find_duplicates, format_bibliography, parse_bibtex, parse_ris,
     CitationStyle,
@@ -33,8 +38,15 @@ use heyho_engines::csl_pdf::{format_in_text_citation, render_csl_bundle_json};
 use heyho_engines::data::query_sqlite_readonly;
 use heyho_engines::linter::{lint_text, LintConfig, SpellingLocale};
 use heyho_engines::mermaid::{compile_mermaid, MermaidTheme};
+use heyho_engines::smartart::{
+    parse_smartart_outline, render_smartart, SmartArtLayout, SmartArtNode, SmartArtPalette,
+    SmartArtSpec,
+};
 use heyho_engines::svg_annotator::SvgCanvas;
 use heyho_engines::typography::typography_catalog_to_json;
+use heyho_engines::vector_scale::{
+    audit_svg_optical_legibility, scale_svg_for_medium, PHYSICAL_MEDIUM_SPECS,
+};
 use heyho_formats::audit::audit_docx;
 use heyho_formats::docx::{
     markdown_to_docx_bytes, sanitize_and_validate_svg, DocxOptions,
@@ -48,8 +60,13 @@ use heyho_formats::overleaf::{
     compile_overleaf_to_docx, compile_overleaf_to_pdf, write_overleaf_docx,
     write_overleaf_split_docx, OverleafPartKind, OverleafProject,
 };
+use heyho_formats::pdf_native::markdown_to_native_pdf_bytes;
+use heyho_formats::pdf_toolkit::{
+    extract_pdf_annotations, inspect_pdf_pages, read_pdf_metadata,
+};
 use heyho_formats::pptx::markdown_to_pptx_bytes;
 use heyho_formats::preflight::{calculate_kdp_spine, PaperStock};
+use heyho_formats::templates::{get_template, templates_catalog_json};
 use heyho_formats::universal_import::{
     detect_format, import_any_to_markdown, import_bytes_to_markdown, InputFormat,
 };
@@ -150,6 +167,8 @@ impl Drop for ConnectionGuard {
 
 /// Runs the embedded Studio server strictly bound to `127.0.0.1:<port>` jailed to `root_dir`.
 pub fn run_server(port: u16, root_dir: Option<PathBuf>) -> Result<()> {
+    // Strict Rootless Security Policy: refuse root/sudo/Admin server startup.
+    enforce_rootless_unprivileged()?;
     let root = match root_dir {
         Some(p) => p,
         None => std::env::current_dir()?,
@@ -1325,6 +1344,206 @@ fn dispatch(
             let report = crate::collect_doctor_report(&state.root_dir, false);
             json_ok(report)
         }
+        ("GET", "/api/doctor/guide") => json_ok(crate::collect_doctor_install_guide()),
+        ("GET", "/api/templates") => {
+            if let Some(id) = parse_query_param(full_path, "id") {
+                match get_template(&id) {
+                    Some(tpl) => json_ok(tpl.to_json(true)),
+                    None => error_response(&HeyHoError::NotFound(format!(
+                        "FormCast template '{id}' not found"
+                    ))),
+                }
+            } else {
+                json_ok(templates_catalog_json())
+            }
+        }
+        ("POST", "/api/smartart") => handle_json_body(body, |v| {
+            reject_root_override(v)?;
+            let layout_str = v.get("layout").and_then(JsonValue::as_str);
+            let palette_str = v.get("palette").and_then(JsonValue::as_str);
+            let mut spec = if let Some(outline) = v
+                .get("outline")
+                .or_else(|| v.get("markdown"))
+                .and_then(JsonValue::as_str)
+                .filter(|s| !s.trim().is_empty())
+            {
+                parse_smartart_outline(outline)?
+            } else if let Some(nodes_arr) = v.get("nodes").and_then(JsonValue::as_array) {
+                let lay = layout_str
+                    .map(SmartArtLayout::parse)
+                    .transpose()?
+                    .unwrap_or(SmartArtLayout::ChevronProcess);
+                let title = v
+                    .get("title")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("FlowSketch SmartArt");
+                let nodes: Vec<SmartArtNode> = nodes_arr
+                    .iter()
+                    .filter_map(|item| {
+                        let t = item.get("title").and_then(JsonValue::as_str)?;
+                        let mut node = SmartArtNode::new(t);
+                        if let Some(sub) = item.get("subtitle").and_then(JsonValue::as_str) {
+                            if !sub.trim().is_empty() {
+                                node = node.with_subtitle(sub);
+                            }
+                        }
+                        if let Some(bs) = item.get("bullets").and_then(JsonValue::as_array) {
+                            let bl: Vec<String> = bs
+                                .iter()
+                                .filter_map(|x| x.as_str().map(str::to_string))
+                                .collect();
+                            node = node.with_bullets(bl);
+                        }
+                        Some(node)
+                    })
+                    .collect();
+                SmartArtSpec::new(lay, title, nodes)
+            } else {
+                return Err(HeyHoError::InvalidFormat(
+                    "missing 'outline' (or 'markdown'/'nodes') for FlowSketch SmartArt".into(),
+                ));
+            };
+            if let Some(l) = layout_str.filter(|s| !s.eq_ignore_ascii_case("auto")) {
+                spec.layout = SmartArtLayout::parse(l)?;
+            }
+            if let Some(p) = palette_str {
+                spec.palette = SmartArtPalette::parse(p)?;
+            }
+            if let Some(t) = v.get("title").and_then(JsonValue::as_str).filter(|s| !s.trim().is_empty()) {
+                spec.title = t.to_string();
+            }
+            let rendered = render_smartart(&spec)?;
+            let include_bleed = v.get("bleed").and_then(JsonValue::as_bool).unwrap_or(false);
+            let mut obj = match rendered.to_json() {
+                JsonValue::Object(m) => m,
+                _ => BTreeMap::new(),
+            };
+            if let Some(med_str) = v.get("medium").and_then(JsonValue::as_str).filter(|s| !s.trim().is_empty()) {
+                let med = crate::parse_physical_medium(med_str)?;
+                let scaled = scale_svg_for_medium(&rendered.svg, med, include_bleed)?;
+                let audit = audit_svg_optical_legibility(&scaled, med);
+                obj.insert("svg".into(), JsonValue::String(scaled));
+                obj.insert("medium_spec".into(), med.spec().to_json());
+                obj.insert("optical_audit".into(), audit.to_json());
+                obj.insert("include_bleed".into(), JsonValue::Bool(include_bleed));
+            }
+            obj.insert(
+                "latex_figure".into(),
+                JsonValue::String(rendered.to_latex_figure("figures/smartart.svg")),
+            );
+            Ok((
+                "application/json; charset=utf-8",
+                JsonValue::Object(obj).to_compact_string().into_bytes(),
+            ))
+        }),
+        ("POST", "/api/vector/scale") => handle_json_body(body, |v| {
+            reject_root_override(v)?;
+            let svg = v
+                .get("svg")
+                .and_then(JsonValue::as_str)
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing 'svg' field".into()))?;
+            let med_str = v
+                .get("medium")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("a4_thesis");
+            let include_bleed = v.get("bleed").and_then(JsonValue::as_bool).unwrap_or(false);
+            let med = crate::parse_physical_medium(med_str)?;
+            let scaled = scale_svg_for_medium(svg, med, include_bleed)?;
+            let audit = audit_svg_optical_legibility(&scaled, med);
+            let mut m = BTreeMap::new();
+            m.insert("module".into(), JsonValue::String("VectorPlot".into()));
+            m.insert("medium".into(), JsonValue::String(med.as_str().into()));
+            m.insert("include_bleed".into(), JsonValue::Bool(include_bleed));
+            m.insert("spec".into(), med.spec().to_json());
+            m.insert("svg".into(), JsonValue::String(scaled));
+            m.insert("optical_audit".into(), audit.to_json());
+            m.insert(
+                "all_media".into(),
+                JsonValue::Array(PHYSICAL_MEDIUM_SPECS.iter().map(|s| s.to_json()).collect()),
+            );
+            Ok((
+                "application/json; charset=utf-8",
+                JsonValue::Object(m).to_compact_string().into_bytes(),
+            ))
+        }),
+        ("POST", "/api/pdf/info") => handle_json_body(body, |v| {
+            reject_root_override(v)?;
+            let bytes = if let Some(rel) = v.get("path").and_then(JsonValue::as_str) {
+                let target = resolve_safe_workspace_path(&state.root_dir, rel)?;
+                fs::read(&target)?
+            } else if let Some(b64) = v.get("content_base64").and_then(JsonValue::as_str) {
+                decode_base64(b64)?
+            } else if let Some(md) = v.get("markdown").and_then(JsonValue::as_str) {
+                let title = v.get("title").and_then(JsonValue::as_str).unwrap_or("Document");
+                markdown_to_native_pdf_bytes(md, title)?
+            } else {
+                return Err(HeyHoError::InvalidFormat(
+                    "supply 'path', 'content_base64', or 'markdown' for PageLens PDF info".into(),
+                ));
+            };
+            let pages = inspect_pdf_pages(&bytes)?;
+            let meta = read_pdf_metadata(&bytes)?;
+            let annots = extract_pdf_annotations(&bytes).unwrap_or_default();
+            let mut meta_map = BTreeMap::new();
+            if let Some(t) = meta.title {
+                meta_map.insert("title".into(), JsonValue::String(t));
+            }
+            if let Some(a) = meta.author {
+                meta_map.insert("author".into(), JsonValue::String(a));
+            }
+            if let Some(s) = meta.subject {
+                meta_map.insert("subject".into(), JsonValue::String(s));
+            }
+            if let Some(k) = meta.keywords {
+                meta_map.insert("keywords".into(), JsonValue::String(k));
+            }
+            if let Some(c) = meta.creator {
+                meta_map.insert("creator".into(), JsonValue::String(c));
+            }
+            if let Some(p) = meta.producer {
+                meta_map.insert("producer".into(), JsonValue::String(p));
+            }
+            let mut m = BTreeMap::new();
+            m.insert("module".into(), JsonValue::String("PageLens".into()));
+            m.insert("page_count".into(), JsonValue::Number(pages.len() as f64));
+            m.insert("bytes".into(), JsonValue::Number(bytes.len() as f64));
+            m.insert("metadata".into(), JsonValue::Object(meta_map));
+            m.insert("annotations_count".into(), JsonValue::Number(annots.len() as f64));
+            m.insert(
+                "pages".into(),
+                JsonValue::Array(
+                    pages
+                        .iter()
+                        .map(|p| {
+                            let mut pm = BTreeMap::new();
+                            pm.insert("page_number".into(), JsonValue::Number(p.page_number as f64));
+                            pm.insert("width_pt".into(), JsonValue::Number((p.media_box[2] - p.media_box[0]).abs()));
+                            pm.insert("height_pt".into(), JsonValue::Number((p.media_box[3] - p.media_box[1]).abs()));
+                            pm.insert("rotate".into(), JsonValue::Number(f64::from(p.rotate)));
+                            pm.insert("annotation_count".into(), JsonValue::Number(p.annotation_count as f64));
+                            JsonValue::Object(pm)
+                        })
+                        .collect(),
+                ),
+            );
+            Ok((
+                "application/json; charset=utf-8",
+                JsonValue::Object(m).to_compact_string().into_bytes(),
+            ))
+        }),
+        ("POST", "/api/collab/merge") => handle_json_body(body, |v| {
+            reject_root_override(v)?;
+            let base = v.get("base").and_then(JsonValue::as_str).unwrap_or("");
+            let ours = v.get("ours").and_then(JsonValue::as_str).unwrap_or("");
+            let theirs = v.get("theirs").and_then(JsonValue::as_str).unwrap_or("");
+            let ours_lbl = v.get("ours_label").and_then(JsonValue::as_str).unwrap_or("OURS");
+            let theirs_lbl = v.get("theirs_label").and_then(JsonValue::as_str).unwrap_or("THEIRS");
+            let res = merge_three_way_labeled(base, ours, theirs, ours_lbl, theirs_lbl);
+            Ok((
+                "application/json; charset=utf-8",
+                res.to_json().to_compact_string().into_bytes(),
+            ))
+        }),
         ("POST", "/api/audit") => handle_json_body(body, |v| {
             reject_root_override(v)?;
             let md = v.get("markdown").and_then(JsonValue::as_str).unwrap_or("");
@@ -1438,6 +1657,16 @@ fn dispatch(
             ))
         }),
         ("GET", "/api/skills") | ("GET", "/api/ai/skills") => {
+            let suites: Vec<JsonValue> = AI_SKILL_SUITES
+                .iter()
+                .map(|su| {
+                    let mut sm = BTreeMap::new();
+                    sm.insert("code".into(), JsonValue::String(su.code.into()));
+                    sm.insert("title".into(), JsonValue::String(su.title.into()));
+                    sm.insert("skill_count".into(), JsonValue::Number(su.skill_count as f64));
+                    JsonValue::Object(sm)
+                })
+                .collect();
             let skills: Vec<JsonValue> = OFFLINE_AI_SKILLS
                 .iter()
                 .enumerate()
@@ -1446,10 +1675,11 @@ fn dispatch(
                     m.insert("number".into(), JsonValue::Number((idx + 1) as f64));
                     m.insert("id".into(), JsonValue::String(s.id.into()));
                     m.insert("name".into(), JsonValue::String(s.name.into()));
+                    m.insert("suite".into(), JsonValue::String(s.suite.into()));
                     m.insert("category".into(), JsonValue::String(s.category.into()));
                     m.insert(
                         "recommended_model".into(),
-                        JsonValue::String("phi4-mini".into()),
+                        JsonValue::String("phi4-mini:q8_0".into()),
                     );
                     m.insert(
                         "enforces_number_guard".into(),
@@ -1459,16 +1689,71 @@ fn dispatch(
                                 | "citation_entailment"
                                 | "plain_english"
                                 | "abstract_distiller"
+                                | "numeric_grounding_gate"
                         )),
                     );
                     JsonValue::Object(m)
                 })
                 .collect();
             let mut root = BTreeMap::new();
+            root.insert("module".into(), JsonValue::String("LocalMuse".into()));
             root.insert("count".into(), JsonValue::Number(skills.len() as f64));
+            root.insert("suite_count".into(), JsonValue::Number(suites.len() as f64));
+            root.insert("default_routing".into(), JsonValue::String("auto".into()));
+            root.insert("max_prompt_tokens".into(), JsonValue::Number(MAX_AUTO_ROUTE_PROMPT_TOKENS as f64));
+            root.insert("turbo_eco_quantization".into(), JsonValue::String("q8_0".into()));
+            root.insert(
+                "backends".into(),
+                JsonValue::Array(vec![
+                    JsonValue::String(format!("mistral.rs ({DEFAULT_MISTRALRS_ENDPOINT})")),
+                    JsonValue::String(format!("Ollama ({DEFAULT_OLLAMA_ENDPOINT})")),
+                    JsonValue::String("Zero-LLM Deterministic Rust".into()),
+                ]),
+            );
+            root.insert("suites".into(), JsonValue::Array(suites));
             root.insert("skills".into(), JsonValue::Array(skills));
             json_ok(JsonValue::Object(root))
         }
+        ("POST", "/api/skills/route") => handle_json_body(body, |v| {
+            reject_root_override(v)?;
+            let prompt = v
+                .get("prompt")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("Review manuscript clarity, citations, and structure");
+            let doc_text = v
+                .get("manuscript")
+                .or_else(|| v.get("text"))
+                .and_then(JsonValue::as_str)
+                .unwrap_or("");
+            let model = v
+                .get("model")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("smollm2:1.7b-q8_0");
+            let pin = v
+                .get("pin")
+                .or_else(|| v.get("pinned_skill"))
+                .and_then(JsonValue::as_str)
+                .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("auto"));
+            let custom_skills = load_custom_skills(&state.root_dir).unwrap_or_default();
+            let res = run_auto_routed_skill(prompt, doc_text, model, pin, &custom_skills, None)?;
+            let ram = estimate_model_ram_gb(model);
+            let mut obj = match res.to_json() {
+                JsonValue::Object(m) => m,
+                _ => BTreeMap::new(),
+            };
+            obj.insert("module".into(), JsonValue::String("LocalMuse".into()));
+            obj.insert("max_prompt_tokens".into(), JsonValue::Number(MAX_AUTO_ROUTE_PROMPT_TOKENS as f64));
+            obj.insert("turbo_eco_quantization".into(), JsonValue::String("q8_0".into()));
+            let mut rm = BTreeMap::new();
+            rm.insert("model".into(), JsonValue::String(ram.model));
+            rm.insert("estimated_ram_gb".into(), JsonValue::Number((ram.estimated_ram_gb * 100.0).round() / 100.0));
+            rm.insert("fits_default_16gb".into(), JsonValue::Bool(ram.fits_default_16gb));
+            obj.insert("ram_estimate".into(), JsonValue::Object(rm));
+            Ok((
+                "application/json; charset=utf-8",
+                JsonValue::Object(obj).to_compact_string().into_bytes(),
+            ))
+        }),
         ("POST", "/api/skills/prompt") | ("POST", "/api/ai/run") => handle_json_body(body, |v| {
             let skill_spec = resolve_skill_from_json(v)?;
             let skill_num = OFFLINE_AI_SKILLS
@@ -1755,6 +2040,13 @@ fn export_document_payload(
                 markdown_to_html(md, !fragment).into_bytes(),
             ))
         }
+        "pdf" => {
+            let title = v
+                .get("title")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("Hey-Ho Document");
+            Ok(("application/pdf", markdown_to_native_pdf_bytes(md, title)?))
+        }
         other => Err(HeyHoError::InvalidFormat(format!(
             "unsupported export format '{other}'"
         ))),
@@ -1815,6 +2107,7 @@ fn input_format_label(fmt: InputFormat) -> &'static str {
         InputFormat::Ipynb => "ipynb",
         InputFormat::BibTex => "bib",
         InputFormat::Ris => "ris",
+        InputFormat::Pdf => "pdf",
     }
 }
 
@@ -2824,7 +3117,195 @@ mod tests {
         let (st, _, _, body) =
             process_request(&make_req("GET", "/api/skills", &host, None, None, b""), &state);
         assert_eq!(st, 200);
-        assert!(String::from_utf8_lossy(&body).contains(r#""count":15"#));
+        assert!(String::from_utf8_lossy(&body).contains(&format!(r#""count":{}"#, OFFLINE_AI_SKILLS.len())));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn wave_q_server_endpoints_and_typography_535_verified() {
+        let root = make_temp_root("wave_q_srv");
+        let state = ServerState::new(root.clone(), 44556).unwrap();
+        let host = "127.0.0.1:44556";
+        let tok = state.session_token.as_str();
+
+        // 0. InputFormat::Pdf label
+        assert_eq!(input_format_label(InputFormat::Pdf), "pdf");
+
+        // 1. GET /api/skills -> 66 skills & 11 suites
+        let (st, _, _, body) =
+            process_request(&make_req("GET", "/api/skills", host, None, None, b""), &state);
+        assert_eq!(st, 200);
+        let skills_str = String::from_utf8_lossy(&body);
+        assert!(skills_str.contains(r#""count":66"#));
+        assert!(skills_str.contains(r#""suite_count":11"#));
+        assert!(skills_str.contains("q8_0"));
+
+        // 2. POST /api/skills/route (Always-On Auto-Router + manual pin)
+        let (st, _, _, body) = process_request(
+            &make_req(
+                "POST",
+                "/api/skills/route",
+                host,
+                None,
+                Some(tok),
+                br#"{"prompt":"audit citations and readability","manuscript":"We tested 505 exomes [@wolberg2026].","model":"smollm2:1.7b-q8_0"}"#,
+            ),
+            &state,
+        );
+        assert_eq!(st, 200);
+        let route_str = String::from_utf8_lossy(&body);
+        assert!(route_str.contains(r#""pinned":false"#));
+        assert!(route_str.contains("selected_skills"));
+
+        // Missing token on POST /api/skills/route -> 403 Forbidden
+        let (st_unauth, _, _, _) = process_request(
+            &make_req("POST", "/api/skills/route", host, None, None, br#"{"prompt":"hi"}"#),
+            &state,
+        );
+        assert_eq!(st_unauth, 403);
+
+        // 3. GET /api/templates -> 50 FormCast templates
+        let (st, _, _, body) =
+            process_request(&make_req("GET", "/api/templates", host, None, None, b""), &state);
+        assert_eq!(st, 200);
+        let tpl_val = parse_json(&String::from_utf8_lossy(&body)).unwrap();
+        assert_eq!(
+            tpl_val.get("total_templates").and_then(JsonValue::as_u64),
+            Some(50)
+        );
+        assert_eq!(
+            tpl_val
+                .get("templates")
+                .and_then(JsonValue::as_array)
+                .map(<[JsonValue]>::len),
+            Some(50)
+        );
+
+        // 4. POST /api/smartart -> ALL 9 FlowSketch geometric SVG layouts
+        for layout in [
+            "chevron",
+            "cycle",
+            "pyramid",
+            "funnel",
+            "venn",
+            "matrix2x2",
+            "radial",
+            "concentric",
+            "pillars",
+        ] {
+            let payload = format!(
+                r##"{{"layout":"{layout}","palette":"okabe_ito","medium":"a4_thesis","outline":"# Demo\n- Alpha | Step 1\n- Beta | Step 2\n- Gamma | Step 3\n- Delta | Step 4\n"}}"##
+            );
+            let (st, _, _, body) = process_request(
+                &make_req("POST", "/api/smartart", host, None, Some(tok), payload.as_bytes()),
+                &state,
+            );
+            assert_eq!(st, 200, "smartart layout {layout} failed");
+            let s = String::from_utf8_lossy(&body);
+            assert!(s.contains("<svg"), "smartart layout {layout} missing <svg");
+            assert!(s.contains("optical_audit"), "smartart layout {layout} missing optical_audit");
+        }
+
+        // 5. POST /api/vector/scale across all 7 physical media
+        let sample_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="200" height="100" fill="#fff"/><text x="100" y="55" font-size="14">Hey-Ho</text></svg>"##;
+        for med in [
+            "business_card",
+            "journal_single",
+            "journal_double",
+            "a4_thesis",
+            "slide_16x9",
+            "a1_poster",
+            "a0_poster",
+        ] {
+            let mut req_map = BTreeMap::new();
+            req_map.insert("svg".into(), JsonValue::String(sample_svg.into()));
+            req_map.insert("medium".into(), JsonValue::String(med.into()));
+            req_map.insert("bleed".into(), JsonValue::Bool(true));
+            let payload = JsonValue::Object(req_map).to_compact_string();
+            let (st, _, _, body) = process_request(
+                &make_req("POST", "/api/vector/scale", host, None, Some(tok), payload.as_bytes()),
+                &state,
+            );
+            assert_eq!(st, 200, "vector/scale {med} failed");
+            let s = String::from_utf8_lossy(&body);
+            assert!(s.contains("<svg"));
+            assert!(s.contains("optical_audit"));
+        }
+
+        // 6. POST /api/pdf/info (Zero-TeX native PDF inspection)
+        let (st, _, _, body) = process_request(
+            &make_req(
+                "POST",
+                "/api/pdf/info",
+                host,
+                None,
+                Some(tok),
+                br##"{"markdown":"# PageLens Test\n\nBody paragraph.\n","title":"PageLens Test"}"##,
+            ),
+            &state,
+        );
+        assert_eq!(st, 200);
+        let pdf_str = String::from_utf8_lossy(&body);
+        assert!(pdf_str.contains(r#""page_count":1"#));
+        assert!(pdf_str.contains("PageLens"));
+
+        // 7. POST /api/collab/merge (clean disjoint paragraph merge + conflict)
+        let (st, _, _, body) = process_request(
+            &make_req(
+                "POST",
+                "/api/collab/merge",
+                host,
+                None,
+                Some(tok),
+                br#"{"base":"alpha\n\nbeta\n\ngamma\n","ours":"alpha_ours\n\nbeta\n\ngamma\n","theirs":"alpha\n\nbeta\n\ngamma_theirs\n"}"#,
+            ),
+            &state,
+        );
+        assert_eq!(st, 200);
+        let merge_str = String::from_utf8_lossy(&body);
+        assert!(merge_str.contains(r#""clean":true"#), "got: {merge_str}");
+        assert!(merge_str.contains("alpha_ours"));
+        assert!(merge_str.contains("gamma_theirs"));
+
+        // 8. GET /api/doctor/guide (CareKit 6 zero-sudo tools)
+        let (st, _, _, body) = process_request(
+            &make_req("GET", "/api/doctor/guide", host, None, None, b""),
+            &state,
+        );
+        assert_eq!(st, 200);
+        let guide_str = String::from_utf8_lossy(&body);
+        for tool in ["pdflatex", "biber", "python3", "Rscript", "mistral.rs", "ollama"] {
+            assert!(guide_str.contains(tool), "doctor guide missing {tool}");
+        }
+
+        // 9. GET /api/typography -> 535 symbols, 15 categories, 26 fonts incl. Noto Rashi Hebrew
+        let (st, _, _, body) = process_request(
+            &make_req("GET", "/api/typography", host, None, None, b""),
+            &state,
+        );
+        assert_eq!(st, 200);
+        let typo_val = parse_json(&String::from_utf8_lossy(&body)).unwrap();
+        assert_eq!(typo_val.get("symbol_count").and_then(JsonValue::as_u64), Some(535));
+        assert_eq!(
+            typo_val
+                .get("symbol_categories")
+                .and_then(JsonValue::as_array)
+                .map(<[JsonValue]>::len),
+            Some(15)
+        );
+        assert_eq!(
+            typo_val
+                .get("fonts")
+                .and_then(JsonValue::as_array)
+                .map(<[JsonValue]>::len),
+            Some(26)
+        );
+        let typo_raw = String::from_utf8_lossy(&body);
+        assert!(typo_raw.contains("Noto Rashi Hebrew"));
+        assert!(typo_raw.contains("Hebrew Letters & Punctuation"));
+        assert!(typo_raw.contains("Hebrew Vowelisation (Niqqud & Vocalised)"));
+        assert!(typo_raw.contains("Hebrew Rashi Script (27 Letters)"));
 
         let _ = fs::remove_dir_all(&root);
     }

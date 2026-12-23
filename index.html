@@ -764,6 +764,12 @@
     transform: translateY(8px); transition: all 0.2s ease; z-index: 140;
   }
   .toast.show { opacity: 1; transform: translateY(0); }
+  .sym-btn.is-rashi .ch { font-family: "Noto Rashi Hebrew", "Rashi", serif; direction: rtl; font-size: 20px; }
+  .sym-btn.is-hebrew .ch { font-family: "Noto Serif Hebrew", "Frank Ruhl Libre", serif; direction: rtl; font-size: 19px; }
+  .sa-layout-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 10px; }
+  .sa-layout-btn { justify-content: flex-start; text-align: left; font-size: 11.5px; }
+  .sa-preview-wrap { background: var(--paper); border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; align-items: center; justify-content: center; min-height: 220px; overflow: auto; }
+  .sa-preview-wrap svg { max-width: 100%; height: auto; }
 
   /* Responsive mobile / touch layout */
   @media (max-width: 980px) {
@@ -1057,16 +1063,28 @@
     </button>
   </div>
 
-  <!-- DIRECT INSERT IMAGE / PICTURE + UNIFIED 350+ 12-CATEGORY CROSS-EDITOR SYMBOL PICKER -->
+  <!-- DIRECT INSERT IMAGE / PICTURE + 535-SYMBOL 15-CATEGORY PICKER + WAVE Q TOOLS -->
   <div class="ribbon-group">
     <button class="btn btn-sm" id="btn-insert-image" title="Insert Image / Picture (.png, .jpg, .jpeg, .svg, .webp) across InkFlow, Folio Canvas &amp; Typeset Studio">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
       <span data-i18n="btn_insert_image">Insert Image</span>
     </button>
     <input type="file" id="input-image-file" accept=".png,.jpg,.jpeg,.svg,.webp,image/png,image/jpeg,image/svg+xml,image/webp" style="display:none;" aria-label="Choose image file">
-    <button class="btn btn-sm" id="btn-symbol-picker" title="Unified 350+ 12-Category Symbol Picker (Ctrl+Shift+S)">
+    <button class="btn btn-sm" id="btn-symbol-picker" title="Unified 535-Symbol 15-Category Picker incl. Hebrew, Niqqud &amp; Rashi (Ctrl+Shift+S)">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M18 4H6l6 8-6 8h12"/></svg>
-      <span data-i18n="btn_symbols">Symbols (350+)</span>
+      <span data-i18n="btn_symbols">Symbols (535)</span>
+    </button>
+    <button class="btn btn-sm" id="btn-smartart-gallery" title="FlowSketch 9-Layout Geometric SmartArt Gallery &amp; Business Card -> ISO A0 Multi-Scale">
+      <span>SmartArt (9)</span>
+    </button>
+    <button class="btn btn-sm" id="btn-formcast-templates" title="FormCast 50 Commercially-Safe Document Templates &amp; Mail Merge">
+      <span>FormCast (50)</span>
+    </button>
+    <button class="btn btn-sm" id="btn-localmuse-router" title="LocalMuse 66-Skill Always-On Auto-Router (mistral.rs / Ollama / Zero-LLM + Turbo-Eco q8_0)">
+      <span>LocalMuse (66)</span>
+    </button>
+    <button class="btn btn-sm" id="btn-pagelens-pdf" title="PageLens Pure-Rust PDF Toolkit &amp; Zero-TeX Native PDF 1.4">
+      <span>PageLens PDF</span>
     </button>
   </div>
 
@@ -1465,7 +1483,8 @@
       <div class="pane">
         <div class="pane-head">
           <span>Compiled Vector SVG (<span id="mmd-family-badge">flowchart</span>)</span>
-          <div style="display:flex;gap:5px;">
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button class="btn btn-sm btn-cobalt" id="btn-mmd-smartart">SmartArt Gallery (9)</button>
             <button class="btn btn-sm" id="btn-mmd-download">Download .svg</button>
             <button class="btn btn-sm btn-primary" id="btn-mmd-insert">Insert in Document</button>
           </div>
@@ -1610,51 +1629,76 @@
       <button type="button" class="btn btn-sm" data-jump-tab="latex">Open Typeset Studio &uarr;</button>
     </div>
     <div class="sc-card">
-      <h3>32-Lang 10 pt Code &amp; 423 Symbols <span class="pill-badge ok">SIL OFL 1.1</span></h3>
-      <p>Dedicated Inline Code &amp; 10 pt monospace Code Block buttons preserving indentation topology, 16+ SIL OFL commercial-safe fonts, 8&ndash;72 pt + custom sizes, direct Picture insertion, and all 423 symbols across 12 categories.</p>
-      <button type="button" class="btn btn-sm" id="btn-sc-symbols">Open 423 Symbols &uarr;</button>
+      <h3>535 Symbols (15 Categories) &amp; Hebrew / Rashi <span class="pill-badge ok">26 SIL OFL Fonts</span></h3>
+      <p>Dedicated Inline Code &amp; 10 pt Code Block buttons, 26 SIL OFL commercial-safe fonts (incl. <code>Noto Rashi Hebrew</code>, <code>Noto Serif Hebrew</code>, <code>Frank Ruhl Libre</code>), and all 535 symbols across 15 categories including Hebrew Letters, Niqqud Vowelisation, and 27-letter Rashi Script.</p>
+      <button type="button" class="btn btn-sm" id="btn-sc-symbols">Open 535 Symbols &uarr;</button>
     </div>
     <div class="sc-card">
-      <h3>GridCalc · DataLoom · VectorPlot <span class="pill-badge cobalt">.xlsx / .csv / .svg</span></h3>
-      <p>Live offline spreadsheet engine with <code>AA+</code> columns (<code>SUM</code>, <code>AVERAGE</code>, <code>XLOOKUP</code>, <code>INDEX/MATCH</code>, <code>SUMIFS</code>, <code>IFERROR</code>), DataLoom Pivot Tables, Okabe&ndash;Ito VectorPlot charts, 4 MIT stencils, and TabulaPress <code>\diagbox</code> tables.</p>
+      <h3>FlowSketch 9-Layout SmartArt &amp; Multi-Scale Vector <span class="pill-badge accent">Card &rarr; ISO A0</span></h3>
+      <p>Build Chevron, Cycle, Pyramid, Funnel, 2/3-Set Venn, 2&times;2 Matrix, Radial Hub, Concentric Target &amp; Pillar Cards with 4 publication palettes and exact optical vector scaling from Business Card (85&times;55 mm) to ISO A0 Poster (841&times;1189 mm) with 3 mm print bleed.</p>
+      <button type="button" class="btn btn-sm" id="btn-sc-smartart">Open SmartArt Gallery &uarr;</button>
+    </div>
+    <div class="sc-card">
+      <h3>LocalMuse 66-Skill Always-On Auto-Router <span class="pill-badge cobalt">Turbo-Eco q8_0</span></h3>
+      <p>66 built-in skills across 11 Suites (Suites A&ndash;K) with zero-setup Auto-Routing (Top 3 &le;450 tokens) or manual pin across <code>mistral.rs</code> (<code>127.0.0.1:1234</code>), Ollama (<code>127.0.0.1:11434</code>), or Zero-LLM Deterministic Rust under a 16 GB RAM budget.</p>
+      <button type="button" class="btn btn-sm" id="btn-sc-localmuse">Open LocalMuse (66) &uarr;</button>
+    </div>
+    <div class="sc-card">
+      <h3>FormCast (50 Templates) &amp; PageLens PDF Toolkit <span class="pill-badge">.pdf / Mail Merge</span></h3>
+      <p>50 commercially-safe templates across 6 categories + CSV/TSV/JSON mail merge, paired with PageLens pure-Rust PDF merge, split, rotate, annotations, watermarks, metadata scrub, and Zero-TeX Native PDF 1.4 writer.</p>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm" id="btn-sc-templates">Browse 50 Templates &uarr;</button>
+        <button type="button" class="btn btn-sm" id="btn-sc-pagelens">PageLens PDF &uarr;</button>
+      </div>
+    </div>
+    <div class="sc-card">
+      <h3>GridCalc · DataLoom · StatLens · VectorPlot <span class="pill-badge cobalt">.xlsx / .csv / .svg</span></h3>
+      <p>Live offline spreadsheet engine with <code>AA+</code> columns, DataLoom reproducible ETL pipelines, StatLens parametric/non-parametric statistics &amp; survival/ROC tests, Okabe&ndash;Ito VectorPlot charts, and TabulaPress <code>\diagbox</code> tables.</p>
       <button type="button" class="btn btn-sm" data-jump-tab="data">Open GridCalc &amp; Visuals &uarr;</button>
     </div>
     <div class="sc-card">
-      <h3>FlowSketch SVG &amp; SlideCraft <span class="pill-badge">.svg / .pptx</span></h3>
-      <p>Compile flowcharts, sequence, state, class, ER, and pie diagrams directly into crisp vector SVG &amp; OOXML <code>&lt;asvg:svgBlip&gt;</code>, plus build 16:9 SlideCraft decks with speaker notes and full-screen presentation.</p>
-      <button type="button" class="btn btn-sm" data-jump-tab="mermaid">Open FlowSketch SVG &uarr;</button>
+      <h3>hey-ho Exclusive Pure-Rust Modules <span class="pill-badge ok">0 External Crates</span></h3>
+      <p><strong>NexusGraph</strong> (<code>[[wikilinks]]</code>, Zettelkasten UIDs &amp; SVG maps), <strong>MemoDeck</strong> (SM-2 <code>.apkg</code>/TSV flashcards), <strong>PolyMorph</strong> (19-format converter incl. PDF), <strong>ProofSeal</strong> (SHA-256 tamper-evident receipts), and <strong>TrackBoard</strong> (Kanban &amp; Gantt SVG).</p>
+      <button type="button" class="btn btn-sm" data-jump-tab="binder">Open QuillBinder &amp; Tools &uarr;</button>
     </div>
     <div class="sc-card">
-      <h3>CiteVault &amp; QuillBinder <span class="pill-badge">.bib / .ris / .scriv</span></h3>
-      <p>Clean double-brace BibTeX entries, format across 6 CSL 1.0.2 styles (APA 7, Nature, Vancouver, IEEE, Chicago, Harvard), and organize book-length manuscripts inside QuillBinder &amp; Corkboard cards.</p>
+      <h3>CiteVault &amp; SlideCraft &amp; SceneScript <span class="pill-badge">.bib / .pptx / .fountain</span></h3>
+      <p>Clean double-brace BibTeX entries across 6 CSL 1.0.2 styles, compile 16:9 SlideCraft decks (<code>.pptx</code>, Beamer, Reveal HTML + 125&ndash;135 wpm pacing), and format SceneScript Fountain screenplays offline.</p>
       <button type="button" class="btn btn-sm" data-jump-tab="bib">Open CiteVault &uarr;</button>
     </div>
     <div class="sc-card">
-      <h3>ShieldScan · CipherGate · CareKit <span class="pill-badge ok">Air-Gapped</span></h3>
-      <p>ShieldScan catches phishing/homograph links, secrets, payment cards &amp; POPIA/PHI tokens (<code>PAT</code>/<code>SUBJ</code>/<code>MRN</code>); CipherGate locks projects with 600k PBKDF2-SHA256 &amp; backoff; CareKit runs offline <code>HH-E*</code> diagnostics and setup/uninstall wizards.</p>
+      <h3>ShieldScan · CipherGate · CareKit Rootless <span class="pill-badge ok">Strict Zero-Sudo</span></h3>
+      <p>Refuses root/sudo/Admin execution; ShieldScan blocks phishing/homographs &amp; POPIA/PHI tokens; CipherGate enforces 600k PBKDF2-SHA256 + HKDF v2; OmniSync/ChronoDiff delivers 3-way merge &amp; 6-digit PIN LAN; CareKit provides zero-sudo tool guides.</p>
       <button type="button" class="btn btn-sm" data-jump-tab="audit">Open StyleGuard &amp; ShieldScan &uarr;</button>
     </div>
   </div>
 
   <div class="sc-cli-box">
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-      <strong style="font-size:14px;">Native Rust CLI &amp; Local Studio Server Reference (<code>1.7 MB</code> Zero-Dependency Binary)</strong>
+      <strong style="font-size:14px;">Native Rust CLI &amp; Local Studio Server Reference (Zero-Dependency Rootless Binary)</strong>
       <span class="pill-badge accent">Pure Rust std-only · RUSTFLAGS="-D warnings"</span>
     </div>
-    <pre><code># Build once from source (100% offline, 0 external dependencies)
+    <pre><code># Build once from source (100% offline, 0 external dependencies, strictly rootless)
 cargo build --release --bin hey-ho --offline
 
-# Convert InkFlow / Typeset / QuillBinder projects via PolyMorph engine
-hey-ho build thesis.md --fmt docx -o thesis.docx          # Folio OOXML: OMML math, hyperlinks, i..N-&gt;1..N, 10pt code
-hey-ho build thesis.md --fmt latex -o thesis.tex          # Typeset Studio: Booktabs, pdflscape, hyperref, listings
-hey-ho build thesis.md --fmt odt -o thesis.odt            # OpenDocument 1.2 + clickable xlink:href
-hey-ho build slides.md --fmt pptx -o deck.pptx            # SlideCraft 16:9 presentation with speaker notes
-hey-ho omml '\frac{1}{2} + \sqrt[3]{x^2}' --display       # Bidirectional LaTeX &lt;-&gt; OOXML &lt;m:oMath&gt;
-hey-ho preflight kdp --pages 380 --stock cream            # PressForge spine width &amp; PDF/A-2b preflight
-hey-ho privacy manuscript.tex --json                      # ShieldScan POPIA / PHI / secret zero-leak gate
-hey-ho ai-skills list                                     # LocalMuse 15 offline AI skills (127.0.0.1 local engine)
-hey-ho install-status &amp;&amp; hey-ho doctor                    # CareKit installation &amp; HH-E001..HH-E012 health check
-hey-ho serve --port 8080                                  # Launch loopback-only Studio with jailed Atlas Explorer</code></pre>
+# PolyMorph Universal Build &amp; PageLens Zero-TeX PDF Toolkit
+hey-ho build thesis.md --fmt docx -o thesis.docx                           # Folio OOXML: OMML math, i..N-&gt;1..N, 10pt code
+hey-ho pdf native thesis.md -o thesis.pdf                                  # PageLens Zero-TeX Native PDF 1.4 writer
+hey-ho pdf merge ch1.pdf ch2.pdf -o book.pdf &amp;&amp; hey-ho pdf scrub book.pdf -o clean.pdf
+
+# FlowSketch 9-Layout SmartArt &amp; Multi-Scale Vector (Business Card -&gt; ISO A0 Poster)
+hey-ho smartart chevron outline.md -o flow.svg --palette okabe_ito --medium a0_poster --bleed
+hey-ho vector-scale fig.svg -o card.svg --medium business_card --bleed &amp;&amp; hey-ho dpi-check fig.png 85 55 business_card
+
+# LocalMuse 66-Skill Auto-Router (mistral.rs / Ollama / Zero-LLM + Turbo-Eco q8_0) &amp; FormCast 50 Templates
+hey-ho ai-skills auto "check citations &amp; readability" --file thesis.md --model smollm2:1.7b-q8_0
+hey-ho templates list --json &amp;&amp; hey-ho templates mail-merge invite.md --data guests.csv --out-dir merged/
+
+# OmniSync Collab, CareKit Zero-Sudo Guide &amp; hey-ho Exclusive Modules (NexusGraph, MemoDeck, TrackBoard, ProofSeal)
+hey-ho collab merge base.md ours.md theirs.md -o merged.md &amp;&amp; hey-ho collab lan-pin
+hey-ho graph ./notes --svg-out map.svg &amp;&amp; hey-ho flashcards export-apkg notes.md -o deck.apkg
+hey-ho kanban gantt board.md -o roadmap.svg &amp;&amp; hey-ho provenance seal ledger.json --input thesis.md --output thesis.pdf
+hey-ho doctor --guide &amp;&amp; hey-ho serve --port 8080                          # CareKit zero-sudo guide + Loopback Studio</code></pre>
   </div>
 </section>
 
@@ -1707,16 +1751,16 @@ hey-ho serve --port 8080                                  # Launch loopback-only
   </div>
 </div>
 
-<!-- MODAL 3: UNIFIED 350+ 12-CATEGORY CROSS-EDITOR SYMBOL PICKER -->
+<!-- MODAL 3: UNIFIED 535-SYMBOL 15-CATEGORY CROSS-EDITOR SYMBOL PICKER (INCL. HEBREW / NIQQUD / RASHI) -->
 <div class="modal-backdrop" id="modal-symbols" role="dialog" aria-modal="true" aria-labelledby="title-symbols">
   <div class="modal wide">
     <div class="modal-head">
-      <h3 id="title-symbols">Unified Cross-Editor Symbol Picker (<span id="sym-total-count">0</span> Symbols · 12 Categories)</h3>
+      <h3 id="title-symbols">Unified Cross-Editor Symbol Picker (<span id="sym-total-count">535</span> Symbols · 15 Categories · Hebrew / Niqqud / Rashi)</h3>
       <button class="btn btn-sm btn-ghost" data-close-modal="modal-symbols">&times;</button>
     </div>
     <div class="modal-body">
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <input type="search" id="sym-search" class="inp" style="flex:1;min-width:200px;" placeholder="Search symbol name, character, or LaTeX command (e.g. alpha, leq, integral, arrow, half)...">
+        <input type="search" id="sym-search" class="inp" style="flex:1;min-width:200px;" placeholder="Search 535 symbols (e.g. alpha, alef, kamatz, rashi, integral, arrow, half)...">
         <div class="segmented" role="group" aria-label="Symbol output mode">
           <button type="button" class="active" data-sym-mode="auto">Auto</button>
           <button type="button" data-sym-mode="unicode">Unicode</button>
@@ -1784,7 +1828,7 @@ hey-ho serve --port 8080                                  # Launch loopback-only
       <div class="finding-row"><span>Toggle Full-Screen Studio</span><span class="kbd">Ctrl + Shift + F</span></div>
       <div class="finding-row"><span>Insert Inline Code</span><span class="kbd">Ctrl + E</span></div>
       <div class="finding-row"><span>Insert 32-Language 10 pt Code Block</span><span class="kbd">Ctrl + Shift + C</span></div>
-      <div class="finding-row"><span>Open 350+ Cross-Editor Symbol Picker</span><span class="kbd">Ctrl + Shift + S</span></div>
+      <div class="finding-row"><span>Open 535-Symbol 15-Category Picker (incl. Hebrew/Niqqud/Rashi)</span><span class="kbd">Ctrl + Shift + S</span></div>
       <div class="finding-row"><span>Bold / Italic Selection</span><span><span class="kbd">Ctrl + B</span> / <span class="kbd">Ctrl + I</span></span></div>
       <div class="finding-row"><span>Cycle Theme (Light &rarr; Dark &rarr; Sepia)</span><span class="kbd">Ctrl + Shift + T</span></div>
       <div class="finding-row"><span>Save Workspace to IndexedDB</span><span class="kbd">Ctrl + S</span></div>
@@ -1970,6 +2014,164 @@ hey-ho serve --port 8080                                  # Launch loopback-only
   </div>
 </div>
 
+<!-- MODAL 13: FLOWSKETCH 9-LAYOUT SMARTART GALLERY + MULTI-SCALE VECTOR (BUSINESS CARD -> ISO A0) -->
+<div class="modal-backdrop" id="modal-smartart" role="dialog" aria-modal="true" aria-labelledby="title-smartart">
+  <div class="modal wide" style="max-width:980px;">
+    <div class="modal-head">
+      <h3 id="title-smartart">FlowSketch — 9-Layout Geometric SmartArt Gallery &amp; Multi-Scale Vector</h3>
+      <button class="btn btn-sm btn-ghost" data-close-modal="modal-smartart">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="sa-layout-grid" id="sa-layout-grid">
+        <button type="button" class="btn btn-sm btn-primary sa-layout-btn" data-sa-layout="chevron">1. Chevron Process</button>
+        <button type="button" class="btn btn-sm sa-layout-btn" data-sa-layout="cycle">2. Circular Cycle</button>
+        <button type="button" class="btn btn-sm sa-layout-btn" data-sa-layout="pyramid">3. Hierarchy Pyramid</button>
+        <button type="button" class="btn btn-sm sa-layout-btn" data-sa-layout="funnel">4. Inverted Funnel</button>
+        <button type="button" class="btn btn-sm sa-layout-btn" data-sa-layout="venn">5. 2/3-Set Venn</button>
+        <button type="button" class="btn btn-sm sa-layout-btn" data-sa-layout="matrix2x2">6. 2&times;2 Matrix</button>
+        <button type="button" class="btn btn-sm sa-layout-btn" data-sa-layout="radial">7. Radial Hub</button>
+        <button type="button" class="btn btn-sm sa-layout-btn" data-sa-layout="concentric">8. Concentric Target</button>
+        <button type="button" class="btn btn-sm sa-layout-btn" data-sa-layout="pillars">9. Pillar Cards</button>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+        <label style="font-size:12px;">Palette:
+          <select id="sa-palette" class="inp">
+            <option value="okabe_ito">Okabe-Ito (Colorblind-Safe)</option>
+            <option value="clinical_navy">Clinical Navy</option>
+            <option value="academic_sage">Academic Sage</option>
+            <option value="monochrome_print">Monochrome Print</option>
+          </select>
+        </label>
+        <label style="font-size:12px;">Physical Medium:
+          <select id="sa-medium" class="inp">
+            <option value="business_card">Business Card (85&times;55 mm · 600 DPI)</option>
+            <option value="journal_single">Journal 1-Col (89&times;68 mm · 600 DPI)</option>
+            <option value="journal_double">Journal 2-Col (183&times;120 mm · 600 DPI)</option>
+            <option value="a4_thesis" selected>A4 Thesis Plate (160&times;110 mm · 600 DPI)</option>
+            <option value="slide_16x9">16:9 Slide (338.7&times;190.5 mm · 300 DPI)</option>
+            <option value="a1_poster">ISO A1 Poster (594&times;841 mm · 300 DPI)</option>
+            <option value="a0_poster">ISO A0 Poster (841&times;1189 mm · 300 DPI)</option>
+          </select>
+        </label>
+        <label style="font-size:12px;display:flex;align-items:center;gap:4px;">
+          <input type="checkbox" id="sa-bleed"> 3 mm Print Bleed
+        </label>
+        <span id="sa-medium-badge" class="pill-badge ok" style="margin-inline-start:auto;">A4 Thesis · 160&times;110 mm</span>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1.6fr;gap:10px;">
+        <div>
+          <label style="font-size:11.5px;color:var(--muted);display:block;margin-bottom:4px;">Bullet Outline (<code># Title</code> + <code>- Label | Subtitle</code>)</label>
+          <textarea id="sa-outline" class="code-editor" style="height:230px;border:1px solid var(--border);border-radius:8px;padding:8px;"># Multi-Caller Exome CNV Workflow
+- Capture &amp; QC | Target coverage &amp; GC normalization
+- Multi-Caller Ensemble | 8 orthogonal CNV/SV engines
+- Consensus &amp; ML Filter | Reciprocal overlap + CatBoost
+- Clinical Sign-Off | ACMG/ClinGen tiering &amp; trio review</textarea>
+        </div>
+        <div class="sa-preview-wrap" id="sa-svg-preview"></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span style="font-size:11.5px;color:var(--muted);">100% pure vector SVG · CLI parity: <code>hey-ho smartart &lt;layout&gt; outline.md -o out.svg --medium a0_poster</code></span>
+      <div style="display:flex;gap:6px;">
+        <button type="button" class="btn btn-sm" id="btn-sa-download">Download .svg</button>
+        <button type="button" class="btn btn-sm btn-primary" id="btn-sa-insert">1-Click Insert SVG</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL 14: LOCALMUSE 66-SKILL ALWAYS-ON AUTO-ROUTER (MISTRAL.RS / OLLAMA / ZERO-LLM + TURBO-ECO q8_0) -->
+<div class="modal-backdrop" id="modal-localmuse" role="dialog" aria-modal="true" aria-labelledby="title-localmuse">
+  <div class="modal wide" style="max-width:920px;">
+    <div class="modal-head">
+      <h3 id="title-localmuse">LocalMuse — 66-Skill Auto-Router (11 Suites · Turbo-Eco <code>q8_0</code>)</h3>
+      <button class="btn btn-sm btn-ghost" data-close-modal="modal-localmuse">&times;</button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <span class="pill-badge ok">Auto-Router Default (Top 3 &le;450 tok)</span>
+        <span class="pill-badge cobalt">Turbo-Eco q8_0 · &le;16 GB RAM</span>
+        <span class="pill-badge">mistral.rs (127.0.0.1:1234) &rarr; Ollama (127.0.0.1:11434) &rarr; Zero-LLM Rust</span>
+      </div>
+      <div style="display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:8px;">
+        <label style="font-size:12px;">Task Prompt
+          <input type="text" id="lm-prompt" class="inp" style="width:100%;" value="Audit citations, numeric grounding, and plain-English readability">
+        </label>
+        <label style="font-size:12px;">Skill Routing Mode
+          <select id="lm-pin" class="inp" style="width:100%;"><option value="auto" selected>Auto-Route (Default · 66 Skills)</option></select>
+        </label>
+        <label style="font-size:12px;">Local Backend / Model
+          <select id="lm-backend" class="inp" style="width:100%;">
+            <option value="mistral.rs · smollm2:1.7b-q8_0">Auto: mistral.rs (q8_0 · 2.1 GB)</option>
+            <option value="ollama · phi4-mini:q8_0">Ollama Loopback (phi4-mini:q8_0 · 4.2 GB)</option>
+            <option value="zero-llm · pure-rust">Zero-LLM Deterministic Pure-Rust (0 GB VRAM)</option>
+          </select>
+        </label>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button type="button" class="btn btn-sm btn-primary" id="btn-lm-route">Route Top Skills Now</button>
+        <span id="lm-cli-hint" style="font-size:11.5px;color:var(--muted);">CLI: <code>hey-ho ai-skills auto "..." --file draft.md --model smollm2:1.7b-q8_0</code></span>
+      </div>
+      <div id="lm-route-output"></div>
+      <div id="lm-skills-grid" style="max-height:240px;overflow:auto;border-top:1px solid var(--border);padding-top:8px;"></div>
+    </div>
+    <div class="modal-foot">
+      <span style="font-size:11.5px;color:var(--muted);">66 built-in skills across 11 Suites (Suites A&ndash;K) · 100% loopback / zero cloud telemetry.</span>
+      <button class="btn btn-sm" data-close-modal="modal-localmuse">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL 15: FORMCAST 50-TEMPLATE GALLERY -->
+<div class="modal-backdrop" id="modal-templates" role="dialog" aria-modal="true" aria-labelledby="title-templates">
+  <div class="modal wide" style="max-width:920px;">
+    <div class="modal-head">
+      <h3 id="title-templates">FormCast — 50 Commercially-Safe Document Templates &amp; Mail Merge</h3>
+      <button class="btn btn-sm btn-ghost" data-close-modal="modal-templates">&times;</button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:8px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <input type="search" id="fc-search" class="inp" style="flex:1;min-width:200px;" placeholder="Search 50 templates (thesis, grant, invoice, poster, screenplay, protocol)...">
+        <select id="fc-category" class="inp"><option value="all">All 6 Categories (50)</option></select>
+      </div>
+      <div id="fc-count-lbl" style="font-size:11.5px;color:var(--muted);"></div>
+      <div id="fc-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px;max-height:52vh;overflow:auto;"></div>
+    </div>
+    <div class="modal-foot">
+      <span style="font-size:11.5px;color:var(--muted);">CLI Mail Merge: <code>hey-ho templates mail-merge &lt;id&gt; --data records.csv --out-dir merged/</code></span>
+      <button class="btn btn-sm" data-close-modal="modal-templates">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL 16: PAGELENS PDF TOOLKIT & MULTI-SCALE VECTOR MATRIX -->
+<div class="modal-backdrop" id="modal-pagelens" role="dialog" aria-modal="true" aria-labelledby="title-pagelens">
+  <div class="modal wide" style="max-width:860px;">
+    <div class="modal-head">
+      <h3 id="title-pagelens">PageLens PDF Toolkit &amp; Multi-Scale Vector (Business Card &rarr; ISO A0)</h3>
+      <button class="btn btn-sm btn-ghost" data-close-modal="modal-pagelens">&times;</button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+      <div class="finding-row sev-ok">
+        <span><strong>PageLens Pure-Rust PDF 1.4 Engine (Zero External Dependencies):</strong> Zero-TeX Native PDF writer plus merge, split, rotate, sticky notes &amp; highlights, diagonal watermarks, headers/footers, metadata editor, and privacy metadata scrubber.</span>
+      </div>
+      <pre style="margin:0;padding:10px;border-radius:8px;background:var(--code-bg);border:1px solid var(--code-border);font-size:11.5px;overflow:auto;"><code>hey-ho pdf native manuscript.md -o paper.pdf                     # Zero-TeX pure-Rust PDF 1.4
+hey-ho pdf merge a.pdf b.pdf -o combined.pdf                     # Lossless multi-PDF merge
+hey-ho pdf split combined.pdf --pages 1-3,5 -o extract.pdf       # Exact page-range extraction
+hey-ho pdf rotate extract.pdf --degrees 90 -o rotated.pdf        # Page rotation
+hey-ho pdf annotate rotated.pdf --page 1 --text "Check CI" -o ann.pdf
+hey-ho pdf stamp ann.pdf --watermark "DRAFT" --page-numbers -o stamped.pdf
+hey-ho pdf scrub stamped.pdf -o anonymous.pdf                    # Strip /Info metadata</code></pre>
+      <h4 style="margin:4px 0 0;font-size:13px;">Multi-Scale Vector Physical Media Matrix (Business Card 85&times;55 mm &rarr; ISO A0 841&times;1189 mm)</h4>
+      <div id="pl-media-table"></div>
+    </div>
+    <div class="modal-foot">
+      <span style="font-size:11.5px;color:var(--muted);">Strict rootless execution · <code>hey-ho vector-scale</code> + <code>hey-ho dpi-check</code></span>
+      <button class="btn btn-sm" data-close-modal="modal-pagelens">Close</button>
+    </div>
+  </div>
+</div>
+
 <!-- CIPHERGATE WORKSPACE LOCK OVERLAY -->
 <div class="lock-overlay" id="hh-lock-overlay" role="dialog" aria-modal="true" aria-labelledby="title-lock-overlay">
   <div class="lock-card">
@@ -2007,15 +2209,25 @@ window.HeyHoData = (function () {
     { id: 'Inter', label: 'Inter (Modern Editorial Sans · SIL OFL 1.1)', alias: 'Segoe UI', stack: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', kind: 'sans' },
     { id: 'IBM Plex Sans', label: 'IBM Plex Sans (Technical Sans · SIL OFL 1.1)', alias: 'Calibri', stack: '"IBM Plex Sans", "Inter", system-ui, sans-serif', kind: 'sans' },
     { id: 'IBM Plex Serif', label: 'IBM Plex Serif (Editorial Serif · SIL OFL 1.1)', alias: 'Cambria', stack: '"IBM Plex Serif", Georgia, serif', kind: 'serif' },
-    { id: 'IBM Plex Mono', label: 'IBM Plex Mono (Technical Mono · SIL OFL 1.1)', alias: 'Consolas', stack: '"IBM Plex Mono", ui-monospace, monospace', kind: 'mono' },
     { id: 'Source Serif 4', label: 'Source Serif 4 (Monograph Serif · SIL OFL 1.1)', alias: 'Georgia', stack: '"Source Serif 4", "Source Serif Pro", Georgia, serif', kind: 'serif' },
     { id: 'Source Sans 3', label: 'Source Sans 3 (Clean Report Sans · SIL OFL 1.1)', alias: 'Calibri', stack: '"Source Sans 3", "Source Sans Pro", system-ui, sans-serif', kind: 'sans' },
     { id: 'EB Garamond', label: 'EB Garamond (Classical Book Serif · SIL OFL 1.1)', alias: 'Garamond', stack: '"EB Garamond", Garamond, Georgia, serif', kind: 'serif' },
+    { id: 'Libertinus Serif', label: 'Libertinus Serif (Academic Book Serif · SIL OFL 1.1)', alias: 'Georgia', stack: '"Libertinus Serif", Georgia, serif', kind: 'serif' },
+    { id: 'Latin Modern Roman', label: 'Latin Modern Roman (TeX Serif · GUST Permissive)', alias: 'Computer Modern', stack: '"Latin Modern Roman", "Computer Modern", Georgia, serif', kind: 'serif' },
     { id: 'STIX Two Text', label: 'STIX Two Text (Scientific & Math Serif · SIL OFL 1.1)', alias: 'Cambria Math', stack: '"STIX Two Text", "STIX Two Math", Georgia, serif', kind: 'serif' },
     { id: 'JetBrains Mono', label: 'JetBrains Mono (Code Mono · SIL OFL 1.1)', alias: 'Consolas', stack: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace', kind: 'mono' },
     { id: 'Fira Code', label: 'Fira Code (Ligature Code Mono · SIL OFL 1.1)', alias: 'Consolas', stack: '"Fira Code", ui-monospace, SFMono-Regular, monospace', kind: 'mono' },
+    { id: 'Source Code Pro', label: 'Source Code Pro (Editorial Code Mono · SIL OFL 1.1)', alias: 'Consolas', stack: '"Source Code Pro", ui-monospace, monospace', kind: 'mono' },
     { id: 'Noto Sans', label: 'Noto Sans (Global & RTL Sans · SIL OFL 1.1)', alias: 'Arial', stack: '"Noto Sans", "Noto Sans Arabic", "Noto Sans Hebrew", sans-serif', kind: 'sans' },
-    { id: 'Noto Serif', label: 'Noto Serif (Global & RTL Serif · SIL OFL 1.1)', alias: 'Times New Roman', stack: '"Noto Serif", Georgia, serif', kind: 'serif' }
+    { id: 'Noto Serif', label: 'Noto Serif (Global & RTL Serif · SIL OFL 1.1)', alias: 'Times New Roman', stack: '"Noto Serif", Georgia, serif', kind: 'serif' },
+    { id: 'Noto Rashi Hebrew', label: 'Noto Rashi Hebrew (Rashi Script · SIL OFL 1.1)', alias: 'Rashi', stack: '"Noto Rashi Hebrew", "Rashi", serif', kind: 'hebrew-rashi' },
+    { id: 'Noto Serif Hebrew', label: 'Noto Serif Hebrew (Hebrew Serif · SIL OFL 1.1)', alias: 'Frank Ruhl Libre', stack: '"Noto Serif Hebrew", "Frank Ruhl Libre", serif', kind: 'hebrew-serif' },
+    { id: 'Frank Ruhl Libre', label: 'Frank Ruhl Libre (Classical Hebrew · SIL OFL 1.1)', alias: 'Noto Serif Hebrew', stack: '"Frank Ruhl Libre", "Noto Serif Hebrew", serif', kind: 'hebrew-serif' },
+    { id: 'Calibri', label: 'Calibri (System-Ref Alias -> Carlito)', alias: 'Carlito', stack: '"Calibri", "Carlito", sans-serif', kind: 'sans' },
+    { id: 'Times New Roman', label: 'Times New Roman (System-Ref Alias -> Liberation Serif)', alias: 'Liberation Serif', stack: '"Times New Roman", "Liberation Serif", serif', kind: 'serif' },
+    { id: 'Arial', label: 'Arial (System-Ref Alias -> Liberation Sans)', alias: 'Liberation Sans', stack: '"Arial", "Liberation Sans", sans-serif', kind: 'sans' },
+    { id: 'Georgia', label: 'Georgia (System-Ref Alias -> Caladea)', alias: 'Caladea', stack: '"Georgia", "Caladea", serif', kind: 'serif' },
+    { id: 'Consolas', label: 'Consolas (System-Ref Alias -> JetBrains Mono)', alias: 'JetBrains Mono', stack: '"Consolas", "JetBrains Mono", monospace', kind: 'mono' }
   ];
 
   const FONT_SIZES_PT = [8, 9, 10, 10.5, 11, 12, 13, 14, 16, 18, 20, 22, 24, 28, 32, 36, 42, 48, 56, 64, 72];
@@ -2055,190 +2267,8 @@ window.HeyHoData = (function () {
     { id: 'diff', name: 'Unified Diff', ext: '.diff', sample: '--- a/manuscript.md\n+++ b/manuscript.md\n@@ -1,2 +1,2 @@\n-Old sensitivity: 84.1%\n+Validated sensitivity: 91.8%' }
   ];
 
-  /* 12-Category Unified Cross-Editor Symbol Catalog (410+ Symbols)
-   * Format per category: [unicodeChar, latexCommand, searchableName]
-   */
-  const SYMBOL_CATEGORIES = [
-    {
-      id: 'greek',
-      label: 'Greek Lower/Upper',
-      items: [
-        ['α','\\alpha','alpha lower'],['β','\\beta','beta lower'],['γ','\\gamma','gamma lower'],['δ','\\delta','delta lower'],
-        ['ε','\\varepsilon','varepsilon lower'],['ϵ','\\epsilon','epsilon lunate'],['ζ','\\zeta','zeta lower'],['η','\\eta','eta lower'],
-        ['θ','\\theta','theta lower'],['ϑ','\\vartheta','vartheta variant'],['ι','\\iota','iota lower'],['κ','\\kappa','kappa lower'],
-        ['ϰ','\\varkappa','varkappa variant'],['λ','\\lambda','lambda lower'],['μ','\\mu','mu lower'],['ν','\\nu','nu lower'],
-        ['ξ','\\xi','xi lower'],['ο','o','omicron lower'],['π','\\pi','pi lower'],['ϖ','\\varpi','varpi variant'],
-        ['ρ','\\rho','rho lower'],['ϱ','\\varrho','varrho variant'],['σ','\\sigma','sigma lower'],['ς','\\varsigma','final sigma'],
-        ['τ','\\tau','tau lower'],['υ','\\upsilon','upsilon lower'],['φ','\\varphi','varphi lower'],['ϕ','\\phi','phi straight'],
-        ['χ','\\chi','chi lower'],['ψ','\\psi','psi lower'],['ω','\\omega','omega lower'],['ϝ','\\digamma','digamma'],
-        ['Α','A','Alpha upper'],['Β','B','Beta upper'],['Γ','\\Gamma','Gamma upper'],['Δ','\\Delta','Delta upper'],
-        ['Ε','E','Epsilon upper'],['Ζ','Z','Zeta upper'],['Η','H','Eta upper'],['Θ','\\Theta','Theta upper'],
-        ['Ι','I','Iota upper'],['Κ','K','Kappa upper'],['Λ','\\Lambda','Lambda upper'],['Μ','M','Mu upper'],
-        ['Ν','N','Nu upper'],['Ξ','\\Xi','Xi upper'],['Ο','O','Omicron upper'],['Π','\\Pi','Pi upper'],
-        ['Ρ','P','Rho upper'],['Σ','\\Sigma','Sigma upper'],['Τ','T','Tau upper'],['Υ','\\Upsilon','Upsilon upper'],
-        ['Φ','\\Phi','Phi upper'],['Χ','X','Chi upper'],['Ψ','\\Psi','Psi upper'],['Ω','\\Omega','Omega upper']
-      ]
-    },
-    {
-      id: 'operators',
-      label: 'Operators',
-      items: [
-        ['±','\\pm','plus minus'],['∓','\\mp','minus plus'],['×','\\times','times multiply'],['÷','\\div','divide'],
-        ['·','\\cdot','center dot'],['∗','\\ast','asterisk operator'],['∘','\\circ','ring composition'],['•','\\bullet','bullet operator'],
-        ['⊕','\\oplus','direct sum oplus'],['⊖','\\ominus','circled minus'],['⊗','\\otimes','tensor product otimes'],['⊘','\\oslash','circled slash'],
-        ['⊙','\\odot','circled dot'],['⊞','\\boxplus','box plus'],['⊟','\\boxminus','box minus'],['⊠','\\boxtimes','box times'],
-        ['⊡','\\boxdot','box dot'],['⋆','\\star','star operator'],['⋄','\\diamond','diamond operator'],['≀','\\wr','wreath product'],
-        ['∑','\\sum','summation'],['∏','\\prod','product'],['∐','\\coprod','coproduct'],['√','\\sqrt{}','square root'],
-        ['∛','\\sqrt[3]{}','cube root'],['∜','\\sqrt[4]{}','fourth root'],['∩','\\cap','intersection'],['∪','\\cup','union'],
-        ['⊎','\\uplus','multiset union'],['⊓','\\sqcap','square cap'],['⊔','\\sqcup','square cup'],['∖','\\setminus','set minus'],
-        ['△','\\triangle','symmetric diff triangle'],['▽','\\triangledown','inverted triangle'],['†','\\dagger','dagger'],['‡','\\ddagger','double dagger']
-      ]
-    },
-    {
-      id: 'relations',
-      label: 'Relations',
-      items: [
-        ['=','=','equals'],['≠','\\neq','not equal'],['≈','\\approx','approximately equal'],['≡','\\equiv','equivalent congruent'],
-        ['≢','\\not\\equiv','not equivalent'],['∼','\\sim','similar tilde'],['≃','\\simeq','asymptotically equal'],['≅','\\cong','congruent isomorphic'],
-        ['≆','\\ncong','not congruent'],['∝','\\propto','proportional to'],['<','<','less than'],['>','>','greater than'],
-        ['≤','\\leq','less than or equal'],['≥','\\geq','greater than or equal'],['≦','\\leqq','less over equal'],['≧','\\geqq','greater over equal'],
-        ['≪','\\ll','much less than'],['≫','\\gg','much greater than'],['≺','\\prec','precedes'],['≻','\\succ','succeeds'],
-        ['≼','\\preceq','precedes or equal'],['≽','\\succeq','succeeds or equal'],['⊥','\\perp','perpendicular orthogonal'],['∥','\\parallel','parallel'],
-        ['∦','\\nparallel','not parallel'],['⊢','\\vdash','proves turnstile'],['⊣','\\dashv','left turnstile'],['⊨','\\models','models entails'],
-        ['⊩','\\Vdash','forces'],['⋈','\\bowtie','natural join bowtie'],['≍','\\asymp','asymptotic'],['≐','\\doteq','approaches limit doteq'],
-        ['≜','\\triangleq','defined as triangle equal'],['≔','\\coloneqq','colon equals assign'],['≕','\\eqqcolon','equals colon'],['∣','\\mid','divides mid']
-      ]
-    },
-    {
-      id: 'sets_logic',
-      label: 'Sets & Logic',
-      items: [
-        ['∈','\\in','element of'],['∉','\\notin','not element of'],['∋','\\ni','contains member'],['∌','\\not\\ni','does not contain'],
-        ['⊂','\\subset','proper subset'],['⊃','\\supset','proper superset'],['⊆','\\subseteq','subset or equal'],['⊇','\\supseteq','superset or equal'],
-        ['⊄','\\not\\subset','not subset'],['⊅','\\not\\supset','not superset'],['⊈','\\nsubseteq','not subset equal'],['⊉','\\nsupseteq','not superset equal'],
-        ['⊊','\\subsetneq','strict subset neq'],['⊋','\\supsetneq','strict superset neq'],['∅','\\emptyset','empty set'],['∀','\\forall','for all universal'],
-        ['∃','\\exists','there exists'],['∄','\\nexists','does not exist'],['¬','\\neg','logical not'],['∧','\\land','logical and'],
-        ['∨','\\lor','logical or'],['⊻','\\veebar','exclusive or xor'],['⊼','\\barwedge','logical nand'],['⊽','\\bar\\vee','logical nor'],
-        ['⊤','\\top','tautology top'],['⊥','\\bot','contradiction bottom'],['ℕ','\\mathbb{N}','natural numbers'],['ℤ','\\mathbb{Z}','integers'],
-        ['ℚ','\\mathbb{Q}','rational numbers'],['ℝ','\\mathbb{R}','real numbers'],['ℂ','\\mathbb{C}','complex numbers'],['ℙ','\\mathbb{P}','probability space'],
-        ['𝔼','\\mathbb{E}','expectation'],['ℍ','\\mathbb{H}','quaternions'],['ℵ','\\aleph','aleph cardinal'],['℘','\\wp','weierstrass power set']
-      ]
-    },
-    {
-      id: 'calculus',
-      label: 'Calculus',
-      items: [
-        ['∂','\\partial','partial derivative'],['∇','\\nabla','nabla gradient del'],['∫','\\int','integral'],['∬','\\iint','double integral'],
-        ['∭','\\iiint','triple integral'],['∮','\\oint','contour integral'],['∯','\\oiint','surface integral'],['∰','\\oiiint','volume integral'],
-        ['∞','\\infty','infinity'],['′','\\prime','prime derivative'],['″','\\prime\\prime','second derivative'],['‴','\\prime\\prime\\prime','third derivative'],
-        ['∆','\\Delta','laplacian finite diff'],['δ','\\delta','variation dirac'],['ℏ','\\hbar','reduced planck hbar'],['ℓ','\\ell','script l'],
-        ['ℜ','\\Re','real part'],['ℑ','\\Im','imaginary part'],['∠','\\angle','angle'],['∡','\\measuredangle','measured angle'],
-        ['∢','\\sphericalangle','spherical angle'],['∟','\\rightangle','right angle'],['∴','\\therefore','therefore'],['∵','\\because','because'],
-        ['∎','\\blacksquare','qed tombstone'],['□','\\square','d alembertian box'],['○','\\bigcirc','big circle'],['∝','\\propto','varies as']
-      ]
-    },
-    {
-      id: 'arrows',
-      label: 'Arrows',
-      items: [
-        ['←','\\leftarrow','left arrow'],['→','\\rightarrow','right arrow'],['↑','\\uparrow','up arrow'],['↓','\\downarrow','down arrow'],
-        ['↔','\\leftrightarrow','left right arrow'],['↕','\\updownarrow','up down arrow'],['↖','\\nwarrow','northwest arrow'],['↗','\\nearrow','northeast arrow'],
-        ['↘','\\searrow','southeast arrow'],['↙','\\swarrow','southwest arrow'],['⇐','\\Leftarrow','double left implies'],['⇒','\\Rightarrow','double right implies'],
-        ['⇑','\\Uparrow','double up arrow'],['⇓','\\Downarrow','double down arrow'],['⇔','\\Leftrightarrow','iff double arrow'],['⇕','\\Updownarrow','double up down'],
-        ['↦','\\mapsto','maps to'],['↤','\\mapsfrom','maps from'],['↪','\\hookrightarrow','hook right injection'],['↩','\\hookleftarrow','hook left'],
-        ['⇀','\\rightharpoonup','right harpoon up'],['⇁','\\rightharpoondown','right harpoon down'],['↼','\\leftharpoonup','left harpoon up'],['↽','\\leftharpoondown','left harpoon down'],
-        ['⇌','\\rightleftharpoons','equilibrium reaction'],['⇋','\\leftrightharpoons','reverse equilibrium'],['⟶','\\longrightarrow','long right arrow'],['⟵','\\longleftarrow','long left arrow'],
-        ['⟷','\\longleftrightarrow','long bidirectional'],['⟹','\\Longrightarrow','long implies'],['⟸','\\Longleftarrow','long implied by'],['⟺','\\Longleftrightarrow','long iff'],
-        ['⇝','\\rightsquigarrow','squiggly arrow'],['↠','\\twoheadrightarrow','surjection two head'],['↣','\\rightarrowtail','injection tail'],['↺','\\circlearrowleft','counterclockwise'],
-        ['↻','\\circlearrowright','clockwise']
-      ]
-    },
-    {
-      id: 'accents',
-      label: 'Accents',
-      items: [
-        ['á',"\\'a",'a acute'],['à','\\`a','a grave'],['â','\\^a','a circumflex'],['ä','\\"a','a umlaut diaeresis'],
-        ['ã','\\~a','a tilde'],['å','\\aa','a ring'],['ā','\\=a','a macron'],['é',"\\'e",'e acute'],
-        ['è','\\`e','e grave'],['ê','\\^e','e circumflex'],['ë','\\"e','e diaeresis'],['ē','\\=e','e macron'],
-        ['í',"\\'i",'i acute'],['ì','\\`i','i grave'],['î','\\^i','i circumflex'],['ï','\\"i','i diaeresis'],
-        ['ó',"\\'o",'o acute'],['ò','\\`o','o grave'],['ô','\\^o','o circumflex'],['ö','\\"o','o umlaut'],
-        ['õ','\\~o','o tilde'],['ø','\\o','o slash'],['ú',"\\'u",'u acute'],['ù','\\`u','u grave'],
-        ['û','\\^u','u circumflex'],['ü','\\"u','u umlaut'],['ñ','\\~n','n tilde'],['ç','\\c{c}','c cedilla'],
-        ['ß','\\ss','eszett sharp s'],['æ','\\ae','ae ligature'],['œ','\\oe','oe ligature'],['ł','\\l','l stroke'],
-        ['š','\\v{s}','s caron'],['ž','\\v{z}','z caron'],['č','\\v{c}','c caron'],['ř','\\v{r}','r caron']
-      ]
-    },
-    {
-      id: 'delimiters',
-      label: 'Delimiters',
-      items: [
-        ['(','(','left paren'],[')',')','right paren'],['[','[','left bracket'],[']',']','right bracket'],
-        ['{','\\{','left brace'],['}','\\}','right brace'],['⟨','\\langle','left angle bra'],['⟩','\\rangle','right angle ket'],
-        ['⌈','\\lceil','left ceiling'],['⌉','\\rceil','right ceiling'],['⌊','\\lfloor','left floor'],['⌋','\\rfloor','right floor'],
-        ['|','|','vertical bar abs'],['‖','\\|','double norm bar'],['⟦','\\llbracket','left white bracket'],['⟧','\\rrbracket','right white bracket'],
-        ['⌜','\\ulcorner','upper left corner'],['⌝','\\urcorner','upper right corner'],['⌞','\\llcorner','lower left corner'],['⌟','\\lrcorner','lower right corner'],
-        ['/','/','solidus slash'],['\\','\\backslash','backslash'],['⦅','\\llparenthesis','left white paren'],['⦆','\\rrparenthesis','right white paren']
-      ]
-    },
-    {
-      id: 'science',
-      label: 'Science & Units',
-      items: [
-        ['°','^{\\circ}','degree'],['℃','^{\\circ}\\mathrm{C}','degrees celsius'],['℉','^{\\circ}\\mathrm{F}','degrees fahrenheit'],['Å','\\mathrm{\\AA}','angstrom'],
-        ['µ','\\mu','micro prefix'],['Ω','\\Omega','ohm resistance'],['‰','\\textperthousand','per mille'],['‱','\\textpertenthousand','basis point'],
-        ['℧','\\mho','mho siemens'],['♂','\\male','male xy'],['♀','\\female','female xx'],['⊕','\\oplus','earth standard'],
-        ['☉','\\odot','solar mass sun'],['☿','\\mercury','mercury'],['⚛','\\mathrm{Atom}','atom symbol'],['⚗','\\mathrm{Assay}','alembic lab'],
-        ['☢','\\mathrm{Rad}','radiation'],['☣','\\mathrm{Bio}','biohazard'],['♯','\\sharp','sharp'],['♭','\\flat','flat'],
-        ['♮','\\natural','natural'],['μm','\\mu\\mathrm{m}','micrometer'],['nm','\\mathrm{nm}','nanometer'],['kb','\\mathrm{kb}','kilobase'],
-        ['Mb','\\mathrm{Mb}','megabase'],['bp','\\mathrm{bp}','base pair'],['pH','\\mathrm{pH}','acidity pH'],['χ²','\\chi^{2}','chi squared'],
-        ['R²','R^{2}','r squared coeff'],['kDa','\\mathrm{kDa}','kilodalton']
-      ]
-    },
-    {
-      id: 'typographic',
-      label: 'Typographic & Legal',
-      items: [
-        ['©','\\copyright','copyright'],['®','\\textregistered','registered trademark'],['™','\\texttrademark','trademark'],['℠','\\textservicemark','service mark'],
-        ['℗','\\textcircled{P}','phonogram sound'],['§','\\S','section sign'],['¶','\\P','pilcrow paragraph'],['№','\\textnumero','numero sign'],
-        ['…','\\ldots','horizontal ellipsis'],['⋯','\\cdots','centered ellipsis'],['⋮','\\vdots','vertical ellipsis'],['⋱','\\ddots','diagonal ellipsis'],
-        ['—','---','em dash'],['–','--','en dash'],['‐','-','hyphen'],['‑','\\nobreakdash-','nonbreaking hyphen'],
-        ['‘','`','left single quote'],['’',"'",'right single quote apostrophe'],['“','``','left double quote'],['”',"''",'right double quote'],
-        ['«','\\guillemotleft','left guillemet'],['»','\\guillemotright','right guillemet'],['‹','\\guilsinglleft','single left angle'],['›','\\guilsinglright','single right angle'],
-        ['•','\\textbullet','bullet point'],['·','\\textperiodcentered','interpunct middle dot'],['✓','\\checkmark','checkmark pass'],['✗','\\times','ballot cross fail'],
-        ['★','\\bigstar','filled star'],['☆','\\star','outline star'],['❖','\\diamond','ornament diamond'],['❧','\\textleaf','fleuron leaf']
-      ]
-    },
-    {
-      id: 'currency',
-      label: 'Currency',
-      items: [
-        ['$','\\$','us dollar'],['€','\\euro','euro'],['£','\\pounds','british pound sterling'],['¥','\\yen','japanese yen yuan'],
-        ['R','\\mathrm{ZAR}','south african rand'],['₹','\\mathrm{INR}','indian rupee'],['₩','\\mathrm{KRW}','korean won'],['₪','\\mathrm{ILS}','israeli shekel'],
-        ['₽','\\mathrm{RUB}','russian ruble'],['₿','\\mathrm{BTC}','bitcoin'],['¢','\\textcent','cent'],['¤','\\textcurrency','generic currency'],
-        ['ƒ','\\mathrm{fl}','florin guilder'],['฿','\\mathrm{THB}','thai baht'],['₫','\\mathrm{VND}','vietnamese dong'],['₴','\\mathrm{UAH}','ukrainian hryvnia'],
-        ['₦','\\mathrm{NGN}','nigerian naira'],['₵','\\mathrm{GHS}','ghanaian cedi'],['₲','\\mathrm{PYG}','guarani'],['₸','\\mathrm{KZT}','kazakh tenge'],
-        ['₺','\\mathrm{TRY}','turkish lira'],['₼','\\mathrm{AZN}','azerbaijani manat'],['₾','\\mathrm{GEL}','georgian lari'],['CHF','\\mathrm{CHF}','swiss franc']
-      ]
-    },
-    {
-      id: 'scripts_fracs',
-      label: 'Super/Subscripts & Fractions',
-      items: [
-        ['⁰','^{0}','superscript 0'],['¹','^{1}','superscript 1'],['²','^{2}','superscript 2 squared'],['³','^{3}','superscript 3 cubed'],
-        ['⁴','^{4}','superscript 4'],['⁵','^{5}','superscript 5'],['⁶','^{6}','superscript 6'],['⁷','^{7}','superscript 7'],
-        ['⁸','^{8}','superscript 8'],['⁹','^{9}','superscript 9'],['⁺','^{+}','superscript plus'],['⁻','^{-}','superscript minus'],
-        ['⁼','^{=}','superscript equals'],['⁽','^{(}','superscript lparen'],['⁾','^{)}','superscript rparen'],['ⁿ','^{n}','superscript n'],
-        ['ⁱ','^{i}','superscript i'],['₀','_{0}','subscript 0'],['₁','_{1}','subscript 1'],['₂','_{2}','subscript 2'],
-        ['₃','_{3}','subscript 3'],['₄','_{4}','subscript 4'],['₅','_{5}','subscript 5'],['₆','_{6}','subscript 6'],
-        ['₇','_{7}','subscript 7'],['₈','_{8}','subscript 8'],['₉','_{9}','subscript 9'],['₊','_{+}','subscript plus'],
-        ['₋','_{-}','subscript minus'],['₌','_{=}','subscript equals'],['₍','_{(}','subscript lparen'],['₎','_{)}','subscript rparen'],
-        ['ₐ','_{a}','subscript a'],['ₑ','_{e}','subscript e'],['ᵢ','_{i}','subscript i'],['ₙ','_{n}','subscript n'],
-        ['ₓ','_{x}','subscript x'],['½','\\frac{1}{2}','one half'],['⅓','\\frac{1}{3}','one third'],['⅔','\\frac{2}{3}','two thirds'],
-        ['¼','\\frac{1}{4}','one quarter'],['¾','\\frac{3}{4}','three quarters'],['⅕','\\frac{1}{5}','one fifth'],['⅛','\\frac{1}{8}','one eighth'],
-        ['⅜','\\frac{3}{8}','three eighths'],['⅝','\\frac{5}{8}','five eighths'],['⅞','\\frac{7}{8}','seven eighths'],['⅒','\\frac{1}{10}','one tenth']
-      ]
-    }
-  ];
+  /* 15-Category Unified Cross-Editor Symbol Catalog (535 Symbols incl. Hebrew, Niqqud & Rashi) */
+  const SYMBOL_CATEGORIES = [{"id": "greek", "label": "Greek Lower/Upper", "items": [["α", "\\alpha", "alpha"], ["β", "\\beta", "beta"], ["γ", "\\gamma", "gamma"], ["δ", "\\delta", "delta"], ["ε", "\\varepsilon", "varepsilon"], ["ϵ", "\\epsilon", "epsilon"], ["ζ", "\\zeta", "zeta"], ["η", "\\eta", "eta"], ["θ", "\\theta", "theta"], ["ϑ", "\\vartheta", "vartheta"], ["ι", "\\iota", "iota"], ["κ", "\\kappa", "kappa"], ["ϰ", "\\varkappa", "varkappa"], ["λ", "\\lambda", "lambda"], ["μ", "\\mu", "mu"], ["ν", "\\nu", "nu"], ["ξ", "\\xi", "xi"], ["ο", "o", "omicron"], ["π", "\\pi", "pi"], ["ϖ", "\\varpi", "varpi"], ["ρ", "\\rho", "rho"], ["ϱ", "\\varrho", "varrho"], ["σ", "\\sigma", "sigma"], ["ς", "\\varsigma", "varsigma"], ["τ", "\\tau", "tau"], ["υ", "\\upsilon", "upsilon"], ["φ", "\\varphi", "varphi"], ["ϕ", "\\phi", "phi"], ["χ", "\\chi", "chi"], ["ψ", "\\psi", "psi"], ["ω", "\\omega", "omega"], ["Α", "A", "Alpha"], ["Β", "B", "Beta"], ["Γ", "\\Gamma", "Gamma"], ["Δ", "\\Delta", "Delta"], ["Ε", "E", "Epsilon"], ["Ζ", "Z", "Zeta"], ["Η", "H", "Eta"], ["Θ", "\\Theta", "Theta"], ["Ι", "I", "Iota"], ["Κ", "K", "Kappa"], ["Λ", "\\Lambda", "Lambda"], ["Μ", "M", "Mu"], ["Ν", "N", "Nu"], ["Ξ", "\\Xi", "Xi"], ["Ο", "O", "Omicron"], ["Π", "\\Pi", "Pi"], ["Ρ", "P", "Rho"], ["Σ", "\\Sigma", "Sigma"], ["Τ", "T", "Tau"], ["Υ", "\\Upsilon", "Upsilon"], ["Φ", "\\Phi", "Phi"], ["Χ", "X", "Chi"], ["Ψ", "\\Psi", "Psi"], ["Ω", "\\Omega", "Omega"], ["Ϝ", "\\Digamma", "Digamma"]]}, {"id": "operators", "label": "Operators", "items": [["±", "\\pm", "plus-minus"], ["∓", "\\mp", "minus-plus"], ["×", "\\times", "times"], ["÷", "\\div", "divide"], ["·", "\\cdot", "center dot"], ["∗", "\\ast", "asterisk operator"], ["⋆", "\\star", "star operator"], ["∘", "\\circ", "composition ring"], ["•", "\\bullet", "bullet operator"], ["⊕", "\\oplus", "direct sum"], ["⊖", "\\ominus", "circled minus"], ["⊗", "\\otimes", "tensor product"], ["⊘", "\\oslash", "circled slash"], ["⊙", "\\odot", "Hadamard dot"], ["†", "\\dagger", "dagger"], ["‡", "\\ddagger", "double dagger"], ["∧", "\\wedge", "wedge"], ["∨", "\\vee", "vee"], ["∩", "\\cap", "intersection"], ["∪", "\\cup", "union"], ["⊎", "\\uplus", "multiset union"], ["⊓", "\\sqcap", "square cap"], ["⊔", "\\sqcup", "square cup"], ["∖", "\\setminus", "set minus"], ["≀", "\\wr", "wreath product"], ["◇", "\\diamond", "diamond operator"], ["△", "\\bigtriangleup", "big triangle up"], ["▽", "\\bigtriangledown", "big triangle down"], ["⊲", "\\triangleleft", "triangle left"], ["⊳", "\\triangleright", "triangle right"], ["⨿", "\\amalg", "amalgamation"], ["√", "\\sqrt{}", "square root"], ["∛", "\\sqrt[3]{}", "cube root"], ["∜", "\\sqrt[4]{}", "fourth root"]]}, {"id": "relations", "label": "Relations", "items": [["≠", "\\neq", "not equal"], ["≤", "\\leq", "less or equal"], ["≥", "\\geq", "greater or equal"], ["≪", "\\ll", "much less than"], ["≫", "\\gg", "much greater than"], ["≈", "\\approx", "approximately equal"], ["≡", "\\equiv", "identically equal"], ["≢", "\\not\\equiv", "not identical"], ["∼", "\\sim", "distributed as / tilde"], ["≃", "\\simeq", "asymptotically equal"], ["≅", "\\cong", "congruent"], ["≆", "\\ncong", "not congruent"], ["∝", "\\propto", "proportional to"], ["≜", "\\triangleq", "defined equal"], ["≔", "\\coloneqq", "colon equals"], ["≕", "\\eqqcolon", "equals colon"], ["≐", "\\doteq", "approaches limit"], ["≺", "\\prec", "precedes"], ["≻", "\\succ", "succeeds"], ["⪯", "\\preceq", "precedes or equal"], ["⪰", "\\succeq", "succeeds or equal"], ["⊥", "\\perp", "perpendicular / independent"], ["∥", "\\parallel", "parallel"], ["∦", "\\nparallel", "not parallel"], ["∣", "\\mid", "divides / conditional"], ["∤", "\\nmid", "does not divide"], ["⋈", "\\bowtie", "natural join"], ["⋉", "\\ltimes", "left semidirect"], ["⋊", "\\rtimes", "right semidirect"], ["⌢", "\\frown", "frown"], ["⌣", "\\smile", "smile"], ["≍", "\\asymp", "asymptotic"], ["≲", "\\lesssim", "less than or similar"], ["≳", "\\gtrsim", "greater than or similar"], ["≦", "\\leqq", "less over equal"], ["≧", "\\geqq", "greater over equal"]]}, {"id": "sets_logic", "label": "Sets & Logic", "items": [["∈", "\\in", "element of"], ["∉", "\\notin", "not element of"], ["∋", "\\ni", "contains as member"], ["∌", "\\not\\ni", "does not contain"], ["⊂", "\\subset", "proper subset"], ["⊃", "\\supset", "proper superset"], ["⊆", "\\subseteq", "subset or equal"], ["⊇", "\\supseteq", "superset or equal"], ["⊄", "\\not\\subset", "not subset"], ["⊈", "\\nsubseteq", "not subset or equal"], ["⊉", "\\nsupseteq", "not superset or equal"], ["⊊", "\\subsetneq", "strict subset"], ["⊋", "\\supsetneq", "strict superset"], ["∅", "\\emptyset", "empty set"], ["∀", "\\forall", "for all"], ["∃", "\\exists", "there exists"], ["∄", "\\nexists", "there does not exist"], ["¬", "\\neg", "logical not"], ["⊤", "\\top", "tautology top"], ["⊢", "\\vdash", "proves turnstile"], ["⊣", "\\dashv", "left tack"], ["⊨", "\\models", "entails / models"], ["⊭", "\\nvDash", "does not model"], ["∴", "\\therefore", "therefore"], ["∵", "\\because", "because"], ["ℕ", "\\mathbb{N}", "natural numbers"], ["ℤ", "\\mathbb{Z}", "integers"], ["ℚ", "\\mathbb{Q}", "rationals"], ["ℝ", "\\mathbb{R}", "real numbers"], ["ℂ", "\\mathbb{C}", "complex numbers"], ["ℙ", "\\mathbb{P}", "probability measure"], ["𝔼", "\\mathbb{E}", "expectation"], ["ℵ", "\\aleph", "aleph cardinal"], ["℘", "\\wp", "Weierstrass power set"]]}, {"id": "calculus", "label": "Calculus & Linear Algebra", "items": [["∑", "\\sum", "summation"], ["∏", "\\prod", "product"], ["∐", "\\coprod", "coproduct"], ["∫", "\\int", "integral"], ["∬", "\\iint", "double integral"], ["∭", "\\iiint", "triple integral"], ["∮", "\\oint", "contour integral"], ["∯", "\\oiint", "surface integral"], ["∂", "\\partial", "partial derivative"], ["∇", "\\nabla", "nabla / gradient"], ["∞", "\\infty", "infinity"], ["ℓ", "\\ell", "script l"], ["′", "'", "prime"], ["″", "''", "double prime"], ["‴", "'''", "triple prime"], ["∆", "\\Delta", "Laplacian / increment"], ["□", "\\Box", "d'Alembertian / QED"], ["■", "\\blacksquare", "filled QED"], ["⊤", "^\\top", "matrix transpose"], ["†", "^\\dagger", "Hermitian adjoint"], ["⊗", "\\otimes", "Kronecker product"], ["⊕", "\\oplus", "block direct sum"], ["‖", "\\|", "matrix/vector norm"], ["⟨", "\\langle", "bra angle"], ["⟩", "\\rangle", "ket angle"], ["ℜ", "\\Re", "real part"], ["ℑ", "\\Im", "imaginary part"], ["ℏ", "\\hbar", "reduced Planck constant"]]}, {"id": "arrows", "label": "Arrows", "items": [["→", "\\rightarrow", "right arrow"], ["←", "\\leftarrow", "left arrow"], ["↑", "\\uparrow", "up arrow"], ["↓", "\\downarrow", "down arrow"], ["↔", "\\leftrightarrow", "left-right arrow"], ["↕", "\\updownarrow", "up-down arrow"], ["⇒", "\\Rightarrow", "implies right double"], ["⇐", "\\Leftarrow", "implied by left double"], ["⇑", "\\Uparrow", "up double arrow"], ["⇓", "\\Downarrow", "down double arrow"], ["⇔", "\\Leftrightarrow", "if and only if"], ["⇕", "\\Updownarrow", "up-down double arrow"], ["↦", "\\mapsto", "maps to"], ["⟼", "\\longmapsto", "long maps to"], ["⟶", "\\longrightarrow", "long right arrow"], ["⟵", "\\longleftarrow", "long left arrow"], ["⟷", "\\longleftrightarrow", "long left-right arrow"], ["⟹", "\\Longrightarrow", "long implies"], ["⟸", "\\Longleftarrow", "long implied by"], ["⟺", "\\Longleftrightarrow", "long iff"], ["↪", "\\hookrightarrow", "hook right arrow"], ["↩", "\\hookleftarrow", "hook left arrow"], ["↗", "\\nearrow", "northeast arrow"], ["↘", "\\searrow", "southeast arrow"], ["↙", "\\swarrow", "southwest arrow"], ["↖", "\\nwarrow", "northwest arrow"], ["⇀", "\\rightharpoonup", "right harpoon up"], ["⇁", "\\rightharpoondown", "right harpoon down"], ["↼", "\\leftharpoonup", "left harpoon up"], ["↽", "\\leftharpoondown", "left harpoon down"], ["⇌", "\\rightleftharpoons", "equilibrium harpoons"], ["⇄", "\\rightleftarrows", "right over left arrows"], ["⇆", "\\leftrightarrows", "left over right arrows"], ["⇝", "\\leadsto", "squiggly arrow"], ["↠", "\\twoheadrightarrow", "surjection arrow"], ["↣", "\\rightarrowtail", "injection arrow"]]}, {"id": "accents", "label": "Accents", "items": [["x̂", "\\hat{x}", "hat accent"], ["x̄", "\\bar{x}", "bar / sample mean"], ["x̅", "\\overline{x}", "overline"], ["x̃", "\\tilde{x}", "tilde accent"], ["x⃗", "\\vec{x}", "vector arrow"], ["ẋ", "\\dot{x}", "first time derivative dot"], ["ẍ", "\\ddot{x}", "second derivative ddot"], ["x̌", "\\check{x}", "check / caron"], ["x̆", "\\breve{x}", "breve accent"], ["x́", "\\acute{x}", "acute accent"], ["x̀", "\\grave{x}", "grave accent"], ["x̊", "\\mathring{x}", "ring accent"], ["ŷ", "\\hat{y}", "predicted y-hat"], ["p̂", "\\hat{p}", "estimated proportion p-hat"], ["θ̂", "\\hat{\\theta}", "MLE theta-hat"], ["μ̂", "\\hat{\\mu}", "estimated mean mu-hat"], ["σ̂", "\\hat{\\sigma}", "estimated sd sigma-hat"], ["β̂", "\\hat{\\beta}", "regression beta-hat"], ["π̂", "\\hat{\\pi}", "estimated prior pi-hat"], ["é", "\\'{e}", "e acute"], ["è", "\\`{e}", "e grave"], ["ë", "\\\"{e}", "e diaeresis"], ["ñ", "\\~{n}", "n tilde"], ["ü", "\\\"{u}", "u umlaut"]]}, {"id": "delimiters", "label": "Delimiters", "items": [["(", "(", "left parenthesis"], [")", ")", "right parenthesis"], ["[", "[", "left bracket"], ["]", "]", "right bracket"], ["{", "\\{", "left brace"], ["}", "\\}", "right brace"], ["⌊", "\\lfloor", "left floor"], ["⌋", "\\rfloor", "right floor"], ["⌈", "\\lceil", "left ceiling"], ["⌉", "\\rceil", "right ceiling"], ["⟨", "\\langle", "left angle"], ["⟩", "\\rangle", "right angle"], ["|", "|", "vertical bar"], ["‖", "\\|", "double vertical bar"], ["⟦", "\\llbracket", "left white bracket"], ["⟧", "\\rrbracket", "right white bracket"], ["⟪", "\\llangle", "left double angle"], ["⟫", "\\rrangle", "right double angle"], ["«", "\\guillemotleft", "left guillemet"], ["»", "\\guillemotright", "right guillemet"], ["‹", "\\guilsinglleft", "single left angle quote"], ["›", "\\guilsinglright", "single right angle quote"], ["⌜", "\\ulcorner", "upper left corner"], ["⌝", "\\urcorner", "upper right corner"]]}, {"id": "science", "label": "Science & Units", "items": [["°", "^\\circ", "degree"], ["℃", "^\\circ\\text{C}", "degrees Celsius"], ["℉", "^\\circ\\text{F}", "degrees Fahrenheit"], ["µ", "\\mu", "micro prefix"], ["µL", "\\mu\\text{L}", "microlitre"], ["µM", "\\mu\\text{M}", "micromolar"], ["µm", "\\mu\\text{m}", "micrometre"], ["µg", "\\mu\\text{g}", "microgram"], ["Å", "\\text{\\AA}", "Angstrom"], ["Ω", "\\Omega", "Ohm"], ["‰", "\\textperthousand", "per mille"], ["‱", "\\textpertenthousand", "basis point"], ["♀", "\\female", "female"], ["♂", "\\male", "male"], ["⚥", "\\hermaphrodite", "intersex / combined"], ["⇌", "\\rightleftharpoons", "reversible reaction"], ["↑", "\\uparrow", "upregulated / gas evolved"], ["↓", "\\downarrow", "downregulated / precipitate"], ["∆", "\\Delta", "change in"], ["λ", "\\lambda", "wavelength"], ["ν", "\\nu", "frequency"], ["χ²", "\\chi^2", "chi-squared statistic"], ["R²", "R^2", "coefficient of determination"], ["p < 0.05", "p < 0.05", "significance p<0.05"], ["p < 0.001", "p < 0.001", "significance p<0.001"], ["log₂", "\\log_2", "log base 2"], ["log₁₀", "\\log_{10}", "log base 10"], ["H₀", "H_0", "null hypothesis"], ["H₁", "H_1", "alternative hypothesis"], ["α = 0.05", "\\alpha = 0.05", "significance level alpha"]]}, {"id": "typographic", "label": "Typographic & Legal", "items": [["—", "---", "em dash"], ["–", "--", "en dash"], ["−", "-", "minus sign"], ["…", "\\ldots", "ellipsis"], ["§", "\\S", "section sign"], ["¶", "\\P", "pilcrow paragraph"], ["©", "\\copyright", "copyright"], ["®", "\\textregistered", "registered trademark"], ["™", "\\texttrademark", "trademark"], ["℠", "\\textservicemark", "service mark"], ["℗", "\\textcircled{P}", "sound recording copyright"], ["№", "\\textnumero", "numero sign"], ["ª", "\\textordfeminine", "feminine ordinal"], ["º", "\\textordmasculine", "masculine ordinal"], ["†", "\\dag", "footnote dagger"], ["‡", "\\ddag", "footnote double dagger"], ["•", "\\textbullet", "bullet"], ["◦", "\\circ", "hollow bullet"], ["‣", "\\triangleright", "triangular bullet"], ["※", "\\textreferencemark", "reference mark"], ["✓", "\\checkmark", "check mark"], ["✗", "\\times", "ballot cross"], ["★", "\\bigstar", "filled star"], ["☆", "\\star", "outline star"], ["“", "``", "left double quote"], ["”", "''", "right double quote"], ["‘", "`", "left single quote"], ["’", "'", "right single quote"], ["¡", "!`", "inverted exclamation"], ["¿", "?`", "inverted question"]]}, {"id": "currency", "label": "Currency", "items": [["$", "\\$", "US Dollar"], ["€", "\\euro", "Euro"], ["£", "\\pounds", "British Pound"], ["¥", "\\yen", "Japanese Yen / Yuan"], ["R", "\\text{R}", "South African Rand"], ["₪", "\\text{ILS}", "Israeli New Shekel"], ["₹", "\\text{INR}", "Indian Rupee"], ["₩", "\\text{KRW}", "South Korean Won"], ["₽", "\\text{RUB}", "Russian Ruble"], ["₺", "\\text{TRY}", "Turkish Lira"], ["₦", "\\text{NGN}", "Nigerian Naira"], ["₵", "\\text{GHS}", "Ghanaian Cedi"], ["₱", "\\text{PHP}", "Philippine Peso"], ["฿", "\\text{THB}", "Thai Baht"], ["₫", "\\text{VND}", "Vietnamese Dong"], ["₴", "\\text{UAH}", "Ukrainian Hryvnia"], ["₸", "\\text{KZT}", "Kazakhstani Tenge"], ["₡", "\\text{CRC}", "Costa Rican Colon"], ["₲", "\\text{PYG}", "Paraguayan Guarani"], ["₿", "\\text{BTC}", "Bitcoin"], ["¢", "\\textcent", "cent"], ["¤", "\\textcurrency", "generic currency"], ["ƒ", "\\textflorin", "florin / guilder"], ["CHF", "\\text{CHF}", "Swiss Franc"]]}, {"id": "scripts_fracs", "label": "Super/Subscripts & Fractions", "items": [["⁰", "^0", "superscript 0"], ["¹", "^1", "superscript 1"], ["²", "^2", "superscript 2"], ["³", "^3", "superscript 3"], ["⁴", "^4", "superscript 4"], ["⁵", "^5", "superscript 5"], ["⁶", "^6", "superscript 6"], ["⁷", "^7", "superscript 7"], ["⁸", "^8", "superscript 8"], ["⁹", "^9", "superscript 9"], ["⁺", "^+", "superscript plus"], ["⁻", "^-", "superscript minus"], ["⁼", "^=", "superscript equals"], ["⁽", "^(", "superscript left paren"], ["⁾", "^)", "superscript right paren"], ["ⁿ", "^n", "superscript n"], ["ⁱ", "^i", "superscript i"], ["₀", "_0", "subscript 0"], ["₁", "_1", "subscript 1"], ["₂", "_2", "subscript 2"], ["₃", "_3", "subscript 3"], ["₄", "_4", "subscript 4"], ["₅", "_5", "subscript 5"], ["₆", "_6", "subscript 6"], ["₇", "_7", "subscript 7"], ["₈", "_8", "subscript 8"], ["₉", "_9", "subscript 9"], ["₊", "_+", "subscript plus"], ["₋", "_-", "subscript minus"], ["₌", "_=", "subscript equals"], ["₍", "_(", "subscript left paren"], ["₎", "_)", "subscript right paren"], ["ᵢ", "_i", "subscript i"], ["ⱼ", "_j", "subscript j"], ["ₖ", "_k", "subscript k"], ["ₙ", "_n", "subscript n"], ["½", "\\frac{1}{2}", "one half"], ["⅓", "\\frac{1}{3}", "one third"], ["⅔", "\\frac{2}{3}", "two thirds"], ["¼", "\\frac{1}{4}", "one quarter"], ["¾", "\\frac{3}{4}", "three quarters"], ["⅕", "\\frac{1}{5}", "one fifth"], ["⅛", "\\frac{1}{8}", "one eighth"], ["⅜", "\\frac{3}{8}", "three eighths"]]}, {"id": "hebrew_letters", "label": "Hebrew Letters & Punctuation", "items": [["א", "\\texthebrew{א}", "Alef / Aleph (אלף, Hebrew letter)"], ["ב", "\\texthebrew{ב}", "Bet / Vet (בית, Hebrew letter)"], ["ג", "\\texthebrew{ג}", "Gimel (גימל, Hebrew letter)"], ["ד", "\\texthebrew{ד}", "Dalet (דלת, Hebrew letter)"], ["ה", "\\texthebrew{ה}", "He / Hey (הא, Hebrew letter)"], ["ו", "\\texthebrew{ו}", "Vav / Waw (וו, Hebrew letter)"], ["ז", "\\texthebrew{ז}", "Zayin (זין, Hebrew letter)"], ["ח", "\\texthebrew{ח}", "Chet / Het (חית, Hebrew letter)"], ["ט", "\\texthebrew{ט}", "Tet (טית, Hebrew letter)"], ["י", "\\texthebrew{י}", "Yod / Yud (יוד, Hebrew letter)"], ["כ", "\\texthebrew{כ}", "Kaf / Khaf (כף, Hebrew letter)"], ["ל", "\\texthebrew{ל}", "Lamed (למד, Hebrew letter)"], ["מ", "\\texthebrew{מ}", "Mem (מם, Hebrew letter)"], ["נ", "\\texthebrew{נ}", "Nun (נון, Hebrew letter)"], ["ס", "\\texthebrew{ס}", "Samekh / Samech (סמך, Hebrew letter)"], ["ע", "\\texthebrew{ע}", "Ayin (עין, Hebrew letter)"], ["פ", "\\texthebrew{פ}", "Pe / Fe (פא, Hebrew letter)"], ["צ", "\\texthebrew{צ}", "Tsadi / Tzadi (צדי, Hebrew letter)"], ["ק", "\\texthebrew{ק}", "Qof / Kuf (קוף, Hebrew letter)"], ["ר", "\\texthebrew{ר}", "Resh (ריש, Hebrew letter)"], ["ש", "\\texthebrew{ש}", "Shin / Sin (שין, Hebrew letter)"], ["ת", "\\texthebrew{ת}", "Tav / Taf (תו, Hebrew letter)"], ["ך", "\\texthebrew{ך}", "Kaf Sofit / Final Kaf (כף סופית, Hebrew final)"], ["ם", "\\texthebrew{ם}", "Mem Sofit / Final Mem (מם סופית, Hebrew final)"], ["ן", "\\texthebrew{ן}", "Nun Sofit / Final Nun (נון סופית, Hebrew final)"], ["ף", "\\texthebrew{ף}", "Pe Sofit / Final Pe (פא סופית, Hebrew final)"], ["ץ", "\\texthebrew{ץ}", "Tsadi Sofit / Final Tzadi (צדי סופית, Hebrew final)"], ["׳", "\\texthebrew{׳}", "Geresh (גרש, Hebrew abbreviation punctuation)"], ["״", "\\texthebrew{״}", "Gershayim (גרשיים, Hebrew acronym punctuation)"], ["־", "\\texthebrew{־}", "Maqaf / Maqqef (מקף, Hebrew hyphen punctuation)"], ["׃", "\\texthebrew{׃}", "Sof Pasuq (סוף פסוק, Hebrew verse end punctuation)"], ["₪", "\\texthebrew{₪}", "Shekel / NIS (שקל חדש, Israeli New Shekel)"]]}, {"id": "hebrew_niqqud", "label": "Hebrew Vowelisation (Niqqud & Vocalised)", "items": [["ְ", "\\texthebrew{ְ}", "Shva / Sheva (שווא, niqqud nikud combining U+05B0)"], ["ֱ", "\\texthebrew{ֱ}", "Chataf Segol / Hataf Segol (חטף סגול, niqqud combining U+05B1)"], ["ֲ", "\\texthebrew{ֲ}", "Chataf Patach / Hataf Patah (חטף פתח, niqqud combining U+05B2)"], ["ֳ", "\\texthebrew{ֳ}", "Chataf Kamatz / Hataf Qamats (חטף קמץ, niqqud combining U+05B3)"], ["ִ", "\\texthebrew{ִ}", "Chirik / Hiriq (חיריק, niqqud vowel i, U+05B4)"], ["ֵ", "\\texthebrew{ֵ}", "Tzere / Tsere (צירה, niqqud vowel e, U+05B5)"], ["ֶ", "\\texthebrew{ֶ}", "Segol (סגול, niqqud vowel e, U+05B6)"], ["ַ", "\\texthebrew{ַ}", "Patach / Patah (פתח, niqqud vowel a, U+05B7)"], ["ָ", "\\texthebrew{ָ}", "Kamatz / Qamats (קמץ, niqqud vowel a/o, U+05B8)"], ["ֹ", "\\texthebrew{ֹ}", "Cholam / Holam (חולם, niqqud vowel o, U+05B9)"], ["ֻ", "\\texthebrew{ֻ}", "Kubutz / Qubuts (קובוץ, niqqud vowel u, U+05BB)"], ["ּ", "\\texthebrew{ּ}", "Dagesh / Mapiq / Shuruq (דגש ומפיק, niqqud dot, U+05BC)"], ["ֽ", "\\texthebrew{ֽ}", "Meteg / Siluq (מתג, Hebrew stress mark, U+05BD)"], ["ֿ", "\\texthebrew{ֿ}", "Rafe / Raphe (רפה, Hebrew fricative bar, U+05BF)"], ["ׁ", "\\texthebrew{ׁ}", "Shin Dot Right (נקודת שין ימנית, niqqud sh, U+05C1)"], ["ׂ", "\\texthebrew{ׂ}", "Sin Dot Left (נקודת שין שמאלית, niqqud s, U+05C2)"], ["אָ", "\\texthebrew{אָ}", "Alef Kamatz (אלף קמץ, a, vocalised)"], ["אַ", "\\texthebrew{אַ}", "Alef Patach (אלף פתח, a, vocalised)"], ["אֵ", "\\texthebrew{אֵ}", "Alef Tzere (אלף צירה, e, vocalised)"], ["אֶ", "\\texthebrew{אֶ}", "Alef Segol (אלף סגול, e, vocalised)"], ["אִ", "\\texthebrew{אִ}", "Alef Chirik (אלף חיריק, i, vocalised)"], ["אֹ", "\\texthebrew{אֹ}", "Alef Cholam (אלף חולם, o, vocalised)"], ["אֻ", "\\texthebrew{אֻ}", "Alef Kubutz (אלף קובוץ, u, vocalised)"], ["אְ", "\\texthebrew{אְ}", "Alef Shva (אלף שווא, vocalised)"], ["אֱ", "\\texthebrew{אֱ}", "Alef Chataf Segol (אלף חטף סגול, e, vocalised)"], ["אֲ", "\\texthebrew{אֲ}", "Alef Chataf Patach (אלף חטף פתח, a, vocalised)"], ["אֳ", "\\texthebrew{אֳ}", "Alef Chataf Kamatz (אלף חטף קמץ, o, vocalised)"], ["בּ", "\\texthebrew{בּ}", "Bet Dagesh (בית דגושה, b, begadkefat)"], ["בֿ", "\\texthebrew{בֿ}", "Bet Rafe / Vet (בית רפה, v, begadkefat)"], ["גּ", "\\texthebrew{גּ}", "Gimel Dagesh (גימל דגושה, g, begadkefat)"], ["דּ", "\\texthebrew{דּ}", "Dalet Dagesh (דלת דגושה, d, begadkefat)"], ["כּ", "\\texthebrew{כּ}", "Kaf Dagesh (כף דגושה, k, begadkefat)"], ["ךּ", "\\texthebrew{ךּ}", "Kaf Sofit Dagesh (כף סופית דגושה, final k)"], ["כֿ", "\\texthebrew{כֿ}", "Kaf Rafe / Khaf (כף רפה, kh, begadkefat)"], ["פּ", "\\texthebrew{פּ}", "Pe Dagesh (פא דגושה, p, begadkefat)"], ["ףּ", "\\texthebrew{ףּ}", "Pe Sofit Dagesh (פא סופית דגושה, final p)"], ["פֿ", "\\texthebrew{פֿ}", "Pe Rafe / Fe (פא רפה, f, begadkefat)"], ["תּ", "\\texthebrew{תּ}", "Tav Dagesh (תו דגושה, t, begadkefat)"], ["תֿ", "\\texthebrew{תֿ}", "Tav Rafe (תו רפה, th/s, begadkefat)"], ["וּ", "\\texthebrew{וּ}", "Vav Shuruq (שורוק, u, Vav Dagesh)"], ["וֹ", "\\texthebrew{וֹ}", "Vav Cholam Male (חולם מלא, o, Vav Cholam)"], ["שׁ", "\\texthebrew{שׁ}", "Shin with Right Dot (שין ימנית, sh)"], ["שׂ", "\\texthebrew{שׂ}", "Sin with Left Dot (שין שמאלית, s)"], ["שּׁ", "\\texthebrew{שּׁ}", "Shin with Dagesh (שין ימנית דגושה, sh)"], ["שּׂ", "\\texthebrew{שּׂ}", "Sin with Dagesh (שין שמאלית דגושה, s)"], ["הּ", "\\texthebrew{הּ}", "He Mapiq (הא במפיק, pronounced final h)"], ["יִ", "\\texthebrew{יִ}", "Yod Chirik (יוד חיריק, yi)"], ["יּ", "\\texthebrew{יּ}", "Yod Dagesh (יוד דגושה, yy)"], ["יְ", "\\texthebrew{יְ}", "Yod Shva (יוד שווא, prefix ye-)"], ["לָ", "\\texthebrew{לָ}", "Lamed Kamatz (למד קמץ, la)"], ["לְ", "\\texthebrew{לְ}", "Lamed Shva (למד שווא, prefix le-)"], ["לֶ", "\\texthebrew{לֶ}", "Lamed Segol (למד סגול, le)"], ["לִ", "\\texthebrew{לִ}", "Lamed Chirik (למד חיריק, li)"], ["מָ", "\\texthebrew{מָ}", "Mem Kamatz (מם קמץ, ma)"], ["מְ", "\\texthebrew{מְ}", "Mem Shva (מם שווא, me)"], ["מִ", "\\texthebrew{מִ}", "Mem Chirik (מם חיריק, prefix mi-)"], ["מֵ", "\\texthebrew{מֵ}", "Mem Tzere (מם צירה, me)"], ["נָ", "\\texthebrew{נָ}", "Nun Kamatz (נון קמץ, na)"], ["נְ", "\\texthebrew{נְ}", "Nun Shva (נון שווא, ne)"], ["נִ", "\\texthebrew{נִ}", "Nun Chirik (נון חיריק, ni)"], ["רָ", "\\texthebrew{רָ}", "Resh Kamatz (ריש קמץ, ra)"], ["רְ", "\\texthebrew{רְ}", "Resh Shva (ריש שווא, re)"], ["רִ", "\\texthebrew{רִ}", "Resh Chirik (ריש חיריק, ri)"], ["חֲ", "\\texthebrew{חֲ}", "Chet Chataf Patach (חית חטף פתח, cha)"], ["חֱ", "\\texthebrew{חֱ}", "Chet Chataf Segol (חית חטף סגול, che)"], ["חֳ", "\\texthebrew{חֳ}", "Chet Chataf Kamatz (חית חטף קמץ, cho)"], ["עֲ", "\\texthebrew{עֲ}", "Ayin Chataf Patach (עין חטף פתח, a)"], ["עֱ", "\\texthebrew{עֱ}", "Ayin Chataf Segol (עין חטף סגול, e)"], ["עֳ", "\\texthebrew{עֳ}", "Ayin Chataf Kamatz (עין חטף קמץ, o)"], ["הַ", "\\texthebrew{הַ}", "He Patach (הא פתח, definite article ha-)"], ["הָ", "\\texthebrew{הָ}", "He Kamatz (הא קמץ, definite article ha-)"], ["הֲ", "\\texthebrew{הֲ}", "He Chataf Patach (הא חטף פתח, interrogative ha-)"], ["וְ", "\\texthebrew{וְ}", "Vav Shva (וו שווא, conjunction ve-)"], ["בְּ", "\\texthebrew{בְּ}", "Bet Dagesh Shva (בית דגושה שווא, prefix be-)"], ["כְּ", "\\texthebrew{כְּ}", "Kaf Dagesh Shva (כף דגושה שווא, prefix ke-)"], ["שֶׁ", "\\texthebrew{שֶׁ}", "Shin Segol (שין סגול, relative prefix she-)"]]}, {"id": "hebrew_rashi", "label": "Hebrew Rashi Script (27 Letters)", "items": [["א", "\\rashi{א}", "Rashi Alef / Aleph (רש״י אלף)"], ["ב", "\\rashi{ב}", "Rashi Bet / Vet (רש״י בית)"], ["ג", "\\rashi{ג}", "Rashi Gimel (רש״י גימל)"], ["ד", "\\rashi{ד}", "Rashi Dalet (רש״י דלת)"], ["ה", "\\rashi{ה}", "Rashi He / Hey (רש״י הא)"], ["ו", "\\rashi{ו}", "Rashi Vav / Waw (רש״י וו)"], ["ז", "\\rashi{ז}", "Rashi Zayin (רש״י זין)"], ["ח", "\\rashi{ח}", "Rashi Chet / Het (רש״י חית)"], ["ט", "\\rashi{ט}", "Rashi Tet (רש״י טית)"], ["י", "\\rashi{י}", "Rashi Yod / Yud (רש״י יוד)"], ["כ", "\\rashi{כ}", "Rashi Kaf / Khaf (רש״י כף)"], ["ל", "\\rashi{ל}", "Rashi Lamed (רש״י למד)"], ["מ", "\\rashi{מ}", "Rashi Mem (רש״י מם)"], ["נ", "\\rashi{נ}", "Rashi Nun (רש״י נון)"], ["ס", "\\rashi{ס}", "Rashi Samekh / Samech (רש״י סמך)"], ["ע", "\\rashi{ע}", "Rashi Ayin (רש״י עין)"], ["פ", "\\rashi{פ}", "Rashi Pe / Fe (רש״י פא)"], ["צ", "\\rashi{צ}", "Rashi Tsadi / Tzadi (רש״י צדי)"], ["ק", "\\rashi{ק}", "Rashi Qof / Kuf (רש״י קוף)"], ["ר", "\\rashi{ר}", "Rashi Resh (רש״י ריש)"], ["ש", "\\rashi{ש}", "Rashi Shin / Sin (רש״י שין)"], ["ת", "\\rashi{ת}", "Rashi Tav / Taf (רש״י תו)"], ["ך", "\\rashi{ך}", "Rashi Kaf Sofit / Final Kaf (רש״י כף סופית)"], ["ם", "\\rashi{ם}", "Rashi Mem Sofit / Final Mem (רש״י מם סופית)"], ["ן", "\\rashi{ן}", "Rashi Nun Sofit / Final Nun (רש״י נון סופית)"], ["ף", "\\rashi{ף}", "Rashi Pe Sofit / Final Pe (רש״י פא סופית)"], ["ץ", "\\rashi{ץ}", "Rashi Tsadi Sofit / Final Tzadi (רש״י צדי סופית)"]]}];
 
   /* Flatten with category metadata */
   const ALL_SYMBOLS = [];
@@ -2264,7 +2294,7 @@ window.HeyHoData = (function () {
       preset_academic: 'Academic & Typeset', preset_novel: 'Novel & QuillBinder', preset_data: 'GridCalc & VectorPlot', preset_office: 'Folio & SlideCraft', preset_full: 'Full Studio',
       tab_markdown: 'InkFlow', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'Live Preview',
       tab_data: 'GridCalc & Visuals', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'StyleGuard & ShieldScan',
-      btn_inline_code: 'Inline Code', btn_code_block: 'Code Block', btn_insert_image: 'Insert Image', btn_symbols: 'Symbols (350+)', btn_files: 'Atlas Explorer', fe_title: 'Atlas Explorer'
+      btn_inline_code: 'Inline Code', btn_code_block: 'Code Block', btn_insert_image: 'Insert Image', btn_symbols: 'Symbols (535)', btn_files: 'Atlas Explorer', fe_title: 'Atlas Explorer'
     },
     es: {
       dir: 'ltr', badge_license: 'MIT O Apache-2.0', badge_offline: '100% Sin Conexión',
@@ -2278,7 +2308,7 @@ window.HeyHoData = (function () {
       preset_academic: 'Académico y Typeset', preset_novel: 'Novela y QuillBinder', preset_data: 'GridCalc y VectorPlot', preset_office: 'Folio y SlideCraft', preset_full: 'Estudio Completo',
       tab_markdown: 'InkFlow', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'Vista Previa',
       tab_data: 'GridCalc y Gráficos', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'StyleGuard y ShieldScan',
-      btn_inline_code: 'Código en Línea', btn_code_block: 'Bloque de Código', btn_insert_image: 'Insertar Imagen', btn_symbols: 'Símbolos (350+)', btn_files: 'Atlas Explorer', fe_title: 'Atlas Explorer'
+      btn_inline_code: 'Código en Línea', btn_code_block: 'Bloque de Código', btn_insert_image: 'Insertar Imagen', btn_symbols: 'Símbolos (535)', btn_files: 'Atlas Explorer', fe_title: 'Atlas Explorer'
     },
     fr: {
       dir: 'ltr', badge_license: 'MIT OU Apache-2.0', badge_offline: '100% Hors Ligne',
@@ -2292,7 +2322,7 @@ window.HeyHoData = (function () {
       preset_academic: 'Académique & Typeset', preset_novel: 'Roman & QuillBinder', preset_data: 'GridCalc & VectorPlot', preset_office: 'Folio & SlideCraft', preset_full: 'Studio Complet',
       tab_markdown: 'InkFlow', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'Aperçu Direct',
       tab_data: 'GridCalc & Visuels', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'StyleGuard & ShieldScan',
-      btn_inline_code: 'Code en Ligne', btn_code_block: 'Bloc de Code', btn_insert_image: 'Insérer Image', btn_symbols: 'Symboles (350+)', btn_files: 'Atlas Explorer', fe_title: 'Atlas Explorer'
+      btn_inline_code: 'Code en Ligne', btn_code_block: 'Bloc de Code', btn_insert_image: 'Insérer Image', btn_symbols: 'Symboles (535)', btn_files: 'Atlas Explorer', fe_title: 'Atlas Explorer'
     },
     de: {
       dir: 'ltr', badge_license: 'MIT ODER Apache-2.0', badge_offline: '100% Offline',
@@ -2306,7 +2336,7 @@ window.HeyHoData = (function () {
       preset_academic: 'Akademisch & Typeset', preset_novel: 'Roman & QuillBinder', preset_data: 'GridCalc & VectorPlot', preset_office: 'Folio & SlideCraft', preset_full: 'Vollstudio',
       tab_markdown: 'InkFlow', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'Live-Vorschau',
       tab_data: 'GridCalc & Grafik', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'StyleGuard & ShieldScan',
-      btn_inline_code: 'Inline-Code', btn_code_block: 'Codeblock', btn_insert_image: 'Bild einfügen', btn_symbols: 'Symbole (350+)', btn_files: 'Atlas Explorer', fe_title: 'Atlas Explorer'
+      btn_inline_code: 'Inline-Code', btn_code_block: 'Codeblock', btn_insert_image: 'Bild einfügen', btn_symbols: 'Symbole (535)', btn_files: 'Atlas Explorer', fe_title: 'Atlas Explorer'
     },
     ar: {
       dir: 'rtl', badge_license: 'MIT أو Apache-2.0', badge_offline: '100% دون اتصال',
@@ -2320,7 +2350,7 @@ window.HeyHoData = (function () {
       preset_academic: 'أكاديمي وTypeset', preset_novel: 'رواية وQuillBinder', preset_data: 'GridCalc وVectorPlot', preset_office: 'Folio وSlideCraft', preset_full: 'الاستوديو الكامل',
       tab_markdown: 'InkFlow', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'معاينة فورية',
       tab_data: 'GridCalc والرسوم', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'StyleGuard وShieldScan',
-      btn_inline_code: 'شيفرة مضمّنة', btn_code_block: 'كتلة شيفرة', btn_insert_image: 'إدراج صورة', btn_symbols: 'الرموز (350+)', btn_files: 'مستكشف Atlas', fe_title: 'مستكشف Atlas'
+      btn_inline_code: 'شيفرة مضمّنة', btn_code_block: 'كتلة شيفرة', btn_insert_image: 'إدراج صورة', btn_symbols: 'الرموز (535)', btn_files: 'مستكشف Atlas', fe_title: 'مستكشف Atlas'
     },
     he: {
       dir: 'rtl', badge_license: 'MIT או Apache-2.0', badge_offline: '100% לא מקוון',
@@ -2334,7 +2364,7 @@ window.HeyHoData = (function () {
       preset_academic: 'אקדמי ו-Typeset', preset_novel: 'ספרות ו-QuillBinder', preset_data: 'GridCalc ו-VectorPlot', preset_office: 'Folio ו-SlideCraft', preset_full: 'סטודיו מלא',
       tab_markdown: 'InkFlow', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'תצוגה מקדימה',
       tab_data: 'GridCalc וגרפים', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'StyleGuard ו-ShieldScan',
-      btn_inline_code: 'קוד מוטבע', btn_code_block: 'בלוק קוד', btn_insert_image: 'הוסף תמונה', btn_symbols: 'סמלים (350+)', btn_files: 'סייר Atlas', fe_title: 'סייר Atlas'
+      btn_inline_code: 'קוד מוטבע', btn_code_block: 'בלוק קוד', btn_insert_image: 'הוסף תמונה', btn_symbols: 'סמלים (535)', btn_files: 'סייר Atlas', fe_title: 'סייר Atlas'
     }
   };
 
@@ -2481,12 +2511,19 @@ Top_Lookup,CHECK,=XLOOKUP("Consensus",A2:A7,E2:E7,0),=INDEX(F2:F7,MATCH("ExomeDe
     { id: 'res-notes', folder: 'Research Notes', title: 'Privacy & Ethics Checklist', status: 'To Do', target: 400, numbering: 'none', synopsis: 'Pre-submission de-identification reminders (excluded on compile if marked Research).', content: 'Verify zero patient/participant IDs (PAT/SUBJ/MRN), zero SA Luhn IDs, zero personal /home/ paths, and zero API secrets before submission.' }
   ];
 
+  const LOCALMUSE_SKILLS = [{"id": "workspace_onboarding_coach", "name": "Workspace Onboarding & Studio Router", "suite": "Suite A", "category": "Onboarding"}, {"id": "cross_editor_sync_troubleshooter", "name": "Cross-Editor Sync & OmniSync Troubleshooter", "suite": "Suite A", "category": "Troubleshooting"}, {"id": "import_migration_repair_advisor", "name": "Import & Migration Repair Advisor", "suite": "Suite A", "category": "Troubleshooting"}, {"id": "project_health_safety_advisor", "name": "Project Health, Vault & Safety Advisor", "suite": "Suite A", "category": "Safety"}, {"id": "template_and_style_selector", "name": "Template, FormCast & Style Selector", "suite": "Suite A", "category": "Onboarding"}, {"id": "offline_runtime_and_ram_tuner", "name": "Offline Runtime & 16 GB RAM Tuner", "suite": "Suite A", "category": "Runtime"}, {"id": "research_question_hypothesis_spine", "name": "Research Question & Hypothesis Spine Auditor", "suite": "Suite B", "category": "Architecture"}, {"id": "chapter_outline_architect", "name": "Chapter Outline & FractalPlan Architect", "suite": "Suite B", "category": "Architecture"}, {"id": "cross_chapter_continuity_auditor", "name": "Cross-Chapter Continuity & Reference Auditor", "suite": "Suite B", "category": "Coherence"}, {"id": "section_altitude_and_redundancy_guard", "name": "Section Altitude & Non-Redundancy Guard", "suite": "Suite B", "category": "Coherence"}, {"id": "acronym_and_nomenclature_auditor", "name": "Acronym & Nomenclature Lifecycle Auditor", "suite": "Suite B", "category": "Coherence"}, {"id": "executive_synthesis", "name": "Whole-Manuscript Map-Reduce Synthesis", "suite": "Suite B", "category": "Synthesis"}, {"id": "plain_english", "name": "Plain-English Academic Rewrite", "suite": "Suite C", "category": "Clarity"}, {"id": "de_ai_humanize", "name": "De-AI / Anti-Slop Humanizer", "suite": "Suite C", "category": "Clarity"}, {"id": "conciseness_and_bloat_trimmer", "name": "Conciseness & Bloat Trimmer", "suite": "Suite C", "category": "Clarity"}, {"id": "grammar_gb_us", "name": "British/SA vs US Grammar Audit", "suite": "Suite C", "category": "Style"}, {"id": "readability_and_cognitive_load_coach", "name": "Readability & Cognitive Load Coach", "suite": "Suite C", "category": "Clarity"}, {"id": "tone_and_audience_calibrator", "name": "Tone & Audience Register Calibrator", "suite": "Suite C", "category": "Style"}, {"id": "zero_fabrication_gate", "name": "Zero-Fabrication Numeric Guard", "suite": "Suite D", "category": "Integrity"}, {"id": "results_table_narrator", "name": "Empirical Results & TabulaPress Narrator", "suite": "Suite D", "category": "Empirical"}, {"id": "statistical_rigour_and_fallacy_hunter", "name": "Statistical Rigour & Fallacy Hunter", "suite": "Suite D", "category": "Statistics"}, {"id": "equation_notation_and_symbol_auditor", "name": "Equation Notation & Symbol Collision Auditor", "suite": "Suite D", "category": "Mathematics"}, {"id": "methods_reproducibility_auditor", "name": "Methods & Reproducibility Completeness Auditor", "suite": "Suite D", "category": "Reproducibility"}, {"id": "table_caption_split", "name": "Short LOF/LOT Heading Splitter", "suite": "Suite D", "category": "Structure"}, {"id": "queryforge_sql_copilot", "name": "QueryForge SQL & Read-Only Query Copilot", "suite": "Suite E", "category": "Data"}, {"id": "gridcalc_formula_and_budget_copilot", "name": "GridCalc Formula & Budget Sheet Copilot", "suite": "Suite E", "category": "Spreadsheets"}, {"id": "labbench_notebook_and_code_copilot", "name": "LabBench Notebook & Reproducible Code Copilot", "suite": "Suite E", "category": "Notebooks"}, {"id": "dataloom_etl_recipe_advisor", "name": "DataLoom ETL & Tabular Hygiene Advisor", "suite": "Suite E", "category": "ETL"}, {"id": "vectorplot_and_flowsketch_designer", "name": "VectorPlot & FlowSketch Visualisation Designer", "suite": "Suite E", "category": "Visualisation"}, {"id": "citevault_bib_hygiene_auditor", "name": "CiteVault BibTeX & RIS Hygiene Auditor", "suite": "Suite F", "category": "Citations"}, {"id": "citation_entailment", "name": "Citation-to-Claim Auditor", "suite": "Suite F", "category": "Integrity"}, {"id": "literature_gap_and_synthesis_mapper", "name": "Literature Gap & Synthesis Mapper", "suite": "Suite F", "category": "Literature"}, {"id": "nexusgraph_knowledge_linker", "name": "NexusGraph Knowledge & Backlink Mapper", "suite": "Suite F", "category": "Knowledge"}, {"id": "memodeck_study_card_generator", "name": "MemoDeck Active-Recall Study Card Generator", "suite": "Suite F", "category": "Learning"}, {"id": "latex_troubleshoot", "name": "LaTeX Log & Macro Troubleshooter", "suite": "Suite G", "category": "LaTeX"}, {"id": "docx_layout_audit", "name": "DOCX / Print Layout Troubleshooter", "suite": "Suite G", "category": "Publishing"}, {"id": "booktabs_and_table_clarity_refiner", "name": "Booktabs & TabulaPress Table Clarity Refiner", "suite": "Suite G", "category": "Typesetting"}, {"id": "pressforge_epub_and_print_preflight", "name": "PressForge EPUB & Print Preflight Auditor", "suite": "Suite G", "category": "Publishing"}, {"id": "reviewer2_critique", "name": "Hostile Reviewer #2 Simulator", "suite": "Suite H", "category": "Review"}, {"id": "viva_interrogator", "name": "Viva Voce Oral Defence Coach", "suite": "Suite H", "category": "Review"}, {"id": "reviewer_rebuttal_drafter", "name": "Peer-Review Rebuttal & TrackBoard Matrix Coach", "suite": "Suite H", "category": "Review"}, {"id": "journal_submission_and_reporting_gate", "name": "Journal Submission & Reporting-Guideline Gate", "suite": "Suite H", "category": "Publishing"}, {"id": "abstract_distiller", "name": "Structured Abstract Distiller", "suite": "Suite H", "category": "Structure"}, {"id": "cover_letter_builder", "name": "Journal Cover Letter & Highlights", "suite": "Suite H", "category": "Publishing"}, {"id": "popia_phi_review", "name": "POPIA / PHI De-Identification Review", "suite": "Suite I", "category": "Privacy"}, {"id": "ethics_consent_and_ai_governance_auditor", "name": "Ethics, Consent & AI Governance Auditor", "suite": "Suite I", "category": "Governance"}, {"id": "three_way_merge_and_review_mediator", "name": "Three-Way Merge & ChronoDiff Review Mediator", "suite": "Suite I", "category": "Collaboration"}, {"id": "fiction_continuity", "name": "Narrative & Character Continuity Check", "suite": "Suite J", "category": "Fiction"}, {"id": "creative_scene_craft_coach", "name": "Creative Scene Craft & ProsePulse Coach", "suite": "Suite J", "category": "Fiction"}, {"id": "scenescript_screenplay_formatter_coach", "name": "SceneScript Screenplay & Fountain Craft Coach", "suite": "Suite J", "category": "Screenplay"}, {"id": "world_bible_and_character_consistency_guard", "name": "World Bible & CastBook Consistency Guard", "suite": "Suite J", "category": "Fiction"}, {"id": "dialogue_subtext_and_voice_distinctor", "name": "Dialogue Subtext & Voice Distinctor", "suite": "Suite J", "category": "Fiction"}, {"id": "show_dont_tell_and_sensory_immersion", "name": "Show-Don't-Tell & Sensory Immersion Coach", "suite": "Suite J", "category": "Fiction"}, {"id": "pov_and_psychic_distance_guard", "name": "POV, Head-Hopping & Psychic Distance Guard", "suite": "Suite J", "category": "Fiction"}, {"id": "plot_hole_and_chekhov_tracker", "name": "Plot-Hole & Chekhov's Gun Tracker", "suite": "Suite J", "category": "Fiction"}, {"id": "character_arc_and_motivation_auditor", "name": "Character Arc & Motivation Auditor", "suite": "Suite J", "category": "Fiction"}, {"id": "opening_hook_and_chapter_cliffhanger_coach", "name": "Opening Hook & Chapter Cliffhanger Coach", "suite": "Suite J", "category": "Fiction"}, {"id": "emotional_beat_and_tension_curve_mapper", "name": "Emotional Beat & Tension Curve Mapper", "suite": "Suite J", "category": "Fiction"}, {"id": "info_dump_and_exposition_integrator", "name": "Info-Dump & Exposition Integrator", "suite": "Suite J", "category": "Fiction"}, {"id": "genre_tropes_and_reader_promise_auditor", "name": "Genre Tropes & Reader Promise Auditor", "suite": "Suite J", "category": "Fiction"}, {"id": "blurb_query_and_synopsis_pitcher", "name": "Blurb, Query Letter & Synopsis Pitcher", "suite": "Suite J", "category": "Publishing"}, {"id": "technical_docs_sop_and_rfc_auditor", "name": "Technical Docs, SOP & RFC Auditor", "suite": "Suite K", "category": "Technical"}, {"id": "grant_proposal_and_specific_aims_coach", "name": "Grant Proposal & Specific Aims Coach", "suite": "Suite K", "category": "Grants"}, {"id": "nonfiction_book_and_policy_brief_coach", "name": "Non-Fiction Book, Memoir & Policy Brief Coach", "suite": "Suite K", "category": "Non-Fiction"}, {"id": "career_cv_and_executive_comms_coach", "name": "Career CV, Résumé & Executive Comms Coach", "suite": "Suite K", "category": "Career"}, {"id": "stageplay_poetry_and_prose_rhythm_coach", "name": "Stageplay, Poetry & Prose Rhythm Coach", "suite": "Suite K", "category": "Creative"}];
+  const FORMCAST_TEMPLATES = [{"id": "phd-dissertation", "name": "PhD Dissertation", "category": "Academic & Thesis", "description": "Multi-chapter doctoral dissertation scaffold with Roman frontmatter, Arabic main chapters, Booktabs summary tables, and references.", "format": "markdown"}, {"id": "journal-article-imrad", "name": "Journal Article (IMRaD)", "category": "Academic & Thesis", "description": "Peer-reviewed manuscript template structured into Abstract, Introduction, Methods, Results, and Discussion.", "format": "markdown"}, {"id": "literature-review", "name": "Literature Review", "category": "Academic & Thesis", "description": "Systematic or scoping literature review matrix with PRISMA-style screening summary and thematic synthesis.", "format": "markdown"}, {"id": "grant-proposal", "name": "Grant Proposal", "category": "Academic & Thesis", "description": "Competitive research grant application covering Specific Aims, Innovation, Approach, Milestones, and Impact.", "format": "markdown"}, {"id": "peer-review-rebuttal", "name": "Peer-Review Rebuttal", "category": "Academic & Thesis", "description": "Point-by-point response letter to journal editors and reviewers with structured change tracking.", "format": "markdown"}, {"id": "conference-poster", "name": "Conference Poster", "category": "Academic & Thesis", "description": "High-impact A0/48x36 conference poster copy outline optimized for 1.5 m scan legibility.", "format": "markdown"}, {"id": "lab-report", "name": "Lab Report", "category": "Academic & Thesis", "description": "Structured scientific laboratory report with apparatus log, observations, error propagation, and conclusion.", "format": "markdown"}, {"id": "ethics-protocol", "name": "Ethics Protocol", "category": "Academic & Thesis", "description": "Institutional ethics clearance protocol template covering informed consent, data governance, risk mitigation, and privacy.", "format": "markdown"}, {"id": "novel-manuscript", "name": "Novel Manuscript", "category": "Fiction & Narrative", "description": "Standard book-length novel manuscript with frontmatter, act breaks, and chapter formatting.", "format": "markdown"}, {"id": "short-story", "name": "Short Story", "category": "Fiction & Narrative", "description": "Publication-ready short fiction manuscript formatted for literary magazine submissions.", "format": "markdown"}, {"id": "screenplay", "name": "Screenplay", "category": "Fiction & Narrative", "description": "Industry-standard Fountain screenplay template ready for SceneScript parsing and HTML/LaTeX/DOCX export.", "format": "fountain"}, {"id": "story-bible", "name": "Story Bible", "category": "Fiction & Narrative", "description": "Series and worldbuilding reference canon covering lore, factions, magic/tech rules, and continuity timeline.", "format": "markdown"}, {"id": "character-dossier", "name": "Character Dossier", "category": "Fiction & Narrative", "description": "Deep character sheet detailing motivation, flaw, internal arc, voice markers, and relationship web.", "format": "markdown"}, {"id": "chapter-outline", "name": "Chapter Outline", "category": "Fiction & Narrative", "description": "Scene-by-scene beat sheet with POV tracking, goal-conflict-disaster structure, and pacing targets.", "format": "markdown"}, {"id": "executive-report", "name": "Executive Report", "category": "Business & Finance", "description": "Board-ready executive report with KPI scorecard, strategic recommendations, and risk register.", "format": "markdown"}, {"id": "project-proposal", "name": "Project Proposal", "category": "Business & Finance", "description": "Commercial or internal project charter defining scope, deliverables, schedule, and governance.", "format": "markdown"}, {"id": "invoice", "name": "Invoice", "category": "Business & Finance", "description": "Clean itemized commercial invoice template ready for batch FormCast Mail Merge billing.", "format": "markdown"}, {"id": "grant-budget", "name": "Grant Budget", "category": "Business & Finance", "description": "Multi-year research or nonprofit grant budget justification table across personnel, compute, and consumables.", "format": "markdown"}, {"id": "tco-analysis", "name": "TCO Analysis", "category": "Business & Finance", "description": "Total Cost of Ownership financial comparison comparing build-vs-buy or on-prem-vs-cloud options over 3–5 years.", "format": "markdown"}, {"id": "meeting-minutes", "name": "Meeting Minutes", "category": "Business & Finance", "description": "Structured meeting record capturing attendees, agenda resolutions, and dated action owners.", "format": "markdown"}, {"id": "sop-manual", "name": "SOP Manual", "category": "Business & Finance", "description": "ISO-aligned Standard Operating Procedure with document control block, step-by-step protocol, and QC sign-off.", "format": "markdown"}, {"id": "press-release", "name": "Press Release", "category": "Business & Finance", "description": "Media-ready press release with dateline, inverted-pyramid lead, executive quote, and boilerplate.", "format": "markdown"}, {"id": "academic-cv", "name": "Academic CV", "category": "Career & Personal", "description": "Comprehensive curriculum vitae for faculty, postdoctoral, and fellowship applications.", "format": "markdown"}, {"id": "industry-resume", "name": "Industry Resume", "category": "Career & Personal", "description": "ATS-friendly single-column industry resume emphasizing quantified engineering and product outcomes.", "format": "markdown"}, {"id": "cover-letter", "name": "Cover Letter", "category": "Career & Personal", "description": "Targeted application cover letter supporting batch FormCast Mail Merge across organizations.", "format": "markdown"}, {"id": "reference-letter", "name": "Reference Letter", "category": "Career & Personal", "description": "Formal academic or professional letter of recommendation with structured competency assessment.", "format": "markdown"}, {"id": "software-rfc", "name": "Software RFC", "category": "Technical & Software", "description": "Engineering Request for Comments specifying architecture, trade-offs, security invariants, and rollout plan.", "format": "markdown"}, {"id": "api-spec", "name": "API Spec", "category": "Technical & Software", "description": "REST / RPC API contract documentation covering authentication, endpoints, schemas, and error codes.", "format": "markdown"}, {"id": "security-audit", "name": "Security Audit", "category": "Technical & Software", "description": "Application and infrastructure security assessment report with severity matrix and remediation plan.", "format": "markdown"}, {"id": "release-notes", "name": "Release Notes", "category": "Technical & Software", "description": "Keep-a-Changelog compliant software release notes with highlights, breaking changes, and checksums.", "format": "markdown"}, {"id": "ebook-frontmatter", "name": "E-Book Frontmatter", "category": "Publishing", "description": "EPUB 3 & print-on-demand book frontmatter including half-title, copyright colophon, ISBN, and dedication.", "format": "markdown"}, {"id": "slide-deck", "name": "Slide Deck", "category": "Publishing", "description": "SlideCraft / Quarto-compatible presentation deck with YAML frontmatter, speaker notes, math, and 10 pt code.", "format": "qmd"}, {"id": "ieee_transactions", "name": "IEEE Transactions / Conference", "category": "Academic & Thesis", "description": "Two-column IEEEtran conference or transactions paper with IEEEkeywords, system model equation, and scaling table.", "format": "latex"}, {"id": "acm_sigconf", "name": "ACM Conference Proceedings (SIGCONF)", "category": "Academic & Thesis", "description": "Two-column ACM acmart SIGCONF proceedings paper with structured affiliation, CCS concepts, and artifact evaluation notes.", "format": "latex"}, {"id": "nature_springer", "name": "Nature / Springer Scientific Article", "category": "Academic & Thesis", "description": "Springer Nature sn-jnl scientific manuscript with Results-before-Methods layout, keywords, and open data availability.", "format": "latex"}, {"id": "springer_lncs", "name": "Springer LNCS (Lecture Notes in Computer Science)", "category": "Academic & Thesis", "description": "Springer llncs proceedings format with running headers, abstract keywords, booktabs results, and splncs04 bibliography.", "format": "latex"}, {"id": "apa7_manuscript", "name": "APA 7th Edition Manuscript", "category": "Academic & Thesis", "description": "APA 7th Edition social and behavioral science manuscript with running head, author note, Method/Results/Discussion, and APA table.", "format": "latex"}, {"id": "elsevier_article", "name": "Elsevier Journal Article (elsarticle)", "category": "Academic & Thesis", "description": "Elsevier elsarticle manuscript with structured frontmatter, CRediT authorship, competing-interest declaration, and data availability.", "format": "latex"}, {"id": "plos_article", "name": "PLOS ONE / PLOS Biology Article", "category": "Academic & Thesis", "description": "Open-access biomedical PLOS manuscript with Author Summary, structured IMRaD sections, ethics statement, and data availability.", "format": "markdown"}, {"id": "oxford_bioinformatics", "name": "Oxford Bioinformatics (Original Paper / Application Note)", "category": "Academic & Thesis", "description": "Oxford Bioinformatics structured manuscript with Motivation/Results/Availability/Contact abstract, complexity analysis, and benchmark table.", "format": "latex"}, {"id": "cell_press_ajhg", "name": "Cell Press / AJHG (Human Genetics)", "category": "Academic & Thesis", "description": "Cell Press / AJHG human genetics manuscript with eTOC blurb, structured Summary, Subjects and Methods, Web Resources, and Data Availability.", "format": "markdown"}, {"id": "neurips_icml", "name": "NeurIPS / ICML Machine Learning Paper", "category": "Academic & Thesis", "description": "Machine learning conference manuscript with formal optimization objective, ablation table, reproducibility checklist, and broader-impact statement.", "format": "latex"}, {"id": "novella_manuscript", "name": "Novella Manuscript", "category": "Fiction & Narrative", "description": "Focused 17,500–40,000 word novella manuscript scaffold structured around a tight single-POV central dramatic question.", "format": "markdown"}, {"id": "two_act_stageplay", "name": "Two-Act Stageplay Script", "category": "Fiction & Narrative", "description": "Theatrical two-act stageplay template with dramatis personae, stage directions, dialogue cues, and act-break curtain notes.", "format": "markdown"}, {"id": "poetry_anthology", "name": "Poetry Collection & Verse Anthology", "category": "Fiction & Narrative", "description": "Structured poetry chapbook or full-length verse anthology with epigraph, thematic sections, stanzaic spacing, and form notes.", "format": "markdown"}, {"id": "nonfiction_book", "name": "Non-Fiction Trade / Academic Book", "category": "Publishing", "description": "Full-length non-fiction book manuscript with optional foreword, part structure, chapter takeaways, and endnotes.", "format": "markdown"}, {"id": "memoir_biography", "name": "Memoir & Biography Manuscript", "category": "Publishing", "description": "Life-writing manuscript combining chronological eras, vivid scene-grounded reflection, and archival source provenance.", "format": "markdown"}, {"id": "policy_brief", "name": "Evidence-Based Policy Brief", "category": "Business & Finance", "description": "Decision-ready 2–4 page policy brief with inverted-pyramid key takeaways, policy options matrix, cost-benefit table, and implementation roadmap.", "format": "markdown"}, {"id": "case_study_report", "name": "Empirical Case Study Report", "category": "Business & Finance", "description": "Structured applied case study documenting context, diagnostic findings, intervention design, quantified outcomes, and lessons learned.", "format": "markdown"}, {"id": "motivation_letter", "name": "Letter of Motivation / Statement of Purpose", "category": "Career & Personal", "description": "Structured graduate admission, fellowship, or funding motivation letter linking academic record, research trajectory, and program fit.", "format": "markdown"}];
+  const PHYSICAL_MEDIA = [{"id": "business_card", "name": "Business Card (85×55 mm)", "w_mm": 85.0, "h_mm": 55.0, "bleed_mm": 3.0, "min_font_pt": 6.5, "dpi": 600}, {"id": "journal_single", "name": "Journal Single-Column (89×68 mm)", "w_mm": 89.0, "h_mm": 68.0, "bleed_mm": 0.0, "min_font_pt": 7.0, "dpi": 600}, {"id": "journal_double", "name": "Journal Double-Column (183×120 mm)", "w_mm": 183.0, "h_mm": 120.0, "bleed_mm": 0.0, "min_font_pt": 7.0, "dpi": 600}, {"id": "a4_thesis", "name": "A4 Thesis Plate (160×110 mm)", "w_mm": 160.0, "h_mm": 110.0, "bleed_mm": 0.0, "min_font_pt": 7.5, "dpi": 600}, {"id": "slide_16x9", "name": "16:9 Presentation Slide (338.7×190.5 mm)", "w_mm": 338.67, "h_mm": 190.5, "bleed_mm": 0.0, "min_font_pt": 14.0, "dpi": 300}, {"id": "a1_poster", "name": "ISO A1 Conference Poster (594×841 mm)", "w_mm": 594.0, "h_mm": 841.0, "bleed_mm": 3.0, "min_font_pt": 18.0, "dpi": 300}, {"id": "a0_poster", "name": "ISO A0 Conference Poster (841×1189 mm)", "w_mm": 841.0, "h_mm": 1189.0, "bleed_mm": 3.0, "min_font_pt": 22.0, "dpi": 300}];
+
   return {
     SIL_OFL_FONTS,
     FONT_SIZES_PT,
     CODE_LANGUAGES,
     SYMBOL_CATEGORIES,
     ALL_SYMBOLS,
+    LOCALMUSE_SKILLS,
+    FORMCAST_TEMPLATES,
+    PHYSICAL_MEDIA,
     I18N,
     STARTER_MARKDOWN,
     STARTER_CSV,
@@ -2538,7 +2575,7 @@ window.HH_ENGINES = (function () {
 
   function sanitizeSvgMarkup(svgText) {
     let s = String(svgText || '');
-    s = s.replace(/<script[\s\S]*?<\/script>/gi, '');
+    s = s.replace(new RegExp('<scr' + 'ipt[\\s\\S]*?<\\/scr' + 'ipt>', 'gi'), '');
     s = s.replace(/<(?:iframe|object|embed|foreignObject|applet)[\s\S]*?(?:<\/(?:iframe|object|embed|foreignObject|applet)>|\/>)/gi, '');
     s = s.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
     s = s.replace(/(?:href|xlink:href)\s*=\s*(?:"\s*(?:javascript|vbscript|data:text\/html)[^"]*"|'\s*(?:javascript|vbscript|data:text\/html)[^']*')/gi, '');
@@ -4226,8 +4263,177 @@ window.HH_ENGINES = (function () {
     { code: 'HH-E012', category: 'Unexpected Runtime Error', guidance: 'Re-run CareKit Doctor and export diagnostics; inspect the local log without uploading sensitive manuscript data.' }
   ];
 
+
+  /* ---- FlowSketch 9-Layout Geometric SmartArt SVG Renderer & Multi-Scale Vector ---- */
+  const SMARTART_PALETTES = {
+    okabe_ito: ['#0072B2', '#009E73', '#E69F00', '#CC79A7', '#56B4E9', '#D55E00'],
+    clinical_navy: ['#0F2C59', '#1E4E8C', '#2B6CB0', '#4A90D9', '#3182CE', '#2C5282'],
+    academic_sage: ['#1E5128', '#2D6A4F', '#40916C', '#52B788', '#74C69D', '#1B4332'],
+    monochrome_print: ['#111827', '#374151', '#4B5563', '#6B7280', '#1F2937', '#0F172A']
+  };
+
+  function parseSmartArtOutline(md) {
+    const lines = String(md || '').split(/\r?\n/);
+    let title = 'FlowSketch SmartArt';
+    const nodes = [];
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i].trim();
+      if (!l) continue;
+      if (l.startsWith('#')) {
+        title = l.replace(/^#+\s*/, '').trim() || title;
+      } else if (/^[-*+]\s+/.test(l)) {
+        const body = l.replace(/^[-*+]\s+/, '');
+        const parts = body.split('|');
+        nodes.push({
+          title: (parts[0] || '').trim() || ('Step ' + (nodes.length + 1)),
+          sub: (parts[1] || '').trim()
+        });
+      }
+    }
+    if (nodes.length === 0) {
+      nodes.push({ title: 'Input', sub: 'Raw data' }, { title: 'Process', sub: 'Core engine' }, { title: 'Output', sub: 'Verified artifact' });
+    }
+    return { title, nodes };
+  }
+
+  function renderSmartArtSvg(layout, outline, paletteId, mediumId, includeBleed) {
+    const spec = parseSmartArtOutline(outline);
+    const cols = SMARTART_PALETTES[paletteId] || SMARTART_PALETTES.okabe_ito;
+    const mediaList = (window.HeyHoData && window.HeyHoData.PHYSICAL_MEDIA) || [];
+    const med = mediaList.find(m => m.id === mediumId) || { id: 'a4_thesis', name: 'A4 Thesis Plate (160×110 mm)', w_mm: 160, h_mm: 110, bleed_mm: 0 };
+    const W = 760, H = 400;
+    const nodes = spec.nodes.slice(0, 6);
+    const n = nodes.length;
+    let body = '<rect x="0" y="0" width="' + W + '" height="' + H + '" rx="10" fill="#FFFFFF" stroke="#CBD5E1"/>';
+    body += '<text x="' + (W / 2) + '" y="34" text-anchor="middle" font-family="Inter,sans-serif" font-size="18" font-weight="700" fill="#0F172A">' + escXml(spec.title) + '</text>';
+
+    if (layout === 'chevron') {
+      const pad = 28, gap = 10, bw = (W - pad * 2 - gap * (n - 1)) / n, y0 = 90, bh = 210, tip = 22;
+      for (let i = 0; i < n; i++) {
+        const x = pad + i * (bw + gap);
+        const pts = i === 0
+          ? x + ',' + y0 + ' ' + (x + bw - tip) + ',' + y0 + ' ' + (x + bw) + ',' + (y0 + bh / 2) + ' ' + (x + bw - tip) + ',' + (y0 + bh) + ' ' + x + ',' + (y0 + bh)
+          : x + ',' + y0 + ' ' + (x + bw - tip) + ',' + y0 + ' ' + (x + bw) + ',' + (y0 + bh / 2) + ' ' + (x + bw - tip) + ',' + (y0 + bh) + ' ' + x + ',' + (y0 + bh) + ' ' + (x + tip) + ',' + (y0 + bh / 2);
+        body += '<polygon points="' + pts + '" fill="' + cols[i % cols.length] + '" opacity="0.92"/>';
+        const cx = x + bw / 2 + (i === 0 ? -4 : 4);
+        body += '<text x="' + cx + '" y="' + (y0 + 95) + '" text-anchor="middle" font-family="Inter,sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">' + escXml(nodes[i].title.slice(0, 22)) + '</text>';
+        if (nodes[i].sub) body += '<text x="' + cx + '" y="' + (y0 + 120) + '" text-anchor="middle" font-family="Inter,sans-serif" font-size="10.5" fill="#F8FAFC">' + escXml(nodes[i].sub.slice(0, 26)) + '</text>';
+      }
+    } else if (layout === 'cycle') {
+      const cx = W / 2, cy = 220, R = 122;
+      body += '<circle cx="' + cx + '" cy="' + cy + '" r="' + R + '" fill="none" stroke="#94A3B8" stroke-width="2.5" stroke-dasharray="6 5"/>';
+      for (let i = 0; i < n; i++) {
+        const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+        const nx = cx + R * Math.cos(a), ny = cy + R * Math.sin(a);
+        body += '<rect x="' + (nx - 66) + '" y="' + (ny - 26) + '" width="132" height="52" rx="10" fill="' + cols[i % cols.length] + '"/>';
+        body += '<text x="' + nx + '" y="' + (ny - 2) + '" text-anchor="middle" font-family="Inter,sans-serif" font-size="12" font-weight="700" fill="#FFFFFF">' + escXml(nodes[i].title.slice(0, 18)) + '</text>';
+        if (nodes[i].sub) body += '<text x="' + nx + '" y="' + (ny + 14) + '" text-anchor="middle" font-family="Inter,sans-serif" font-size="9.5" fill="#F8FAFC">' + escXml(nodes[i].sub.slice(0, 22)) + '</text>';
+      }
+    } else if (layout === 'pyramid') {
+      const topY = 64, totalH = 295, tierH = totalH / n;
+      for (let i = 0; i < n; i++) {
+        const w1 = 120 + (480 * i) / n, w2 = 120 + (480 * (i + 1)) / n;
+        const y1 = topY + i * tierH, y2 = y1 + tierH - 5;
+        const pts = (W / 2 - w1 / 2) + ',' + y1 + ' ' + (W / 2 + w1 / 2) + ',' + y1 + ' ' + (W / 2 + w2 / 2) + ',' + y2 + ' ' + (W / 2 - w2 / 2) + ',' + y2;
+        body += '<polygon points="' + pts + '" fill="' + cols[i % cols.length] + '"/>';
+        body += '<text x="' + (W / 2) + '" y="' + ((y1 + y2) / 2 + 4) + '" text-anchor="middle" font-family="Inter,sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">' + escXml(nodes[i].title) + (nodes[i].sub ? ' — ' + escXml(nodes[i].sub.slice(0, 24)) : '') + '</text>';
+      }
+    } else if (layout === 'funnel') {
+      const topY = 64, totalH = 295, tierH = totalH / n;
+      for (let i = 0; i < n; i++) {
+        const w1 = 600 - (440 * i) / n, w2 = 600 - (440 * (i + 1)) / n;
+        const y1 = topY + i * tierH, y2 = y1 + tierH - 5;
+        const pts = (W / 2 - w1 / 2) + ',' + y1 + ' ' + (W / 2 + w1 / 2) + ',' + y1 + ' ' + (W / 2 + w2 / 2) + ',' + y2 + ' ' + (W / 2 - w2 / 2) + ',' + y2;
+        body += '<polygon points="' + pts + '" fill="' + cols[i % cols.length] + '"/>';
+        body += '<text x="' + (W / 2) + '" y="' + ((y1 + y2) / 2 + 4) + '" text-anchor="middle" font-family="Inter,sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">' + escXml(nodes[i].title) + (nodes[i].sub ? ' · ' + escXml(nodes[i].sub.slice(0, 20)) : '') + '</text>';
+      }
+    } else if (layout === 'venn') {
+      const sets = Math.min(3, Math.max(2, n));
+      const centers = sets === 2 ? [[300, 220], [460, 220]] : [[310, 190], [450, 190], [380, 275]];
+      for (let i = 0; i < sets; i++) {
+        const [cx, cy] = centers[i];
+        body += '<circle cx="' + cx + '" cy="' + cy + '" r="108" fill="' + cols[i % cols.length] + '" fill-opacity="0.42" stroke="' + cols[i % cols.length] + '" stroke-width="2.5"/>';
+        body += '<text x="' + cx + '" y="' + (cy - 6) + '" text-anchor="middle" font-family="Inter,sans-serif" font-size="13" font-weight="700" fill="#0F172A">' + escXml(nodes[i].title.slice(0, 18)) + '</text>';
+      }
+      body += '<text x="380" y="224" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#0F172A">Consensus</text>';
+    } else if (layout === 'matrix2x2') {
+      const mx = 140, my = 66, qw = 235, qh = 142, g = 10;
+      const coords = [[mx, my], [mx + qw + g, my], [mx, my + qh + g], [mx + qw + g, my + qh + g]];
+      for (let i = 0; i < 4; i++) {
+        const nd = nodes[i] || { title: 'Quadrant ' + (i + 1), sub: '' };
+        const [x, y] = coords[i];
+        body += '<rect x="' + x + '" y="' + y + '" width="' + qw + '" height="' + qh + '" rx="10" fill="' + cols[i % cols.length] + '" opacity="0.92"/>';
+        body += '<text x="' + (x + qw / 2) + '" y="' + (y + 62) + '" text-anchor="middle" font-family="Inter,sans-serif" font-size="14" font-weight="700" fill="#FFFFFF">' + escXml(nd.title.slice(0, 24)) + '</text>';
+        if (nd.sub) body += '<text x="' + (x + qw / 2) + '" y="' + (y + 86) + '" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" fill="#F8FAFC">' + escXml(nd.sub.slice(0, 32)) + '</text>';
+      }
+    } else if (layout === 'radial') {
+      const cx = W / 2, cy = 220, R = 135;
+      const hub = nodes[0];
+      const spokes = nodes.slice(1);
+      for (let i = 0; i < spokes.length; i++) {
+        const a = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(1, spokes.length);
+        const sx = cx + R * Math.cos(a), sy = cy + R * Math.sin(a);
+        body += '<line x1="' + cx + '" y1="' + cy + '" x2="' + sx + '" y2="' + sy + '" stroke="#64748B" stroke-width="2.5"/>';
+        body += '<rect x="' + (sx - 68) + '" y="' + (sy - 24) + '" width="136" height="48" rx="22" fill="' + cols[(i + 1) % cols.length] + '"/>';
+        body += '<text x="' + sx + '" y="' + (sy + 4) + '" text-anchor="middle" font-family="Inter,sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF">' + escXml(spokes[i].title.slice(0, 20)) + '</text>';
+      }
+      body += '<circle cx="' + cx + '" cy="' + cy + '" r="54" fill="' + cols[0] + '"/>';
+      body += '<text x="' + cx + '" y="' + (cy + 4) + '" text-anchor="middle" font-family="Inter,sans-serif" font-size="12.5" font-weight="700" fill="#FFFFFF">' + escXml(hub.title.slice(0, 16)) + '</text>';
+    } else if (layout === 'concentric') {
+      const cx = W / 2, cy = 224, maxR = 148;
+      for (let i = 0; i < n; i++) {
+        const r = maxR * (1 - i / (n + 0.35));
+        body += '<circle cx="' + cx + '" cy="' + cy + '" r="' + r.toFixed(1) + '" fill="' + cols[i % cols.length] + '" opacity="0.88" stroke="#FFFFFF" stroke-width="2"/>';
+        body += '<text x="' + cx + '" y="' + (cy - r + 22).toFixed(1) + '" text-anchor="middle" font-family="Inter,sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF">' + escXml(nodes[i].title.slice(0, 20)) + '</text>';
+      }
+    } else {
+      const pad = 28, gap = 12, cw = (W - pad * 2 - gap * (n - 1)) / n;
+      for (let i = 0; i < n; i++) {
+        const x = pad + i * (cw + gap);
+        body += '<rect x="' + x + '" y="76" width="' + cw + '" height="270" rx="10" fill="#F8FAFC" stroke="' + cols[i % cols.length] + '" stroke-width="2"/>';
+        body += '<rect x="' + x + '" y="76" width="' + cw + '" height="44" rx="10" fill="' + cols[i % cols.length] + '"/>';
+        body += '<text x="' + (x + cw / 2) + '" y="103" text-anchor="middle" font-family="Inter,sans-serif" font-size="12.5" font-weight="700" fill="#FFFFFF">' + escXml(nodes[i].title.slice(0, 18)) + '</text>';
+        if (nodes[i].sub) body += '<text x="' + (x + cw / 2) + '" y="168" text-anchor="middle" font-family="Inter,sans-serif" font-size="11" fill="#334155">' + escXml(nodes[i].sub.slice(0, 26)) + '</text>';
+      }
+    }
+
+    const bleedMm = includeBleed ? (med.bleed_mm || 3.0) : 0.0;
+    const totalW = (med.w_mm + 2 * bleedMm).toFixed(2);
+    const totalH = (med.h_mm + 2 * bleedMm).toFixed(2);
+    if (includeBleed) {
+      body += '<rect x="6" y="6" width="' + (W - 12) + '" height="' + (H - 12) + '" fill="none" stroke="#DC2626" stroke-width="1" stroke-dasharray="5 4" data-role="print-guide"/>';
+    }
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + totalW + 'mm" height="' + totalH + 'mm" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" shape-rendering="geometricPrecision">' + body + '</svg>';
+    return { svg, layout, palette: paletteId, medium: med, widthMm: Number(totalW), heightMm: Number(totalH) };
+  }
+
+  /* ---- LocalMuse 66-Skill Always-On Auto-Router (Offline JS Mirror) ---- */
+  function routeLocalMuseSkills(prompt, docText, pinId) {
+    const skills = (window.HeyHoData && window.HeyHoData.LOCALMUSE_SKILLS) || [];
+    if (pinId && pinId !== 'auto') {
+      const hit = skills.find(s => s.id === pinId);
+      if (hit) return { pinned: true, estimatedTokens: 130, selected: [{ id: hit.id, name: hit.name, suite: hit.suite, category: hit.category, score: 100 }] };
+    }
+    const qTokens = (String(prompt || '') + ' ' + String(docText || '').slice(0, 600))
+      .toLowerCase()
+      .split(/[^a-z0-9_]+/)
+      .filter(t => t.length >= 3);
+    const scored = skills.map(s => {
+      const hay = (s.id + ' ' + s.name + ' ' + s.suite + ' ' + s.category).toLowerCase();
+      let sc = 1;
+      for (let i = 0; i < qTokens.length; i++) {
+        if (hay.indexOf(qTokens[i]) !== -1) sc += 12;
+      }
+      return { id: s.id, name: s.name, suite: s.suite, category: s.category, score: sc };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    const top3 = scored.slice(0, 3);
+    return { pinned: false, estimatedTokens: Math.min(450, 95 * top3.length + 45), selected: top3 };
+  }
+
   return {
     escHtml, stripIllegalXmlChars, escXml, toRoman, formatPageNum,
+    renderSmartArtSvg, routeLocalMuseSkills,
     isSafeImageDataUri, sanitizeSvgMarkup, sanitizeImageFilename, buildImageInsertion,
     parseDocumentModel, renderInlineMd, renderBlocksHtml, renderDotLeaderIndex, renderFullPreviewHtml,
     markdownToLatex, latexToMarkdown,
@@ -5255,9 +5461,10 @@ window.HH_APP = (function () {
     );
     const grid = $('sym-grid');
     if (grid) {
-      grid.innerHTML = items.map((s, i) =>
-        '<button type="button" class="sym-btn" data-sym-idx="' + i + '" title="' + ENG.escHtml(s.name + ' (' + s.latex + ')') + '"><span class="ch">' + ENG.escHtml(s.ch) + '</span><span class="lx">' + ENG.escHtml(s.latex) + '</span></button>'
-      ).join('');
+      grid.innerHTML = items.map((s, i) => {
+        const extraCls = s.cat === 'hebrew_rashi' ? ' is-rashi' : (s.cat === 'hebrew_letters' || s.cat === 'hebrew_niqqud' ? ' is-hebrew' : '');
+        return '<button type="button" class="sym-btn' + extraCls + '" data-sym-idx="' + i + '" title="' + ENG.escHtml(s.name + ' (' + s.latex + ')') + '"><span class="ch">' + ENG.escHtml(s.ch) + '</span><span class="lx">' + ENG.escHtml(s.latex) + '</span></button>';
+      }).join('');
       grid.querySelectorAll('[data-sym-idx]').forEach(b => {
         b.addEventListener('click', () => {
           const item = items[Number(b.getAttribute('data-sym-idx'))];
@@ -5551,7 +5758,7 @@ window.HH_APP = (function () {
       return /^https?:\/\//i.test(u);
     });
     const airGapOk = extTags.length === 0;
-    add('Air-Gap Zero-CDN & Service Worker (heyho-studio-v6)', airGapOk, airGapOk ? 'OK' : 'HH-E006',
+    add('Air-Gap Zero-CDN & Service Worker (heyho-v7)', airGapOk, airGapOk ? 'OK' : 'HH-E006',
       '0 external CDN tags; ServiceWorker API: ' + (hasSw ? 'supported' : 'headless/unavailable'));
 
     // 5. Active document ShieldScan phishing & privacy check
@@ -5581,7 +5788,7 @@ window.HH_APP = (function () {
       $('doctor-summary').innerHTML =
         '<div class="metric-card"><div class="lbl">Doctor Checks</div><div class="val" style="color:var(--ok);">' + passed + ' / ' + checks.length + '</div></div>' +
         '<div class="metric-card"><div class="lbl">Error Codes</div><div class="val">' + ENG.ERROR_CODES.length + '</div></div>' +
-        '<div class="metric-card"><div class="lbl">PWA Cache</div><div class="val" style="font-size:14px;">heyho-studio-v6</div></div>';
+        '<div class="metric-card"><div class="lbl">PWA Cache</div><div class="val" style="font-size:14px;">heyho-v7</div></div>';
     }
     if ($('doctor-checks-list')) {
       $('doctor-checks-list').innerHTML = checks.map(c =>
@@ -5618,7 +5825,7 @@ window.HH_APP = (function () {
     check('SIL OFL Font Catalog (>= 16 fonts)', CAT.SIL_OFL_FONTS.length >= 16, CAT.SIL_OFL_FONTS.length + ' fonts');
     check('Font Size Scale (8–72 pt)', CAT.FONT_SIZE_SCALE ? CAT.FONT_SIZE_SCALE.length >= 16 : CAT.FONT_SIZES_PT.length >= 16, CAT.FONT_SIZES_PT.length + ' sizes');
     check('32-Language Code Catalog', CAT.CODE_LANGUAGES.length >= 32, CAT.CODE_LANGUAGES.length + ' languages (10 pt monospace)');
-    check('423-Symbol 12-Category Catalog', CAT.ALL_SYMBOLS.length >= 423 && CAT.SYMBOL_CATEGORIES.length === 12, CAT.ALL_SYMBOLS.length + ' symbols / ' + CAT.SYMBOL_CATEGORIES.length + ' categories');
+    check('535-Symbol 15-Category Catalog (Hebrew/Niqqud/Rashi)', CAT.ALL_SYMBOLS.length === 535 && CAT.SYMBOL_CATEGORIES.length === 15 && CAT.SIL_OFL_FONTS.some(f => f.id === 'Noto Rashi Hebrew'), CAT.ALL_SYMBOLS.length + ' symbols / ' + CAT.SYMBOL_CATEGORIES.length + ' categories / ' + CAT.SIL_OFL_FONTS.length + ' fonts');
 
     const diagMd = CAT.STARTER_MARKDOWN;
     const model = ENG.parseDocumentModel(diagMd);
@@ -5792,6 +5999,18 @@ window.HH_APP = (function () {
       ENG.ERROR_CODES[0].code === 'HH-E001' && ENG.ERROR_CODES[11].code === 'HH-E012';
     check('CareKit Troubleshooting Doctor (HH-E001..HH-E012)', doctorOk, docRes.passed + '/' + docRes.total + ' live checks · 12 codes');
 
+    // Check 25: FlowSketch 9-Layout SmartArt + Multi-Scale Vector (Business Card -> ISO A0)
+    const saLayouts = ['chevron', 'cycle', 'pyramid', 'funnel', 'venn', 'matrix2x2', 'radial', 'concentric', 'pillars'];
+    const saAllOk = saLayouts.every(l => ENG.renderSmartArtSvg(l, '# Demo\n- A | 1\n- B | 2\n- C | 3\n- D | 4', 'okabe_ito', 'a0_poster', true).svg.includes('<svg'));
+    check('FlowSketch 9-Layout SmartArt & Business Card -> A0 Vector', saAllOk && CAT.PHYSICAL_MEDIA.length === 7, '9/9 layouts · 7 physical media');
+
+    // Check 26: LocalMuse 66-Skill Auto-Router (11 Suites · Turbo-Eco q8_0)
+    const lmRoute = ENG.routeLocalMuseSkills('check citations and readability', state.markdown, 'auto');
+    check('LocalMuse 66-Skill Auto-Router (Turbo-Eco q8_0)', CAT.LOCALMUSE_SKILLS.length === 66 && lmRoute.selected.length === 3 && lmRoute.estimatedTokens <= 450, '66 skills · top 3 routed (' + lmRoute.estimatedTokens + ' tok)');
+
+    // Check 27: FormCast 50-Template Catalog
+    check('FormCast 50-Template Commercially-Safe Catalog', CAT.FORMCAST_TEMPLATES.length === 50, CAT.FORMCAST_TEMPLATES.length + ' templates across 6 categories');
+
     const passed = checks.filter(c => c.pass).length;
     if ($('diag-summary')) {
       $('diag-summary').innerHTML =
@@ -5915,7 +6134,11 @@ window.HH_APP = (function () {
       { label: 'Insert Image / Picture (.png, .jpg, .svg, .webp)', run: () => openModal('modal-insert-image') },
       { label: 'Insert Inline Code', run: () => openModal('modal-inline-code') },
       { label: 'Insert 10 pt Code Block (32 Languages)', run: () => { renderCodeLangGrid(''); openModal('modal-code-block'); } },
-      { label: 'Open 423-Symbol Picker', run: () => { renderSymbolPicker(); openModal('modal-symbols'); } },
+      { label: 'Open 535-Symbol 15-Category Picker (incl. Hebrew/Niqqud/Rashi)', run: () => { renderSymbolPicker(); openModal('modal-symbols'); } },
+      { label: 'FlowSketch: Open 9-Layout SmartArt Gallery (Card -> ISO A0)', run: () => { openSmartArtModal(); } },
+      { label: 'LocalMuse: Open 66-Skill Auto-Router (Turbo-Eco q8_0)', run: () => { openLocalMuseModal(); } },
+      { label: 'FormCast: Browse 50 Document Templates', run: () => { openTemplatesModal(); } },
+      { label: 'PageLens: PDF Toolkit & Multi-Scale Vector Matrix', run: () => { openPageLensModal(); } },
       { label: 'CareKit: Open Install Wizard', run: () => openWizardModal('install') },
       { label: 'CareKit: Open Graceful Uninstall Wizard', run: () => openWizardModal('uninstall') },
       { label: 'CareKit: Run Offline Self-Troubleshooting Doctor', run: () => { runTroubleshootingDoctor(); openModal('modal-doctor'); } },
@@ -6410,6 +6633,127 @@ window.HH_APP = (function () {
       const studioEl = $('studio');
       if (studioEl && typeof studioEl.scrollIntoView === 'function') studioEl.scrollIntoView({ behavior: 'smooth' });
     }));
+    let activeSmartArtLayout = 'chevron';
+    function renderSmartArtModal() {
+      const pal = ($('sa-palette') && $('sa-palette').value) || 'okabe_ito';
+      const med = ($('sa-medium') && $('sa-medium').value) || 'a4_thesis';
+      const bleed = !!($('sa-bleed') && $('sa-bleed').checked);
+      const outline = ($('sa-outline') && $('sa-outline').value) || '';
+      const out = ENG.renderSmartArtSvg(activeSmartArtLayout, outline, pal, med, bleed);
+      if ($('sa-svg-preview')) $('sa-svg-preview').innerHTML = out.svg;
+      if ($('sa-medium-badge')) $('sa-medium-badge').textContent = out.medium.name + ' · ' + out.widthMm + '×' + out.heightMm + ' mm';
+      return out;
+    }
+    function openSmartArtModal() { renderSmartArtModal(); openModal('modal-smartart'); }
+
+    function renderLocalMuseModal() {
+      const pinSel = $('lm-pin');
+      if (pinSel && pinSel.options.length <= 1) {
+        pinSel.innerHTML = '<option value="auto" selected>Auto-Route (Default · 66 Skills / 11 Suites)</option>' +
+          CAT.LOCALMUSE_SKILLS.map((s, i) => '<option value="' + ENG.escHtml(s.id) + '">#' + (i + 1) + ' [' + ENG.escHtml(s.suite) + '] ' + ENG.escHtml(s.name) + '</option>').join('');
+      }
+      const prompt = ($('lm-prompt') && $('lm-prompt').value) || 'Audit citations and readability';
+      const pin = ($('lm-pin') && $('lm-pin').value) || 'auto';
+      const backend = ($('lm-backend') && $('lm-backend').value) || 'mistral.rs · smollm2:1.7b-q8_0';
+      const r = ENG.routeLocalMuseSkills(prompt, state.markdown, pin);
+      if ($('lm-route-output')) {
+        $('lm-route-output').innerHTML = '<div class="finding-row sev-ok"><span><strong>' +
+          (r.pinned ? 'Manual Pin Active' : 'Always-On Auto-Router Selected Top ' + r.selected.length) +
+          '</strong> (' + r.estimatedTokens + ' / 450 tokens · ' + ENG.escHtml(backend) + '):<br>' +
+          r.selected.map(s => '<code>' + ENG.escHtml(s.id) + '</code> (' + ENG.escHtml(s.suite) + ' · ' + ENG.escHtml(s.name) + ')').join(' · ') +
+          '</span></div>';
+      }
+      if ($('lm-skills-grid')) {
+        $('lm-skills-grid').innerHTML = CAT.LOCALMUSE_SKILLS.map((s, i) =>
+          '<div class="finding-row"><span><strong>#' + (i + 1) + ' ' + ENG.escHtml(s.name) + '</strong> · <code>' + ENG.escHtml(s.id) + '</code></span><span class="pill-badge">' + ENG.escHtml(s.suite) + '</span></div>'
+        ).join('');
+      }
+    }
+    function openLocalMuseModal() { renderLocalMuseModal(); openModal('modal-localmuse'); }
+
+    function renderTemplatesModal() {
+      const catSel = $('fc-category');
+      if (catSel && catSel.options.length <= 1) {
+        const cats = Array.from(new Set(CAT.FORMCAST_TEMPLATES.map(t => t.category)));
+        catSel.innerHTML = '<option value="all">All ' + cats.length + ' Categories (' + CAT.FORMCAST_TEMPLATES.length + ')</option>' +
+          cats.map(c => '<option value="' + ENG.escHtml(c) + '">' + ENG.escHtml(c) + '</option>').join('');
+      }
+      const q = (($('fc-search') && $('fc-search').value) || '').trim().toLowerCase();
+      const cat = ($('fc-category') && $('fc-category').value) || 'all';
+      const list = CAT.FORMCAST_TEMPLATES.filter(t =>
+        (cat === 'all' || t.category === cat) &&
+        (!q || t.name.toLowerCase().includes(q) || t.id.toLowerCase().includes(q) || t.description.toLowerCase().includes(q))
+      );
+      if ($('fc-count-lbl')) $('fc-count-lbl').textContent = 'Showing ' + list.length + ' of ' + CAT.FORMCAST_TEMPLATES.length + ' FormCast templates';
+      if ($('fc-grid')) {
+        $('fc-grid').innerHTML = list.map(t =>
+          '<div class="sc-card" style="padding:10px;"><h4 style="margin:0 0 4px;font-size:13px;">' + ENG.escHtml(t.name) +
+          '</h4><div style="font-size:11px;color:var(--muted);margin-bottom:4px;">' + ENG.escHtml(t.category) + ' · <code>' + ENG.escHtml(t.id) +
+          '</code></div><p style="font-size:11.5px;margin:0 0 8px;">' + ENG.escHtml(t.description) +
+          '</p><button type="button" class="btn btn-sm btn-primary" data-load-tpl="' + ENG.escHtml(t.id) + '">Load Starter</button></div>'
+        ).join('');
+        $('fc-grid').querySelectorAll('[data-load-tpl]').forEach(b => {
+          b.addEventListener('click', () => {
+            const tid = b.getAttribute('data-load-tpl');
+            const hit = CAT.FORMCAST_TEMPLATES.find(x => x.id === tid);
+            if (!hit) return;
+            state.markdown = '# ' + hit.name + '\n\n> FormCast Template (`' + hit.id + '` · ' + hit.category + ')\n\n' + hit.description + '\n\n## Section 1\n\nBegin authoring offline with Hey-Ho.\n';
+            if ($('ed-markdown')) $('ed-markdown').value = state.markdown;
+            onMarkdownChanged();
+            closeModal('modal-templates');
+            activateTab('markdown');
+            toast('Loaded FormCast template: ' + hit.name);
+          });
+        });
+      }
+    }
+    function openTemplatesModal() { renderTemplatesModal(); openModal('modal-templates'); }
+
+    function openPageLensModal() {
+      if ($('pl-media-table')) {
+        $('pl-media-table').innerHTML = CAT.PHYSICAL_MEDIA.map(m =>
+          '<div class="finding-row"><span><strong>' + ENG.escHtml(m.name) + '</strong> · Min body font: ' + m.min_font_pt + ' pt · Bleed: ' + m.bleed_mm + ' mm</span><span class="pill-badge cobalt">' + m.dpi + ' DPI</span></div>'
+        ).join('');
+      }
+      openModal('modal-pagelens');
+    }
+
+    qsa('[data-sa-layout]').forEach(b => b.addEventListener('click', () => {
+      activeSmartArtLayout = b.getAttribute('data-sa-layout');
+      qsa('[data-sa-layout]').forEach(x => x.classList.toggle('btn-primary', x === b));
+      renderSmartArtModal();
+    }));
+    ['sa-palette', 'sa-medium', 'sa-bleed', 'sa-outline'].forEach(id => {
+      const el = $(id);
+      if (el) { el.addEventListener('input', renderSmartArtModal); el.addEventListener('change', renderSmartArtModal); }
+    });
+    if ($('btn-sa-download')) $('btn-sa-download').addEventListener('click', () => {
+      const out = renderSmartArtModal();
+      downloadBinary('hey-ho-smartart-' + out.layout + '.svg', out.svg, 'image/svg+xml');
+    });
+    if ($('btn-sa-insert')) $('btn-sa-insert').addEventListener('click', () => {
+      const out = renderSmartArtModal();
+      const b64 = btoa(unescape(encodeURIComponent(out.svg)));
+      insertAtCursor('\n<!-- lof: FlowSketch ' + out.layout + ' SmartArt -->\n![FlowSketch ' + out.layout + ' diagram](data:image/svg+xml;base64,' + b64 + ')\n');
+      closeModal('modal-smartart');
+      toast('Inserted FlowSketch ' + out.layout + ' SmartArt SVG');
+    });
+
+    if ($('btn-smartart-gallery')) $('btn-smartart-gallery').addEventListener('click', openSmartArtModal);
+    if ($('btn-mmd-smartart')) $('btn-mmd-smartart').addEventListener('click', openSmartArtModal);
+    if ($('btn-sc-smartart')) $('btn-sc-smartart').addEventListener('click', openSmartArtModal);
+    if ($('btn-localmuse-router')) $('btn-localmuse-router').addEventListener('click', openLocalMuseModal);
+    if ($('btn-sc-localmuse')) $('btn-sc-localmuse').addEventListener('click', openLocalMuseModal);
+    if ($('btn-lm-route')) $('btn-lm-route').addEventListener('click', renderLocalMuseModal);
+    if ($('lm-pin')) $('lm-pin').addEventListener('change', renderLocalMuseModal);
+    if ($('lm-backend')) $('lm-backend').addEventListener('change', renderLocalMuseModal);
+    if ($('btn-formcast-templates')) $('btn-formcast-templates').addEventListener('click', openTemplatesModal);
+    if ($('btn-sc-templates')) $('btn-sc-templates').addEventListener('click', openTemplatesModal);
+    if ($('fc-search')) $('fc-search').addEventListener('input', renderTemplatesModal);
+    if ($('fc-category')) $('fc-category').addEventListener('change', renderTemplatesModal);
+    if ($('btn-pagelens-pdf')) $('btn-pagelens-pdf').addEventListener('click', openPageLensModal);
+    if ($('btn-sc-pagelens')) $('btn-sc-pagelens').addEventListener('click', openPageLensModal);
+
     if ($('btn-sc-symbols')) $('btn-sc-symbols').addEventListener('click', () => {
       renderSymbolPicker(); openModal('modal-symbols');
     });

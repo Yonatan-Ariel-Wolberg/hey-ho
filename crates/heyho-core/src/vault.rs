@@ -21,10 +21,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{compiler_fence, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Magic bytes identifying a `hey-ho` v1 encrypted project vault.
+/// Magic bytes identifying a `hey-ho` encrypted project vault (v1 and v2 envelopes).
 pub const VAULT_MAGIC: &[u8; 8] = b"HHVAULT1";
-/// Current vault envelope format version.
+/// Legacy v1 vault envelope format version (HMAC-SHA256 subkeys).
 pub const VAULT_VERSION: u16 = 1;
+/// CipherGate v2 vault envelope format version (RFC 5869 HKDF-SHA256 domain-separated subkeys).
+pub const VAULT_VERSION_V2: u16 = 2;
+/// Maximum output keying material length permitted by RFC 5869 HKDF-SHA256 (`255 * 32 = 8160` bytes).
+pub const HKDF_MAX_OUTPUT_LEN: usize = 255 * 32;
+/// RFC 5869 HKDF info label for CipherGate v2 encryption subkey derivation.
+pub const CIPHERGATE_V2_ENC_INFO: &[u8] = b"heyho-ciphergate-v2-enc";
+/// RFC 5869 HKDF info label for CipherGate v2 MAC subkey derivation.
+pub const CIPHERGATE_V2_MAC_INFO: &[u8] = b"heyho-ciphergate-v2-mac";
 /// OWASP-recommended PBKDF2-HMAC-SHA256 iteration count (600,000).
 pub const DEFAULT_PBKDF2_ITERS: u32 = 600_000;
 /// Minimum permitted PBKDF2 iterations for non-empty key stretching.
@@ -155,6 +163,90 @@ pub fn pbkdf2_hmac_sha256(password: &[u8], salt: &[u8], iterations: u32, dk_len:
     out
 }
 
+/// Pure-Rust RFC 5869 Section 2.2 `HKDF-Extract(salt, IKM) -> PRK` using HMAC-SHA256.
+///
+/// When `salt` is empty, RFC 5869 specifies a string of `HashLen` (32) zero octets.
+#[must_use]
+pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> [u8; 32] {
+    if salt.is_empty() {
+        let zeros = [0u8; 32];
+        hmac_sha256(&zeros, ikm)
+    } else {
+        hmac_sha256(salt, ikm)
+    }
+}
+
+/// Pure-Rust RFC 5869 Section 2.3 `HKDF-Expand(PRK, info, L) -> OKM` using HMAC-SHA256.
+///
+/// Rejects `okm_len > 255 * 32` (`8160` bytes) per RFC 5869 and zeroizes intermediate
+/// chaining blocks before returning.
+pub fn hkdf_expand(prk: &[u8], info: &[u8], okm_len: usize) -> Result<Vec<u8>> {
+    if okm_len > HKDF_MAX_OUTPUT_LEN {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "HKDF-SHA256 output length ({okm_len}) exceeds RFC 5869 maximum ({HKDF_MAX_OUTPUT_LEN})"
+        )));
+    }
+    if okm_len == 0 {
+        return Ok(Vec::new());
+    }
+    let blocks = okm_len.div_ceil(32);
+    let (inner_base, outer_base) = hmac_sha256_key_states(prk);
+    let mut okm = Vec::with_capacity(blocks * 32);
+    let mut t_prev = [0u8; 32];
+
+    for counter in 1..=(blocks as u8) {
+        let mut inner = inner_base.clone();
+        if counter > 1 {
+            inner.update(&t_prev);
+        }
+        inner.update(info);
+        inner.update(&[counter]);
+        let mut inner_digest = inner.finalize();
+
+        let mut outer = outer_base.clone();
+        outer.update(&inner_digest);
+        let mut t = outer.finalize();
+
+        okm.extend_from_slice(&t);
+        t_prev.copy_from_slice(&t);
+        zeroize_bytes(&mut inner_digest);
+        zeroize_bytes(&mut t);
+    }
+
+    zeroize_bytes(&mut t_prev);
+    okm.truncate(okm_len);
+    Ok(okm)
+}
+
+/// Pure-Rust RFC 5869 one-shot `HKDF-SHA256(salt, IKM, info, L) -> OKM`.
+///
+/// Extracts a 32-byte pseudorandom key, expands `okm_len` bytes, and zeroizes the PRK.
+pub fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], okm_len: usize) -> Result<Vec<u8>> {
+    let mut prk = hkdf_extract(salt, ikm);
+    let okm = hkdf_expand(&prk, info, okm_len);
+    zeroize_bytes(&mut prk);
+    okm
+}
+
+/// Derives CipherGate v2 domain-separated encryption and MAC subkeys via RFC 5869 HKDF-SHA256
+/// using `heyho-ciphergate-v2-enc` and `heyho-ciphergate-v2-mac`.
+pub fn derive_ciphergate_v2_subkeys(master_key: &[u8], salt: &[u8]) -> Result<([u8; 32], [u8; 32])> {
+    let mut prk = hkdf_extract(salt, master_key);
+    let enc_res = hkdf_expand(&prk, CIPHERGATE_V2_ENC_INFO, 32);
+    let mac_res = hkdf_expand(&prk, CIPHERGATE_V2_MAC_INFO, 32);
+    zeroize_bytes(&mut prk);
+
+    let mut enc_vec = enc_res?;
+    let mut mac_vec = mac_res?;
+    let mut enc_key = [0u8; 32];
+    let mut mac_key = [0u8; 32];
+    enc_key.copy_from_slice(&enc_vec[..32]);
+    mac_key.copy_from_slice(&mac_vec[..32]);
+    zeroize_bytes(&mut enc_vec);
+    zeroize_bytes(&mut mac_vec);
+    Ok((enc_key, mac_key))
+}
+
 /// Generates `N` cryptographically strong random bytes strictly from the OS CSPRNG:
 /// - Unix: `/dev/urandom`
 /// - Windows: `BCryptGenRandom` (`BCRYPT_USE_SYSTEM_PREFERRED_RNG`, linked against `bcrypt`)
@@ -241,17 +333,42 @@ pub fn sha256_ctr_xor(enc_key: &[u8; 32], nonce: &[u8; 16], data: &[u8]) -> Vec<
     out
 }
 
-/// Encrypts `plaintext` into a `.hhvault` authenticated envelope using PBKDF2-HMAC-SHA256
+/// Encrypts `plaintext` into a `.hhvault` v1 authenticated envelope using PBKDF2-HMAC-SHA256
 /// with [`DEFAULT_PBKDF2_ITERS`] (600,000 iterations), SHA-256 CTR, and Encrypt-then-MAC HMAC-SHA256.
 pub fn encrypt_vault_bytes(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>> {
     encrypt_vault_bytes_with_iters(plaintext, passphrase, DEFAULT_PBKDF2_ITERS)
 }
 
-/// Encrypts `plaintext` into a `.hhvault` authenticated envelope with explicit PBKDF2 iterations.
+/// Encrypts `plaintext` into a `.hhvault` v1 authenticated envelope with explicit PBKDF2 iterations.
 pub fn encrypt_vault_bytes_with_iters(
     plaintext: &[u8],
     passphrase: &str,
     iterations: u32,
+) -> Result<Vec<u8>> {
+    encrypt_vault_bytes_versioned(plaintext, passphrase, iterations, VAULT_VERSION)
+}
+
+/// Encrypts `plaintext` into a `.hhvault` CipherGate v2 authenticated envelope using
+/// PBKDF2-HMAC-SHA256 (600,000 iterations) + RFC 5869 HKDF-SHA256 domain-separated subkeys
+/// (`heyho-ciphergate-v2-enc` / `heyho-ciphergate-v2-mac`), SHA-256 CTR, and Encrypt-then-MAC.
+pub fn encrypt_vault_bytes_v2(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>> {
+    encrypt_vault_bytes_v2_with_iters(plaintext, passphrase, DEFAULT_PBKDF2_ITERS)
+}
+
+/// Encrypts `plaintext` into a `.hhvault` CipherGate v2 authenticated envelope with explicit PBKDF2 iterations.
+pub fn encrypt_vault_bytes_v2_with_iters(
+    plaintext: &[u8],
+    passphrase: &str,
+    iterations: u32,
+) -> Result<Vec<u8>> {
+    encrypt_vault_bytes_versioned(plaintext, passphrase, iterations, VAULT_VERSION_V2)
+}
+
+fn encrypt_vault_bytes_versioned(
+    plaintext: &[u8],
+    passphrase: &str,
+    iterations: u32,
+    version: u16,
 ) -> Result<Vec<u8>> {
     if passphrase.is_empty() {
         return Err(HeyHoError::SecurityViolation(
@@ -266,15 +383,32 @@ pub fn encrypt_vault_bytes_with_iters(
     let salt: [u8; 16] = random_bytes()?;
     let nonce: [u8; 16] = random_bytes()?;
     let mut master = pbkdf2_hmac_sha256(passphrase.as_bytes(), &salt, iterations, 32);
-    let mut enc_key = hmac_sha256(&master, b"HHVAULT-ENC-V1");
-    let mut mac_key = hmac_sha256(&master, b"HHVAULT-MAC-V1");
+    let (mut enc_key, mut mac_key) = match version {
+        VAULT_VERSION => (
+            hmac_sha256(&master, b"HHVAULT-ENC-V1"),
+            hmac_sha256(&master, b"HHVAULT-MAC-V1"),
+        ),
+        VAULT_VERSION_V2 => match derive_ciphergate_v2_subkeys(&master, &salt) {
+            Ok(keys) => keys,
+            Err(e) => {
+                zeroize_bytes(&mut master);
+                return Err(e);
+            }
+        },
+        other => {
+            zeroize_bytes(&mut master);
+            return Err(HeyHoError::InvalidFormat(format!(
+                "unsupported .hhvault version {other}"
+            )));
+        }
+    };
 
     let ciphertext = sha256_ctr_xor(&enc_key, &nonce, plaintext);
 
     // Header: magic (8) + version (2) + iters (4) + salt (16) + nonce (16) + ct_len (8) = 54 bytes
     let mut header = Vec::with_capacity(54);
     header.extend_from_slice(VAULT_MAGIC);
-    header.extend_from_slice(&VAULT_VERSION.to_be_bytes());
+    header.extend_from_slice(&version.to_be_bytes());
     header.extend_from_slice(&iterations.to_be_bytes());
     header.extend_from_slice(&salt);
     header.extend_from_slice(&nonce);
@@ -303,7 +437,7 @@ pub struct VaultHeader {
     pub ciphertext_len: usize,
 }
 
-/// Parses and validates `.hhvault` header framing without touching plaintext.
+/// Parses and validates `.hhvault` header framing (v1 or v2) without touching plaintext.
 pub fn parse_vault_header(vault_bytes: &[u8]) -> Result<VaultHeader> {
     if vault_bytes.len() < 54 + 32 {
         return Err(HeyHoError::InvalidFormat(
@@ -316,7 +450,7 @@ pub fn parse_vault_header(vault_bytes: &[u8]) -> Result<VaultHeader> {
         ));
     }
     let version = u16::from_be_bytes([vault_bytes[8], vault_bytes[9]]);
-    if version != VAULT_VERSION {
+    if version != VAULT_VERSION && version != VAULT_VERSION_V2 {
         return Err(HeyHoError::InvalidFormat(format!(
             "unsupported .hhvault version {version}"
         )));
@@ -365,8 +499,9 @@ pub fn parse_vault_header(vault_bytes: &[u8]) -> Result<VaultHeader> {
     })
 }
 
-/// Verifies HMAC-SHA256 in constant time and decrypts `.hhvault` bytes.
-/// Strictly rejects wrong passphrases and any 1-bit tamper in header, ciphertext, or MAC.
+/// Verifies HMAC-SHA256 in constant time and decrypts `.hhvault` (v1 or v2) bytes.
+/// Strictly rejects wrong passphrases, version-downgrade tampering, and any 1-bit tamper
+/// in header, ciphertext, or MAC.
 pub fn decrypt_vault_bytes(vault_bytes: &[u8], passphrase: &str) -> Result<Vec<u8>> {
     let hdr = parse_vault_header(vault_bytes)?;
     let ct_end = 54usize
@@ -377,8 +512,25 @@ pub fn decrypt_vault_bytes(vault_bytes: &[u8], passphrase: &str) -> Result<Vec<u
     let tag_slice = &vault_bytes[ct_end..];
 
     let mut master = pbkdf2_hmac_sha256(passphrase.as_bytes(), &hdr.salt, hdr.iterations, 32);
-    let mut enc_key = hmac_sha256(&master, b"HHVAULT-ENC-V1");
-    let mut mac_key = hmac_sha256(&master, b"HHVAULT-MAC-V1");
+    let (mut enc_key, mut mac_key) = match hdr.version {
+        VAULT_VERSION => (
+            hmac_sha256(&master, b"HHVAULT-ENC-V1"),
+            hmac_sha256(&master, b"HHVAULT-MAC-V1"),
+        ),
+        VAULT_VERSION_V2 => match derive_ciphergate_v2_subkeys(&master, &hdr.salt) {
+            Ok(keys) => keys,
+            Err(e) => {
+                zeroize_bytes(&mut master);
+                return Err(e);
+            }
+        },
+        other => {
+            zeroize_bytes(&mut master);
+            return Err(HeyHoError::InvalidFormat(format!(
+                "unsupported .hhvault version {other}"
+            )));
+        }
+    };
 
     let expected_tag = hmac_sha256_two(&mac_key, header_slice, ct_slice);
     let valid = ct_eq(&expected_tag, tag_slice);
@@ -397,7 +549,7 @@ pub fn decrypt_vault_bytes(vault_bytes: &[u8], passphrase: &str) -> Result<Vec<u
     result
 }
 
-/// Seals a single file or entire project directory into an atomic `.hhvault` file.
+/// Seals a single file or entire project directory into an atomic `.hhvault` v1 file.
 /// Automatically excludes `out_vault` itself and `.heyho.lock` when sealing a directory.
 /// Returns the number of payload files sealed.
 pub fn seal_path_to_vault(
@@ -406,6 +558,28 @@ pub fn seal_path_to_vault(
     passphrase: &str,
     iterations: u32,
 ) -> Result<usize> {
+    let (archive_bytes, count) = build_vault_zip_archive(input_path, out_vault)?;
+    let vault_bytes = encrypt_vault_bytes_with_iters(&archive_bytes, passphrase, iterations)?;
+    atomic_write_bytes(out_vault, &vault_bytes)?;
+    Ok(count)
+}
+
+/// Seals a single file or entire project directory into an atomic `.hhvault` CipherGate v2 file
+/// (PBKDF2-HMAC-SHA256 + RFC 5869 HKDF-SHA256 domain-separated subkeys).
+/// Returns the number of payload files sealed.
+pub fn seal_path_to_vault_v2(
+    input_path: &Path,
+    out_vault: &Path,
+    passphrase: &str,
+    iterations: u32,
+) -> Result<usize> {
+    let (archive_bytes, count) = build_vault_zip_archive(input_path, out_vault)?;
+    let vault_bytes = encrypt_vault_bytes_v2_with_iters(&archive_bytes, passphrase, iterations)?;
+    atomic_write_bytes(out_vault, &vault_bytes)?;
+    Ok(count)
+}
+
+fn build_vault_zip_archive(input_path: &Path, out_vault: &Path) -> Result<(Vec<u8>, usize)> {
     let mut zip = ZipWriter::new();
     let skip_out = resolve_comparable_path(out_vault);
     let count = if input_path.is_dir() {
@@ -427,9 +601,7 @@ pub fn seal_path_to_vault(
         1
     };
     let archive_bytes = zip.finish()?;
-    let vault_bytes = encrypt_vault_bytes_with_iters(&archive_bytes, passphrase, iterations)?;
-    atomic_write_bytes(out_vault, &vault_bytes)?;
-    Ok(count)
+    Ok((archive_bytes, count))
 }
 
 /// Authenticates, decrypts, and safely extracts a `.hhvault` archive into `out_dir`.
@@ -2676,6 +2848,202 @@ fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Strict Rootless & Unprivileged Runtime Guard (Zero `unsafe`)
+// ---------------------------------------------------------------------------
+
+/// Enforces strict rootless, unprivileged user-space execution with zero `unsafe` code.
+///
+/// - **Linux**: parses `/proc/self/status` `Uid:` fields (rejects if real, effective, saved,
+///   or filesystem UID is `0`) and rejects `SUDO_UID`, `SUDO_USER`, `DOAS_USER`, `PKEXEC_UID`.
+/// - **Other Unix (e.g. macOS)**: rejects elevation env markers (`SUDO_UID`, `SUDO_USER`,
+///   `DOAS_USER`, `PKEXEC_UID`, `EUID=0`, `USER=root`) and verifies effective UID via `id -u`.
+/// - **Windows**: rejects `SYSTEM` / service-account / elevation environment markers and
+///   admin-only system directories (`\Windows\System32`, `\Windows\SysWOW64`, `systemprofile`).
+pub fn enforce_rootless_unprivileged() -> Result<()> {
+    let proc_status = if cfg!(target_os = "linux") {
+        fs::read_to_string("/proc/self/status").ok()
+    } else {
+        None
+    };
+
+    let keys = [
+        "SUDO_UID",
+        "SUDO_USER",
+        "DOAS_USER",
+        "PKEXEC_UID",
+        "EUID",
+        "UID",
+        "USER",
+        "LOGNAME",
+        "USERNAME",
+        "USERPROFILE",
+        "HEYHO_ELEVATED",
+        "RUNAS_ADMIN",
+    ];
+    let owned_env: Vec<(&str, String)> = keys
+        .iter()
+        .filter_map(|&k| std::env::var(k).ok().map(|v| (k, v)))
+        .collect();
+    let env_refs: Vec<(&str, &str)> = owned_env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let cwd = std::env::current_dir().ok();
+
+    validate_rootless_environment(
+        proc_status.as_deref(),
+        &env_refs,
+        cwd.as_deref(),
+        cfg!(windows),
+    )?;
+
+    // On non-Linux Unix (e.g. macOS) where `/proc/self/status` does not exist, verify EUID via `id -u`.
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        if let Ok(output) = std::process::Command::new("id").arg("-u").output() {
+            if output.status.success() {
+                if let Ok(uid_text) = std::str::from_utf8(&output.stdout) {
+                    if uid_text.trim() == "0" {
+                        return Err(HeyHoError::SecurityViolation(
+                            "rootless policy violation: refusing to run as root (effective UID 0)"
+                                .into(),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Pure, deterministic rootless/unprivileged environment evaluator (100% safe Rust, zero `unsafe`).
+///
+/// Exposed publicly so callers and unit tests can validate Linux `/proc/self/status`,
+/// Unix sudo/doas markers, and Windows elevated/system contexts without mutating process globals.
+pub fn validate_rootless_environment(
+    proc_self_status: Option<&str>,
+    env_vars: &[(&str, &str)],
+    cwd: Option<&Path>,
+    is_windows: bool,
+) -> Result<()> {
+    if is_windows {
+        for &(k, v) in env_vars {
+            let trimmed = v.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if k.eq_ignore_ascii_case("USERNAME") {
+                let upper = trimmed.to_ascii_uppercase();
+                if matches!(
+                    upper.as_str(),
+                    "SYSTEM"
+                        | "NT AUTHORITY\\SYSTEM"
+                        | "LOCAL SERVICE"
+                        | "NETWORK SERVICE"
+                        | "TRUSTEDINSTALLER"
+                ) {
+                    return Err(HeyHoError::SecurityViolation(format!(
+                        "rootless policy violation: refusing privileged Windows system account '{trimmed}'"
+                    )));
+                }
+            }
+            if k.eq_ignore_ascii_case("HEYHO_ELEVATED") || k.eq_ignore_ascii_case("RUNAS_ADMIN") {
+                let lower = trimmed.to_ascii_lowercase();
+                if matches!(lower.as_str(), "1" | "true" | "yes") {
+                    return Err(HeyHoError::SecurityViolation(format!(
+                        "rootless policy violation: Windows elevation marker '{k}={trimmed}' detected"
+                    )));
+                }
+            }
+            if k.eq_ignore_ascii_case("USERPROFILE") {
+                let norm = trimmed.replace('/', "\\").to_ascii_lowercase();
+                if norm.contains("\\system32\\config\\systemprofile")
+                    || norm.contains("\\syswow64\\config\\systemprofile")
+                {
+                    return Err(HeyHoError::SecurityViolation(
+                        "rootless policy violation: refusing Windows SYSTEM profile directory"
+                            .into(),
+                    ));
+                }
+            }
+        }
+        if let Some(dir) = cwd {
+            let norm = dir.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
+            if is_windows_admin_system_dir(&norm) {
+                return Err(HeyHoError::SecurityViolation(format!(
+                    "rootless policy violation: refusing execution inside admin-only Windows system directory '{}'",
+                    dir.display()
+                )));
+            }
+        }
+        return Ok(());
+    }
+
+    // Unix / Linux checks
+    if let Some(status_text) = proc_self_status {
+        if let Some(uids) = parse_proc_status_uids(status_text) {
+            if uids.iter().any(|&uid| uid == 0) {
+                return Err(HeyHoError::SecurityViolation(format!(
+                    "rootless policy violation: refusing root execution (/proc/self/status Uid={uids:?})"
+                )));
+            }
+        }
+    }
+
+    for &(k, v) in env_vars {
+        let trimmed = v.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match k {
+            "SUDO_UID" | "SUDO_USER" | "DOAS_USER" | "PKEXEC_UID" => {
+                return Err(HeyHoError::SecurityViolation(format!(
+                    "rootless policy violation: privilege-escalation environment variable '{k}' is set"
+                )));
+            }
+            "EUID" | "UID" if trimmed == "0" => {
+                return Err(HeyHoError::SecurityViolation(format!(
+                    "rootless policy violation: refusing root execution ({k}=0)"
+                )));
+            }
+            "USER" | "LOGNAME" if trimmed.eq_ignore_ascii_case("root") => {
+                return Err(HeyHoError::SecurityViolation(format!(
+                    "rootless policy violation: refusing root account ({k}={trimmed})"
+                )));
+            }
+            _ => {}
+        }
+    }
+
+    Ok(())
+}
+
+fn parse_proc_status_uids(status_text: &str) -> Option<Vec<u32>> {
+    for line in status_text.lines() {
+        if let Some(rest) = line.strip_prefix("Uid:") {
+            let parsed: Vec<u32> = rest
+                .split_whitespace()
+                .filter_map(|tok| tok.parse::<u32>().ok())
+                .collect();
+            if !parsed.is_empty() {
+                return Some(parsed);
+            }
+        }
+    }
+    None
+}
+
+fn is_windows_admin_system_dir(norm_lower: &str) -> bool {
+    let trimmed = norm_lower.trim_end_matches('\\');
+    trimmed.ends_with("\\windows\\system32")
+        || trimmed.contains("\\windows\\system32\\")
+        || trimmed.ends_with("\\windows\\syswow64")
+        || trimmed.contains("\\windows\\syswow64\\")
+        || trimmed == "c:\\program files"
+        || trimmed.starts_with("c:\\program files\\")
+        || trimmed == "c:\\program files (x86)"
+        || trimmed.starts_with("c:\\program files (x86)\\")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3360,5 +3728,310 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
 
         let _ = fs::remove_dir_all(&src_dir);
         let _ = fs::remove_dir_all(&out_dir);
+    }
+
+    #[test]
+    fn fips_180_4_sha256_official_test_vectors() {
+        use crate::sha256::sha256_hex;
+
+        // FIPS 180-4 / NIST CAVP ShortMsg vectors
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        // 448-bit (56-byte) two-block vector
+        assert_eq!(
+            sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+        // 896-bit (112-byte) multi-block vector
+        assert_eq!(
+            sha256_hex(
+                b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"
+            ),
+            "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1"
+        );
+    }
+
+    #[test]
+    fn rfc4231_hmac_sha256_official_test_vectors() {
+        // Test Case 1: Key = 0x0b * 20, Data = "Hi There"
+        assert_eq!(
+            hmac_sha256_hex(&[0x0bu8; 20], b"Hi There"),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        );
+        // Test Case 2: Key = "Jefe", Data = "what do ya want for nothing?"
+        assert_eq!(
+            hmac_sha256_hex(b"Jefe", b"what do ya want for nothing?"),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        // Test Case 3: Key = 0xaa * 20, Data = 0xdd * 50
+        assert_eq!(
+            hmac_sha256_hex(&[0xaau8; 20], &[0xddu8; 50]),
+            "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe"
+        );
+        // Test Case 4: Key = 0x01..=0x19 (25 bytes), Data = 0xcd * 50
+        let key4: Vec<u8> = (1u8..=25u8).collect();
+        assert_eq!(
+            hmac_sha256_hex(&key4, &[0xcdu8; 50]),
+            "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b"
+        );
+        // Test Case 6: Key = 0xaa * 131 (> 64-byte block size)
+        assert_eq!(
+            hmac_sha256_hex(
+                &[0xaau8; 131],
+                b"Test Using Larger Than Block-Size Key - Hash Key First"
+            ),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
+        // Test Case 7: Key = 0xaa * 131, Data = 152 bytes (> block size key & data)
+        assert_eq!(
+            hmac_sha256_hex(
+                &[0xaau8; 131],
+                b"This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm."
+            ),
+            "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2"
+        );
+    }
+
+    #[test]
+    fn rfc6070_pbkdf2_hmac_sha256_official_test_vectors() {
+        // c = 1, dkLen = 32
+        assert_eq!(
+            bytes_to_hex(&pbkdf2_hmac_sha256(b"password", b"salt", 1, 32)),
+            "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+        );
+        // c = 2, dkLen = 32
+        assert_eq!(
+            bytes_to_hex(&pbkdf2_hmac_sha256(b"password", b"salt", 2, 32)),
+            "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"
+        );
+        // c = 4096, dkLen = 32
+        assert_eq!(
+            bytes_to_hex(&pbkdf2_hmac_sha256(b"password", b"salt", 4096, 32)),
+            "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
+        );
+        // Multi-block output (dkLen = 40 > 32), c = 4096
+        assert_eq!(
+            bytes_to_hex(&pbkdf2_hmac_sha256(
+                b"passwordPASSWORDpassword",
+                b"saltSALTsaltSALTsaltSALTsaltSALTsalt",
+                4096,
+                40
+            )),
+            "348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c4e2a1fb8dd53e1c635518c7dac47e9"
+        );
+        // Embedded NUL bytes in password & salt, c = 4096, dkLen = 16
+        assert_eq!(
+            bytes_to_hex(&pbkdf2_hmac_sha256(b"pass\0word", b"sa\0lt", 4096, 16)),
+            "89b69d0516f829893c696226650a8687"
+        );
+    }
+
+    #[test]
+    fn rfc5869_hkdf_sha256_official_test_vectors() {
+        // RFC 5869 Appendix A.1 — Test Case 1 (Basic SHA-256)
+        let ikm1 = [0x0bu8; 22];
+        let salt1 = hex_to_bytes("000102030405060708090a0b0c").unwrap();
+        let info1 = hex_to_bytes("f0f1f2f3f4f5f6f7f8f9").unwrap();
+        let prk1 = hkdf_extract(&salt1, &ikm1);
+        assert_eq!(
+            bytes_to_hex(&prk1),
+            "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"
+        );
+        let okm1 = hkdf_expand(&prk1, &info1, 42).unwrap();
+        assert_eq!(
+            bytes_to_hex(&okm1),
+            "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+        );
+        assert_eq!(hkdf_sha256(&salt1, &ikm1, &info1, 42).unwrap(), okm1);
+
+        // RFC 5869 Appendix A.2 — Test Case 2 (Longer inputs/outputs, L = 82)
+        let ikm2: Vec<u8> = (0x00u8..=0x4fu8).collect();
+        let salt2: Vec<u8> = (0x60u8..=0xafu8).collect();
+        let info2: Vec<u8> = (0xb0u8..=0xffu8).collect();
+        let prk2 = hkdf_extract(&salt2, &ikm2);
+        assert_eq!(
+            bytes_to_hex(&prk2),
+            "06a6b88c5853361a06104c9ceb35b45cef760014904671014a193f40c15fc244"
+        );
+        let okm2 = hkdf_expand(&prk2, &info2, 82).unwrap();
+        assert_eq!(
+            bytes_to_hex(&okm2),
+            "b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71cc30c58179ec3e87c14c01d5c1f3434f1d87"
+        );
+        assert_eq!(hkdf_sha256(&salt2, &ikm2, &info2, 82).unwrap(), okm2);
+
+        // RFC 5869 Appendix A.3 — Test Case 3 (Zero-length salt & info)
+        let ikm3 = [0x0bu8; 22];
+        let prk3 = hkdf_extract(&[], &ikm3);
+        assert_eq!(
+            bytes_to_hex(&prk3),
+            "19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04"
+        );
+        let okm3 = hkdf_expand(&prk3, &[], 42).unwrap();
+        assert_eq!(
+            bytes_to_hex(&okm3),
+            "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8"
+        );
+        assert_eq!(hkdf_sha256(&[], &ikm3, &[], 42).unwrap(), okm3);
+
+        // Edge bounds: L = 0 returns empty Vec; L > 8160 is rejected
+        assert!(hkdf_expand(&prk1, &info1, 0).unwrap().is_empty());
+        assert!(matches!(
+            hkdf_expand(&prk1, &info1, HKDF_MAX_OUTPUT_LEN + 1),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+    }
+
+    #[test]
+    fn ciphergate_v2_hkdf_vault_roundtrip_v1_compat_and_downgrade_rejection() {
+        let plaintext = b"CipherGate v2 RFC 5869 HKDF domain-separated manuscript payload.";
+        let pass = "CipherGate-V2-Strong-Passphrase!";
+
+        // Verify v2 domain-separated subkeys are strictly distinct
+        let (k_enc, k_mac) = derive_ciphergate_v2_subkeys(
+            b"master-key-material-32bytes!!!!!",
+            b"0123456789abcdef",
+        )
+        .unwrap();
+        assert_ne!(k_enc, k_mac);
+
+        // v1 vault remains 100% decryptable
+        let v1_bytes = encrypt_vault_bytes_with_iters(plaintext, pass, 2_000).unwrap();
+        let v1_hdr = parse_vault_header(&v1_bytes).unwrap();
+        assert_eq!(v1_hdr.version, VAULT_VERSION);
+        assert_eq!(decrypt_vault_bytes(&v1_bytes, pass).unwrap(), plaintext);
+
+        // v2 vault encrypts with version 2 + HKDF subkeys and decrypts cleanly
+        let v2_bytes = encrypt_vault_bytes_v2_with_iters(plaintext, pass, 2_000).unwrap();
+        let v2_hdr = parse_vault_header(&v2_bytes).unwrap();
+        assert_eq!(v2_hdr.version, VAULT_VERSION_V2);
+        assert_eq!(v2_hdr.iterations, 2_000);
+        assert_eq!(decrypt_vault_bytes(&v2_bytes, pass).unwrap(), plaintext);
+
+        // Wrong passphrase must fail
+        assert!(matches!(
+            decrypt_vault_bytes(&v2_bytes, "wrong-passphrase"),
+            Err(HeyHoError::IntegrityError(_))
+        ));
+
+        // Version downgrade tamper (header version 2 -> 1) MUST fail HMAC authentication
+        let mut downgraded = v2_bytes.clone();
+        downgraded[8..10].copy_from_slice(&VAULT_VERSION.to_be_bytes());
+        assert!(matches!(
+            decrypt_vault_bytes(&downgraded, pass),
+            Err(HeyHoError::IntegrityError(_))
+        ));
+
+        // 1-bit tamper in header, ciphertext, or MAC MUST fail
+        for idx in [9usize, 15, 35, 55, v2_bytes.len() - 1] {
+            let mut tampered = v2_bytes.clone();
+            tampered[idx] ^= 0x01;
+            assert!(
+                decrypt_vault_bytes(&tampered, pass).is_err(),
+                "v2 1-bit tamper at byte {idx} was not rejected"
+            );
+        }
+
+        // File-level v2 seal + unseal round-trip
+        let src_dir = temp_gate_dir("v2_file_src");
+        let out_dir = temp_gate_dir("v2_file_dst");
+        let vault_path = out_dir.join("v2.hhvault");
+        let restored = out_dir.join("restored");
+        fs::write(src_dir.join("draft.md"), "# CipherGate v2\nHKDF verified.\n").unwrap();
+
+        let n = seal_path_to_vault_v2(&src_dir, &vault_path, pass, 2_000).unwrap();
+        assert_eq!(n, 1);
+        let raw_hdr = parse_vault_header(&fs::read(&vault_path).unwrap()).unwrap();
+        assert_eq!(raw_hdr.version, VAULT_VERSION_V2);
+        let m = unseal_vault_to_dir(&vault_path, &restored, pass).unwrap();
+        assert_eq!(m, 1);
+        assert_eq!(
+            fs::read_to_string(restored.join("draft.md")).unwrap(),
+            "# CipherGate v2\nHKDF verified.\n"
+        );
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&out_dir);
+    }
+
+    #[test]
+    fn enforce_rootless_unprivileged_rejects_elevated_and_allows_normal_user() {
+        // Live unprivileged test runner must be allowed (unless explicitly executed under root/sudo)
+        assert!(
+            enforce_rootless_unprivileged().is_ok(),
+            "normal unprivileged test execution should pass enforce_rootless_unprivileged()"
+        );
+
+        // Linux normal non-zero UID passes
+        let normal_status =
+            "Name:\they-ho\nUid:\t1000\t1000\t1000\t1000\nGid:\t1000\t1000\t1000\t1000\n";
+        assert!(validate_rootless_environment(
+            Some(normal_status),
+            &[("USER", "alice")],
+            Some(Path::new("/home/alice/project")),
+            false,
+        )
+        .is_ok());
+
+        // Linux root effective UID == 0 rejected
+        let root_euid_status = "Name:\they-ho\nUid:\t1000\t0\t0\t0\n";
+        assert!(matches!(
+            validate_rootless_environment(
+                Some(root_euid_status),
+                &[("USER", "alice")],
+                None,
+                false
+            ),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // SUDO_UID / DOAS_USER / PKEXEC_UID rejected
+        for marker in [
+            ("SUDO_UID", "1000"),
+            ("DOAS_USER", "alice"),
+            ("PKEXEC_UID", "1000"),
+        ] {
+            assert!(
+                matches!(
+                    validate_rootless_environment(Some(normal_status), &[marker], None, false),
+                    Err(HeyHoError::SecurityViolation(_))
+                ),
+                "expected {} to be rejected",
+                marker.0
+            );
+        }
+
+        // Windows normal unprivileged user passes
+        assert!(validate_rootless_environment(
+            None,
+            &[("USERNAME", "alice"), ("USERPROFILE", "C:\\Users\\alice")],
+            Some(Path::new("C:\\Users\\alice\\Documents\\thesis")),
+            true,
+        )
+        .is_ok());
+
+        // Windows SYSTEM / elevated marker / admin-only system directory rejected
+        assert!(matches!(
+            validate_rootless_environment(None, &[("USERNAME", "SYSTEM")], None, true),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(matches!(
+            validate_rootless_environment(None, &[("RUNAS_ADMIN", "1")], None, true),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(matches!(
+            validate_rootless_environment(
+                None,
+                &[("USERNAME", "alice")],
+                Some(Path::new("C:\\Windows\\System32")),
+                true,
+            ),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
     }
 }

@@ -124,7 +124,7 @@ pub fn render_chart(spec: &ChartSpec) -> Result<String> {
     }
     let inner = render_chart_inner(spec, 0.0, 0.0)?;
     Ok(format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif">
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" preserveAspectRatio="xMidYMid meet" shape-rendering="geometricPrecision" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif">
   <rect width="{w}" height="{h}" fill="#ffffff"/>
 {inner}</svg>
 "##,
@@ -190,7 +190,7 @@ pub fn render_multipanel(panels: &[ChartSpec], cols: usize) -> Result<String> {
     }
 
     Ok(format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif">
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" preserveAspectRatio="xMidYMid meet" shape-rendering="geometricPrecision" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif">
   <rect width="{w}" height="{h}" fill="#ffffff"/>
 {body}</svg>
 "##,

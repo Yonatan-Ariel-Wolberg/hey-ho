@@ -1,21 +1,33 @@
 //! Pure-Rust document interchange, publishing exporters/importers, Overleaf dual-engine
-//! thesis compiler, universal multi-format reader, and OpenXML parity auditing.
+//! thesis compiler (`Typeset Studio` / `Folio Canvas`), screenplay & slide compilers
+//! (`SceneScript` / `SlideCraft`), 32+ template & mail-merge engine (`FormCast`),
+//! EPUB 3 auditor & print cover calculator (`PressForge`), universal multi-format reader,
+//! and OpenXML parity auditing.
 //!
 //! Zero external crates.io dependencies — built strictly on `heyho-core` and Rust `std`.
+//! Dual-licensed `MIT OR Apache-2.0`.
+
+#![forbid(unsafe_code)]
 
 pub mod audit;
 pub mod docx;
 pub mod epub;
+pub mod epub_audit;
+pub mod fountain_quarto;
 pub mod html;
 pub mod ir;
 pub mod latex;
 pub mod markdown;
 pub mod odt;
+pub mod ole2;
 pub mod omml;
 pub mod overleaf;
+pub mod pdf_native;
+pub mod pdf_toolkit;
 pub mod pptx;
 pub mod preflight;
 pub mod scrivener;
+pub mod templates;
 pub mod universal_import;
 pub mod xlsx;
 

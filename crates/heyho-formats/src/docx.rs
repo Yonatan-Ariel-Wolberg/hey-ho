@@ -17,7 +17,7 @@
 use crate::find_matching_xml_close;
 use crate::ir::{
     Block, Document, Inline, PageNumberFormat, SectionDirective, SectionOrientation, Table,
-    TocFieldKind,
+    TableCellSpan, TocFieldKind, VerticalMerge,
 };
 use crate::markdown::{parse_markdown, render_markdown};
 use heyho_core::error::Result;
@@ -661,12 +661,17 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
     }
     sections.push((cur_state, cur_blocks));
 
+    let doc_index = collect_doc_index(&sections);
+
     let mut body_xml = String::new();
     let mut comments: Vec<CommentRecord> = Vec::new();
     let mut media: Vec<MediaAsset> = Vec::new();
     let mut ext_links: Vec<(String, String)> = Vec::new();
     let mut seen_bookmarks: HashSet<String> = HashSet::new();
     let mut bookmark_id = 1usize;
+    let mut fig_caption_counter = 0usize;
+    let mut tbl_caption_counter = 0usize;
+    let mut eq_counter = 1usize;
     let mut rev_id = 1usize;
     let mut next_rid = 10usize;
     let author = if !doc.author.is_empty() {
@@ -763,9 +768,21 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
                     }
                 }
                 Block::MathBlock(code) => {
-                    body_xml.push_str("<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>");
-                    body_xml.push_str(&crate::omml::latex_to_omml(code, true));
-                    body_xml.push_str("</w:p>\n");
+                    let eq_lines = crate::omml::latex_display_to_omml_lines(code, Some(eq_counter));
+                    for eq in &eq_lines {
+                        eq_counter += eq.auto_numbered_count;
+                        let has_number = eq.eq_number.is_some()
+                            || eq.row_numbers.iter().any(Option::is_some);
+                        if has_number {
+                            write_numbered_equation_table(eq, tbl_width_dxa, &mut body_xml);
+                        } else {
+                            body_xml.push_str(
+                                r#"<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="120" w:after="120"/></w:pPr>"#,
+                            );
+                            body_xml.push_str(&eq.omml_xml);
+                            body_xml.push_str("</w:p>\n");
+                        }
+                    }
                 }
                 Block::List { ordered, items } => {
                     let num_id = if *ordered { 2 } else { 1 };
@@ -787,7 +804,20 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
                     }
                 }
                 Block::Table(table) => {
-                    write_booktabs_table(table, tbl_width_dxa, &mut body_xml);
+                    let has_caption = table.short_caption.is_some() || table.caption.is_some();
+                    let tbl_bm = if has_caption {
+                        tbl_caption_counter += 1;
+                        Some((tbl_caption_counter, format!("_Tbl_{tbl_caption_counter}")))
+                    } else {
+                        None
+                    };
+                    write_booktabs_table(
+                        table,
+                        tbl_width_dxa,
+                        tbl_bm.as_ref().map(|(n, b)| (*n, b.as_str())),
+                        &mut bookmark_id,
+                        &mut body_xml,
+                    );
                 }
                 Block::HorizontalRule => {
                     body_xml.push_str(
@@ -812,17 +842,37 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
                     );
                     write_image_paragraph(idx, alt, &asset, &mut body_xml);
                     if let Some(short) = short_caption {
+                        fig_caption_counter += 1;
+                        let concise = derive_short_caption(
+                            Some(short.as_str()),
+                            if alt.is_empty() {
+                                None
+                            } else {
+                                Some(alt.as_str())
+                            },
+                            &format!("Figure {fig_caption_counter}"),
+                        );
+                        let tc_label =
+                            format_prefixed_caption("Figure", fig_caption_counter, &concise);
                         let visible = if alt.is_empty() {
-                            short.as_str()
+                            concise.as_str()
                         } else {
                             alt.as_str()
                         };
-                        write_tc_caption_paragraph('F', short, visible, false, &mut body_xml);
+                        let fig_bm = format!("_Fig_{fig_caption_counter}");
+                        write_tc_caption_paragraph(
+                            'F',
+                            &tc_label,
+                            visible,
+                            false,
+                            Some((&fig_bm, &mut bookmark_id)),
+                            &mut body_xml,
+                        );
                     }
                     media.push(asset);
                 }
                 Block::TocField(kind) => {
-                    write_toc_field(*kind, &mut body_xml);
+                    write_toc_field(*kind, &doc_index, tbl_width_dxa, &mut body_xml);
                 }
                 Block::SectionBreak(_) => {}
             }
@@ -844,6 +894,7 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
             "\n",
             r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+            r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" "#,
             r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
             r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
             r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
@@ -968,7 +1019,9 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<Document> {
                     find_matching_xml_close(body_content, "w:tbl", open_end)
                 {
                     let tbl_xml = &body_content[abs..full_end];
-                    if let Some(table) = parse_ooxml_table(tbl_xml) {
+                    if let Some(eq_block) = parse_ooxml_equation_table(tbl_xml) {
+                        section_blocks.push(eq_block);
+                    } else if let Some(table) = parse_ooxml_table(tbl_xml) {
                         section_blocks.push(Block::Table(table));
                     }
                     pos = full_end;
@@ -989,9 +1042,11 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<Document> {
                     let p_xml = &body_content[abs..full_end];
                     // Always parse paragraph body runs BEFORE applying any inline `<w:sectPr>`
                     // so paragraphs carrying section breaks NEVER lose their text!
-                    if let Some(block) = parse_ooxml_paragraph(p_xml, &comment_map, &link_rels) {
-                        section_blocks.push(block);
-                    }
+                    section_blocks.extend(parse_ooxml_paragraph_blocks(
+                        p_xml,
+                        &comment_map,
+                        &link_rels,
+                    ));
                     if let Some(sect_xml) = extract_element(p_xml, "<w:sectPr", "</w:sectPr>") {
                         if let Some(dir) = parse_sect_pr(sect_xml) {
                             doc.blocks.push(Block::SectionBreak(dir));
@@ -1203,80 +1258,621 @@ fn write_inlines_ooxml(
     }
 }
 
-/// Emits a Caption paragraph carrying a hidden OOXML `TC` field (`\f T` for LOT, `\f F` for LOF).
+/// Derives a concise single-heading short caption for List of Figures (`LOF`) and List of
+/// Tables (`LOT`), guaranteeing multi-sentence descriptive captions are never emitted in LOF/LOT.
+#[must_use]
+pub fn derive_short_caption(
+    short_caption: Option<&str>,
+    full_caption: Option<&str>,
+    fallback: &str,
+) -> String {
+    let normalize = |raw: &str| -> String {
+        raw.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    if let Some(s) = short_caption {
+        let clean = normalize(s);
+        if !clean.is_empty() {
+            return trim_to_concise_heading(&clean, 140);
+        }
+    }
+    if let Some(f) = full_caption {
+        let clean = normalize(f);
+        if !clean.is_empty() {
+            return trim_to_concise_heading(&clean, 140);
+        }
+    }
+    normalize(fallback)
+}
+
+fn trim_to_concise_heading(text: &str, max_chars: usize) -> String {
+    // Extract first sentence (avoiding common abbreviations and decimals)
+    let bytes = text.as_bytes();
+    let mut sentence_end: Option<usize> = None;
+    for (idx, ch) in text.char_indices() {
+        if ch == '.' || ch == '?' || ch == '!' {
+            let next_pos = idx + ch.len_utf8();
+            let followed_by_space = bytes
+                .get(next_pos)
+                .is_some_and(|b| b.is_ascii_whitespace());
+            if !followed_by_space {
+                continue;
+            }
+            let prefix = &text[..=idx];
+            let lower = prefix.to_ascii_lowercase();
+            let is_abbrev = lower.ends_with("et al.")
+                || lower.ends_with("fig.")
+                || lower.ends_with("figs.")
+                || lower.ends_with("tab.")
+                || lower.ends_with("e.g.")
+                || lower.ends_with("i.e.")
+                || lower.ends_with("vs.")
+                || lower.ends_with("no.")
+                || lower.ends_with("dr.")
+                || lower.ends_with("prof.")
+                || lower.ends_with("mr.")
+                || lower.ends_with("ms.")
+                || lower.ends_with("mrs.");
+            if !is_abbrev && idx >= 4 {
+                sentence_end = Some(next_pos);
+                break;
+            }
+        }
+    }
+    let first = match sentence_end {
+        Some(end) => text[..end].trim(),
+        None => text.trim(),
+    };
+    if first.chars().count() <= max_chars {
+        return first.to_string();
+    }
+    let mut cut = 0usize;
+    let mut last_space = 0usize;
+    for (count, (byte_i, ch)) in first.char_indices().enumerate() {
+        if count >= max_chars {
+            break;
+        }
+        cut = byte_i + ch.len_utf8();
+        if ch.is_whitespace() {
+            last_space = byte_i;
+        }
+    }
+    let slice_end = if last_space > max_chars / 2 {
+        last_space
+    } else {
+        cut
+    };
+    format!("{}…", first[..slice_end].trim_end_matches([',', ';', ':', '-', ' ']))
+}
+
+fn format_prefixed_caption(kind_label: &str, num: usize, short_heading: &str) -> String {
+    let trimmed = short_heading.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let kind_lower = kind_label.to_ascii_lowercase();
+    if lower.starts_with(&format!("{kind_lower} "))
+        || (kind_lower == "figure" && lower.starts_with("fig."))
+        || (kind_lower == "table" && lower.starts_with("tab."))
+    {
+        trimmed.to_string()
+    } else {
+        format!("{kind_label} {num}: {trimmed}")
+    }
+}
+
+struct TocIndexEntry {
+    level: u8,
+    title: String,
+    bookmark: String,
+    page_label: String,
+}
+
+struct CaptionIndexEntry {
+    label: String,
+    bookmark: String,
+    page_label: String,
+}
+
+struct DocIndex {
+    headings: Vec<TocIndexEntry>,
+    figures: Vec<CaptionIndexEntry>,
+    tables: Vec<CaptionIndexEntry>,
+}
+
+fn collect_doc_index(sections: &[(SectionState, Vec<&Block>)]) -> DocIndex {
+    let mut headings = Vec::new();
+    let mut figures = Vec::new();
+    let mut tables = Vec::new();
+    let mut seen_bookmarks: HashSet<String> = HashSet::new();
+    let mut fig_num = 0usize;
+    let mut tbl_num = 0usize;
+
+    let mut cur_fmt = PageNumberFormat::Decimal;
+    let mut cur_page: u32 = 1;
+    let mut word_accum: usize = 0;
+
+    let advance_words = |words: usize, accum: &mut usize, page: &mut u32| {
+        *accum += words;
+        while *accum >= 360 {
+            *accum -= 360;
+            *page = page.saturating_add(1);
+        }
+    };
+
+    for (sec_state, blocks) in sections {
+        if let Some(fmt) = sec_state.page_number {
+            cur_fmt = fmt;
+        }
+        if let Some(start) = sec_state.page_start {
+            cur_page = start;
+            word_accum = 0;
+        }
+        let fmt_page = |p: u32, fmt: PageNumberFormat| -> String {
+            let s = fmt.format_page(p);
+            if s.is_empty() {
+                p.to_string()
+            } else {
+                s
+            }
+        };
+
+        for block in blocks {
+            match block {
+                Block::Heading { level, inlines } => {
+                    let (clean_inlines, raw_bm) = extract_heading_bookmark(inlines);
+                    let bm = deduplicate_bookmark(&raw_bm, &mut seen_bookmarks);
+                    let title: String = clean_inlines.iter().map(Inline::plain_text).collect();
+                    let title_clean = title.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if *level <= 3 && !title_clean.is_empty() {
+                        headings.push(TocIndexEntry {
+                            level: *level,
+                            title: title_clean.clone(),
+                            bookmark: bm,
+                            page_label: fmt_page(cur_page, cur_fmt),
+                        });
+                    }
+                    advance_words(
+                        title_clean.split_whitespace().count().max(12),
+                        &mut word_accum,
+                        &mut cur_page,
+                    );
+                }
+                Block::Image {
+                    alt,
+                    short_caption: Some(short),
+                    ..
+                } => {
+                    fig_num += 1;
+                    let concise = derive_short_caption(
+                        Some(short.as_str()),
+                        if alt.is_empty() {
+                            None
+                        } else {
+                            Some(alt.as_str())
+                        },
+                        &format!("Figure {fig_num}"),
+                    );
+                    let label = format_prefixed_caption("Figure", fig_num, &concise);
+                    figures.push(CaptionIndexEntry {
+                        label,
+                        bookmark: format!("_Fig_{fig_num}"),
+                        page_label: fmt_page(cur_page, cur_fmt),
+                    });
+                    advance_words(180, &mut word_accum, &mut cur_page);
+                }
+                Block::Table(table) => {
+                    if table.short_caption.is_some() || table.caption.is_some() {
+                        tbl_num += 1;
+                        let concise = derive_short_caption(
+                            table.short_caption.as_deref(),
+                            table.caption.as_deref(),
+                            &format!("Table {tbl_num}"),
+                        );
+                        let label = format_prefixed_caption("Table", tbl_num, &concise);
+                        tables.push(CaptionIndexEntry {
+                            label,
+                            bookmark: format!("_Tbl_{tbl_num}"),
+                            page_label: fmt_page(cur_page, cur_fmt),
+                        });
+                    }
+                    let row_words = 60 + table.rows.len() * 18;
+                    advance_words(row_words, &mut word_accum, &mut cur_page);
+                }
+                Block::Paragraph(inlines) | Block::BlockQuote(inlines) => {
+                    let text: String = inlines.iter().map(Inline::plain_text).collect();
+                    advance_words(
+                        text.split_whitespace().count(),
+                        &mut word_accum,
+                        &mut cur_page,
+                    );
+                }
+                Block::List { items, .. } => {
+                    let w: usize = items
+                        .iter()
+                        .map(|it| {
+                            it.iter()
+                                .map(Inline::plain_text)
+                                .collect::<String>()
+                                .split_whitespace()
+                                .count()
+                                .max(4)
+                        })
+                        .sum();
+                    advance_words(w, &mut word_accum, &mut cur_page);
+                }
+                Block::CodeBlock { code, .. } => {
+                    advance_words(code.lines().count() * 10, &mut word_accum, &mut cur_page);
+                }
+                Block::MathBlock(_) => {
+                    advance_words(45, &mut word_accum, &mut cur_page);
+                }
+                Block::TocField(_) => {
+                    advance_words(90, &mut word_accum, &mut cur_page);
+                }
+                Block::Image { .. } | Block::HorizontalRule | Block::SectionBreak(_) => {}
+            }
+        }
+    }
+
+    DocIndex {
+        headings,
+        figures,
+        tables,
+    }
+}
+
+/// Emits a Caption paragraph carrying a hidden OOXML `TC` field (`\f T` for LOT, `\f F` for LOF)
+/// and an optional target bookmark for clickable dot-leader LOF/LOT hyperlinks.
 fn write_tc_caption_paragraph(
     flag: char,
     short_caption: &str,
     visible_caption: &str,
     keep_next: bool,
+    bookmark: Option<(&str, &mut usize)>,
     out: &mut String,
 ) {
     let clean_tc = short_caption.replace('"', "'").replace(['\r', '\n'], " ");
     let kn = if keep_next { "<w:keepNext/>" } else { "" };
     out.push_str(&format!(
+        r#"<w:p><w:pPr><w:pStyle w:val="Caption"/>{kn}</w:pPr>"#
+    ));
+    let bm_id = if let Some((bm_name, counter)) = bookmark {
+        let id = *counter;
+        *counter += 1;
+        out.push_str(&format!(
+            r#"<w:bookmarkStart w:id="{id}" w:name="{}"/>"#,
+            xml_escape(bm_name)
+        ));
+        Some(id)
+    } else {
+        None
+    };
+    out.push_str(&format!(
         concat!(
-            r#"<w:p><w:pPr><w:pStyle w:val="Caption"/>{kn}</w:pPr>"#,
             r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
             r#"<w:r><w:instrText xml:space="preserve"> TC "{tc}" \f {flag} \l 1 </w:instrText></w:r>"#,
             r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
-            r#"<w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">{vis}</w:t></w:r></w:p>"#,
-            "\n"
+            r#"<w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">{vis}</w:t></w:r>"#,
         ),
-        kn = kn,
         tc = xml_escape(clean_tc.trim()),
         flag = flag,
         vis = xml_escape(visible_caption.trim())
     ));
+    if let Some(id) = bm_id {
+        out.push_str(&format!(r#"<w:bookmarkEnd w:id="{id}"/>"#));
+    }
+    out.push_str("</w:p>\n");
 }
 
-fn write_toc_field(kind: TocFieldKind, out: &mut String) {
-    let (heading, instr, placeholder) = match kind {
+/// Emits a genuine Word OOXML field (`TOC \o "1-3"`, `TOC \f F`, or `TOC \f T`) paired with
+/// immediately visible pre-populated right-aligned dot-leader entries (`<w:tabs>` with
+/// `w:leader="dot"`) so both Microsoft Word and LibreOffice render a complete TOC, LOF (short
+/// figure headings), and LOT (short table headings) on initial open.
+fn write_toc_field(kind: TocFieldKind, index: &DocIndex, tab_pos_dxa: u32, out: &mut String) {
+    let (heading, instr, empty_msg) = match kind {
         TocFieldKind::TableOfContents => (
             "Table of Contents",
             r#" TOC \o "1-3" \h \z \u "#,
-            "Right-click and choose Update Field in Word/LibreOffice to populate Table of Contents.",
+            "No headings in this section.",
         ),
         TocFieldKind::ListOfFigures => (
             "List of Figures",
             r#" TOC \f F \h \z \u "#,
-            "Right-click and choose Update Field in Word/LibreOffice to populate List of Figures.",
+            "No figures in this section.",
         ),
         TocFieldKind::ListOfTables => (
             "List of Tables",
             r#" TOC \f T \h \z \u "#,
-            "Right-click and choose Update Field in Word/LibreOffice to populate List of Tables.",
+            "No tables in this section.",
         ),
     };
     out.push_str(&format!(
-        r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:keepNext/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:pStyle w:val="TOCHeading"/><w:keepNext/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>"#,
         xml_escape(heading)
     ));
     out.push('\n');
-    out.push_str(&format!(
-        concat!(
-            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
-            r#"<w:r><w:instrText xml:space="preserve">{instr}</w:instrText></w:r>"#,
-            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
-            r#"<w:r><w:rPr><w:i/><w:color w:val="64748B"/></w:rPr><w:t>{ph}</w:t></w:r>"#,
-            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
-            "\n"
-        ),
-        instr = xml_escape(instr),
-        ph = xml_escape(placeholder)
-    ));
-}
 
-fn write_booktabs_table(table: &Table, total_width_dxa: u32, out: &mut String) {
-    if let Some(short) = &table.short_caption {
-        let visible = table.caption.as_deref().unwrap_or(short.as_str());
-        write_tc_caption_paragraph('T', short, visible, true, out);
-    } else if let Some(cap) = &table.caption {
-        write_tc_caption_paragraph('T', cap, cap, true, out);
+    // Collect pre-populated display rows: (style_id, indent_dxa, title, bookmark, page_label)
+    let mut rows: Vec<(&'static str, u32, &str, &str, &str)> = Vec::new();
+    match kind {
+        TocFieldKind::TableOfContents => {
+            for h in &index.headings {
+                let (style, indent) = match h.level {
+                    1 => ("TOC1", 0u32),
+                    2 => ("TOC2", 240u32),
+                    _ => ("TOC3", 480u32),
+                };
+                rows.push((style, indent, &h.title, &h.bookmark, &h.page_label));
+            }
+        }
+        TocFieldKind::ListOfFigures => {
+            for f in &index.figures {
+                rows.push(("TableofFigures", 0, &f.label, &f.bookmark, &f.page_label));
+            }
+        }
+        TocFieldKind::ListOfTables => {
+            for t in &index.tables {
+                rows.push(("TableofFigures", 0, &t.label, &t.bookmark, &t.page_label));
+            }
+        }
     }
 
-    let max_row_cols = table.rows.iter().map(Vec::len).max().unwrap_or(0);
-    let col_count = table.headers.len().max(max_row_cols).max(1);
-    let col_w = total_width_dxa / (col_count as u32);
+    if rows.is_empty() {
+        out.push_str(&format!(
+            concat!(
+                r#"<w:p><w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="{tab}"/></w:tabs></w:pPr>"#,
+                r#"<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r>"#,
+                r#"<w:r><w:instrText xml:space="preserve">{instr}</w:instrText></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                r#"<w:r><w:rPr><w:i/><w:color w:val="64748B"/></w:rPr><w:t>{empty}</w:t></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+                "\n"
+            ),
+            tab = tab_pos_dxa,
+            instr = xml_escape(instr),
+            empty = xml_escape(empty_msg)
+        ));
+        return;
+    }
+
+    let total = rows.len();
+    for (idx, (style, indent, label, bookmark, page)) in rows.into_iter().enumerate() {
+        let is_first = idx == 0;
+        let is_last = idx + 1 == total;
+        out.push_str(&format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="{style}"/>"#,
+        ));
+        if indent > 0 {
+            out.push_str(&format!(r#"<w:ind w:left="{indent}"/>"#));
+        }
+        out.push_str(&format!(
+            r#"<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="{tab_pos_dxa}"/></w:tabs><w:spacing w:before="20" w:after="20"/></w:pPr>"#
+        ));
+        if is_first {
+            out.push_str(&format!(
+                concat!(
+                    r#"<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r>"#,
+                    r#"<w:r><w:instrText xml:space="preserve">{instr}</w:instrText></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                ),
+                instr = xml_escape(instr)
+            ));
+        }
+        if !bookmark.is_empty() {
+            let esc_bm = xml_escape(bookmark);
+            out.push_str(&format!(
+                concat!(
+                    r#"<w:hyperlink w:anchor="{bm}" w:history="1">"#,
+                    r#"<w:r><w:t xml:space="preserve">{lbl}</w:t></w:r>"#,
+                    r#"<w:r><w:tab/></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                    r#"<w:r><w:instrText xml:space="preserve"> PAGEREF {bm} \h </w:instrText></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                    r#"<w:r><w:t>{pg}</w:t></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                    r#"</w:hyperlink>"#,
+                ),
+                bm = esc_bm,
+                lbl = xml_escape(label),
+                pg = xml_escape(page)
+            ));
+        } else {
+            out.push_str(&format!(
+                r#"<w:r><w:t xml:space="preserve">{}</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>{}</w:t></w:r>"#,
+                xml_escape(label),
+                xml_escape(page)
+            ));
+        }
+        if is_last {
+            out.push_str(r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#);
+        }
+        out.push_str("</w:p>\n");
+    }
+}
+
+fn visual_row_width(cells: &[String], spans: &[TableCellSpan]) -> usize {
+    cells
+        .iter()
+        .enumerate()
+        .map(|(i, _)| spans.get(i).map(|s| s.col_span.max(1)).unwrap_or(1))
+        .sum()
+}
+
+fn compute_proportional_col_widths(table: &Table, col_count: usize, total_width_dxa: u32) -> Vec<u32> {
+    if col_count == 0 {
+        return Vec::new();
+    }
+    let mut weights = vec![8.0f64; col_count];
+    let mut observe_row = |cells: &[String], spans: &[TableCellSpan]| {
+        let mut grid_col = 0usize;
+        for (i, text) in cells.iter().enumerate() {
+            let cs = spans.get(i).map(|s| s.col_span.max(1)).unwrap_or(1);
+            if cs == 1 && grid_col < col_count {
+                let len = (text.chars().count() as f64).clamp(6.0, 48.0);
+                if len > weights[grid_col] {
+                    weights[grid_col] = len;
+                }
+            }
+            grid_col += cs;
+        }
+    };
+    for (sh, sp) in &table.super_headers {
+        observe_row(sh, sp);
+    }
+    observe_row(&table.headers, &table.header_spans);
+    for (r_idx, row) in table.rows.iter().enumerate() {
+        let sp = table.row_spans.get(r_idx).map(Vec::as_slice).unwrap_or(&[]);
+        observe_row(row, sp);
+    }
+
+    let sum_w: f64 = weights.iter().sum::<f64>().max(1.0);
+    let min_col = ((total_width_dxa / (col_count as u32)) / 2).max(540);
+    let mut widths: Vec<u32> = weights
+        .iter()
+        .map(|w| {
+            let prop = ((*w / sum_w) * f64::from(total_width_dxa)).round() as u32;
+            prop.max(min_col)
+        })
+        .collect();
+
+    // Scale back precisely to `total_width_dxa` without shrinking any column below readable floor
+    let cur_sum: u32 = widths.iter().sum();
+    if cur_sum != total_width_dxa && cur_sum > 0 {
+        let scale = f64::from(total_width_dxa) / f64::from(cur_sum);
+        for w in &mut widths {
+            *w = ((f64::from(*w) * scale).round() as u32).max(360);
+        }
+        let adjusted_sum: u32 = widths.iter().sum();
+        if let Some(widest) = widths.iter_mut().max() {
+            if adjusted_sum < total_width_dxa {
+                *widest += total_width_dxa - adjusted_sum;
+            } else if adjusted_sum > total_width_dxa {
+                let excess = adjusted_sum - total_width_dxa;
+                *widest = widest.saturating_sub(excess).max(360);
+            }
+        }
+    }
+    widths
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_booktabs_row(
+    cells: &[String],
+    spans: &[TableCellSpan],
+    is_header: bool,
+    is_last_header: bool,
+    col_count: usize,
+    col_widths: &[u32],
+    out: &mut String,
+) {
+    out.push_str("<w:tr><w:trPr>");
+    if is_header {
+        out.push_str("<w:tblHeader/>");
+    }
+    out.push_str("<w:cantSplit/></w:trPr>");
+
+    let mut grid_col = 0usize;
+    for (idx, text) in cells.iter().enumerate() {
+        if grid_col >= col_count {
+            break;
+        }
+        let span = spans.get(idx).copied().unwrap_or_default();
+        let col_span = span.col_span.max(1).min(col_count - grid_col);
+        let cell_w: u32 = col_widths[grid_col..grid_col + col_span].iter().sum();
+
+        out.push_str("<w:tc><w:tcPr>");
+        out.push_str(&format!(r#"<w:tcW w:w="{cell_w}" w:type="dxa"/>"#));
+        if col_span > 1 {
+            out.push_str(&format!(r#"<w:gridSpan w:val="{col_span}"/>"#));
+        }
+        match span.v_merge {
+            VerticalMerge::Restart => out.push_str(r#"<w:vMerge w:val="restart"/>"#),
+            VerticalMerge::Continue => out.push_str("<w:vMerge/>"),
+            VerticalMerge::None => {}
+        }
+        if is_last_header {
+            out.push_str(
+                r#"<w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tcBorders>"#,
+            );
+        }
+        out.push_str(
+            r#"<w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tcMar>"#,
+        );
+        out.push_str("</w:tcPr>");
+
+        // Explicit 10 pt (w:sz=20) readable typography with zero minification
+        if span.v_merge == VerticalMerge::Continue && text.trim().is_empty() {
+            out.push_str("<w:p/>");
+        } else if is_header {
+            let align = if col_span > 1 {
+                r#"<w:pPr><w:jc w:val="center"/></w:pPr>"#
+            } else {
+                ""
+            };
+            out.push_str(&format!(
+                r#"<w:p>{align}<w:r><w:rPr><w:b/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+                xml_escape(text)
+            ));
+        } else {
+            out.push_str(&format!(
+                r#"<w:p><w:r><w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+                xml_escape(text)
+            ));
+        }
+        out.push_str("</w:tc>");
+        grid_col += col_span;
+    }
+
+    while grid_col < col_count {
+        let cell_w = col_widths[grid_col];
+        out.push_str(&format!(
+            r#"<w:tc><w:tcPr><w:tcW w:w="{cell_w}" w:type="dxa"/>"#,
+        ));
+        if is_last_header {
+            out.push_str(
+                r#"<w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tcBorders>"#,
+            );
+        }
+        out.push_str("</w:tcPr><w:p/></w:tc>");
+        grid_col += 1;
+    }
+
+    out.push_str("</w:tr>\n");
+}
+
+fn write_booktabs_table(
+    table: &Table,
+    total_width_dxa: u32,
+    tbl_bm: Option<(usize, &str)>,
+    bookmark_id: &mut usize,
+    out: &mut String,
+) {
+    if let Some((tbl_num, bm_name)) = tbl_bm {
+        let concise = derive_short_caption(
+            table.short_caption.as_deref(),
+            table.caption.as_deref(),
+            &format!("Table {tbl_num}"),
+        );
+        let tc_label = format_prefixed_caption("Table", tbl_num, &concise);
+        let visible = table.caption.as_deref().unwrap_or(concise.as_str());
+        write_tc_caption_paragraph(
+            'T',
+            &tc_label,
+            visible,
+            true,
+            Some((bm_name, bookmark_id)),
+            out,
+        );
+    }
+
+    let mut col_count = visual_row_width(&table.headers, &table.header_spans);
+    for (sh, sp) in &table.super_headers {
+        col_count = col_count.max(visual_row_width(sh, sp));
+    }
+    for (r_idx, row) in table.rows.iter().enumerate() {
+        let sp = table.row_spans.get(r_idx).map(Vec::as_slice).unwrap_or(&[]);
+        col_count = col_count.max(visual_row_width(row, sp));
+    }
+    col_count = col_count.max(1);
+    let col_widths = compute_proportional_col_widths(table, col_count, total_width_dxa);
 
     out.push_str("<w:tbl>\n<w:tblPr>");
     out.push_str(&format!(
@@ -1287,31 +1883,26 @@ fn write_booktabs_table(table: &Table, total_width_dxa: u32, out: &mut String) {
         r#"<w:tblBorders><w:top w:val="single" w:sz="12" w:space="0" w:color="000000"/><w:bottom w:val="single" w:sz="12" w:space="0" w:color="000000"/><w:left w:val="none"/><w:right w:val="none"/><w:insideV w:val="none"/><w:insideH w:val="none"/></w:tblBorders>"#,
     );
     out.push_str("</w:tblPr>\n<w:tblGrid>");
-    for _ in 0..col_count {
-        out.push_str(&format!(r#"<w:gridCol w:w="{col_w}"/>"#));
+    for &w in &col_widths {
+        out.push_str(&format!(r#"<w:gridCol w:w="{w}"/>"#));
     }
     out.push_str("</w:tblGrid>\n");
 
-    out.push_str("<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>");
-    for c_idx in 0..col_count {
-        let h = table.headers.get(c_idx).map(String::as_str).unwrap_or("");
-        out.push_str(&format!(
-            r#"<w:tc><w:tcPr><w:tcW w:w="{col_w}" w:type="dxa"/><w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tcBorders></w:tcPr><w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p></w:tc>"#,
-            xml_escape(h)
-        ));
+    for (sh_cells, sh_spans) in &table.super_headers {
+        emit_booktabs_row(sh_cells, sh_spans, true, false, col_count, &col_widths, out);
     }
-    out.push_str("</w:tr>\n");
-
-    for row in &table.rows {
-        out.push_str("<w:tr><w:trPr><w:cantSplit/></w:trPr>");
-        for c_idx in 0..col_count {
-            let c = row.get(c_idx).map(String::as_str).unwrap_or("");
-            out.push_str(&format!(
-                r#"<w:tc><w:tcPr><w:tcW w:w="{col_w}" w:type="dxa"/></w:tcPr><w:p><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p></w:tc>"#,
-                xml_escape(c)
-            ));
-        }
-        out.push_str("</w:tr>\n");
+    emit_booktabs_row(
+        &table.headers,
+        &table.header_spans,
+        true,
+        true,
+        col_count,
+        &col_widths,
+        out,
+    );
+    for (r_idx, row) in table.rows.iter().enumerate() {
+        let sp = table.row_spans.get(r_idx).map(Vec::as_slice).unwrap_or(&[]);
+        emit_booktabs_row(row, sp, false, false, col_count, &col_widths, out);
     }
     out.push_str("</w:tbl>\n");
 }
@@ -1615,12 +2206,17 @@ const FOOTER_EMPTY_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalon
 const STYLES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/></w:rPr></w:style>
-  <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:keepNext/></w:pPr><w:rPr><w:b/><w:sz w:val="36"/></w:rPr></w:style>
-  <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:pPr><w:keepNext/></w:pPr><w:rPr><w:b/><w:sz w:val="30"/></w:rPr></w:style>
-  <w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:pPr><w:keepNext/></w:pPr><w:rPr><w:b/><w:sz w:val="26"/></w:rPr></w:style>
-  <w:style w:type="paragraph" w:styleId="Heading4"><w:name w:val="heading 4"/><w:pPr><w:keepNext/></w:pPr><w:rPr><w:b/><w:sz w:val="24"/></w:rPr></w:style>
-  <w:style w:type="paragraph" w:styleId="Heading5"><w:name w:val="heading 5"/><w:pPr><w:keepNext/></w:pPr><w:rPr><w:b/><w:sz w:val="22"/></w:rPr></w:style>
-  <w:style w:type="paragraph" w:styleId="Heading6"><w:name w:val="heading 6"/><w:pPr><w:keepNext/></w:pPr><w:rPr><w:i/><w:sz w:val="22"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:keepNext/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="36"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:pPr><w:keepNext/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="30"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:pPr><w:keepNext/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:sz w:val="26"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading4"><w:name w:val="heading 4"/><w:pPr><w:keepNext/><w:outlineLvl w:val="3"/></w:pPr><w:rPr><w:b/><w:sz w:val="24"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading5"><w:name w:val="heading 5"/><w:pPr><w:keepNext/><w:outlineLvl w:val="4"/></w:pPr><w:rPr><w:b/><w:sz w:val="22"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading6"><w:name w:val="heading 6"/><w:pPr><w:keepNext/><w:outlineLvl w:val="5"/></w:pPr><w:rPr><w:i/><w:sz w:val="22"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="TOCHeading"><w:name w:val="TOC Heading"/><w:pPr><w:keepNext/><w:spacing w:before="200" w:after="100"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="TOC1"><w:name w:val="toc 1"/><w:pPr><w:spacing w:before="40" w:after="40"/></w:pPr><w:rPr><w:b/><w:sz w:val="22"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="TOC2"><w:name w:val="toc 2"/><w:pPr><w:ind w:left="240"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:rPr><w:sz w:val="21"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="TOC3"><w:name w:val="toc 3"/><w:pPr><w:ind w:left="480"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:rPr><w:sz w:val="20"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="TableofFigures"><w:name w:val="table of figures"/><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr><w:rPr><w:sz w:val="21"/></w:rPr></w:style>
   <w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:pPr><w:spacing w:before="80" w:after="120"/></w:pPr><w:rPr><w:i/><w:sz w:val="20"/></w:rPr></w:style>
   <w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:rPr><w:i/></w:rPr></w:style>
   <w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/><w:sz w:val="20"/></w:rPr></w:style>
@@ -1742,11 +2338,206 @@ fn has_ooxml_bool_prop(rpr: &str, tag: &str) -> bool {
     false
 }
 
-fn parse_ooxml_paragraph(
+fn format_display_eq_tag(raw: &str) -> String {
+    let t = raw.trim();
+    if (t.starts_with('(') && t.ends_with(')')) || (t.starts_with('[') && t.ends_with(']')) {
+        t.to_string()
+    } else {
+        format!("({t})")
+    }
+}
+
+/// Emits a 3-column borderless OOXML layout table placing `<m:oMathPara>` centered in the
+/// middle column and right-aligned equation tag(s) `(tag)` in the right column.
+fn write_numbered_equation_table(
+    eq: &crate::omml::OmmlEquationLine,
+    tbl_width_dxa: u32,
+    out: &mut String,
+) {
+    let side_w = tbl_width_dxa / 8;
+    let center_w = tbl_width_dxa.saturating_sub(2 * side_w);
+
+    out.push_str("<w:tbl><w:tblPr>");
+    out.push_str(&format!(r#"<w:tblW w:w="{tbl_width_dxa}" w:type="dxa"/>"#));
+    out.push_str(r#"<w:tblLayout w:type="fixed"/>"#);
+    out.push_str(
+        r#"<w:tblBorders><w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/></w:tblBorders>"#,
+    );
+    out.push_str(r#"<w:tblDescription w:val="heyho-equation-layout"/>"#);
+    out.push_str("</w:tblPr>");
+    out.push_str(&format!(
+        r#"<w:tblGrid><w:gridCol w:w="{side_w}"/><w:gridCol w:w="{center_w}"/><w:gridCol w:w="{side_w}"/></w:tblGrid>"#
+    ));
+    out.push_str("<w:tr><w:trPr><w:cantSplit/></w:trPr>");
+
+    // Left spacer cell
+    out.push_str(&format!(
+        r#"<w:tc><w:tcPr><w:tcW w:w="{side_w}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p/></w:tc>"#
+    ));
+
+    // Center equation cell with native `<m:oMathPara>` (and `<m:eqArr>` for multiline)
+    out.push_str(&format!(
+        r#"<w:tc><w:tcPr><w:tcW w:w="{center_w}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="80" w:after="80"/></w:pPr>{}</w:p></w:tc>"#,
+        eq.omml_xml
+    ));
+
+    // Right equation-number cell
+    out.push_str(&format!(
+        r#"<w:tc><w:tcPr><w:tcW w:w="{side_w}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>"#
+    ));
+    if eq.row_numbers.len() > 1 {
+        for num_opt in &eq.row_numbers {
+            if let Some(num) = num_opt {
+                let tag = format_display_eq_tag(num);
+                out.push_str(&format!(
+                    r#"<w:p><w:pPr><w:jc w:val="right"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+                    xml_escape(&tag)
+                ));
+            } else {
+                out.push_str(
+                    r#"<w:p><w:pPr><w:jc w:val="right"/><w:spacing w:before="40" w:after="40"/></w:pPr></w:p>"#,
+                );
+            }
+        }
+    } else if let Some(num) = eq
+        .eq_number
+        .as_deref()
+        .or_else(|| eq.row_numbers.iter().find_map(|n| n.as_deref()))
+    {
+        let tag = format_display_eq_tag(num);
+        out.push_str(&format!(
+            r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+            xml_escape(&tag)
+        ));
+    } else {
+        out.push_str("<w:p/>");
+    }
+    out.push_str("</w:tc></w:tr></w:tbl>\n");
+}
+
+fn parse_eq_tag_from_text(text: &str) -> Option<String> {
+    let t = text.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if let Some(inner) = t.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+        let clean = inner.trim();
+        if !clean.is_empty() {
+            return Some(clean.to_string());
+        }
+    }
+    Some(t.to_string())
+}
+
+/// Detects a borderless 1-row equation layout table (carrying `<m:oMathPara>` and optional
+/// right-aligned equation numbers) and imports it back cleanly as [`Block::MathBlock`].
+fn parse_ooxml_equation_table(tbl_xml: &str) -> Option<Block> {
+    if !tbl_xml.contains("<m:oMathPara") {
+        return None;
+    }
+    let is_explicit = tbl_xml.contains(r#"heyho-equation-layout"#);
+    let is_borderless = tbl_xml.contains(r#"<w:top w:val="none""#)
+        || !tbl_xml.contains("<w:tblBorders");
+    if !is_explicit && !is_borderless {
+        return None;
+    }
+
+    // Collect top-level `<w:tr>` rows (equation layout table has exactly 1 row)
+    let mut rows = Vec::new();
+    let mut rpos = tbl_xml.find('>').map(|g| g + 1).unwrap_or(0);
+    while let Some(rel) = tbl_xml[rpos..].find("<w:tr") {
+        let start = rpos + rel;
+        if !is_element_start(&tbl_xml[start..], "<w:tr") {
+            rpos = start + 5;
+            continue;
+        }
+        let Some(gt) = tbl_xml[start..].find('>') else {
+            break;
+        };
+        let open_end = start + gt + 1;
+        let Some((inner_end, full_end)) = find_matching_xml_close(tbl_xml, "w:tr", open_end) else {
+            break;
+        };
+        rows.push(&tbl_xml[open_end..inner_end]);
+        rpos = full_end;
+    }
+    if rows.len() != 1 {
+        return None;
+    }
+
+    // Collect `<w:tc>` cells inside the single row
+    let row_xml = rows[0];
+    let mut cells = Vec::new();
+    let mut cpos = 0usize;
+    while let Some(rel) = row_xml[cpos..].find("<w:tc") {
+        let start = cpos + rel;
+        if !is_element_start(&row_xml[start..], "<w:tc") {
+            cpos = start + 5;
+            continue;
+        }
+        let Some(gt) = row_xml[start..].find('>') else {
+            break;
+        };
+        let open_end = start + gt + 1;
+        let Some((inner_end, full_end)) = find_matching_xml_close(row_xml, "w:tc", open_end) else {
+            break;
+        };
+        cells.push(&row_xml[open_end..inner_end]);
+        cpos = full_end;
+    }
+    if cells.is_empty() {
+        return None;
+    }
+
+    let math_cell_idx = cells.iter().position(|c| c.contains("<m:oMathPara"))?;
+    let math_cell = cells[math_cell_idx];
+    let mp_start = math_cell.find("<m:oMathPara")?;
+    let mp_gt = math_cell[mp_start..].find('>')?;
+    let mp_open_end = mp_start + mp_gt + 1;
+    let (_, mp_full_end) = find_matching_xml_close(math_cell, "m:oMathPara", mp_open_end)?;
+    let omath_para_xml = &math_cell[mp_start..mp_full_end];
+    let tex = crate::omml::omml_to_latex(omath_para_xml);
+    if tex.trim().is_empty() {
+        return None;
+    }
+
+    // Extract per-paragraph equation tag(s) from the right-hand cell (if present)
+    let mut row_tags: Vec<Option<String>> = Vec::new();
+    if let Some(tag_cell) = cells.get(math_cell_idx + 1) {
+        let mut ppos = 0usize;
+        while let Some(prel) = tag_cell[ppos..].find("<w:p") {
+            let pstart = ppos + prel;
+            if !is_element_start(&tag_cell[pstart..], "<w:p") {
+                ppos = pstart + 4;
+                continue;
+            }
+            let Some(pgt) = tag_cell[pstart..].find('>') else {
+                break;
+            };
+            let popen = pstart + pgt + 1;
+            if tag_cell.as_bytes().get(pstart + pgt.saturating_sub(1)) == Some(&b'/') {
+                row_tags.push(None);
+                ppos = popen;
+                continue;
+            }
+            let Some((pend, pfull)) = find_matching_xml_close(tag_cell, "w:p", popen) else {
+                break;
+            };
+            let t = collect_tag_texts(&tag_cell[popen..pend], "w:t");
+            row_tags.push(parse_eq_tag_from_text(&t));
+            ppos = pfull;
+        }
+    }
+
+    let combined = crate::omml::attach_row_tags_to_latex(&tex, &row_tags);
+    Some(Block::MathBlock(combined))
+}
+
+fn parse_ooxml_paragraph_blocks(
     p_xml: &str,
     comments: &BTreeMap<String, String>,
     link_rels: &BTreeMap<String, String>,
-) -> Option<Block> {
+) -> Vec<Block> {
     let mut heading_level: Option<u8> = None;
     let mut is_code_para = false;
     let mut is_quote_para = false;
@@ -1772,12 +2563,33 @@ fn parse_ooxml_paragraph(
         }
     }
 
-    let mut inlines = Vec::new();
+    let make_text_block = |inlines: Vec<Inline>| -> Option<Block> {
+        if inlines.is_empty() {
+            return None;
+        }
+        if let Some(level) = heading_level {
+            Some(Block::Heading { level, inlines })
+        } else if is_code_para {
+            let code: String = inlines.iter().map(Inline::plain_text).collect();
+            Some(Block::CodeBlock {
+                lang: String::new(),
+                code,
+            })
+        } else if is_quote_para {
+            Some(Block::BlockQuote(inlines))
+        } else {
+            Some(Block::Paragraph(inlines))
+        }
+    };
+
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut inlines: Vec<Inline> = Vec::new();
     let mut pos = 0usize;
     while pos < p_xml.len() {
         let rest = &p_xml[pos..];
         let next_hl = rest.find("<w:hyperlink");
-        let next_omath = rest.find("<m:oMath");
+        let next_omath_para = rest.find("<m:oMathPara");
+        let next_omath = find_next_element_start(rest, "<m:oMath");
         let next_ins = rest.find("<w:ins");
         let next_del = rest.find("<w:del");
         let next_run = rest.find("<w:r>");
@@ -1786,6 +2598,7 @@ fn parse_ooxml_paragraph(
 
         let min = [
             next_hl,
+            next_omath_para,
             next_omath,
             next_ins,
             next_del,
@@ -1799,15 +2612,40 @@ fn parse_ooxml_paragraph(
         let Some(rel) = min else { break };
         let abs = pos + rel;
 
-        if Some(rel) == next_omath {
-            if let Some(end) = p_xml[abs..].find("</m:oMath>") {
-                let chunk = &p_xml[abs..abs + end + "</m:oMath>".len()];
-                let tex = crate::omml::omml_to_latex(chunk);
-                if !tex.is_empty() {
-                    inlines.push(Inline::Math(tex));
+        // Display equation `<m:oMathPara>` -> `Block::MathBlock` (never downgraded to inline `$...$`!)
+        if Some(rel) == next_omath_para && is_element_start(&p_xml[abs..], "<m:oMathPara") {
+            if let Some(gt_rel) = p_xml[abs..].find('>') {
+                let open_end = abs + gt_rel + 1;
+                if let Some((_, full_end)) =
+                    find_matching_xml_close(p_xml, "m:oMathPara", open_end)
+                {
+                    let chunk = &p_xml[abs..full_end];
+                    let tex = crate::omml::omml_to_latex(chunk);
+                    if !tex.is_empty() {
+                        if let Some(prev) = make_text_block(std::mem::take(&mut inlines)) {
+                            blocks.push(prev);
+                        }
+                        blocks.push(Block::MathBlock(tex));
+                    }
+                    pos = full_end;
+                    continue;
                 }
-                pos = abs + end + "</m:oMath>".len();
-                continue;
+            }
+        }
+
+        // Inline equation `<m:oMath>` (not `<m:oMathPara>`) -> `Inline::Math` inside paragraph!
+        if Some(rel) == next_omath && is_element_start(&p_xml[abs..], "<m:oMath") {
+            if let Some(gt_rel) = p_xml[abs..].find('>') {
+                let open_end = abs + gt_rel + 1;
+                if let Some((_, full_end)) = find_matching_xml_close(p_xml, "m:oMath", open_end) {
+                    let chunk = &p_xml[abs..full_end];
+                    let tex = crate::omml::omml_to_latex(chunk);
+                    if !tex.is_empty() {
+                        inlines.push(Inline::Math(tex));
+                    }
+                    pos = full_end;
+                    continue;
+                }
             }
         }
 
@@ -1912,26 +2750,42 @@ fn parse_ooxml_paragraph(
         pos = abs + 1;
     }
 
-    if inlines.is_empty() {
-        return None;
+    // If a display `<m:oMathPara>` was followed ONLY by a parenthesised tag run (e.g. from a
+    // tab-stop equation paragraph), fold that `(tag)` cleanly into the preceding `MathBlock`.
+    if matches!(blocks.last(), Some(Block::MathBlock(_))) && !inlines.is_empty() {
+        let trailing: String = inlines.iter().map(Inline::plain_text).collect();
+        let trimmed = trailing.trim();
+        if trimmed.starts_with('(') && trimmed.ends_with(')') && trimmed.len() >= 3 {
+            if let Some(tag) = parse_eq_tag_from_text(trimmed) {
+                if let Some(Block::MathBlock(prev_tex)) = blocks.last_mut() {
+                    *prev_tex = crate::omml::attach_row_tags_to_latex(prev_tex, &[Some(tag)]);
+                }
+                inlines.clear();
+            }
+        }
     }
-    if let Some(level) = heading_level {
-        Some(Block::Heading { level, inlines })
-    } else if is_code_para {
-        let code: String = inlines.iter().map(Inline::plain_text).collect();
-        Some(Block::CodeBlock {
-            lang: String::new(),
-            code,
-        })
-    } else if is_quote_para {
-        Some(Block::BlockQuote(inlines))
-    } else {
-        Some(Block::Paragraph(inlines))
+
+    if let Some(tail) = make_text_block(inlines) {
+        blocks.push(tail);
     }
+    blocks
+}
+
+fn find_next_element_start(xml: &str, prefix: &str) -> Option<usize> {
+    let mut pos = 0usize;
+    while let Some(rel) = xml[pos..].find(prefix) {
+        let abs = pos + rel;
+        if is_element_start(&xml[abs..], prefix) {
+            return Some(abs);
+        }
+        pos = abs + prefix.len();
+    }
+    None
 }
 
 fn parse_ooxml_table(tbl_xml: &str) -> Option<Table> {
     let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut all_spans: Vec<Vec<TableCellSpan>> = Vec::new();
     let mut pos = tbl_xml.find('>').map(|g| g + 1).unwrap_or(0);
     while let Some(rel) = tbl_xml[pos..].find("<w:tr") {
         let start = pos + rel;
@@ -1948,6 +2802,7 @@ fn parse_ooxml_table(tbl_xml: &str) -> Option<Table> {
         };
         let row_xml = &tbl_xml[open_end..inner_end];
         let mut cells = Vec::new();
+        let mut spans = Vec::new();
         let mut cpos = 0usize;
         while let Some(crel) = row_xml[cpos..].find("<w:tc") {
             let cstart = cpos + crel;
@@ -1963,11 +2818,35 @@ fn parse_ooxml_table(tbl_xml: &str) -> Option<Table> {
                 break;
             };
             let cell_xml = &row_xml[copen..cend];
+            let mut span = TableCellSpan::default();
+            if let Some(tcpr) = extract_element(cell_xml, "<w:tcPr", "</w:tcPr>") {
+                if let Some(gs_pos) = tcpr.find("<w:gridSpan") {
+                    if let Some(gs_gt) = tcpr[gs_pos..].find('>') {
+                        let tag = &tcpr[gs_pos..=gs_pos + gs_gt];
+                        if let Some(val) =
+                            extract_attr(tag, "w:val").and_then(|v| v.parse::<usize>().ok())
+                        {
+                            span.col_span = val.max(1);
+                        }
+                    }
+                }
+                if let Some(vm_pos) = tcpr.find("<w:vMerge") {
+                    if let Some(vm_gt) = tcpr[vm_pos..].find('>') {
+                        let tag = &tcpr[vm_pos..=vm_pos + vm_gt];
+                        span.v_merge = match extract_attr(tag, "w:val").as_deref() {
+                            Some("restart") => VerticalMerge::Restart,
+                            _ => VerticalMerge::Continue,
+                        };
+                    }
+                }
+            }
             cells.push(collect_tag_texts(cell_xml, "w:t"));
+            spans.push(span);
             cpos = cfull;
         }
         if !cells.is_empty() {
             rows.push(cells);
+            all_spans.push(spans);
         }
         pos = full_end;
     }
@@ -1975,11 +2854,19 @@ fn parse_ooxml_table(tbl_xml: &str) -> Option<Table> {
         return None;
     }
     let headers = rows.remove(0);
+    let header_spans = if all_spans.is_empty() {
+        Vec::new()
+    } else {
+        all_spans.remove(0)
+    };
     Some(Table {
         headers,
         rows,
         caption: None,
         short_caption: None,
+        header_spans,
+        row_spans: all_spans,
+        super_headers: Vec::new(),
     })
 }
 
@@ -2207,5 +3094,305 @@ mod tests {
         let md = render_markdown(&imported);
         assert!(md.contains("Keep this text!"));
         assert!(!md.contains("**Keep this text!**"));
+    }
+
+    #[test]
+    fn docx_emits_prepopulated_dot_leader_toc_lof_lot_with_short_headings() {
+        let doc = Document {
+            title: "Chapter 4 Evaluation".into(),
+            author: "Test Author".into(),
+            date: String::new(),
+            metadata: BTreeMap::new(),
+            blocks: vec![
+                Block::TocField(TocFieldKind::TableOfContents),
+                Block::TocField(TocFieldKind::ListOfFigures),
+                Block::TocField(TocFieldKind::ListOfTables),
+                Block::Heading {
+                    level: 1,
+                    inlines: vec![Inline::Text("Chapter 4: Results".into())],
+                },
+                Block::Heading {
+                    level: 2,
+                    inlines: vec![Inline::Text("4.1 Precision-Recall Benchmarks".into())],
+                },
+                Block::Image {
+                    alt: "Pipeline architecture overview. This second descriptive sentence explains all 12 stages in exhaustive multi-sentence detail and must NEVER appear in the List of Figures.".into(),
+                    src: "fig1.svg".into(),
+                    svg_data: Some(
+                        r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"></svg>"#
+                            .into(),
+                    ),
+                    short_caption: Some("Pipeline architecture overview.".into()),
+                },
+                Block::Table(Table {
+                    headers: vec!["Caller".into(), "F1".into()],
+                    rows: vec![vec!["Ensemble".into(), "0.95 ± 0.01".into()]],
+                    caption: Some(
+                        "Stratified caller accuracy. Additional explanatory footnote detail that must not pollute the List of Tables."
+                            .into(),
+                    ),
+                    short_caption: None, // must derive concise first sentence automatically!
+                    ..Table::default()
+                }),
+            ],
+        };
+
+        let bytes = export_docx_bytes(&doc, &DocxOptions::default()).unwrap();
+        crate::validate_xml_archive_bytes(&bytes).unwrap();
+        let zr = ZipReader::from_bytes(&bytes).unwrap();
+        let doc_xml = zr.read_text("word/document.xml").unwrap();
+        let settings_xml = zr.read_text("word/settings.xml").unwrap();
+
+        // Genuine Word OOXML fields + auto-update setting
+        assert!(settings_xml.contains(r#"<w:updateFields w:val="true"/>"#));
+        assert!(doc_xml.contains(r#"TOC \o &quot;1-3&quot;"#));
+        assert!(doc_xml.contains(r#"TOC \f F"#));
+        assert!(doc_xml.contains(r#"TOC \f T"#));
+
+        // Immediately visible pre-populated right-aligned dot-leader tabs
+        assert!(doc_xml.contains(r#"<w:tab w:val="right" w:leader="dot" w:pos="9360"/>"#));
+        assert!(doc_xml.contains("Chapter 4: Results"));
+        assert!(doc_xml.contains("4.1 Precision-Recall Benchmarks"));
+        assert!(doc_xml.contains("Figure 1: Pipeline architecture overview."));
+        assert!(doc_xml.contains("Table 1: Stratified caller accuracy."));
+
+        // Ensure TC fields and LOF/LOT entries use ONLY short headings, NEVER the 2nd sentence!
+        let tc_fig_pos = doc_xml.find(r#"TC "Figure 1:"#).unwrap();
+        let tc_fig_end = tc_fig_pos + doc_xml[tc_fig_pos..].find("</w:instrText>").unwrap();
+        assert!(!doc_xml[tc_fig_pos..tc_fig_end].contains("exhaustive multi-sentence"));
+
+        let tc_tbl_pos = doc_xml.find(r#"TC "Table 1:"#).unwrap();
+        let tc_tbl_end = tc_tbl_pos + doc_xml[tc_tbl_pos..].find("</w:instrText>").unwrap();
+        assert!(!doc_xml[tc_tbl_pos..tc_tbl_end].contains("pollute the List of Tables"));
+    }
+
+    #[test]
+    fn docx_emits_and_roundtrips_gridspan_vmerge_superheaders_without_minification() {
+        let tbl = Table {
+            super_headers: vec![(
+                vec!["Caller".into(), "Deletions".into(), "Duplications".into()],
+                vec![
+                    TableCellSpan {
+                        col_span: 1,
+                        v_merge: VerticalMerge::Restart,
+                    },
+                    TableCellSpan {
+                        col_span: 2,
+                        v_merge: VerticalMerge::None,
+                    },
+                    TableCellSpan {
+                        col_span: 2,
+                        v_merge: VerticalMerge::None,
+                    },
+                ],
+            )],
+            headers: vec![
+                String::new(),
+                "Recall".into(),
+                "Precision".into(),
+                "Recall".into(),
+                "Precision".into(),
+            ],
+            header_spans: vec![
+                TableCellSpan {
+                    col_span: 1,
+                    v_merge: VerticalMerge::Continue,
+                },
+                TableCellSpan::default(),
+                TableCellSpan::default(),
+                TableCellSpan::default(),
+                TableCellSpan::default(),
+            ],
+            rows: vec![
+                vec![
+                    "Ensemble".into(),
+                    "0.94 ± 0.01".into(),
+                    "≥ 0.92".into(),
+                    "0.89 × 10⁻¹".into(),
+                    "≤ 0.05†".into(),
+                ],
+                vec![
+                    String::new(),
+                    "0.95".into(),
+                    "0.93".into(),
+                    "0.90‡".into(),
+                    "§ 4.2".into(),
+                ],
+            ],
+            row_spans: vec![
+                vec![
+                    TableCellSpan {
+                        col_span: 1,
+                        v_merge: VerticalMerge::Restart,
+                    },
+                    TableCellSpan::default(),
+                    TableCellSpan::default(),
+                    TableCellSpan::default(),
+                    TableCellSpan::default(),
+                ],
+                vec![
+                    TableCellSpan {
+                        col_span: 1,
+                        v_merge: VerticalMerge::Continue,
+                    },
+                    TableCellSpan::default(),
+                    TableCellSpan::default(),
+                    TableCellSpan::default(),
+                    TableCellSpan::default(),
+                ],
+            ],
+            caption: Some("Complex Booktabs summary.".into()),
+            short_caption: Some("Complex Booktabs summary.".into()),
+        };
+
+        let doc = Document {
+            title: "Complex Tables".into(),
+            blocks: vec![Block::Table(tbl)],
+            ..Document::default()
+        };
+        let bytes = export_docx_bytes(&doc, &DocxOptions::default()).unwrap();
+        crate::validate_xml_archive_bytes(&bytes).unwrap();
+
+        let zr = ZipReader::from_bytes(&bytes).unwrap();
+        let doc_xml = zr.read_text("word/document.xml").unwrap();
+        assert!(doc_xml.contains(r#"<w:gridSpan w:val="2"/>"#));
+        assert!(doc_xml.contains(r#"<w:vMerge w:val="restart"/>"#));
+        assert!(doc_xml.contains("<w:vMerge/>"));
+        // Explicit 10 pt (sz=20) readable cells with zero minification
+        assert!(doc_xml.contains(r#"<w:sz w:val="20"/><w:szCs w:val="20"/>"#));
+        assert!(doc_xml.contains("0.94 ± 0.01"));
+        assert!(doc_xml.contains("≥ 0.92"));
+        assert!(doc_xml.contains("≤ 0.05†"));
+        assert!(doc_xml.contains("0.90‡"));
+        assert!(doc_xml.contains("§ 4.2"));
+
+        // Verify importer roundtrips gridSpan and vMerge cleanly
+        let imported = import_docx_bytes(&bytes).unwrap();
+        let t = imported
+            .blocks
+            .iter()
+            .find_map(|b| match b {
+                Block::Table(t) => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(t.header_spans[0].v_merge, VerticalMerge::Restart);
+        assert_eq!(t.header_spans[1].col_span, 2);
+        assert_eq!(t.row_spans[0][0].v_merge, VerticalMerge::Continue);
+    }
+
+    #[test]
+    fn docx_roundtrip_inline_display_multiline_omml_and_equation_numbers() {
+        let doc = Document {
+            title: "Bidirectional OMML Parity".into(),
+            blocks: vec![
+                Block::Paragraph(vec![
+                    Inline::Text("Inline ".into()),
+                    Inline::Math(r"E = mc^2".into()),
+                    Inline::Text(" and ".into()),
+                    Inline::Math(r"\frac{a}{b}".into()),
+                    Inline::Text(".".into()),
+                ]),
+                Block::MathBlock(r"x^2 + y^2 = r^2".into()),
+                Block::MathBlock("\\begin{equation}\nF = ma \\tag{4.1}\n\\end{equation}".into()),
+                Block::MathBlock(
+                    "\\begin{align}\na &= b + c \\tag{4.2} \\\\\nd &= e + f \\nonumber \\\\\ng &= h + i\n\\end{align}"
+                        .into(),
+                ),
+                Block::MathBlock(
+                    "\\begin{align*}\nf(x) &= \\begin{cases} x^2 & x \\ge 0 \\\\ -x & x < 0 \\end{cases} \\\\\nM &= \\begin{bmatrix} 1 & 0 \\\\ 0 & 1 \\end{bmatrix}\n\\end{align*}"
+                        .into(),
+                ),
+                Block::MathBlock(
+                    "\\begin{equation}\n\\begin{split}\nL &= a + b \\\\\n  &= c + d\n\\end{split}\n\\end{equation}"
+                        .into(),
+                ),
+                Block::MathBlock(
+                    "\\begin{gather}\np = 1 \\\\\nq = 2\n\\end{gather}".into(),
+                ),
+                Block::MathBlock(
+                    "\\begin{multline}\nx_1 + x_2 \\\\\n+ x_3 + x_4\n\\end{multline}".into(),
+                ),
+            ],
+            ..Document::default()
+        };
+
+        let bytes1 = export_docx_bytes(&doc, &DocxOptions::default()).unwrap();
+        crate::validate_xml_archive_bytes(&bytes1).unwrap();
+        let xml1 = ZipReader::from_bytes(&bytes1)
+            .unwrap()
+            .read_text("word/document.xml")
+            .unwrap();
+
+        // Inline equations emit `<m:oMath>` directly (no `<m:oMathPara>`), display emit `<m:oMathPara>`
+        assert_eq!(xml1.matches("<m:oMathPara").count(), 7);
+        assert_eq!(xml1.matches("<m:eqArr>").count(), 5);
+        assert_eq!(xml1.matches("<m:aln/>").count(), 7); // 3 (align) + 2 (align*) + 2 (split)
+        // Right-aligned equation tags inside 3-column borderless layout tables
+        assert!(xml1.contains(r#"<w:tblDescription w:val="heyho-equation-layout"/>"#));
+        assert!(xml1.contains("(4.1)"));
+        assert!(xml1.contains("(4.2)"));
+        assert!(xml1.contains("(1)")); // auto-numbered 3rd row of align
+        assert!(xml1.contains("(2)")); // auto-numbered equation+split
+        assert!(xml1.contains("(3)")); // gather row 1
+        assert!(xml1.contains("(4)")); // gather row 2
+        assert!(xml1.contains("(5)")); // multline
+
+        // Import DOCX 1 -> Document: must preserve inline vs display & NEVER emit bogus Block::Table!
+        let imported1 = import_docx_bytes(&bytes1).unwrap();
+        assert_eq!(imported1.table_count(), 0);
+        assert_eq!(imported1.blocks.len(), 8);
+
+        match &imported1.blocks[0] {
+            Block::Paragraph(inls) => {
+                let maths: Vec<&str> = inls
+                    .iter()
+                    .filter_map(|i| match i {
+                        Inline::Math(m) => Some(m.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(maths, vec!["E=mc^{2}", "\\frac{a}{b}"]);
+            }
+            other => panic!("expected Paragraph with inline math, got {other:?}"),
+        }
+
+        let math_blocks: Vec<&str> = imported1
+            .blocks
+            .iter()
+            .skip(1)
+            .map(|b| match b {
+                Block::MathBlock(m) => m.as_str(),
+                other => panic!("expected Block::MathBlock, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(math_blocks.len(), 7);
+        assert_eq!(math_blocks[0], "x^{2}+y^{2}=r^{2}");
+        assert_eq!(math_blocks[1], "F=ma \\tag{4.1}");
+        assert!(math_blocks[2].starts_with("\\begin{aligned}"));
+        assert!(math_blocks[2].contains("\\tag{4.2}"));
+        assert!(math_blocks[2].contains("\\tag{1}"));
+        assert!(math_blocks[3].contains("\\begin{cases}"));
+        assert!(math_blocks[3].contains("\\begin{bmatrix}"));
+        assert!(math_blocks[4].contains("\\begin{aligned}") && math_blocks[4].contains("\\tag{2}"));
+        assert!(math_blocks[5].contains("\\tag{3}") && math_blocks[5].contains("\\tag{4}"));
+        assert!(math_blocks[6].contains("\\tag{5}"));
+
+        // Re-export imported Document -> DOCX 2 -> re-import and verify full idempotence!
+        let bytes2 = export_docx_bytes(&imported1, &DocxOptions::default()).unwrap();
+        crate::validate_xml_archive_bytes(&bytes2).unwrap();
+        let xml2 = ZipReader::from_bytes(&bytes2)
+            .unwrap()
+            .read_text("word/document.xml")
+            .unwrap();
+        assert_eq!(xml2.matches("<m:oMathPara").count(), 7);
+        assert_eq!(xml2.matches("<m:eqArr>").count(), 5);
+        assert_eq!(xml2.matches("<m:aln/>").count(), 7);
+        assert!(xml2.contains("(4.1)"));
+        assert!(xml2.contains("(4.2)"));
+        assert!(xml2.contains("(5)"));
+
+        let imported2 = import_docx_bytes(&bytes2).unwrap();
+        assert_eq!(imported1.blocks, imported2.blocks);
     }
 }

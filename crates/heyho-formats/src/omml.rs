@@ -1,12 +1,15 @@
-//! Pure-Rust bidirectional LaTeX <-> Office Math Markup Language (`<m:oMath>`) converter.
+//! Pure-Rust bidirectional LaTeX <-> Office Math Markup Language (`<m:oMath>` / `<m:oMathPara>`) converter.
 //!
 //! Zero external dependencies — built strictly on `heyho-core` and Rust `std`.
 //! Supports fractions (`\frac`, `\frac12`), roots (`\sqrt`, `\sqrt[n]`), sub/superscripts
 //! and pre-scripts (`<m:sSup>`, `<m:sSub>`, `<m:sSubSup>`, `<m:sPre>`), n-ary operators
 //! (`\sum`, `\int`, `\prod`), binomials (`\binom`), `\boxed` (`<m:borderBox>`),
 //! `\overset`/`\underset`/`\stackrel` (`<m:limUpp>`/`<m:limLow>`), matrices
-//! (`pmatrix`, `bmatrix`, `smallmatrix`, `cases`), `\left...\middle|...\right`, and
-//! reverse `<m:oMath>` -> LaTeX extraction for lossless `.docx` round-trip.
+//! (`pmatrix`, `bmatrix`, `Bmatrix`, `vmatrix`, `Vmatrix`, `smallmatrix`, `cases`),
+//! `\left...\middle|...\right`, native Word multiline equation arrays (`<m:eqArr>` + `<m:aln/>`)
+//! across `align`/`align*`/`aligned`/`alignat`/`gather`/`gather*`/`gathered`/`split`/`multline`/
+//! `flalign`/`eqnarray` and bare `\\`, equation numbering (`\tag`, `\nonumber`, `\notag`),
+//! and full reverse `<m:oMath>` / `<m:oMathPara>` / `<m:eqArr>` -> LaTeX extraction for lossless `.docx` round-trip.
 //!
 //! Hardened against infinite loops, UTF-8 char-boundary panics, and recursive stack overflows
 //! (`MAX_MATH_DEPTH = 64`).
@@ -14,28 +17,413 @@
 use heyho_core::xml::{xml_escape, xml_unescape};
 
 const OMML_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+const EQ_ARR_PR: &str = r#"<m:eqArrPr><m:baseJc m:val="center"/><m:maxDist m:val="1"/><m:objDist m:val="1"/><m:rSpRule m:val="0"/></m:eqArrPr>"#;
 
 /// Maximum recursion depth for forward LaTeX->OMML and reverse OMML->LaTeX conversion.
 pub const MAX_MATH_DEPTH: usize = 64;
 
-/// Converts a LaTeX math expression into an OOXML `<m:oMath>` element string.
-#[must_use]
-pub fn latex_to_omml(latex: &str, display: bool) -> String {
-    let trimmed = latex.trim();
-    let inner = convert_expr_depth(trimmed, 0);
-    let omath = format!(r#"<m:oMath xmlns:m="{OMML_NS}">{inner}</m:oMath>"#);
-    if display {
-        format!(r#"<m:oMathPara xmlns:m="{OMML_NS}">{omath}</m:oMathPara>"#)
-    } else {
-        omath
+/// One rendered display equation block returned by [`latex_display_to_omml_lines`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OmmlEquationLine {
+    /// Complete `<m:oMathPara xmlns:m="...">...</m:oMathPara>` XML fragment.
+    pub omml_xml: String,
+    /// Primary equation tag/number (without surrounding parentheses, e.g. `"4.1"` or `"1"`),
+    /// extracted from `\tag{...}` / `\tag*{...}` or assigned from `auto_number` for numbered
+    /// LaTeX display environments (`equation`, `align`, `gather`, `multline`, `flalign`, `eqnarray`, `alignat`).
+    pub eq_number: Option<String>,
+    /// True when this block contains a native Word `<m:eqArr>` multiline equation array.
+    pub is_multiline: bool,
+    /// Per-row equation numbers aligned with the visual rows of `<m:eqArr>` (length 1 for
+    /// single-line or whole-block numbered equations like `equation`+`split`/`multline`, or
+    /// length = row count for per-line numbered environments like `align`/`gather`/`flalign`/`eqnarray`).
+    pub row_numbers: Vec<Option<String>>,
+    /// Number of sequential auto-numbers consumed from `auto_number` (excludes explicit `\tag{...}`).
+    pub auto_numbered_count: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MathEnvSpec {
+    is_multiline_env: bool,
+    use_align: bool,
+    default_numbered: bool,
+    per_row_numbering: bool,
+    takes_mandatory_arg: bool,
+}
+
+fn math_env_spec(env: &str) -> Option<MathEnvSpec> {
+    match env {
+        "equation" => Some(MathEnvSpec {
+            is_multiline_env: false,
+            use_align: false,
+            default_numbered: true,
+            per_row_numbering: false,
+            takes_mandatory_arg: false,
+        }),
+        "equation*" | "displaymath" => Some(MathEnvSpec {
+            is_multiline_env: false,
+            use_align: false,
+            default_numbered: false,
+            per_row_numbering: false,
+            takes_mandatory_arg: false,
+        }),
+        "align" | "flalign" | "eqnarray" => Some(MathEnvSpec {
+            is_multiline_env: true,
+            use_align: true,
+            default_numbered: true,
+            per_row_numbering: true,
+            takes_mandatory_arg: false,
+        }),
+        "align*" | "flalign*" | "eqnarray*" => Some(MathEnvSpec {
+            is_multiline_env: true,
+            use_align: true,
+            default_numbered: false,
+            per_row_numbering: true,
+            takes_mandatory_arg: false,
+        }),
+        "alignat" => Some(MathEnvSpec {
+            is_multiline_env: true,
+            use_align: true,
+            default_numbered: true,
+            per_row_numbering: true,
+            takes_mandatory_arg: true,
+        }),
+        "alignat*" => Some(MathEnvSpec {
+            is_multiline_env: true,
+            use_align: true,
+            default_numbered: false,
+            per_row_numbering: true,
+            takes_mandatory_arg: true,
+        }),
+        "aligned" | "split" => Some(MathEnvSpec {
+            is_multiline_env: true,
+            use_align: true,
+            default_numbered: false,
+            per_row_numbering: false,
+            takes_mandatory_arg: false,
+        }),
+        "alignedat" => Some(MathEnvSpec {
+            is_multiline_env: true,
+            use_align: true,
+            default_numbered: false,
+            per_row_numbering: false,
+            takes_mandatory_arg: true,
+        }),
+        "gather" => Some(MathEnvSpec {
+            is_multiline_env: true,
+            use_align: false,
+            default_numbered: true,
+            per_row_numbering: true,
+            takes_mandatory_arg: false,
+        }),
+        "gather*" => Some(MathEnvSpec {
+            is_multiline_env: true,
+            use_align: false,
+            default_numbered: false,
+            per_row_numbering: true,
+            takes_mandatory_arg: false,
+        }),
+        "gathered" => Some(MathEnvSpec {
+            is_multiline_env: true,
+            use_align: false,
+            default_numbered: false,
+            per_row_numbering: false,
+            takes_mandatory_arg: false,
+        }),
+        "multline" => Some(MathEnvSpec {
+            is_multiline_env: true,
+            use_align: false,
+            default_numbered: true,
+            per_row_numbering: false,
+            takes_mandatory_arg: false,
+        }),
+        "multline*" => Some(MathEnvSpec {
+            is_multiline_env: true,
+            use_align: false,
+            default_numbered: false,
+            per_row_numbering: false,
+            takes_mandatory_arg: false,
+        }),
+        _ => None,
     }
 }
 
-/// Converts an OOXML `<m:oMath>` or `<m:oMathPara>` XML fragment back to LaTeX.
+/// Converts a LaTeX math expression into an OOXML `<m:oMath>` (inline) or `<m:oMathPara>` (display) element string.
+///
+/// For display multiline environments (`align`, `align*`, `aligned`, `gather`, `gather*`, `gathered`,
+/// `split`, `multline`, `multline*`, `flalign`, `flalign*`, `eqnarray`, `eqnarray*`) and bare top-level `\\`
+/// display equations, emits `<m:oMathPara><m:oMath><m:eqArr>...</m:eqArr></m:oMath></m:oMathPara>` with `<m:aln/>`
+/// alignment anchors at top-level `&` positions.
+#[must_use]
+pub fn latex_to_omml(latex: &str, display: bool) -> String {
+    let trimmed = latex.trim();
+    if display {
+        let lines = latex_display_to_omml_lines(trimmed, None);
+        if let Some(first) = lines.into_iter().next() {
+            return first.omml_xml;
+        }
+        return format!(
+            r#"<m:oMathPara xmlns:m="{OMML_NS}"><m:oMath xmlns:m="{OMML_NS}"></m:oMath></m:oMathPara>"#
+        );
+    }
+    let inner = convert_expr_depth(trimmed, 0);
+    format!(r#"<m:oMath xmlns:m="{OMML_NS}">{inner}</m:oMath>"#)
+}
+
+/// Converts a LaTeX display math block into one or more [`OmmlEquationLine`] entries,
+/// handling all multiline LaTeX math environments, bare top-level `\\`, `\tag{...}`,
+/// `\tag*{...}`, `\nonumber`, and `\notag`.
+#[must_use]
+pub fn latex_display_to_omml_lines(
+    latex: &str,
+    auto_number: Option<usize>,
+) -> Vec<OmmlEquationLine> {
+    let mut s = strip_outer_display_delims(latex.trim()).to_string();
+
+    // Unwrap optional `\begin{subequations}...\end{subequations}` wrapper
+    if let Some((env, inner)) = unwrap_exact_env(&s) {
+        if env == "subequations" {
+            s = inner.trim().to_string();
+        }
+    }
+
+    let mut default_numbered = false;
+    let mut per_row_numbering = false;
+    let mut is_multiline_env = false;
+    let mut use_align_env = false;
+    let mut outer_tag: Option<String> = None;
+    let mut outer_suppressed = false;
+
+    // Step 1: Unwrap outermost math environment (e.g. `equation`, `align`, `gather`, `multline`, ...)
+    if let Some((env, raw_inner)) = unwrap_exact_env(&s) {
+        if let Some(spec) = math_env_spec(&env) {
+            default_numbered = spec.default_numbered;
+            per_row_numbering = spec.per_row_numbering;
+            is_multiline_env = spec.is_multiline_env;
+            use_align_env = spec.use_align;
+            s = strip_env_leading_args(&raw_inner, spec.takes_mandatory_arg);
+
+            // Extract any top-level `\tag`/`\nonumber`/`\notag`/`\label` sitting outside an inner `split`/`aligned`/`gathered`
+            if matches!(env.as_str(), "equation" | "equation*" | "displaymath") {
+                let (cleaned_outer, tag, sup) = extract_line_tag_and_suppress(&s);
+                if tag.is_some() {
+                    outer_tag = tag;
+                }
+                if sup {
+                    outer_suppressed = true;
+                }
+                s = cleaned_outer.trim().to_string();
+
+                // Step 2: Check for inner `split` / `aligned` / `gathered` / `alignedat` inside `equation`/`equation*`
+                if let Some((inner_env, inner_body)) = unwrap_exact_env(&s) {
+                    if let Some(inner_spec) = math_env_spec(&inner_env) {
+                        if inner_spec.is_multiline_env {
+                            is_multiline_env = true;
+                            use_align_env = inner_spec.use_align;
+                            // Inner `split`/`aligned`/`gathered` inherits outer `equation` whole-block numbering!
+                            per_row_numbering = false;
+                            s = strip_env_leading_args(&inner_body, inner_spec.takes_mandatory_arg);
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        // Also handle trailing/leading `\tag{...}` / `\nonumber` / `\notag` outside a wrapped `\begin{aligned}...\end{aligned}`
+        let (cleaned_outer, tag, sup) = extract_line_tag_and_suppress(&s);
+        if let Some((env, raw_inner)) = unwrap_exact_env(cleaned_outer.trim()) {
+            if let Some(spec) = math_env_spec(&env) {
+                if tag.is_some() {
+                    outer_tag = tag;
+                }
+                if sup {
+                    outer_suppressed = true;
+                }
+                default_numbered = spec.default_numbered;
+                per_row_numbering = spec.per_row_numbering;
+                is_multiline_env = spec.is_multiline_env;
+                use_align_env = spec.use_align;
+                s = strip_env_leading_args(&raw_inner, spec.takes_mandatory_arg);
+            }
+        }
+    }
+
+    let raw_rows = split_top_level_row_breaks(&s);
+    let mut cleaned_rows: Vec<(String, Option<String>, bool)> = Vec::new();
+    for raw in raw_rows {
+        let (clean, tag, sup) = extract_line_tag_and_suppress(&raw);
+        let trimmed_clean = clean.trim().to_string();
+        if trimmed_clean.is_empty() {
+            // Preserve tag/suppression if it sat alone on a trailing line
+            if let Some(last) = cleaned_rows.last_mut() {
+                if tag.is_some() && last.1.is_none() {
+                    last.1 = tag;
+                }
+                if sup {
+                    last.2 = true;
+                }
+            } else {
+                if tag.is_some() && outer_tag.is_none() {
+                    outer_tag = tag;
+                }
+                if sup {
+                    outer_suppressed = true;
+                }
+            }
+            continue;
+        }
+        cleaned_rows.push((trimmed_clean, tag, sup));
+    }
+
+    if cleaned_rows.is_empty() {
+        let omml_xml = format!(
+            r#"<m:oMathPara xmlns:m="{OMML_NS}"><m:oMath xmlns:m="{OMML_NS}"></m:oMath></m:oMathPara>"#
+        );
+        return vec![OmmlEquationLine {
+            omml_xml,
+            eq_number: outer_tag.clone(),
+            is_multiline: false,
+            row_numbers: vec![outer_tag],
+            auto_numbered_count: 0,
+        }];
+    }
+
+    let any_top_level_amp = cleaned_rows
+        .iter()
+        .any(|(line, _, _)| split_top_level_amp(line).len() > 1);
+    let use_align = use_align_env || (!is_multiline_env && cleaned_rows.len() > 1 && any_top_level_amp);
+    let is_multiline = cleaned_rows.len() > 1 || (is_multiline_env && any_top_level_amp);
+
+    let mut next_auto = auto_number;
+    let mut auto_numbered_count = 0usize;
+    let mut row_numbers: Vec<Option<String>> = Vec::new();
+
+    if per_row_numbering || (cleaned_rows.len() > 1 && cleaned_rows.iter().any(|(_, t, _)| t.is_some())) {
+        for (_, line_tag, line_sup) in &cleaned_rows {
+            if let Some(t) = line_tag {
+                row_numbers.push(Some(t.clone()));
+            } else if *line_sup || outer_suppressed {
+                row_numbers.push(None);
+            } else if default_numbered {
+                if let Some(n) = next_auto {
+                    row_numbers.push(Some(n.to_string()));
+                    next_auto = Some(n + 1);
+                    auto_numbered_count += 1;
+                } else {
+                    row_numbers.push(None);
+                }
+            } else {
+                row_numbers.push(None);
+            }
+        }
+        // If no row had an explicit tag but an outer_tag existed, apply whole-block tag
+        if row_numbers.iter().all(Option::is_none) && outer_tag.is_some() {
+            row_numbers = vec![outer_tag.clone()];
+        }
+    } else {
+        // Whole-block numbering (`equation`, `equation`+`split`, `multline`, single-line bare with `\tag`)
+        let block_tag = outer_tag
+            .or_else(|| cleaned_rows.iter().find_map(|(_, t, _)| t.clone()));
+        let block_sup = outer_suppressed || cleaned_rows.iter().any(|(_, _, sup)| *sup);
+        let num = if let Some(t) = block_tag {
+            Some(t)
+        } else if block_sup {
+            None
+        } else if default_numbered {
+            if let Some(n) = next_auto {
+                auto_numbered_count = 1;
+                Some(n.to_string())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        row_numbers.push(num);
+    }
+
+    let eq_number = row_numbers.iter().find_map(|n| n.clone());
+
+    let omath_inner = if is_multiline {
+        let mut arr = format!("<m:eqArr>{EQ_ARR_PR}");
+        for (line, _, _) in &cleaned_rows {
+            arr.push_str("<m:e>");
+            arr.push_str(&render_aligned_row(line, use_align, 0));
+            arr.push_str("</m:e>");
+        }
+        arr.push_str("</m:eqArr>");
+        arr
+    } else {
+        render_aligned_row(&cleaned_rows[0].0, use_align, 0)
+    };
+
+    let omath = format!(r#"<m:oMath xmlns:m="{OMML_NS}">{omath_inner}</m:oMath>"#);
+    let omml_xml = format!(r#"<m:oMathPara xmlns:m="{OMML_NS}">{omath}</m:oMathPara>"#);
+
+    vec![OmmlEquationLine {
+        omml_xml,
+        eq_number,
+        is_multiline,
+        row_numbers,
+        auto_numbered_count,
+    }]
+}
+
+/// Converts an OOXML `<m:oMath>` or `<m:oMathPara>` XML fragment back to LaTeX,
+/// decoding `<m:eqArr>` + `<m:aln/>` into `\begin{aligned} ... & ... \\ ... \end{aligned}`,
+/// preserving `cases`, matrices (`<m:m>`), fractions, roots, scripts, n-ary operators, and XML entities.
 #[must_use]
 pub fn omml_to_latex(omml_xml: &str) -> String {
-    let inner = extract_tag_inner(omml_xml, "m:oMath").unwrap_or(omml_xml);
-    parse_omml_seq_depth(inner, 0).trim().to_string()
+    let omaths = extract_all_omath_inners(omml_xml);
+    if omaths.is_empty() {
+        return parse_omml_seq_depth(omml_xml, 0).trim().to_string();
+    }
+    if omaths.len() == 1 {
+        return parse_omml_seq_depth(omaths[0], 0).trim().to_string();
+    }
+    let parts: Vec<String> = omaths
+        .into_iter()
+        .map(|m| parse_omml_seq_depth(m, 0).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.len() <= 1 {
+        parts.into_iter().next().unwrap_or_default()
+    } else {
+        format!("\\begin{{aligned}} {} \\end{{aligned}}", parts.join(" \\\\ "))
+    }
+}
+
+/// Re-attaches equation tags recovered from a DOCX equation layout table onto decoded LaTeX
+/// without splitting nested `cases` or matrix row breaks.
+pub(crate) fn attach_row_tags_to_latex(latex: &str, row_tags: &[Option<String>]) -> String {
+    let trimmed = latex.trim();
+    if row_tags.iter().all(Option::is_none) {
+        return trimmed.to_string();
+    }
+    if let Some((env, body)) = unwrap_exact_env(trimmed) {
+        if env == "aligned" {
+            let rows = split_top_level_row_breaks(body.trim());
+            if row_tags.len() == rows.len() && rows.len() > 1 {
+                let mut tagged_rows = Vec::with_capacity(rows.len());
+                for (row, tag_opt) in rows.iter().zip(row_tags.iter()) {
+                    let r = row.trim();
+                    if let Some(tag) = tag_opt {
+                        tagged_rows.push(format!("{r} \\tag{{{tag}}}"));
+                    } else {
+                        tagged_rows.push(r.to_string());
+                    }
+                }
+                return format!(
+                    "\\begin{{aligned}} {} \\end{{aligned}}",
+                    tagged_rows.join(" \\\\ ")
+                );
+            }
+        }
+    }
+    if let Some(single_tag) = row_tags.iter().find_map(|t| t.as_deref()) {
+        format!("{trimmed} \\tag{{{single_tag}}}")
+    } else {
+        trimmed.to_string()
+    }
 }
 
 fn m_run(text: &str) -> String {
@@ -46,6 +434,365 @@ fn m_run(text: &str) -> String {
         r#"<m:r><m:t xml:space="preserve">{}</m:t></m:r>"#,
         xml_escape(text)
     )
+}
+
+fn strip_outer_display_delims(s: &str) -> &str {
+    let t = s.trim();
+    if let Some(inner) = t.strip_prefix("$$").and_then(|x| x.strip_suffix("$$")) {
+        return inner.trim();
+    }
+    if let Some(inner) = t.strip_prefix("\\[").and_then(|x| x.strip_suffix("\\]")) {
+        return inner.trim();
+    }
+    t
+}
+
+fn unwrap_exact_env(s: &str) -> Option<(String, String)> {
+    let t = s.trim();
+    if !t.starts_with("\\begin{") {
+        return None;
+    }
+    let (env_name, after_open) = read_braced(t, "\\begin".len())?;
+    let (end_start, end_after) = find_matching_env_end(t, &env_name, after_open)?;
+    if t[end_after..].trim().is_empty() {
+        Some((env_name, t[after_open..end_start].to_string()))
+    } else {
+        None
+    }
+}
+
+fn strip_env_leading_args(body: &str, takes_mandatory_arg: bool) -> String {
+    let mut pos = 0usize;
+    let bytes = body.as_bytes();
+    while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+        pos += 1;
+    }
+    // Optional position argument like `[t]`, `[b]`, `[c]` on `aligned`/`gathered`
+    if let Some((opt, after)) = read_bracketed(body, pos) {
+        let ot = opt.trim();
+        if matches!(ot, "t" | "b" | "c") {
+            pos = after;
+            while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+                pos += 1;
+            }
+        }
+    }
+    if takes_mandatory_arg {
+        if let Some((_, after)) = read_braced(body, pos) {
+            pos = after;
+        }
+    }
+    body[pos..].trim().to_string()
+}
+
+fn is_tex_spacing_dim(s: &str) -> bool {
+    let t = s.trim();
+    if t.is_empty() {
+        return false;
+    }
+    let lower = t.to_ascii_lowercase();
+    if lower.starts_with('\\') {
+        return matches!(
+            lower.as_str(),
+            "\\jot" | "\\baselineskip" | "\\smallskipamount" | "\\medskipamount" | "\\bigskipamount"
+        );
+    }
+    let units = ["pt", "em", "ex", "mm", "cm", "in", "bp", "dd", "pc", "sp", "mu"];
+    units.iter().any(|u| {
+        lower.strip_suffix(u).is_some_and(|num| {
+            let n = num.trim().trim_start_matches(['+', '-']);
+            !n.is_empty() && n.chars().all(|c| c.is_ascii_digit() || c == '.')
+        })
+    })
+}
+
+/// Splits LaTeX math rows on top-level `\\` ONLY — never splitting `\\` nested inside
+/// `\begin{cases}`, `\begin{bmatrix}`, `\begin{pmatrix}`, or `{...}` braces.
+fn split_top_level_row_breaks(s: &str) -> Vec<String> {
+    let mut rows = Vec::new();
+    let bytes = s.as_bytes();
+    let mut env_depth = 0usize;
+    let mut brace_depth = 0usize;
+    let mut start = 0usize;
+    let mut pos = 0usize;
+
+    while pos < bytes.len() {
+        let rest = &s[pos..];
+        if rest.starts_with("\\begin{") {
+            if let Some((_, after)) = read_braced(s, pos + "\\begin".len()) {
+                env_depth += 1;
+                pos = after;
+                continue;
+            }
+        }
+        if rest.starts_with("\\end{") {
+            if let Some((_, after)) = read_braced(s, pos + "\\end".len()) {
+                env_depth = env_depth.saturating_sub(1);
+                pos = after;
+                continue;
+            }
+        }
+        if rest.starts_with("\\\\") {
+            if env_depth == 0 && brace_depth == 0 {
+                rows.push(s[start..pos].to_string());
+                pos += 2;
+                // Optional `\\*` (no page break)
+                if bytes.get(pos) == Some(&b'*') {
+                    pos += 1;
+                }
+                // Optional vertical spacing like `\\[6pt]`
+                let mut ws = pos;
+                while ws < bytes.len() && bytes[ws].is_ascii_whitespace() {
+                    ws += 1;
+                }
+                if let Some((opt, after_opt)) = read_bracketed(s, ws) {
+                    if is_tex_spacing_dim(&opt) {
+                        pos = after_opt;
+                    }
+                }
+                start = pos;
+                continue;
+            }
+            pos += 2;
+            continue;
+        }
+        if bytes[pos] == b'\\' {
+            pos += 1;
+            if pos < bytes.len() {
+                if let Some(ch) = s[pos..].chars().next() {
+                    pos += ch.len_utf8();
+                }
+            }
+            continue;
+        }
+        if bytes[pos] == b'{' {
+            brace_depth += 1;
+            pos += 1;
+            continue;
+        }
+        if bytes[pos] == b'}' {
+            brace_depth = brace_depth.saturating_sub(1);
+            pos += 1;
+            continue;
+        }
+        let ch = rest.chars().next().unwrap();
+        pos += ch.len_utf8();
+    }
+    rows.push(s[start..].to_string());
+    rows
+}
+
+/// Splits a single row on top-level unescaped `&` ONLY — never splitting `&` nested inside
+/// `\begin{cases}`, `\begin{bmatrix}`, `{...}` braces, or escaped `\&`.
+fn split_top_level_amp(s: &str) -> Vec<String> {
+    let mut cols = Vec::new();
+    let bytes = s.as_bytes();
+    let mut env_depth = 0usize;
+    let mut brace_depth = 0usize;
+    let mut start = 0usize;
+    let mut pos = 0usize;
+
+    while pos < bytes.len() {
+        let rest = &s[pos..];
+        if rest.starts_with("\\begin{") {
+            if let Some((_, after)) = read_braced(s, pos + "\\begin".len()) {
+                env_depth += 1;
+                pos = after;
+                continue;
+            }
+        }
+        if rest.starts_with("\\end{") {
+            if let Some((_, after)) = read_braced(s, pos + "\\end".len()) {
+                env_depth = env_depth.saturating_sub(1);
+                pos = after;
+                continue;
+            }
+        }
+        if bytes[pos] == b'\\' {
+            pos += 1;
+            if pos < bytes.len() {
+                if let Some(ch) = s[pos..].chars().next() {
+                    pos += ch.len_utf8();
+                }
+            }
+            continue;
+        }
+        if bytes[pos] == b'{' {
+            brace_depth += 1;
+            pos += 1;
+            continue;
+        }
+        if bytes[pos] == b'}' {
+            brace_depth = brace_depth.saturating_sub(1);
+            pos += 1;
+            continue;
+        }
+        if bytes[pos] == b'&' && env_depth == 0 && brace_depth == 0 {
+            cols.push(s[start..pos].to_string());
+            pos += 1;
+            start = pos;
+            continue;
+        }
+        let ch = rest.chars().next().unwrap();
+        pos += ch.len_utf8();
+    }
+    cols.push(s[start..].to_string());
+    cols
+}
+
+/// Strips top-level `\tag{...}`, `\tag*{...}`, `\nonumber`, `\notag`, and `\label{...}` from a math row.
+fn extract_line_tag_and_suppress(line: &str) -> (String, Option<String>, bool) {
+    let mut out = String::with_capacity(line.len());
+    let mut explicit_tag: Option<String> = None;
+    let mut suppressed = false;
+    let bytes = line.as_bytes();
+    let mut env_depth = 0usize;
+    let mut brace_depth = 0usize;
+    let mut pos = 0usize;
+
+    while pos < bytes.len() {
+        let rest = &line[pos..];
+        if rest.starts_with("\\begin{") {
+            if let Some((_, after)) = read_braced(line, pos + "\\begin".len()) {
+                env_depth += 1;
+                out.push_str(&line[pos..after]);
+                pos = after;
+                continue;
+            }
+        }
+        if rest.starts_with("\\end{") {
+            if let Some((_, after)) = read_braced(line, pos + "\\end".len()) {
+                env_depth = env_depth.saturating_sub(1);
+                out.push_str(&line[pos..after]);
+                pos = after;
+                continue;
+            }
+        }
+        if env_depth == 0 && brace_depth == 0 {
+            if rest.starts_with("\\tag")
+                && bytes
+                    .get(pos + 4)
+                    .is_none_or(|b| !b.is_ascii_alphabetic())
+            {
+                let mut cur = pos + 4;
+                if bytes.get(cur) == Some(&b'*') {
+                    cur += 1;
+                }
+                if let Some((arg, after)) = read_braced(line, cur) {
+                    let clean_tag = arg.trim().to_string();
+                    if !clean_tag.is_empty() {
+                        explicit_tag = Some(clean_tag);
+                    }
+                    pos = after;
+                    continue;
+                }
+            }
+            if rest.starts_with("\\nonumber")
+                && bytes
+                    .get(pos + "\\nonumber".len())
+                    .is_none_or(|b| !b.is_ascii_alphabetic())
+            {
+                suppressed = true;
+                pos += "\\nonumber".len();
+                continue;
+            }
+            if rest.starts_with("\\notag")
+                && bytes
+                    .get(pos + "\\notag".len())
+                    .is_none_or(|b| !b.is_ascii_alphabetic())
+            {
+                suppressed = true;
+                pos += "\\notag".len();
+                continue;
+            }
+            if rest.starts_with("\\label")
+                && bytes
+                    .get(pos + "\\label".len())
+                    .is_none_or(|b| !b.is_ascii_alphabetic())
+            {
+                if let Some((_, after)) = read_braced(line, pos + "\\label".len()) {
+                    pos = after;
+                    continue;
+                }
+            }
+        }
+        if bytes[pos] == b'\\' {
+            out.push('\\');
+            pos += 1;
+            if pos < bytes.len() {
+                if let Some(ch) = line[pos..].chars().next() {
+                    out.push(ch);
+                    pos += ch.len_utf8();
+                }
+            }
+            continue;
+        }
+        if bytes[pos] == b'{' {
+            brace_depth += 1;
+            out.push('{');
+            pos += 1;
+            continue;
+        }
+        if bytes[pos] == b'}' {
+            brace_depth = brace_depth.saturating_sub(1);
+            out.push('}');
+            pos += 1;
+            continue;
+        }
+        let ch = rest.chars().next().unwrap();
+        out.push(ch);
+        pos += ch.len_utf8();
+    }
+
+    (out, explicit_tag, suppressed)
+}
+
+/// Attaches a native ISO/IEC 29500 `<m:aln/>` alignment marker at the start of an OMML column.
+fn attach_leading_aln(col_xml: &str) -> String {
+    if let Some(rest) = col_xml.strip_prefix("<m:r><m:rPr>") {
+        format!("<m:r><m:rPr><m:aln/>{rest}")
+    } else if let Some(rest) = col_xml.strip_prefix("<m:r>") {
+        format!("<m:r><m:rPr><m:aln/></m:rPr>{rest}")
+    } else {
+        format!(r#"<m:r><m:rPr><m:aln/></m:rPr><m:t xml:space="preserve"></m:t></m:r>{col_xml}"#)
+    }
+}
+
+fn render_aligned_row(line: &str, use_align: bool, depth: usize) -> String {
+    if !use_align {
+        return convert_expr_depth(line.trim(), depth);
+    }
+    let cols = split_top_level_amp(line);
+    if cols.len() <= 1 {
+        return convert_expr_depth(line.trim(), depth);
+    }
+    let mut row_xml = convert_expr_depth(cols[0].trim(), depth);
+    for col in &cols[1..] {
+        let col_xml = convert_expr_depth(col.trim(), depth);
+        row_xml.push_str(&attach_leading_aln(&col_xml));
+    }
+    row_xml
+}
+
+fn render_eq_arr_env(env_name: &str, body: &str, depth: usize) -> String {
+    let spec = math_env_spec(env_name);
+    let takes_arg = spec.is_some_and(|s| s.takes_mandatory_arg);
+    let use_align = spec.is_some_and(|s| s.use_align);
+    let cleaned_body = strip_env_leading_args(body, takes_arg);
+    let raw_rows = split_top_level_row_breaks(&cleaned_body);
+    let mut arr = format!("<m:eqArr>{EQ_ARR_PR}");
+    for raw in raw_rows {
+        let (clean, _, _) = extract_line_tag_and_suppress(&raw);
+        let t = clean.trim();
+        if t.is_empty() {
+            continue;
+        }
+        arr.push_str("<m:e>");
+        arr.push_str(&render_aligned_row(t, use_align, depth));
+        arr.push_str("</m:e>");
+    }
+    arr.push_str("</m:eqArr>");
+    arr
 }
 
 fn read_braced(s: &str, pos: usize) -> Option<(String, usize)> {
@@ -273,11 +1020,14 @@ fn latex_symbol(cmd: &str) -> Option<&'static str> {
         "times" => Some("×"),
         "div" => Some("÷"),
         "cdot" => Some("·"),
-        "leq" | "le" => Some("≤"),
-        "geq" | "ge" => Some("≥"),
+        "leq" | "le" | "leqslant" => Some("≤"),
+        "geq" | "ge" | "geqslant" => Some("≥"),
         "neq" | "ne" => Some("≠"),
         "approx" => Some("≈"),
         "sim" => Some("∼"),
+        "simeq" => Some("≃"),
+        "cong" => Some("≅"),
+        "doteq" => Some("≐"),
         "equiv" => Some("≡"),
         "propto" => Some("∝"),
         "infty" => Some("∞"),
@@ -293,12 +1043,24 @@ fn latex_symbol(cmd: &str) -> Option<&'static str> {
         "cap" => Some("∩"),
         "forall" => Some("∀"),
         "exists" => Some("∃"),
+        "emptyset" | "varnothing" => Some("∅"),
         "to" | "rightarrow" => Some("→"),
         "leftarrow" => Some("←"),
-        "Rightarrow" => Some("⇒"),
+        "leftrightarrow" => Some("↔"),
+        "mapsto" => Some("↦"),
+        "Rightarrow" | "implies" => Some("⇒"),
         "Leftarrow" => Some("⇐"),
-        "Leftrightarrow" => Some("⇔"),
+        "Leftrightarrow" | "iff" => Some("⇔"),
         "mid" => Some("|"),
+        "ell" => Some("ℓ"),
+        "circ" => Some("∘"),
+        "oplus" => Some("⊕"),
+        "otimes" => Some("⊗"),
+        "dagger" => Some("†"),
+        "ddagger" => Some("‡"),
+        "neg" | "lnot" => Some("¬"),
+        "land" | "wedge" => Some("∧"),
+        "lor" | "vee" => Some("∨"),
         "dots" | "ldots" | "cdots" => Some("…"),
         "quad" | "qquad" => Some(" "),
         _ => None,
@@ -342,15 +1104,24 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
             }
         }
 
-        // Environments: \begin{pmatrix|bmatrix|smallmatrix|cases|aligned}...
+        // Environments: multiline eqArr (`align`, `aligned`, `split`, `gather`, `multline`, ...)
+        // vs matrices (`pmatrix`, `bmatrix`, `Bmatrix`, `vmatrix`, `Vmatrix`, `smallmatrix`, `cases`, `array`)
         if rest.starts_with("\\begin{") {
             if let Some((env_name, after_open)) = read_braced(input, pos + "\\begin".len()) {
                 if let Some((end_start, end_after)) =
                     find_matching_env_end(input, &env_name, after_open)
                 {
                     let body = &input[after_open..end_start];
-                    let matrix_xml = render_matrix_env(&env_name, body, depth + 1);
-                    tokens.push(matrix_xml);
+                    let env_xml = if let Some(spec) = math_env_spec(&env_name) {
+                        if spec.is_multiline_env {
+                            render_eq_arr_env(&env_name, body, depth + 1)
+                        } else {
+                            convert_expr_depth(body.trim(), depth + 1)
+                        }
+                    } else {
+                        render_matrix_env(&env_name, body, depth + 1)
+                    };
+                    tokens.push(env_xml);
                     pos = end_after;
                     continue;
                 }
@@ -621,6 +1392,23 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                     }
                     continue;
                 }
+                "tag" => {
+                    let mut cur = pos;
+                    if bytes.get(cur) == Some(&b'*') {
+                        cur += 1;
+                    }
+                    if let Some((_, p1)) = read_braced(input, cur) {
+                        pos = p1;
+                    }
+                    continue;
+                }
+                "intertext" | "shortintertext" => {
+                    if let Some((inner, p1)) = read_braced(input, pos) {
+                        tokens.push(m_run(&inner));
+                        pos = p1;
+                    }
+                    continue;
+                }
                 _ => {
                     if let Some(sym) = latex_symbol(cmd) {
                         tokens.push(m_run(sym));
@@ -742,27 +1530,19 @@ fn render_matrix_env(env_name: &str, body: &str, depth: usize) -> String {
         "cases" => ("{", ""),
         _ => ("", ""),
     };
+    let effective_body = if env_name == "array" {
+        strip_env_leading_args(body, true)
+    } else {
+        body.to_string()
+    };
     let mut m_xml = String::from("<m:m>");
-    for row in body.split("\\\\") {
+    for row in split_top_level_row_breaks(&effective_body) {
         let trimmed = row.trim();
         if trimmed.is_empty() {
             continue;
         }
-        // Strip optional vertical spacing like `[4pt]` at start of row
-        let cleaned = if trimmed.starts_with('[') {
-            if let Some(close) = trimmed.find(']') {
-                trimmed[close + 1..].trim()
-            } else {
-                trimmed
-            }
-        } else {
-            trimmed
-        };
-        if cleaned.is_empty() {
-            continue;
-        }
         m_xml.push_str("<m:mr>");
-        for cell in cleaned.split('&') {
+        for cell in split_top_level_amp(trimmed) {
             m_xml.push_str("<m:e>");
             m_xml.push_str(&convert_expr_depth(cell.trim(), depth));
             m_xml.push_str("</m:e>");
@@ -783,14 +1563,43 @@ fn render_matrix_env(env_name: &str, body: &str, depth: usize) -> String {
 
 // --- Reverse OMML -> LaTeX parser ---
 
-fn extract_tag_inner<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
-    let open_prefix = format!("<{tag}");
-    let close_tag = format!("</{tag}>");
-    let start = xml.find(&open_prefix)?;
-    let gt = xml[start..].find('>')?;
-    let content_start = start + gt + 1;
-    let end = xml[content_start..].rfind(&close_tag)?;
-    Some(&xml[content_start..content_start + end])
+fn is_omml_tag_start(s: &str, open_prefix: &str) -> bool {
+    if !s.starts_with(open_prefix) {
+        return false;
+    }
+    matches!(
+        s.as_bytes().get(open_prefix.len()),
+        Some(b'>' | b' ' | b'/' | b'\t' | b'\n' | b'\r')
+    )
+}
+
+/// Extracts the inner XML of every `<m:oMath>` element (correctly ignoring `<m:oMathPara>`).
+fn extract_all_omath_inners(xml: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    let prefix = "<m:oMath";
+    while let Some(rel) = xml[pos..].find(prefix) {
+        let start = pos + rel;
+        if !is_omml_tag_start(&xml[start..], prefix) {
+            pos = start + prefix.len();
+            continue;
+        }
+        let Some(gt_rel) = xml[start..].find('>') else {
+            break;
+        };
+        let open_end = start + gt_rel + 1;
+        if xml.as_bytes().get(start + gt_rel.saturating_sub(1)) == Some(&b'/') {
+            pos = open_end;
+            continue;
+        }
+        if let Some((inner_end, full_end)) = find_matching_close(xml, "m:oMath", open_end) {
+            out.push(&xml[open_end..inner_end]);
+            pos = full_end;
+        } else {
+            pos = open_end;
+        }
+    }
+    out
 }
 
 fn find_matching_close(xml: &str, tag: &str, after_open_gt: usize) -> Option<(usize, usize)> {
@@ -893,6 +1702,12 @@ fn parse_omml_seq_depth(xml: &str, depth: usize) -> String {
             .next()
             .unwrap_or("");
         if self_closing {
+            if tag_name == "m:aln" {
+                if !out.is_empty() && !out.ends_with(' ') {
+                    out.push(' ');
+                }
+                out.push_str("& ");
+            }
             pos = open_end;
             continue;
         }
@@ -904,9 +1719,50 @@ fn parse_omml_seq_depth(xml: &str, depth: usize) -> String {
 
         match tag_name {
             "m:r" => {
-                if let Some(t) = extract_child_inner(inner, "m:t") {
-                    out.push_str(&xml_unescape(t));
+                let has_aln = extract_child_inner(inner, "m:rPr")
+                    .is_some_and(|rpr| rpr.contains("<m:aln"));
+                let text = extract_child_inner(inner, "m:t")
+                    .map(xml_unescape)
+                    .unwrap_or_default();
+                let escaped_text = if text.contains('&') {
+                    text.replace('&', "\\&")
+                } else {
+                    text
+                };
+                if has_aln {
+                    if !out.is_empty() && !out.ends_with(' ') {
+                        out.push(' ');
+                    }
+                    out.push('&');
+                    if escaped_text.is_empty() {
+                        out.push(' ');
+                    } else {
+                        let first_ch = escaped_text.chars().next().unwrap_or(' ');
+                        let is_rel = matches!(
+                            first_ch,
+                            '=' | '<'
+                                | '>'
+                                | '+'
+                                | '-'
+                                | '≤'
+                                | '≥'
+                                | '≠'
+                                | '≈'
+                                | '≡'
+                                | '∼'
+                                | '∈'
+                                | '⊂'
+                                | '⊆'
+                                | '→'
+                                | '⇒'
+                                | '⇔'
+                        );
+                        if !is_rel && !first_ch.is_whitespace() {
+                            out.push(' ');
+                        }
+                    }
                 }
+                out.push_str(&escaped_text);
             }
             "m:f" => {
                 let num = extract_child_inner(inner, "m:num")
@@ -1068,8 +1924,20 @@ fn parse_omml_seq_depth(xml: &str, depth: usize) -> String {
                 let sep = extract_m_val(inner, "m:sepChr").unwrap_or_default();
                 let mut e_parts = Vec::new();
                 let mut scan = inner;
-                while let Some(ep) = scan.find("<m:e>") {
-                    let after_e = ep + "<m:e>".len();
+                while let Some(ep) = scan.find("<m:e") {
+                    if !is_omml_tag_start(&scan[ep..], "<m:e") {
+                        scan = &scan[ep + 4..];
+                        continue;
+                    }
+                    let Some(gt) = scan[ep..].find('>') else {
+                        break;
+                    };
+                    let after_e = ep + gt + 1;
+                    if scan.as_bytes().get(ep + gt.saturating_sub(1)) == Some(&b'/') {
+                        e_parts.push(String::new());
+                        scan = &scan[after_e..];
+                        continue;
+                    }
                     if let Some((e_end, e_full)) = find_matching_close(scan, "m:e", after_e) {
                         e_parts.push(parse_omml_seq_depth(&scan[after_e..e_end], depth + 1));
                         scan = &scan[e_full..];
@@ -1084,25 +1952,131 @@ fn parse_omml_seq_depth(xml: &str, depth: usize) -> String {
                 };
                 if e_parts.len() == 1 && e_parts[0].starts_with("\\binom{") {
                     out.push_str(&e_parts[0]);
+                } else if e_parts.len() == 1 && beg == "{" && end.is_empty() {
+                    let only = e_parts[0].trim();
+                    if let Some(mat_body) = only
+                        .strip_prefix("\\begin{matrix}")
+                        .and_then(|s| s.strip_suffix("\\end{matrix}"))
+                    {
+                        out.push_str(&format!("\\begin{{cases}}{mat_body}\\end{{cases}}"));
+                    } else if let Some(aln_body) = only
+                        .strip_prefix("\\begin{aligned}")
+                        .and_then(|s| s.strip_suffix("\\end{aligned}"))
+                    {
+                        out.push_str(&format!(
+                            "\\begin{{cases}}{}\\end{{cases}}",
+                            aln_body.trim()
+                        ));
+                    } else {
+                        out.push_str(&format!("\\left\\{{{only}\\right."));
+                    }
+                } else if e_parts.len() == 1
+                    && e_parts[0].trim().starts_with("\\begin{matrix}")
+                    && e_parts[0].trim().ends_with("\\end{matrix}")
+                {
+                    let only = e_parts[0].trim();
+                    let mat_body = &only["\\begin{matrix}".len()..only.len() - "\\end{matrix}".len()];
+                    match (beg.as_str(), end.as_str()) {
+                        ("[", "]") => {
+                            out.push_str(&format!("\\begin{{bmatrix}}{mat_body}\\end{{bmatrix}}"));
+                        }
+                        ("{", "}") => {
+                            out.push_str(&format!("\\begin{{Bmatrix}}{mat_body}\\end{{Bmatrix}}"));
+                        }
+                        ("|", "|") => {
+                            out.push_str(&format!("\\begin{{vmatrix}}{mat_body}\\end{{vmatrix}}"));
+                        }
+                        ("‖", "‖") => {
+                            out.push_str(&format!("\\begin{{Vmatrix}}{mat_body}\\end{{Vmatrix}}"));
+                        }
+                        ("(", ")") => {
+                            out.push_str(&format!("\\left({only}\\right)"));
+                        }
+                        _ => {
+                            out.push_str(&format!("{beg}{only}{end}"));
+                        }
+                    }
+                } else if !sep.is_empty() {
+                    let beg_tex = reverse_delim_to_latex(&beg);
+                    let end_tex = reverse_delim_to_latex(&end);
+                    out.push_str(&format!("\\left{beg_tex}{joined}\\right{end_tex}"));
                 } else {
                     out.push_str(&format!("{beg}{joined}{end}"));
+                }
+            }
+            "m:eqArr" => {
+                let mut rows = Vec::new();
+                let mut scan = inner;
+                while let Some(ep) = scan.find("<m:e") {
+                    if !is_omml_tag_start(&scan[ep..], "<m:e") {
+                        scan = &scan[ep + 4..];
+                        continue;
+                    }
+                    let Some(gt) = scan[ep..].find('>') else {
+                        break;
+                    };
+                    let after_e = ep + gt + 1;
+                    if scan.as_bytes().get(ep + gt.saturating_sub(1)) == Some(&b'/') {
+                        scan = &scan[after_e..];
+                        continue;
+                    }
+                    if let Some((e_end, e_full)) = find_matching_close(scan, "m:e", after_e) {
+                        let row_tex = parse_omml_seq_depth(&scan[after_e..e_end], depth + 1)
+                            .trim()
+                            .to_string();
+                        if !row_tex.is_empty() {
+                            rows.push(row_tex);
+                        }
+                        scan = &scan[e_full..];
+                    } else {
+                        break;
+                    }
+                }
+                if !rows.is_empty() {
+                    out.push_str(&format!(
+                        "\\begin{{aligned}} {} \\end{{aligned}}",
+                        rows.join(" \\\\ ")
+                    ));
                 }
             }
             "m:m" => {
                 let mut rows = Vec::new();
                 let mut scan = inner;
-                while let Some(rp) = scan.find("<m:mr>") {
-                    let after_r = rp + "<m:mr>".len();
+                while let Some(rp) = scan.find("<m:mr") {
+                    if !is_omml_tag_start(&scan[rp..], "<m:mr") {
+                        scan = &scan[rp + 5..];
+                        continue;
+                    }
+                    let Some(rgt) = scan[rp..].find('>') else {
+                        break;
+                    };
+                    let after_r = rp + rgt + 1;
                     if let Some((r_end, r_full)) = find_matching_close(scan, "m:mr", after_r) {
                         let r_inner = &scan[after_r..r_end];
                         let mut cells = Vec::new();
                         let mut cscan = r_inner;
-                        while let Some(cp) = cscan.find("<m:e>") {
-                            let after_c = cp + "<m:e>".len();
+                        while let Some(cp) = cscan.find("<m:e") {
+                            if !is_omml_tag_start(&cscan[cp..], "<m:e") {
+                                cscan = &cscan[cp + 4..];
+                                continue;
+                            }
+                            let Some(cgt) = cscan[cp..].find('>') else {
+                                break;
+                            };
+                            let after_c = cp + cgt + 1;
+                            if cscan.as_bytes().get(cp + cgt.saturating_sub(1)) == Some(&b'/') {
+                                cells.push(String::new());
+                                cscan = &cscan[after_c..];
+                                continue;
+                            }
                             if let Some((c_end, c_full)) =
                                 find_matching_close(cscan, "m:e", after_c)
                             {
-                                cells.push(parse_omml_seq_depth(&cscan[after_c..c_end], depth + 1));
+                                cells.push(
+                                    parse_omml_seq_depth(&cscan[after_c..c_end], depth + 1)
+                                        .trim()
+                                        .to_string(),
+                                );
                                 cscan = &cscan[c_full..];
                             } else {
                                 break;
@@ -1119,11 +2093,26 @@ fn parse_omml_seq_depth(xml: &str, depth: usize) -> String {
                     rows.join(" \\\\ ")
                 ));
             }
+            "m:eqArrPr" | "m:dPr" | "m:mPr" | "m:rPr" | "m:fPr" | "m:radPr" | "m:naryPr"
+            | "m:accPr" | "m:barPr" | "m:sSubPr" | "m:sSupPr" | "m:sSubSupPr" | "m:sPrePr"
+            | "m:borderBoxPr" | "m:limUppPr" | "m:limLowPr" | "m:funcPr" | "m:oMathParaPr" => {}
             _ => out.push_str(&parse_omml_seq_depth(inner, depth + 1)),
         }
         pos = full_end;
     }
     out
+}
+
+fn reverse_delim_to_latex(d: &str) -> String {
+    match d {
+        "" => ".".to_string(),
+        "{" => "\\{".to_string(),
+        "}" => "\\}".to_string(),
+        "‖" => "\\|".to_string(),
+        "⟨" => "\\langle".to_string(),
+        "⟩" => "\\rangle".to_string(),
+        other => other.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -1200,5 +2189,183 @@ mod tests {
         assert!(rev_acc.contains(r"\tilde{y}"));
         assert!(rev_acc.contains(r"\vec{z}"));
         assert!(rev_acc.contains(r"\dot{t}"));
+    }
+
+    #[test]
+    fn multiline_environments_emit_native_eqarr_aln_and_roundtrip() {
+        let aligned_cases = [
+            ("align", "\\begin{align}\na &= b + c \\\\\nd &= e + f\n\\end{align}"),
+            ("align*", "\\begin{align*}\na &= b + c \\\\\nd &= e + f\n\\end{align*}"),
+            ("aligned", "\\begin{aligned}\na &= b + c \\\\\nd &= e + f\n\\end{aligned}"),
+            ("alignat", "\\begin{alignat}{2}\na &= b & c &= d \\\\\ne &= f & g &= h\n\\end{alignat}"),
+            ("split", "\\begin{split}\nf(x) &= a + b \\\\\n     &= c + d\n\\end{split}"),
+            (
+                "equation+split",
+                "\\begin{equation}\n\\begin{split}\nf(x) &= a + b \\\\\n     &= c + d\n\\end{split}\n\\end{equation}",
+            ),
+            (
+                "equation+aligned",
+                "\\begin{equation}\n\\begin{aligned}\nx &= 1 \\\\\ny &= 2\n\\end{aligned}\n\\end{equation}",
+            ),
+            ("flalign", "\\begin{flalign}\na &= b & c &= d \\\\\ne &= f & g &= h\n\\end{flalign}"),
+            ("flalign*", "\\begin{flalign*}\na &= b \\\\\nc &= d\n\\end{flalign*}"),
+            ("eqnarray", "\\begin{eqnarray}\nx & = & y + 1 \\\\\nz & = & w + 2\n\\end{eqnarray}"),
+            ("eqnarray*", "\\begin{eqnarray*}\nx & = & y + 1 \\\\\nz & = & w + 2\n\\end{eqnarray*}"),
+            ("bare_aligned", "a &= b + c \\\\\nd &= e + f"),
+        ];
+
+        for (label, tex) in aligned_cases {
+            let omml = latex_to_omml(tex, true);
+            validate_well_formed_xml(&omml).unwrap_or_else(|e| panic!("{label}: invalid XML: {e}"));
+            assert!(omml.contains("<m:oMathPara"), "{label}: missing oMathPara");
+            assert!(omml.contains("<m:eqArr>"), "{label}: missing m:eqArr");
+            assert!(omml.contains(EQ_ARR_PR), "{label}: missing standard m:eqArrPr");
+            assert!(
+                omml.matches("<m:aln/>").count() >= 2,
+                "{label}: expected >= 2 <m:aln/> anchors, got {omml}"
+            );
+
+            let rev = omml_to_latex(&omml);
+            assert!(
+                rev.starts_with("\\begin{aligned}") && rev.ends_with("\\end{aligned}"),
+                "{label}: expected \\begin{{aligned}}...\\end{{aligned}}, got: {rev}"
+            );
+            assert!(rev.contains("\\\\"), "{label}: missing row separator in {rev}");
+            assert!(rev.contains('&'), "{label}: missing & alignment in {rev}");
+
+            // Second round-trip: LaTeX -> OMML -> LaTeX -> OMML must preserve <m:eqArr> + <m:aln/>
+            let omml2 = latex_to_omml(&rev, true);
+            validate_well_formed_xml(&omml2).unwrap();
+            assert!(omml2.contains("<m:eqArr>"), "{label}: 2nd pass lost eqArr");
+            assert_eq!(
+                omml.matches("<m:aln/>").count(),
+                omml2.matches("<m:aln/>").count(),
+                "{label}: 2nd pass altered <m:aln/> count ({rev})"
+            );
+        }
+
+        let unaligned_multiline = [
+            ("gather", "\\begin{gather}\nx = a + b \\\\\ny = c + d\n\\end{gather}"),
+            ("gather*", "\\begin{gather*}\nx = a + b \\\\\ny = c + d\n\\end{gather*}"),
+            ("gathered", "\\begin{gathered}\nx = a + b \\\\\ny = c + d\n\\end{gathered}"),
+            ("multline", "\\begin{multline}\na + b + c \\\\\n+ d + e\n\\end{multline}"),
+            ("multline*", "\\begin{multline*}\na + b + c \\\\\n+ d + e\n\\end{multline*}"),
+            ("bare_gather", "x = 1 \\\\\ny = 2"),
+        ];
+
+        for (label, tex) in unaligned_multiline {
+            let omml = latex_to_omml(tex, true);
+            validate_well_formed_xml(&omml).unwrap_or_else(|e| panic!("{label}: invalid XML: {e}"));
+            assert!(omml.contains("<m:eqArr>"), "{label}: missing m:eqArr");
+            assert!(omml.contains(EQ_ARR_PR), "{label}: missing m:eqArrPr");
+            let rev = omml_to_latex(&omml);
+            assert!(rev.starts_with("\\begin{aligned}"), "{label}: got {rev}");
+            assert!(rev.contains("\\\\"), "{label}: missing \\\\ in {rev}");
+            let omml2 = latex_to_omml(&rev, true);
+            validate_well_formed_xml(&omml2).unwrap();
+            assert!(omml2.contains("<m:eqArr>"), "{label}: 2nd pass lost eqArr");
+        }
+    }
+
+    #[test]
+    fn multiline_preserves_nested_cases_and_matrices_without_splitting_inner_rows() {
+        let tex = concat!(
+            "\\begin{align*}\n",
+            "f(x) &= \\begin{cases} x^2 & x \\ge 0 \\\\ -x & x < 0 \\end{cases} \\\\[6pt]\n",
+            "g(x) &= \\begin{bmatrix} 1 & 2 \\\\ 3 & 4 \\end{bmatrix} + \\begin{pmatrix} a \\\\ b \\end{pmatrix} \\\\\n",
+            "h(x) &= \\frac{1}{2} + \\sqrt{x} + \\sum_{i=1}^{n} x_i \\& y_i\n",
+            "\\end{align*}"
+        );
+        let omml = latex_to_omml(tex, true);
+        validate_well_formed_xml(&omml).unwrap();
+        assert!(omml.contains("<m:eqArr>"));
+        // Exactly 3 top-level alignment points (NOT splitting inner `&` inside cases/bmatrix or escaped `\&`)
+        assert_eq!(omml.matches("<m:aln/>").count(), 3, "omml: {omml}");
+        assert!(!omml.contains("6pt"), "vertical spacing [6pt] leaked into OMML");
+        // Verify inner matrices are preserved as `<m:m>`
+        assert_eq!(omml.matches("<m:m>").count(), 3);
+        assert!(omml.contains("&amp;"));
+        assert!(omml.contains("&lt;"));
+
+        let rev = omml_to_latex(&omml);
+        assert!(rev.starts_with("\\begin{aligned}") && rev.ends_with("\\end{aligned}"));
+        assert!(rev.contains("\\begin{cases}"), "rev missing cases: {rev}");
+        assert!(rev.contains("\\begin{bmatrix}"), "rev missing bmatrix: {rev}");
+        assert!(rev.contains("\\begin{matrix}"), "rev missing pmatrix inner: {rev}");
+        assert!(rev.contains("\\frac{1}{2}"), "rev missing frac: {rev}");
+        assert!(rev.contains("\\sqrt{x}"), "rev missing sqrt: {rev}");
+        assert!(rev.contains("\\sum_{i=1}^{n}"), "rev missing sum: {rev}");
+        assert!(rev.contains("\\&"), "rev must escape literal ampersand: {rev}");
+        assert!(rev.contains("x<0"), "rev must unescape &lt;: {rev}");
+
+        // Second pass must preserve exact row count, alignment count, and matrix count!
+        let omml2 = latex_to_omml(&rev, true);
+        validate_well_formed_xml(&omml2).unwrap();
+        assert_eq!(omml2.matches("<m:aln/>").count(), 3);
+        assert_eq!(omml2.matches("<m:m>").count(), 3);
+    }
+
+    #[test]
+    fn display_lines_handles_tag_nonumber_notag_and_standalone_aln() {
+        // 1. Auto-numbered equation
+        let eq1 = latex_display_to_omml_lines("\\begin{equation}\nE = mc^2\n\\end{equation}", Some(1));
+        assert_eq!(eq1.len(), 1);
+        assert_eq!(eq1[0].eq_number.as_deref(), Some("1"));
+        assert!(!eq1[0].is_multiline);
+        assert_eq!(eq1[0].auto_numbered_count, 1);
+        validate_well_formed_xml(&eq1[0].omml_xml).unwrap();
+
+        // 2. Starred equation* stays unnumbered
+        let eq_star =
+            latex_display_to_omml_lines("\\begin{equation*}\nE = mc^2\n\\end{equation*}", Some(1));
+        assert_eq!(eq_star[0].eq_number, None);
+        assert_eq!(eq_star[0].auto_numbered_count, 0);
+
+        // 3. Explicit \tag{4.1} overrides auto-numbering without consuming counter or leaking "tag"
+        let eq_tag = latex_display_to_omml_lines(
+            "\\begin{equation}\nE = mc^2 \\tag{4.1}\n\\end{equation}",
+            Some(5),
+        );
+        assert_eq!(eq_tag[0].eq_number.as_deref(), Some("4.1"));
+        assert_eq!(eq_tag[0].auto_numbered_count, 0);
+        assert!(!eq_tag[0].omml_xml.contains("tag"));
+        assert!(!eq_tag[0].omml_xml.contains("4.1"));
+
+        // 4. Multiline align with \tag{4.1}, \nonumber, \notag, and auto-numbered row
+        let align_mix = latex_display_to_omml_lines(
+            "\\begin{align}\na &= b \\tag{4.1} \\\\\nc &= d \\nonumber \\\\\ne &= f \\notag \\\\\ng &= h\n\\end{align}",
+            Some(2),
+        );
+        assert_eq!(align_mix.len(), 1);
+        assert!(align_mix[0].is_multiline);
+        assert_eq!(align_mix[0].eq_number.as_deref(), Some("4.1"));
+        assert_eq!(
+            align_mix[0].row_numbers,
+            vec![Some("4.1".into()), None, None, Some("2".into())]
+        );
+        assert_eq!(align_mix[0].auto_numbered_count, 1);
+        assert!(!align_mix[0].omml_xml.contains("nonumber"));
+        assert!(!align_mix[0].omml_xml.contains("notag"));
+        assert!(!align_mix[0].omml_xml.contains("4.1"));
+        validate_well_formed_xml(&align_mix[0].omml_xml).unwrap();
+
+        // 5. equation + split gets ONE whole-block equation number
+        let eq_split = latex_display_to_omml_lines(
+            "\\begin{equation}\n\\begin{split}\ny &= x^2 \\\\\n  &= z\n\\end{split}\n\\end{equation}",
+            Some(7),
+        );
+        assert!(eq_split[0].is_multiline);
+        assert_eq!(eq_split[0].eq_number.as_deref(), Some("7"));
+        assert_eq!(eq_split[0].row_numbers, vec![Some("7".into())]);
+        assert_eq!(eq_split[0].auto_numbered_count, 1);
+
+        // 6. Standalone self-closing <m:aln/> also decodes cleanly to `&`
+        let bare_aln_xml = concat!(
+            r#"<m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">"#,
+            r#"<m:oMath><m:eqArr><m:e><m:r><m:t>x</m:t></m:r><m:aln/><m:r><m:t>=1</m:t></m:r></m:e>"#,
+            r#"<m:e><m:r><m:t>y</m:t></m:r><m:aln/><m:r><m:t>=2</m:t></m:r></m:e></m:eqArr></m:oMath></m:oMathPara>"#
+        );
+        let rev_bare = omml_to_latex(bare_aln_xml);
+        assert_eq!(rev_bare, "\\begin{aligned} x & =1 \\\\ y & =2 \\end{aligned}");
     }
 }

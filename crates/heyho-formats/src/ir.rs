@@ -216,14 +216,49 @@ impl Inline {
     }
 }
 
+/// Vertical merge state for OOXML `<w:vMerge>` (`\multirow`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VerticalMerge {
+    #[default]
+    None,
+    /// Starts a vertically merged cell (`<w:vMerge w:val="restart"/>`).
+    Restart,
+    /// Continues the vertically merged cell from the row above (`<w:vMerge/>`).
+    Continue,
+}
+
+/// Per-cell span metadata for complex Booktabs / LaTeX tables (`\multicolumn` & `\multirow`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TableCellSpan {
+    /// Horizontal span (`>= 1`; values `> 1` emit `<w:gridSpan w:val="N"/>`).
+    pub col_span: usize,
+    /// Vertical merge state (`\multirow` -> `<w:vMerge w:val="restart"/>` / `<w:vMerge/>`).
+    pub v_merge: VerticalMerge,
+}
+
+impl Default for TableCellSpan {
+    fn default() -> Self {
+        Self {
+            col_span: 1,
+            v_merge: VerticalMerge::None,
+        }
+    }
+}
+
 /// Table representation shared across Markdown, LaTeX Booktabs, OOXML, ODF, PPTX, and XLSX.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Table {
     pub headers: Vec<String>,
     pub rows: Vec<Vec<String>>,
     pub caption: Option<String>,
     /// Optional concise caption for List of Tables (`TC \f T` OOXML field / `\caption[Short]{Full}`).
     pub short_caption: Option<String>,
+    /// Optional span metadata for `headers` (`\multicolumn` / `\multirow`).
+    pub header_spans: Vec<TableCellSpan>,
+    /// Optional per-row span metadata parallel to `rows` (`\multicolumn` / `\multirow`).
+    pub row_spans: Vec<Vec<TableCellSpan>>,
+    /// Optional grouped super-header rows above `headers` (emitted with `<w:tblHeader/>`).
+    pub super_headers: Vec<(Vec<String>, Vec<TableCellSpan>)>,
 }
 
 /// Automated Word / LaTeX frontmatter index field kind.

@@ -188,6 +188,7 @@ pub fn parse_markdown(input: &str) -> Document {
                 rows,
                 caption: None,
                 short_caption: None,
+                ..Table::default()
             }));
             continue;
         }

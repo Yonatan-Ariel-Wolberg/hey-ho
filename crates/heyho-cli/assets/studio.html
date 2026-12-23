@@ -251,6 +251,11 @@
     padding: 7px 4px; font-size: 16px;
   }
   .sym-btn small { font-size: 9.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; max-width: 72px; white-space: nowrap; }
+  .sym-rashi { font-family: 'Noto Rashi Hebrew', 'Rashi', serif; direction: rtl; font-size: 20px; }
+  .sym-hebrew { font-family: 'Noto Serif Hebrew', 'Frank Ruhl Libre', serif; direction: rtl; font-size: 18px; }
+  .smartart-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 10px; }
+  .smartart-card { padding: 7px 9px; text-align: left; font-size: 11.5px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-alt); color: var(--text); cursor: pointer; }
+  .smartart-card.active { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
   footer {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     padding: 5px 14px; background: var(--surface); border-top: 1px solid var(--border);
@@ -281,10 +286,14 @@
     </select>
     <button id="btnCipherGate" onclick="openCipherGateModal()" title="CipherGate Password Lock &amp; Vault">CipherGate</button>
     <button id="btnShieldScan" onclick="openShieldScanModal()" title="ShieldScan Phishing &amp; Privacy Gate">ShieldScan</button>
-    <button id="btnCareKit" onclick="openCareKitModal()" title="CareKit Offline Doctor">CareKit</button>
+    <button id="btnCareKit" onclick="openCareKitModal()" title="CareKit Offline Doctor &amp; Zero-Sudo Guide">CareKit</button>
+    <button id="btnFormCast" onclick="openTemplatesModal()" title="FormCast 50 Templates">FormCast (50)</button>
+    <button id="btnPageLens" onclick="openPageLensModal()" title="PageLens PDF Toolkit">PageLens PDF</button>
+    <button id="btnSmartArtTop" onclick="openSmartArtModal()" title="FlowSketch 9-Layout SmartArt Gallery">SmartArt (9)</button>
     <button onclick="openModal('welcomeModal')">Welcome Hub</button>
     <button onclick="openModal('shortcutsModal')" title="Keyboard Shortcuts (?)">?</button>
     <button class="primary" id="btnExportDocx" onclick="exportBinary('docx','manuscript.docx')">Export <span class="fmt-badge">.docx</span></button>
+    <button onclick="exportBinary('pdf','manuscript.pdf')" title="PageLens Zero-TeX Native PDF 1.4">.pdf</button>
     <button onclick="exportBinary('odt','manuscript.odt')">.odt</button>
     <button onclick="exportBinary('pptx','slides.pptx')">.pptx</button>
     <button onclick="exportBinary('xlsx','data.xlsx')">.xlsx</button>
@@ -308,7 +317,7 @@
     <select id="fontPicker" onchange="applyTypography()"></select>
     <select id="fontSizePicker" onchange="applyTypography()"></select>
     <input type="number" id="customFontSize" min="6" max="144" step="0.5" placeholder="pt" style="width:58px;" onchange="applyCustomFontSize()">
-    <button onclick="openSymbolPicker()">Ω Symbols (350+)</button>
+    <button onclick="openSymbolPicker()">Ω Symbols (535)</button>
   </div>
 </nav>
 
@@ -317,12 +326,12 @@
     <button class="tab active" data-panel="write" data-presets="full,academic,novel,office">InkFlow &amp; Folio Canvas <span class="fmt-badge">.md/.docx</span></button>
     <button class="tab" data-panel="typeset" data-presets="full,academic">Typeset Studio <span class="fmt-badge">.tex/.zip</span></button>
     <button class="tab" data-panel="tables" data-presets="full,academic,office">TabulaPress</button>
-    <button class="tab" data-panel="diagrams" data-presets="full,academic,data">FlowSketch</button>
+    <button class="tab" data-panel="diagrams" data-presets="full,academic,data">FlowSketch &amp; SmartArt</button>
     <button class="tab" data-panel="data" data-presets="full,academic,data,office">GridCalc · QueryForge · VectorPlot <span class="fmt-badge">.xlsx/.sqlite</span></button>
     <button class="tab" data-panel="planning" data-presets="full,novel">ArcBoard &amp; QuillBinder <span class="fmt-badge">.scriv</span></button>
     <button class="tab" data-panel="slides" data-presets="full,academic,office">SlideCraft <span class="fmt-badge">.pptx</span></button>
     <button class="tab" data-panel="refs" data-presets="full,academic">CiteVault <span class="fmt-badge">.bib/.ris</span></button>
-    <button class="tab" data-panel="skills" data-presets="full,academic,novel,data">LocalMuse (15 Skills)</button>
+    <button class="tab" data-panel="skills" data-presets="full,academic,novel,data">LocalMuse (66 Skills · Auto)</button>
     <button class="tab" data-panel="quality" data-presets="full,academic,novel,office">StyleGuard · PressForge · CareKit</button>
   </div>
 </nav>
@@ -517,10 +526,11 @@ Consensus,0.97,0.95,0.96</textarea>
     <div class="split">
       <div class="pane">
         <div class="pane-head">
-          <span>FlowSketch — Diagrams &amp; Vector Figure Annotator <span class="fmt-badge">.svg</span></span>
+          <span>FlowSketch — Diagrams, 9-Layout SmartArt &amp; Vector Annotator <span class="fmt-badge">.svg</span></span>
           <div class="toolbar">
+            <button class="primary" onclick="openSmartArtModal()">SmartArt Gallery (9)</button>
             <button onclick="renderMermaid()">Render Diagram</button>
-            <button class="primary" onclick="renderAnnotatedSvg()">Render Annotated SVG</button>
+            <button onclick="renderAnnotatedSvg()">Render Annotated SVG</button>
           </div>
         </div>
         <div class="form-grid">
@@ -748,23 +758,41 @@ Note: Highlight SafeLedger WAL crash safety and ShieldScan pre-export protection
     </div>
   </section>
 
-  <!-- 9. LOCALMUSE (15 OFFLINE AI SKILLS) -->
+  <!-- 9. LOCALMUSE (66 OFFLINE AI SKILLS + ALWAYS-ON AUTO-ROUTER) -->
   <section id="panel-skills" class="panel">
     <div class="split">
       <div class="pane">
         <div class="pane-head">
-          <span>LocalMuse — 15 Offline AI Skills (16 GB RAM-Safe Loopback Engine)</span>
-          <div class="toolbar">
-            <select id="skillSelect"></select>
-            <select id="modelSelect">
-              <option value="smollm2:1.7b">smollm2:1.7b (2 GB)</option>
-              <option value="phi4-mini" selected>phi4-mini (4 GB)</option>
-              <option value="mistral:7b-instruct">mistral:7b-instruct (6 GB)</option>
+          <span>LocalMuse — 66 Offline AI Skills (11 Suites · Always-On Auto-Router)</span>
+          <span class="badge">Turbo-Eco q8_0 · &le;16 GB RAM</span>
+        </div>
+        <div class="form-grid">
+          <label class="field" style="grid-column:span 2;">Intent Prompt (Auto-routes Top 3 relevant skills &le;450 tokens)
+            <input type="text" id="skillPromptInput" value="Audit citations, numeric grounding, and plain-English readability">
+          </label>
+          <label class="field">Routing Mode / Skill Pin
+            <select id="skillSelect"><option value="auto" selected>Auto-Route (Default)</option></select>
+          </label>
+          <label class="field">Local Backend (Zero Cloud)
+            <select id="backendSelect">
+              <option value="auto" selected>Auto (mistral.rs &rarr; Ollama &rarr; Zero-LLM)</option>
+              <option value="mistralrs">mistral.rs (127.0.0.1:1234 · Turbo-Eco q8_0)</option>
+              <option value="ollama">Ollama Loopback (127.0.0.1:11434)</option>
+              <option value="offline">Zero-LLM Deterministic Pure-Rust</option>
             </select>
-            <button class="primary" onclick="runSkillPreview()">Run LocalMuse</button>
+          </label>
+          <label class="field">Turbo-Eco Quantized Model
+            <select id="modelSelect">
+              <option value="smollm2:1.7b-q8_0" selected>smollm2:1.7b-q8_0 (~2.1 GB · Turbo-Eco)</option>
+              <option value="phi4-mini:q8_0">phi4-mini:q8_0 (~4.2 GB · Turbo-Eco)</option>
+              <option value="mistral:7b-instruct-q8_0">mistral:7b-instruct-q8_0 (~7.8 GB · Turbo-Eco)</option>
+            </select>
+          </label>
+          <div class="field" style="justify-content:flex-end;">
+            <button class="primary" onclick="runSkillAutoRoute()">Auto-Route &amp; Run</button>
           </div>
         </div>
-        <div id="skillListView" class="preview" style="flex:0.55;border-bottom:1px solid var(--border);">Loading 15 LocalMuse skills...</div>
+        <div id="skillListView" class="preview" style="flex:0.55;border-bottom:1px solid var(--border);">Loading 66 LocalMuse skills across 11 suites...</div>
         <div class="pane-head">
           <span>Zero-Fabrication Numeric Guard &amp; Tracked Patch</span>
           <button onclick="runNumberGuard()">Verify Numbers &amp; Diff</button>
@@ -772,8 +800,8 @@ Note: Highlight SafeLedger WAL crash safety and ShieldScan pre-export protection
         <textarea id="candidateProse" style="flex:0.45;">Across 505 exomes, Consensus achieved precision 0.97 and recall 0.95 (F1 0.96).</textarea>
       </div>
       <div class="pane">
-        <div class="pane-head"><span>LocalMuse Plan, Numeric Guard &amp; CriticMarkup Patch</span></div>
-        <div id="skillOutput" class="preview">Select any of the 15 LocalMuse skills or click "Verify Numbers &amp; Diff".</div>
+        <div class="pane-head"><span>LocalMuse Auto-Router Plan, Numeric Guard &amp; CriticMarkup Patch</span></div>
+        <div id="skillOutput" class="preview">Click "Auto-Route &amp; Run" to auto-select from 66 LocalMuse skills (11 suites) or pin a skill manually.</div>
       </div>
     </div>
   </section>
@@ -924,6 +952,7 @@ Note: Highlight SafeLedger WAL crash safety and ShieldScan pre-export protection
     <div class="modal-body">
       <div class="toolbar" style="margin-bottom:10px;">
         <button class="primary" onclick="loadCareKitDoctor('careKitResults')">Refresh CareKit Diagnostics</button>
+        <button onclick="loadCareKitGuide('careKitResults')">Zero-Sudo User-Space Install Guide (6 Optional Tools)</button>
       </div>
       <div id="careKitResults">Running CareKit offline checks...</div>
     </div>
@@ -1010,6 +1039,15 @@ Note: Highlight SafeLedger WAL crash safety and ShieldScan pre-export protection
           <button class="primary" onclick="loadTemplate('slides')">Open SlideCraft</button>
         </div>
       </div>
+      <h4 style="margin:14px 0 6px 0;"><code>hey-ho</code> Exclusive Pure-Rust Modules</h4>
+      <div class="card-grid">
+        <div class="cork-card"><strong>NexusGraph</strong><p>Bidirectional <code>[[wikilinks]]</code>, Zettelkasten UIDs, unlinked mentions, and offline SVG knowledge maps (<code>hey-ho graph</code>).</p></div>
+        <div class="cork-card" style="border-top-color:var(--ok);"><strong>MemoDeck</strong><p>SM-2 spaced-repetition flashcards with offline Anki <code>.apkg</code> &amp; TSV export (<code>hey-ho flashcards</code>).</p></div>
+        <div class="cork-card" style="border-top-color:var(--warn);"><strong>PolyMorph</strong><p>Universal 19-format converter (incl. <code>.pdf</code>, <code>.docx</code>, <code>.tex</code>, <code>.odt</code>, <code>.epub</code>, <code>.xlsx</code>, <code>.scriv</code>).</p></div>
+        <div class="cork-card" style="border-top-color:#0072b2;"><strong>ProofSeal</strong><p>Tamper-evident SHA-256 hash-chained build provenance receipts (<code>hey-ho provenance</code>).</p></div>
+        <div class="cork-card" style="border-top-color:#cc79a7;"><strong>TrackBoard</strong><p>Markdown/JSON Kanban columns, WIP limits, deadline countdowns, and Gantt SVG (<code>hey-ho kanban</code>).</p></div>
+        <div class="cork-card" style="border-top-color:#009e73;"><strong>FormCast &amp; PageLens</strong><p>50 commercially-safe templates + mail merge, plus pure-Rust PDF Toolkit &amp; Zero-TeX PDF 1.4.</p></div>
+      </div>
     </div>
   </div>
 </div>
@@ -1030,22 +1068,22 @@ Note: Highlight SafeLedger WAL crash safety and ShieldScan pre-export protection
         <tr><td><code>Ctrl/Cmd + Shift + P</code></td><td>Toggle Paginated A4 Print Preview</td></tr>
         <tr><td><code>Ctrl/Cmd + `</code></td><td>Insert Inline Code</td></tr>
         <tr><td><code>Ctrl/Cmd + Shift + K</code></td><td>Insert 10 pt Code Block</td></tr>
-        <tr><td><code>Ctrl/Cmd + Shift + S</code></td><td>Open 350+ Cross-Editor Symbol Picker</td></tr>
+        <tr><td><code>Ctrl/Cmd + Shift + S</code></td><td>Open 535-Symbol 15-Category Picker (incl. Hebrew/Niqqud/Rashi)</td></tr>
       </table>
     </div>
   </div>
 </div>
 
-<!-- 350+ 12-CATEGORY SYMBOL PICKER MODAL -->
+<!-- 535-SYMBOL 15-CATEGORY SYMBOL PICKER MODAL (INCL. HEBREW / NIQQUD / RASHI) -->
 <div class="modal-backdrop" id="symbolModal">
   <div class="modal">
     <div class="modal-head">
-      <span>Cross-Editor Symbol Picker (350+ Symbols · 12 Categories)</span>
+      <span>Cross-Editor Symbol Picker (535 Symbols · 15 Categories · Hebrew / Niqqud / Rashi)</span>
       <button onclick="closeModal('symbolModal')">Close (Esc)</button>
     </div>
     <div class="modal-body">
       <div class="toolbar" style="margin-bottom:8px;">
-        <input type="text" id="symSearch" placeholder="Search symbol or \latex..." oninput="renderSymbolGrid()" style="flex:1;">
+        <input type="text" id="symSearch" placeholder="Search symbol, Hebrew, Niqqud, Rashi, or \latex..." oninput="renderSymbolGrid()" style="flex:1;">
         <select id="symCat" onchange="renderSymbolGrid()"></select>
         <select id="symInsertMode">
           <option value="unicode">Insert Unicode</option>
@@ -1054,6 +1092,113 @@ Note: Highlight SafeLedger WAL crash safety and ShieldScan pre-export protection
       </div>
       <div id="symCountLine" style="font-size:11.5px;color:var(--muted);"></div>
       <div id="symGrid" class="sym-grid"></div>
+    </div>
+  </div>
+</div>
+
+<!-- FLOWSKETCH 9-LAYOUT SMARTART GALLERY MODAL -->
+<div class="modal-backdrop" id="smartArtModal">
+  <div class="modal" style="max-width:960px;">
+    <div class="modal-head">
+      <span>FlowSketch — 9-Layout Geometric SmartArt Gallery &amp; Multi-Scale Vector Preview</span>
+      <button onclick="closeModal('smartArtModal')">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <div class="smartart-grid" id="smartArtLayoutGrid">
+        <button class="smartart-card active" data-sa="chevron" onclick="selectSmartArtLayout('chevron', this)">1. Chevron Process</button>
+        <button class="smartart-card" data-sa="cycle" onclick="selectSmartArtLayout('cycle', this)">2. Circular Cycle</button>
+        <button class="smartart-card" data-sa="pyramid" onclick="selectSmartArtLayout('pyramid', this)">3. Hierarchy Pyramid</button>
+        <button class="smartart-card" data-sa="funnel" onclick="selectSmartArtLayout('funnel', this)">4. Inverted Funnel</button>
+        <button class="smartart-card" data-sa="venn" onclick="selectSmartArtLayout('venn', this)">5. 2/3-Set Venn</button>
+        <button class="smartart-card" data-sa="matrix2x2" onclick="selectSmartArtLayout('matrix2x2', this)">6. 2×2 Matrix</button>
+        <button class="smartart-card" data-sa="radial" onclick="selectSmartArtLayout('radial', this)">7. Radial Hub</button>
+        <button class="smartart-card" data-sa="concentric" onclick="selectSmartArtLayout('concentric', this)">8. Concentric Target</button>
+        <button class="smartart-card" data-sa="pillars" onclick="selectSmartArtLayout('pillars', this)">9. Pillar Cards</button>
+      </div>
+      <div class="form-grid" style="border:1px solid var(--border);border-radius:6px;margin-bottom:10px;">
+        <label class="field">Publication Palette (4)
+          <select id="smartArtPalette" onchange="renderSmartArtGallery()">
+            <option value="okabe_ito">Okabe-Ito (Colorblind-Safe)</option>
+            <option value="clinical_navy">Clinical Navy</option>
+            <option value="academic_sage">Academic Sage</option>
+            <option value="monochrome_print">Monochrome Print</option>
+          </select>
+        </label>
+        <label class="field">Physical Medium (Business Card &rarr; ISO A0)
+          <select id="smartArtMedium" onchange="renderSmartArtGallery()">
+            <option value="business_card">Business Card (85×55 mm)</option>
+            <option value="journal_single">Journal 1-Col (89×68 mm)</option>
+            <option value="journal_double">Journal 2-Col (183×120 mm)</option>
+            <option value="a4_thesis" selected>A4 Thesis Plate (160×110 mm)</option>
+            <option value="slide_16x9">16:9 Slide (338.7×190.5 mm)</option>
+            <option value="a1_poster">ISO A1 Poster (594×841 mm)</option>
+            <option value="a0_poster">ISO A0 Poster (841×1189 mm)</option>
+          </select>
+        </label>
+        <label class="field" style="justify-content:center;">
+          <span><input type="checkbox" id="smartArtBleed" onchange="renderSmartArtGallery()"> Include 3 mm Print Bleed &amp; Crop Marks</span>
+        </label>
+        <div class="field" style="justify-content:flex-end;">
+          <div class="toolbar">
+            <button class="primary" onclick="insertSmartArtIntoInkFlow()">1-Click Insert SVG</button>
+            <button onclick="downloadSvg('smartArtStage','flowsketch_smartart.svg')">Download .svg</button>
+          </div>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1.5fr;gap:10px;">
+        <div>
+          <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px;">Bullet-Outline Editor (<code># Title</code> + <code>- Label | Subtitle</code>)</div>
+          <textarea id="smartArtOutline" style="height:240px;border:1px solid var(--border);border-radius:6px;" oninput="renderSmartArtGallery()"># Multi-Caller Exome CNV Workflow
+- Capture &amp; QC | Target coverage &amp; GC normalization
+- Multi-Caller Ensemble | 8 orthogonal CNV/SV engines
+- Consensus &amp; ML Filter | Reciprocal overlap + CatBoost
+- Clinical Sign-Off | ACMG/ClinGen tiering &amp; trio review</textarea>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <div id="smartArtAuditBadge" class="issue ok" style="margin:0;">Rendering FlowSketch SmartArt...</div>
+          <div id="smartArtStage" class="svg-stage" style="border:1px solid var(--border);border-radius:6px;min-height:200px;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- FORMCAST 50-TEMPLATE GALLERY MODAL -->
+<div class="modal-backdrop" id="templatesModal">
+  <div class="modal" style="max-width:860px;">
+    <div class="modal-head">
+      <span>FormCast — 50 Commercially-Safe Document Templates &amp; Mail Merge</span>
+      <button onclick="closeModal('templatesModal')">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <div class="toolbar" style="margin-bottom:8px;">
+        <input type="text" id="tplSearch" placeholder="Search 50 templates (thesis, grant, invoice, screenplay, poster...)" oninput="renderTemplatesList()" style="flex:1;">
+        <select id="tplCatFilter" onchange="renderTemplatesList()"><option value="all">All Categories (50)</option></select>
+      </div>
+      <div id="tplCountLine" style="font-size:11.5px;color:var(--muted);margin-bottom:8px;"></div>
+      <div id="tplGrid" class="card-grid"></div>
+    </div>
+  </div>
+</div>
+
+<!-- PAGELENS PDF TOOLKIT MODAL -->
+<div class="modal-backdrop" id="pageLensModal">
+  <div class="modal" style="max-width:700px;">
+    <div class="modal-head">
+      <span>PageLens — Pure-Rust PDF Toolkit &amp; Zero-TeX Native PDF 1.4</span>
+      <button onclick="closeModal('pageLensModal')">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <p>Zero-TeX native PDF 1.4 export plus pure-Rust merge, split, rotate, sticky notes/highlights, watermarks, headers/footers, and metadata scrubbing (<code>hey-ho pdf ...</code>).</p>
+      <div class="toolbar" style="margin-bottom:10px;">
+        <button class="primary" onclick="exportBinary('pdf','manuscript.pdf')">Export Zero-TeX Native .pdf</button>
+        <button onclick="inspectActiveNativePdf()">Inspect Active Document as Native PDF</button>
+      </div>
+      <div class="toolbar" style="margin-bottom:10px;">
+        <input type="text" id="pdfInspectPath" placeholder="Workspace relative .pdf path (e.g. docs/paper.pdf)" style="flex:1;">
+        <button onclick="inspectWorkspacePdf()">Inspect Workspace PDF</button>
+      </div>
+      <div id="pageLensResults" class="issue">Click an action above to inspect PDF pages, dimensions, annotations, and metadata.</div>
     </div>
   </div>
 </div>
@@ -1568,16 +1713,18 @@ function renderSymbolGrid() {
   if (!TYPO_DATA || !TYPO_DATA.symbols) return;
   const q = ($('symSearch').value || '').trim().toLowerCase();
   const cat = $('symCat').value || 'all';
+  const catCount = (TYPO_DATA.symbol_categories || []).length || 15;
   const list = TYPO_DATA.symbols.filter((s) => {
     const catOk = cat === 'all' || s.c === cat;
-    const qOk = !q || s.n.toLowerCase().includes(q) || s.l.toLowerCase().includes(q) || s.u.includes(q);
+    const qOk = !q || s.n.toLowerCase().includes(q) || s.l.toLowerCase().includes(q) || s.u.includes(q) || s.c.toLowerCase().includes(q);
     return catOk && qOk;
   });
-  $('symCountLine').textContent = 'Showing ' + list.length + ' of ' + TYPO_DATA.symbols.length + ' symbols across 12 categories';
-  $('symGrid').innerHTML = list.slice(0, 200).map((s, idx) =>
-    '<button class="sym-btn" data-idx="' + idx + '" title="' + escHtml(s.n + ' (' + s.l + ')') + '">' +
-    '<span>' + escHtml(s.u) + '</span><small>' + escHtml(s.n) + '</small></button>'
-  ).join('');
+  $('symCountLine').textContent = 'Showing ' + list.length + ' of ' + TYPO_DATA.symbols.length + ' symbols across ' + catCount + ' categories (incl. Hebrew Letters, Niqqud & Rashi Script)';
+  $('symGrid').innerHTML = list.slice(0, 260).map((s, idx) => {
+    const glyphCls = s.c.indexOf('Rashi') !== -1 ? 'sym-rashi' : (s.c.indexOf('Hebrew') !== -1 ? 'sym-hebrew' : '');
+    return '<button class="sym-btn" data-idx="' + idx + '" title="' + escHtml(s.n + ' (' + s.l + ')') + '">' +
+      '<span class="' + glyphCls + '">' + escHtml(s.u) + '</span><small>' + escHtml(s.n) + '</small></button>';
+  }).join('');
   $('symGrid').querySelectorAll('button.sym-btn').forEach((b, idx) => {
     b.addEventListener('click', () => {
       const sym = list[idx];
@@ -1587,6 +1734,142 @@ function renderSymbolGrid() {
       setStatus('Inserted symbol ' + sym.u + ' (' + sym.l + ').');
     });
   });
+}
+
+// FlowSketch 9-Layout SmartArt Gallery
+let ACTIVE_SMARTART_LAYOUT = 'chevron';
+function openSmartArtModal() {
+  openModal('smartArtModal');
+  renderSmartArtGallery();
+}
+function selectSmartArtLayout(layout, btn) {
+  ACTIVE_SMARTART_LAYOUT = layout;
+  document.querySelectorAll('#smartArtLayoutGrid .smartart-card').forEach((b) => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  renderSmartArtGallery();
+}
+async function renderSmartArtGallery() {
+  const res = await apiFetch('/api/smartart', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      layout: ACTIVE_SMARTART_LAYOUT,
+      palette: $('smartArtPalette').value,
+      medium: $('smartArtMedium').value,
+      bleed: $('smartArtBleed').checked,
+      outline: $('smartArtOutline').value
+    })
+  });
+  if (!res.ok) {
+    $('smartArtAuditBadge').className = 'issue err';
+    $('smartArtAuditBadge').textContent = 'SmartArt error: ' + await res.text();
+    return;
+  }
+  const d = await res.json();
+  $('smartArtStage').innerHTML = d.svg || '';
+  const med = d.medium_spec ? (d.medium_spec.display_name || $('smartArtMedium').value) : $('smartArtMedium').value;
+  const auditSt = d.optical_audit ? (d.optical_audit.status || 'PASS') : 'PASS';
+  $('smartArtAuditBadge').className = 'issue ' + (String(auditSt).toLowerCase() === 'fail' ? 'err' : 'ok');
+  $('smartArtAuditBadge').innerHTML = '<strong>FlowSketch ' + escHtml(d.layout || ACTIVE_SMARTART_LAYOUT) + '</strong> · ' +
+    escHtml(med) + ' · Optical Audit: <strong>' + escHtml(String(auditSt).toUpperCase()) + '</strong>';
+  setStatus('FlowSketch SmartArt rendered (' + (d.layout || ACTIVE_SMARTART_LAYOUT) + ').');
+}
+function insertSmartArtIntoInkFlow() {
+  const svg = $('smartArtStage').innerHTML.trim();
+  if (!svg.startsWith('<svg')) { setStatus('Render a SmartArt SVG first.'); return; }
+  const snippet = '\n<!-- lof: FlowSketch ' + ACTIVE_SMARTART_LAYOUT + ' SmartArt diagram -->\n![FlowSketch ' +
+    ACTIVE_SMARTART_LAYOUT + ' diagram](data:image/svg+xml;utf8,' + svg.replace(/\n+/g, '') + ')\n';
+  insertSnippet(snippet);
+  closeModal('smartArtModal');
+  activateTab('write');
+  setStatus('Inserted FlowSketch SmartArt SVG into InkFlow.');
+}
+
+// FormCast 50-Template Gallery
+let TEMPLATES_DATA = null;
+async function openTemplatesModal() {
+  openModal('templatesModal');
+  if (!TEMPLATES_DATA) {
+    const res = await apiFetch('/api/templates');
+    if (res.ok) {
+      TEMPLATES_DATA = await res.json();
+      const cats = [...new Set((TEMPLATES_DATA.templates || []).map((t) => t.category))];
+      $('tplCatFilter').innerHTML = '<option value="all">All Categories (' + (TEMPLATES_DATA.templates || []).length + ')</option>' +
+        cats.map((c) => '<option value="' + escHtml(c) + '">' + escHtml(c) + '</option>').join('');
+    }
+  }
+  renderTemplatesList();
+}
+function renderTemplatesList() {
+  if (!TEMPLATES_DATA || !TEMPLATES_DATA.templates) return;
+  const q = ($('tplSearch').value || '').trim().toLowerCase();
+  const cat = $('tplCatFilter').value || 'all';
+  const items = TEMPLATES_DATA.templates.filter((t) =>
+    (cat === 'all' || t.category === cat) &&
+    (!q || t.name.toLowerCase().includes(q) || t.id.toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q))
+  );
+  $('tplCountLine').textContent = 'Showing ' + items.length + ' of ' + TEMPLATES_DATA.templates.length + ' FormCast commercially-safe templates';
+  $('tplGrid').innerHTML = items.map((t) =>
+    '<div class="cork-card"><strong>' + escHtml(t.name) + '</strong><div style="font-size:11px;color:var(--muted);margin:3px 0;">' +
+    escHtml(t.category) + ' · <code>' + escHtml(t.id) + '</code></div><p style="font-size:11.5px;margin:4px 0 8px 0;">' +
+    escHtml(t.description || '') + '</p><button class="primary" onclick="loadFormCastTemplate(\'' +
+    escHtml(t.id).replace(/'/g, '&#39;') + '\')">Load into InkFlow</button></div>'
+  ).join('');
+}
+async function loadFormCastTemplate(id) {
+  const res = await apiFetch('/api/templates?id=' + encodeURIComponent(id));
+  if (!res.ok) { setStatus('Template load failed.'); return; }
+  const t = await res.json();
+  $('mdInput').value = t.content || '';
+  refreshPreview();
+  closeModal('templatesModal');
+  activateTab('write');
+  setStatus('FormCast loaded template "' + t.name + '" into InkFlow.');
+}
+
+// PageLens PDF Toolkit Modal
+function openPageLensModal() { openModal('pageLensModal'); }
+async function inspectActiveNativePdf() {
+  const res = await apiFetch('/api/pdf/info', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ markdown: $('mdInput').value, title: $('activeFilePath').value || 'Manuscript' })
+  });
+  if (!res.ok) { $('pageLensResults').innerHTML = '<div class="issue err">' + escHtml(await res.text()) + '</div>'; return; }
+  const d = await res.json();
+  $('pageLensResults').innerHTML = '<div class="issue ok"><strong>PageLens Native PDF 1.4 Verified</strong> · Pages: ' +
+    d.page_count + ' · Size: ' + d.bytes + ' B · Annotations: ' + d.annotations_count + '</div>';
+}
+async function inspectWorkspacePdf() {
+  const p = $('pdfInspectPath').value.trim();
+  if (!p) return;
+  const res = await apiFetch('/api/pdf/info', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: p })
+  });
+  if (!res.ok) { $('pageLensResults').innerHTML = '<div class="issue err">' + escHtml(await res.text()) + '</div>'; return; }
+  const d = await res.json();
+  $('pageLensResults').innerHTML = '<div class="issue ok"><strong>PageLens: ' + escHtml(p) + '</strong> · Pages: ' +
+    d.page_count + ' · Size: ' + d.bytes + ' B · Annotations: ' + d.annotations_count + '</div>';
+}
+
+// CareKit Zero-Sudo Install Guide
+async function loadCareKitGuide(targetId) {
+  const res = await apiFetch('/api/doctor/guide');
+  if (!res.ok) { $(targetId).innerHTML = '<div class="issue err">Failed to load CareKit Zero-Sudo Guide.</div>'; return; }
+  const g = await res.json();
+  let html = '<div class="issue ok"><strong>CareKit Zero-Sudo User-Space Install Guide</strong> · Policy: <code>' +
+    escHtml(g.rootless_policy) + '</code> · AI Quant: <code>' + escHtml(g.recommended_quantization) + '</code></div>';
+  for (const t of g.tools || []) {
+    html += '<div class="issue ' + (t.installed ? 'ok' : '') + '"><strong>' + escHtml(t.tool) + '</strong> [' + escHtml(t.module) + '] — ' +
+      (t.installed ? 'INSTALLED' : 'Optional (pure-Rust fallback active)') +
+      '<br><small>Linux/macOS: <code>' + escHtml(t.linux_macos_cmd) + '</code></small>' +
+      '<br><small>Windows: <code>' + escHtml(t.windows_cmd) + '</code></small>' +
+      '<br><small>Fallback: ' + escHtml(t.fallback_when_absent) + '</small></div>';
+  }
+  $(targetId).innerHTML = html;
+  setStatus('Loaded CareKit zero-sudo user-space install guide.');
 }
 
 async function refreshPreview() {
@@ -1831,23 +2114,33 @@ async function runCsl() {
   setStatus('CiteVault formatted ' + data.count + ' reference(s).');
 }
 
-async function runSkillPreview() {
-  const res = await apiFetch('/api/skills/prompt', {
+async function runSkillAutoRoute() {
+  const pinVal = $('skillSelect').value || 'auto';
+  const res = await apiFetch('/api/skills/route', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      skill: $('skillSelect').value,
+      prompt: $('skillPromptInput').value || 'Review manuscript clarity and citations',
+      manuscript: $('mdInput').value,
       model: $('modelSelect').value,
-      manuscript: $('mdInput').value
+      pin: pinVal === 'auto' ? null : pinVal,
+      backend: $('backendSelect').value
     })
   });
   if (!res.ok) { $('skillOutput').innerHTML = '<div class="issue err">' + escHtml(await res.text()) + '</div>'; return; }
-  const data = await res.json();
-  $('skillOutput').innerHTML = '<div class="issue ok"><strong>LocalMuse #' + data.skill_number + ': ' + escHtml(data.skill_name) + '</strong> · Model: <code>' +
-    escHtml(data.model) + '</code> · Chunks: ' + data.chunk_count + ' · Mode: ' + escHtml(data.mode) + '</div>' +
-    '<h4>System Prompt</h4><pre>' + escHtml(data.system_prompt) + '</pre>' +
-    '<h4>Output</h4><pre>' + escHtml(data.output) + '</pre>';
-  setStatus('LocalMuse skill #' + data.skill_number + ' complete.');
+  const d = await res.json();
+  const routed = (d.selected_skills || []).map((s) => '<strong>' + escHtml(s.name) + '</strong> (' + escHtml(s.suite) + ', score=' + s.score + ')').join(' · ');
+  const ramInfo = d.ram_estimate ? (d.ram_estimate.estimated_ram_gb + ' GB RAM · Turbo-Eco q8_0') : 'Turbo-Eco q8_0';
+  $('skillOutput').innerHTML = '<div class="issue ok"><strong>LocalMuse ' + (d.pinned ? 'Pinned Skill' : 'Auto-Routed Top Skills') +
+    ':</strong> ' + routed + '<br><small>Prompt Budget: ' + d.estimated_prompt_tokens + ' / ' + (d.max_prompt_tokens || 450) +
+    ' tokens · Mode: ' + escHtml(d.mode) + ' · ' + escHtml(ramInfo) + '</small></div>' +
+    '<h4>Compact System Prompt</h4><pre>' + escHtml(d.combined_system_prompt || '') + '</pre>' +
+    '<h4>Deterministic Offline Output</h4><pre>' + escHtml(d.output || '') + '</pre>';
+  setStatus('LocalMuse auto-router completed (' + (d.selected_skills || []).length + ' skill(s)).');
+}
+
+async function runSkillPreview() {
+  return runSkillAutoRoute();
 }
 
 async function runNumberGuard() {
@@ -2095,16 +2388,17 @@ async function bootWorkspaceData() {
     $('codeLangPicker').innerHTML = TYPO_DATA.code_languages.map((l) =>
       '<option value="' + escHtml(l) + '">' + escHtml(l) + '</option>'
     ).join('');
-    $('symCat').innerHTML = '<option value="all">All 12 Categories (' + TYPO_DATA.symbol_count + ')</option>' +
+    $('symCat').innerHTML = '<option value="all">All ' + TYPO_DATA.symbol_categories.length + ' Categories (' + TYPO_DATA.symbol_count + ')</option>' +
       TYPO_DATA.symbol_categories.map((c) => '<option value="' + escHtml(c) + '">' + escHtml(c) + '</option>').join('');
   }
   if (sRes.ok) {
     SKILLS_DATA = await sRes.json();
-    $('skillSelect').innerHTML = SKILLS_DATA.skills.map((s) =>
-      '<option value="' + s.number + '">#' + s.number + ' ' + escHtml(s.name) + '</option>'
-    ).join('');
+    $('skillSelect').innerHTML = '<option value="auto" selected>Auto-Route (Default · 66 Skills / 11 Suites)</option>' +
+      SKILLS_DATA.skills.map((s) =>
+        '<option value="' + escHtml(s.id) + '">#' + s.number + ' [' + escHtml(s.suite || s.category) + '] ' + escHtml(s.name) + '</option>'
+      ).join('');
     $('skillListView').innerHTML = SKILLS_DATA.skills.map((s) =>
-      '<div class="issue ok"><strong>#' + s.number + ' ' + escHtml(s.name) + '</strong> (' + escHtml(s.category) + ' · ' + escHtml(s.recommended_model) + ')' +
+      '<div class="issue ok"><strong>#' + s.number + ' ' + escHtml(s.name) + '</strong> (' + escHtml(s.suite || '') + ' · ' + escHtml(s.category) + ' · ' + escHtml(s.recommended_model) + ')' +
       (s.enforces_number_guard ? ' · Numeric Guard' : '') + '</div>'
     ).join('');
   }

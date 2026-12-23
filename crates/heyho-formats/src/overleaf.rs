@@ -18,10 +18,10 @@
 //! - Isolated READ-ONLY PDF compilation (`compile_overleaf_to_pdf`) via disposable temp staging dir,
 //!   running `pdflatex -interaction=nonstopmode -no-shell-escape` + `biber` + 2 `pdflatex` passes.
 
-use crate::docx::{export_docx_bytes, DocxOptions};
+use crate::docx::{derive_short_caption, export_docx_bytes, DocxOptions};
 use crate::ir::{
     Block, Document, Inline, PageNumberFormat, SectionDirective, SectionOrientation, Table,
-    TocFieldKind,
+    TableCellSpan, TocFieldKind, VerticalMerge,
 };
 use crate::latex::read_balanced_braces;
 use crate::markdown::{parse_inlines, render_markdown};
@@ -475,6 +475,11 @@ pub fn write_overleaf_docx(
 /// Compiles every logical part of an [`OverleafProject`] into individual `.docx` buffers:
 /// `00_Front_Matter.docx`, `01_Chapter_1.docx`..`0N_Chapter_N.docx`,
 /// `09_Consolidated_References.docx`, and `10_Appendix_A.docx`..`12_Appendix_C.docx`.
+///
+/// Each individual split `.docx` file receives its own **scoped** Table of Contents (`TOC \o "1-3"`),
+/// List of Figures (`TOC \f F`, using short figure headings), and List of Tables (`TOC \f T`, using
+/// short table headings) — emitting BOTH genuine Word OOXML fields (`w:updateFields w:val="true"`)
+/// AND immediately visible pre-populated right-aligned dot-leader entries (`w:tabs` with `w:leader="dot"`).
 pub fn compile_overleaf_split_docx(
     project: &OverleafProject,
     opts: &DocxOptions,
@@ -491,10 +496,84 @@ pub fn compile_overleaf_split_docx(
     let mut files = Vec::with_capacity(project.parts.len());
     for part in &project.parts {
         let filename = format!("{}.docx", part.slug);
-        let bytes = export_docx_bytes(&part.document, &effective_opts)?;
+        let scoped_doc = scope_split_part_document(part);
+        let bytes = export_docx_bytes(&scoped_doc, &effective_opts)?;
         files.push((filename, bytes));
     }
     Ok(SplitDocxOutput { files })
+}
+
+/// Ensures an individual split `.docx` part carries its own scoped TOC, LOF (short figure
+/// headings), and LOT (short table headings) without duplicating existing frontmatter fields.
+fn scope_split_part_document(part: &OverleafPart) -> Document {
+    let mut doc = part.document.clone();
+    let has_toc = doc
+        .blocks
+        .iter()
+        .any(|b| matches!(b, Block::TocField(TocFieldKind::TableOfContents)));
+    let has_lof = doc
+        .blocks
+        .iter()
+        .any(|b| matches!(b, Block::TocField(TocFieldKind::ListOfFigures)));
+    let has_lot = doc
+        .blocks
+        .iter()
+        .any(|b| matches!(b, Block::TocField(TocFieldKind::ListOfTables)));
+
+    let mut missing = Vec::new();
+    if !has_toc {
+        missing.push(Block::TocField(TocFieldKind::TableOfContents));
+    }
+    if !has_lof {
+        missing.push(Block::TocField(TocFieldKind::ListOfFigures));
+    }
+    if !has_lot {
+        missing.push(Block::TocField(TocFieldKind::ListOfTables));
+    }
+
+    if !missing.is_empty() {
+        if matches!(part.kind, OverleafPartKind::FrontMatter) {
+            if let Some(last_toc_pos) = doc
+                .blocks
+                .iter()
+                .rposition(|b| matches!(b, Block::TocField(_)))
+            {
+                let insert_at = last_toc_pos + 1;
+                for (offset, blk) in missing.into_iter().enumerate() {
+                    doc.blocks.insert(insert_at + offset, blk);
+                }
+            } else {
+                doc.blocks.extend(missing);
+            }
+        } else {
+            let insert_at = doc
+                .blocks
+                .iter()
+                .position(|b| !matches!(b, Block::SectionBreak(_)))
+                .unwrap_or(doc.blocks.len());
+            missing.push(Block::HorizontalRule);
+            for (offset, blk) in missing.into_iter().enumerate() {
+                doc.blocks.insert(insert_at + offset, blk);
+            }
+        }
+    }
+
+    // Ensure non-frontmatter standalone split files have clean Portrait Arabic numbering at start
+    if !matches!(part.kind, OverleafPartKind::FrontMatter)
+        && !matches!(doc.blocks.first(), Some(Block::SectionBreak(_)))
+    {
+        doc.blocks.insert(
+            0,
+            Block::SectionBreak(SectionDirective {
+                orientation: Some(SectionOrientation::Portrait),
+                page_number: Some(PageNumberFormat::Decimal),
+                page_start: Some(1),
+                different_first_page: false,
+            }),
+        );
+    }
+
+    doc
 }
 
 /// Writes split chapter `.docx` files into `out_dir` (verify-before-overwrite via `safe_join`).
@@ -1585,57 +1664,171 @@ fn latex_chunk_to_document(
             continue;
         }
 
-        // Display math: \begin{equation}, \begin{align}, \[ ... \]
-        if trimmed.starts_with("\\begin{equation")
-            || trimmed.starts_with("\\begin{align")
-            || trimmed.starts_with("\\begin{gather")
+        // Display math environments: equation(*), align(*), alignat(*), gather(*), flalign(*),
+        // multline(*), eqnarray(*), displaymath, subequations, split, aligned, gathered.
+        // Preserves outer environment name, inner nested environments (`split`/`aligned`/`cases`/`bmatrix`),
+        // explicit newlines, alignment `&`, `\\`, `\tag`, `\nonumber`/`\notag`, while stripping stray `\label{...}`.
+        if trimmed.starts_with("\\begin{")
+            && extract_env_name(&trimmed).is_some_and(is_display_math_env)
         {
             flush_para(&mut para_buf, &mut blocks);
-            let env = extract_env_name(&trimmed).unwrap_or("equation");
+            let env = extract_env_name(&trimmed).unwrap_or("equation").to_string();
+            let begin_tok = format!("\\begin{{{env}}}");
             let end_tok = format!("\\end{{{env}}}");
-            i += 1;
+            let mut after_open = trimmed
+                .strip_prefix(&begin_tok)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let mut header_arg = String::new();
+            if matches!(env.as_str(), "alignat" | "alignat*" | "alignedat")
+                && after_open.starts_with('{')
+            {
+                if let Some((ncols, nxt)) = read_balanced_braces(&after_open, 0) {
+                    header_arg = format!("{{{ncols}}}");
+                    after_open = after_open[nxt..].trim().to_string();
+                }
+            }
+
             let mut math_lines = Vec::new();
-            while i < lines.len() && !lines[i].trim().contains(&end_tok) {
-                let l = strip_tex_comment(lines[i]).trim();
-                if !l.starts_with("\\label{") && !l.is_empty() {
-                    math_lines.push(l.to_string());
+            let mut closed_on_first = false;
+            if let Some(end_pos) = after_open.find(&end_tok) {
+                let before_end = strip_inline_labels(&after_open[..end_pos]);
+                let cleaned = before_end.trim();
+                if !cleaned.is_empty() {
+                    math_lines.push(cleaned.to_string());
+                }
+                closed_on_first = true;
+                i += 1;
+            } else {
+                let cleaned_first = strip_inline_labels(&after_open);
+                let cf = cleaned_first.trim();
+                if !cf.is_empty() {
+                    math_lines.push(cf.to_string());
                 }
                 i += 1;
             }
-            if i < lines.len() {
-                i += 1;
+
+            if !closed_on_first {
+                let mut env_depth = 1usize;
+                while i < lines.len() {
+                    let raw_line = strip_tex_comment(lines[i]).trim();
+                    if raw_line.contains(&begin_tok) && !raw_line.contains(&end_tok) {
+                        env_depth += 1;
+                    }
+                    if let Some(end_pos) = raw_line.find(&end_tok) {
+                        env_depth = env_depth.saturating_sub(1);
+                        if env_depth == 0 {
+                            let before_end = strip_inline_labels(&raw_line[..end_pos]);
+                            let cleaned = before_end.trim();
+                            if !cleaned.is_empty() {
+                                math_lines.push(cleaned.to_string());
+                            }
+                            i += 1;
+                            break;
+                        }
+                    }
+                    let cleaned = strip_inline_labels(raw_line);
+                    let ct = cleaned.trim();
+                    if !ct.is_empty() {
+                        math_lines.push(ct.to_string());
+                    }
+                    i += 1;
+                }
             }
-            let expr = math_lines.join(" ");
-            if !expr.trim().is_empty() {
+
+            if !math_lines.is_empty() {
+                let expr = format!(
+                    "\\begin{{{env}}}{header_arg}\n{}\n\\end{{{env}}}",
+                    math_lines.join("\n")
+                );
                 blocks.push(Block::MathBlock(expr));
             }
             continue;
         }
-        if trimmed == "\\[" || (trimmed.starts_with("\\[") && !trimmed.contains("\\]")) {
+        // Display math: \[ ... \] (single-line or multi-line, preserving explicit newlines)
+        if trimmed.starts_with("\\[") {
             flush_para(&mut para_buf, &mut blocks);
             let mut math_lines = Vec::new();
-            let first = trimmed.trim_start_matches("\\[").trim();
-            if !first.is_empty() {
-                math_lines.push(first.to_string());
-            }
-            i += 1;
-            while i < lines.len() && !lines[i].trim().contains("\\]") {
-                math_lines.push(strip_tex_comment(lines[i]).trim().to_string());
-                i += 1;
-            }
-            if i < lines.len() {
-                let last = strip_tex_comment(lines[i])
-                    .trim()
-                    .trim_end_matches("\\]")
-                    .trim();
-                if !last.is_empty() {
-                    math_lines.push(last.to_string());
+            let after_open = trimmed.trim_start_matches("\\[").trim();
+            if let Some(end_pos) = after_open.find("\\]") {
+                let inner = strip_inline_labels(&after_open[..end_pos]);
+                let cleaned = inner.trim();
+                if !cleaned.is_empty() {
+                    math_lines.push(cleaned.to_string());
                 }
                 i += 1;
+            } else {
+                let cleaned_first = strip_inline_labels(after_open);
+                if !cleaned_first.trim().is_empty() {
+                    math_lines.push(cleaned_first.trim().to_string());
+                }
+                i += 1;
+                while i < lines.len() && !strip_tex_comment(lines[i]).contains("\\]") {
+                    let cleaned = strip_inline_labels(strip_tex_comment(lines[i]).trim());
+                    if !cleaned.trim().is_empty() {
+                        math_lines.push(cleaned.trim().to_string());
+                    }
+                    i += 1;
+                }
+                if i < lines.len() {
+                    let raw_last = strip_tex_comment(lines[i]).trim();
+                    let before_close = raw_last
+                        .find("\\]")
+                        .map(|p| &raw_last[..p])
+                        .unwrap_or(raw_last);
+                    let cleaned_last = strip_inline_labels(before_close);
+                    if !cleaned_last.trim().is_empty() {
+                        math_lines.push(cleaned_last.trim().to_string());
+                    }
+                    i += 1;
+                }
             }
-            let expr = math_lines.join(" ");
-            if !expr.trim().is_empty() {
-                blocks.push(Block::MathBlock(expr));
+            if !math_lines.is_empty() {
+                blocks.push(Block::MathBlock(math_lines.join("\n")));
+            }
+            continue;
+        }
+        // Display math: $$ ... $$ (single-line or multi-line, preserving explicit newlines)
+        if let Some(after_open) = trimmed.strip_prefix("$$") {
+            flush_para(&mut para_buf, &mut blocks);
+            let mut math_lines = Vec::new();
+            let rest = after_open.trim();
+            if let Some(before_close) = rest.strip_suffix("$$") {
+                let cleaned = strip_inline_labels(before_close);
+                if !cleaned.trim().is_empty() {
+                    math_lines.push(cleaned.trim().to_string());
+                }
+                i += 1;
+            } else {
+                let cleaned_first = strip_inline_labels(rest);
+                if !cleaned_first.trim().is_empty() {
+                    math_lines.push(cleaned_first.trim().to_string());
+                }
+                i += 1;
+                while i < lines.len() {
+                    let raw_line = strip_tex_comment(lines[i]).trim();
+                    if raw_line == "$$" {
+                        i += 1;
+                        break;
+                    }
+                    if let Some(before_close) = raw_line.strip_suffix("$$") {
+                        let cleaned = strip_inline_labels(before_close);
+                        if !cleaned.trim().is_empty() {
+                            math_lines.push(cleaned.trim().to_string());
+                        }
+                        i += 1;
+                        break;
+                    }
+                    let cleaned = strip_inline_labels(raw_line);
+                    if !cleaned.trim().is_empty() {
+                        math_lines.push(cleaned.trim().to_string());
+                    }
+                    i += 1;
+                }
+            }
+            if !math_lines.is_empty() {
+                blocks.push(Block::MathBlock(math_lines.join("\n")));
             }
             continue;
         }
@@ -1681,14 +1874,23 @@ fn latex_chunk_to_document(
             }
             let src_path = extract_includegraphics_path(&env_buf).unwrap_or_default();
             let (short_cap, full_cap) = extract_caption_short_and_full(&env_buf, bib_map);
+            let derived_short = if short_cap.is_some() || full_cap.is_some() {
+                Some(derive_short_caption(
+                    short_cap.as_deref(),
+                    full_cap.as_deref(),
+                    &src_path,
+                ))
+            } else {
+                None
+            };
             let alt = full_cap
-                .or_else(|| short_cap.clone())
+                .or_else(|| derived_short.clone())
                 .unwrap_or_else(|| src_path.clone());
             blocks.push(Block::Image {
                 alt,
                 src: src_path,
                 svg_data: None,
-                short_caption: short_cap,
+                short_caption: derived_short,
             });
             continue;
         }
@@ -1715,6 +1917,8 @@ fn latex_chunk_to_document(
             || trimmed.starts_with("\\begin{xltabular")
             || trimmed.starts_with("\\begin{tabular")
             || trimmed.contains("\\begin{tabularx}")
+            || trimmed.contains("\\begin{xltabular}")
+            || trimmed.contains("\\begin{longtable}")
             || trimmed.contains("\\begin{tabular}")
         {
             flush_para(&mut para_buf, &mut blocks);
@@ -1724,15 +1928,19 @@ fn latex_chunk_to_document(
             let mut env_buf = String::new();
             env_buf.push_str(&trimmed);
             env_buf.push('\n');
-            i += 1;
-            while i < lines.len() && !lines[i].trim().contains(&end_tok) {
-                env_buf.push_str(strip_tex_comment(lines[i]));
-                env_buf.push('\n');
+            if !trimmed.contains(&end_tok) {
                 i += 1;
-            }
-            if i < lines.len() {
-                env_buf.push_str(strip_tex_comment(lines[i]));
-                env_buf.push('\n');
+                while i < lines.len() && !lines[i].trim().contains(&end_tok) {
+                    env_buf.push_str(strip_tex_comment(lines[i]));
+                    env_buf.push('\n');
+                    i += 1;
+                }
+                if i < lines.len() {
+                    env_buf.push_str(strip_tex_comment(lines[i]));
+                    env_buf.push('\n');
+                    i += 1;
+                }
+            } else {
                 i += 1;
             }
             if let Some(tbl) = parse_rich_latex_table(&env_buf, bib_map) {
@@ -1831,6 +2039,32 @@ fn latex_chunk_to_document(
         metadata: BTreeMap::new(),
         blocks,
     }
+}
+
+fn is_display_math_env(env: &str) -> bool {
+    matches!(
+        env,
+        "equation"
+            | "equation*"
+            | "align"
+            | "align*"
+            | "alignat"
+            | "alignat*"
+            | "aligned"
+            | "alignedat"
+            | "gather"
+            | "gather*"
+            | "gathered"
+            | "flalign"
+            | "flalign*"
+            | "multline"
+            | "multline*"
+            | "eqnarray"
+            | "eqnarray*"
+            | "split"
+            | "displaymath"
+            | "subequations"
+    )
 }
 
 fn extract_env_name(line: &str) -> Option<&str> {
@@ -1941,92 +2175,428 @@ fn extract_caption_short_and_full(
         }
         if let Some(e) = end_idx {
             let raw_short = &after_lb[..e];
-            short = Some(clean_latex_plain(raw_short));
+            short = Some(clean_table_cell_text(raw_short, bib_map));
             rest = after_lb[e + 1..].trim_start();
         }
     }
-    let full = read_balanced_braces(rest, 0)
-        .map(|(f, _)| clean_latex_plain(&convert_rich_inline_latex(&f, bib_map)));
+    let full = read_balanced_braces(rest, 0).map(|(f, _)| clean_table_cell_text(&f, bib_map));
     (short, full)
+}
+
+#[derive(Clone, Debug)]
+struct ParsedCell {
+    text: String,
+    col_span: usize,
+    row_span: i32,
 }
 
 fn parse_rich_latex_table(
     env_buf: &str,
     bib_map: &HashMap<String, BibEntry>,
 ) -> Option<Table> {
-    let (short_caption, caption) = extract_caption_short_and_full(env_buf, bib_map);
+    let (raw_short, caption) = extract_caption_short_and_full(env_buf, bib_map);
+    let short_caption = if raw_short.is_some() || caption.is_some() {
+        Some(derive_short_caption(
+            raw_short.as_deref(),
+            caption.as_deref(),
+            "Table",
+        ))
+    } else {
+        None
+    };
 
-    // Locate inner tabular/longtable/tabularx/xltabular body
+    // Locate inner tabular/longtable/tabularx/xltabular body (unwrapping \resizebox/\adjustbox)
     let body_slice = extract_tabular_body(env_buf).unwrap_or(env_buf);
-    let mut rows: Vec<Vec<String>> = Vec::new();
+
+    // Track longtable/xltabular repeated head/foot zones so continuation headers are NOT duplicated
+    enum LtZone {
+        Normal,
+        SkipRepeatedHead,
+        SkipFoot,
+    }
+    let mut lt_zone = LtZone::Normal;
+    let mut parsed_rows: Vec<(Vec<String>, Vec<TableCellSpan>)> = Vec::new();
+    let mut pending_vmerge: Vec<usize> = Vec::new();
+    let mut header_row_count: Option<usize> = None;
     let mut row_accum = String::new();
 
     for raw_line in body_slice.lines() {
         let t = raw_line.trim();
-        if t.is_empty()
-            || matches!(
-                t,
-                "\\toprule"
-                    | "\\midrule"
-                    | "\\bottomrule"
-                    | "\\hline"
-                    | "\\endfirsthead"
-                    | "\\endhead"
-                    | "\\endfoot"
-                    | "\\endlastfoot"
-            )
+        if t.is_empty() {
+            continue;
+        }
+        if t == "\\endfirsthead" || t.starts_with("\\endfirsthead") {
+            if header_row_count.is_none() && !parsed_rows.is_empty() {
+                header_row_count = Some(parsed_rows.len());
+            }
+            lt_zone = LtZone::SkipRepeatedHead;
+            row_accum.clear();
+            continue;
+        }
+        if t == "\\endhead" || t.starts_with("\\endhead") {
+            lt_zone = LtZone::SkipFoot;
+            row_accum.clear();
+            continue;
+        }
+        if t == "\\endfoot" || t.starts_with("\\endfoot") {
+            lt_zone = LtZone::SkipFoot;
+            row_accum.clear();
+            continue;
+        }
+        if t == "\\endlastfoot" || t.starts_with("\\endlastfoot") {
+            lt_zone = LtZone::Normal;
+            row_accum.clear();
+            continue;
+        }
+
+        match lt_zone {
+            LtZone::SkipRepeatedHead => continue,
+            LtZone::SkipFoot => {
+                if body_slice.contains("\\endlastfoot") || body_slice.contains("\\endfoot") {
+                    continue;
+                }
+                lt_zone = LtZone::Normal;
+            }
+            LtZone::Normal => {}
+        }
+
+        if t == "\\midrule" {
+            if header_row_count.is_none() && !parsed_rows.is_empty() {
+                header_row_count = Some(parsed_rows.len());
+            }
+            continue;
+        }
+
+        if matches!(t, "\\toprule" | "\\bottomrule" | "\\hline")
             || t.starts_with("\\caption")
             || t.starts_with("\\label{")
             || t.starts_with("\\cmidrule")
-            || t.starts_with("\\multicolumn") && t.contains("Continued")
+            || t.starts_with("\\addlinespace")
+            || t.starts_with("\\rowcolor")
+            || t.starts_with("\\tabcolsep")
+            || t.starts_with("\\arraystretch")
+            || (t.starts_with("\\multicolumn") && t.to_ascii_lowercase().contains("continued"))
         {
             continue;
         }
+
+        let cleaned_line = strip_leading_table_rules(t, &mut header_row_count, parsed_rows.len());
+        if cleaned_line.is_empty() {
+            continue;
+        }
+
         if !row_accum.is_empty() {
             row_accum.push(' ');
         }
-        row_accum.push_str(t);
-        if row_accum.contains("\\\\") {
-            let clean_row = row_accum
-                .split("\\\\")
-                .next()
-                .unwrap_or("")
-                .trim();
-            let raw_cells = split_unescaped_amp(clean_row);
-            if raw_cells.len() >= 2 {
-                let cells: Vec<String> = raw_cells
-                    .into_iter()
-                    .map(|c| {
-                        let unwrapped = unwrap_multicolumn(c.trim());
-                        clean_latex_plain(&convert_rich_inline_latex(&unwrapped, bib_map))
-                    })
-                    .collect();
-                rows.push(cells);
+        row_accum.push_str(cleaned_line);
+
+        while let Some((row_text, rest)) = split_first_unnested_row_break(&row_accum) {
+            let trimmed_row = row_text.trim();
+            if !trimmed_row.is_empty()
+                && !trimmed_row.starts_with("\\caption")
+                && !trimmed_row.starts_with("\\label{")
+                && !trimmed_row.to_ascii_lowercase().contains("continued on next")
+                && !trimmed_row.to_ascii_lowercase().contains("continued from previous")
+            {
+                push_parsed_table_row(
+                    trimmed_row,
+                    bib_map,
+                    &mut parsed_rows,
+                    &mut pending_vmerge,
+                );
             }
-            row_accum.clear();
+            let next_rest = strip_leading_opt_bracket(rest).trim().to_string();
+            row_accum = next_rest;
         }
     }
 
-    if rows.is_empty() {
+    let trailing = row_accum
+        .trim()
+        .trim_end_matches("\\bottomrule")
+        .trim_end_matches("\\hline")
+        .trim();
+    if !trailing.is_empty() && (trailing.contains('&') || trailing.contains("\\multicolumn")) {
+        push_parsed_table_row(trailing, bib_map, &mut parsed_rows, &mut pending_vmerge);
+    }
+
+    if parsed_rows.is_empty() {
         return None;
     }
-    let headers = rows.remove(0);
+
+    let hdr_cnt = header_row_count
+        .unwrap_or(1)
+        .clamp(1, parsed_rows.len().min(3));
+    let mut header_block: Vec<(Vec<String>, Vec<TableCellSpan>)> =
+        parsed_rows.drain(0..hdr_cnt).collect();
+    let (headers, header_spans) = header_block.pop().unwrap_or_default();
+    let super_headers = header_block;
+
+    let mut rows = Vec::with_capacity(parsed_rows.len());
+    let mut row_spans = Vec::with_capacity(parsed_rows.len());
+    for (cells, spans) in parsed_rows {
+        rows.push(cells);
+        row_spans.push(spans);
+    }
+
     Some(Table {
         headers,
         rows,
         caption,
         short_caption,
+        header_spans,
+        row_spans,
+        super_headers,
     })
 }
 
+fn strip_leading_table_rules<'a>(
+    mut line: &'a str,
+    header_row_count: &mut Option<usize>,
+    cur_rows: usize,
+) -> &'a str {
+    loop {
+        let t = line.trim_start();
+        if let Some(rest) = t.strip_prefix("\\toprule") {
+            line = rest;
+        } else if let Some(rest) = t.strip_prefix("\\midrule") {
+            if header_row_count.is_none() && cur_rows > 0 {
+                *header_row_count = Some(cur_rows);
+            }
+            line = rest;
+        } else if let Some(rest) = t.strip_prefix("\\bottomrule") {
+            line = rest;
+        } else if let Some(rest) = t.strip_prefix("\\hline") {
+            line = rest;
+        } else if let Some(rest) = t.strip_prefix("\\cmidrule") {
+            let after_paren = if let Some(r) = rest.trim_start().strip_prefix('(') {
+                r.find(')').map(|p| &r[p + 1..]).unwrap_or(r)
+            } else {
+                rest
+            };
+            if let Some((_, end)) = read_balanced_braces(after_paren.trim_start(), 0) {
+                line = &after_paren.trim_start()[end..];
+            } else {
+                line = rest;
+            }
+        } else {
+            return t;
+        }
+    }
+}
+
+/// Splits the first `\\` row terminator occurring at brace depth 0 (so `\\` inside `\makecell{A \\ B}`
+/// is never mistaken for an end-of-row!).
+fn split_first_unnested_row_break(s: &str) -> Option<(&str, &str)> {
+    let bytes = s.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => depth += 1,
+            b'}' => depth = depth.saturating_sub(1),
+            b'\\' => {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                    if depth == 0 {
+                        let after = if bytes.get(i + 2) == Some(&b'*') {
+                            i + 3
+                        } else {
+                            i + 2
+                        };
+                        return Some((&s[..i], &s[after..]));
+                    }
+                    i += 2;
+                    continue;
+                } else if i + 1 < bytes.len() && (bytes[i + 1] == b'{' || bytes[i + 1] == b'}') {
+                    i += 2;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn push_parsed_table_row(
+    row_str: &str,
+    bib_map: &HashMap<String, BibEntry>,
+    parsed_rows: &mut Vec<(Vec<String>, Vec<TableCellSpan>)>,
+    pending_vmerge: &mut Vec<usize>,
+) {
+    let raw_cells = split_unescaped_amp(row_str);
+    let parsed: Vec<ParsedCell> = raw_cells
+        .into_iter()
+        .map(|raw| parse_latex_table_cell(raw.trim(), bib_map))
+        .collect();
+    let visual_cols: usize = parsed.iter().map(|c| c.col_span.max(1)).sum();
+    if visual_cols < 2 && parsed.len() < 2 {
+        return;
+    }
+    if pending_vmerge.len() < visual_cols {
+        pending_vmerge.resize(visual_cols, 0);
+    }
+
+    let mut texts = Vec::with_capacity(parsed.len());
+    let mut spans = Vec::with_capacity(parsed.len());
+    let mut grid_col = 0usize;
+
+    for cell in parsed {
+        let cs = cell.col_span.max(1);
+        if pending_vmerge.len() < grid_col + cs {
+            pending_vmerge.resize(grid_col + cs, 0);
+        }
+
+        let v_merge = if cell.row_span > 1 {
+            let rem = (cell.row_span - 1) as usize;
+            for item in &mut pending_vmerge[grid_col..grid_col + cs] {
+                *item = rem;
+            }
+            VerticalMerge::Restart
+        } else if cell.row_span < -1 {
+            let back = (-cell.row_span - 1) as usize;
+            if back <= parsed_rows.len() {
+                let top_idx = parsed_rows.len() - back;
+                if let Some((top_texts, top_spans)) = parsed_rows.get_mut(top_idx) {
+                    if let Some(cell_idx) = grid_col_to_cell_idx(top_spans, grid_col) {
+                        if top_texts[cell_idx].trim().is_empty() {
+                            top_texts[cell_idx] = cell.text.clone();
+                        }
+                        top_spans[cell_idx].v_merge = VerticalMerge::Restart;
+                    }
+                }
+                for mid in parsed_rows.iter_mut().skip(top_idx + 1) {
+                    if let Some(cell_idx) = grid_col_to_cell_idx(&mid.1, grid_col) {
+                        mid.1[cell_idx].v_merge = VerticalMerge::Continue;
+                    }
+                }
+                texts.push(String::new());
+                spans.push(TableCellSpan {
+                    col_span: cs,
+                    v_merge: VerticalMerge::Continue,
+                });
+                grid_col += cs;
+                continue;
+            }
+            VerticalMerge::None
+        } else if pending_vmerge[grid_col] > 0 {
+            for item in &mut pending_vmerge[grid_col..grid_col + cs] {
+                *item = item.saturating_sub(1);
+            }
+            VerticalMerge::Continue
+        } else {
+            VerticalMerge::None
+        };
+
+        texts.push(cell.text);
+        spans.push(TableCellSpan {
+            col_span: cs,
+            v_merge,
+        });
+        grid_col += cs;
+    }
+
+    parsed_rows.push((texts, spans));
+}
+
+fn grid_col_to_cell_idx(spans: &[TableCellSpan], target_grid_col: usize) -> Option<usize> {
+    let mut col = 0usize;
+    for (idx, sp) in spans.iter().enumerate() {
+        let cs = sp.col_span.max(1);
+        if target_grid_col >= col && target_grid_col < col + cs {
+            return Some(idx);
+        }
+        col += cs;
+    }
+    None
+}
+
+fn parse_latex_table_cell(raw: &str, bib_map: &HashMap<String, BibEntry>) -> ParsedCell {
+    let mut col_span = 1usize;
+    let mut row_span = 1i32;
+    let mut content = raw.trim().to_string();
+
+    for _ in 0..4 {
+        let trimmed = content.trim();
+        if let Some((n, inner)) = parse_multicolumn_cell(trimmed) {
+            col_span = col_span.max(n.max(1));
+            content = inner;
+            continue;
+        }
+        if let Some((n, inner)) = parse_multirow_cell(trimmed) {
+            row_span = n;
+            content = inner;
+            continue;
+        }
+        if let Some(inner) = unwrap_makecell(trimmed) {
+            content = inner;
+            continue;
+        }
+        break;
+    }
+
+    let text = clean_table_cell_text(&content, bib_map);
+    ParsedCell {
+        text,
+        col_span,
+        row_span,
+    }
+}
+
+fn parse_multicolumn_cell(cell: &str) -> Option<(usize, String)> {
+    let pos = cell.find("\\multicolumn{")?;
+    let mut cur = pos + "\\multicolumn".len();
+    let (n_str, after_n) = read_balanced_braces(cell, cur)?;
+    let n = n_str.trim().parse::<usize>().ok()?.max(1);
+    cur = after_n;
+    let ws1 = cell[cur..].len() - cell[cur..].trim_start().len();
+    cur += ws1;
+    let (_, after_align) = read_balanced_braces(cell, cur)?;
+    cur = after_align;
+    let ws2 = cell[cur..].len() - cell[cur..].trim_start().len();
+    cur += ws2;
+    let (inner, _) = read_balanced_braces(cell, cur)?;
+    Some((n, inner))
+}
+
+fn parse_multirow_cell(cell: &str) -> Option<(i32, String)> {
+    let pos = cell.find("\\multirow")?;
+    let after_cmd = &cell[pos + "\\multirow".len()..];
+    if !matches!(after_cmd.as_bytes().first(), Some(b'{' | b'[' | b' ')) {
+        return None;
+    }
+    let rest = strip_leading_opt_bracket(after_cmd);
+    let (n_str, after_n) = read_balanced_braces(rest, 0)?;
+    let n = n_str.trim().parse::<i32>().ok()?;
+    let rest2 = strip_leading_opt_bracket(&rest[after_n..]);
+    let (_, after_w) = read_balanced_braces(rest2, 0)?;
+    let rest3 = strip_leading_opt_bracket(&rest2[after_w..]);
+    let (inner, _) = read_balanced_braces(rest3, 0)?;
+    Some((n, inner))
+}
+
+fn unwrap_makecell(cell: &str) -> Option<String> {
+    for cmd in ["\\makecell", "\\thead"] {
+        if let Some(pos) = cell.find(cmd) {
+            let after = &cell[pos + cmd.len()..];
+            let rest = strip_leading_opt_bracket(after);
+            if let Some((inner, _)) = read_balanced_braces(rest, 0) {
+                return Some(inner.replace("\\\\", " "));
+            }
+        }
+    }
+    None
+}
+
 fn extract_tabular_body(s: &str) -> Option<&str> {
-    for env in ["tabularx", "xltabular", "longtable", "tabular"] {
+    for env in ["xltabular", "tabularx", "longtable", "tabular*", "tabular"] {
         let open = format!("\\begin{{{env}}}");
         let close = format!("\\end{{{env}}}");
         if let Some(pos) = s.find(&open) {
             let mut cur = pos + open.len();
-            // Skip `{width}` for tabularx/xltabular and `{colspec}`
-            let skip_braces = if env == "tabularx" || env == "xltabular" {
+            let rest_opt = strip_leading_opt_bracket(&s[cur..]);
+            cur = s.len() - rest_opt.len();
+            let skip_braces = if matches!(env, "tabularx" | "xltabular" | "tabular*") {
                 2
             } else {
                 1
@@ -2034,6 +2604,8 @@ fn extract_tabular_body(s: &str) -> Option<&str> {
             for _ in 0..skip_braces {
                 let ws = s[cur..].len() - s[cur..].trim_start().len();
                 cur += ws;
+                let after_opt = strip_leading_opt_bracket(&s[cur..]);
+                cur = s.len() - after_opt.len();
                 if let Some((_, after)) = read_balanced_braces(s, cur) {
                     cur = after;
                 }
@@ -2045,27 +2617,11 @@ fn extract_tabular_body(s: &str) -> Option<&str> {
     None
 }
 
-fn unwrap_multicolumn(cell: &str) -> String {
-    if let Some(pos) = cell.find("\\multicolumn{") {
-        let mut cur = pos + "\\multicolumn".len();
-        for _ in 0..2 {
-            if let Some((_, after)) = read_balanced_braces(cell, cur) {
-                cur = after;
-            } else {
-                return cell.to_string();
-            }
-        }
-        if let Some((content, _)) = read_balanced_braces(cell, cur) {
-            return content;
-        }
-    }
-    cell.to_string()
-}
-
 fn split_unescaped_amp(line: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut cur = String::new();
     let mut escaped = false;
+    let mut brace_depth = 0usize;
     for ch in line.chars() {
         if escaped {
             cur.push('\\');
@@ -2077,10 +2633,19 @@ fn split_unescaped_amp(line: &str) -> Vec<String> {
             escaped = true;
             continue;
         }
-        if ch == '&' {
-            parts.push(std::mem::take(&mut cur));
-        } else {
-            cur.push(ch);
+        match ch {
+            '{' => {
+                brace_depth += 1;
+                cur.push(ch);
+            }
+            '}' => {
+                brace_depth = brace_depth.saturating_sub(1);
+                cur.push(ch);
+            }
+            '&' if brace_depth == 0 => {
+                parts.push(std::mem::take(&mut cur));
+            }
+            _ => cur.push(ch),
         }
     }
     if escaped {
@@ -2090,10 +2655,366 @@ fn split_unescaped_amp(line: &str) -> Vec<String> {
     parts
 }
 
-/// Converts inline LaTeX (including `\texorpdfstring`, `\MakeUppercase`, `\textcolor`,
-/// `\parencites`, `\textcite`, `\code`, accents `\'e`, etc.) into clean Markdown inline syntax.
-fn convert_rich_inline_latex(input: &str, bib_map: &HashMap<String, BibEntry>) -> String {
+/// Normalizes common LaTeX mathematical and typographic symbols (`≤`, `≥`, `±`, `×`, `†`, `‡`, `§`,
+/// Greek letters, arrows, superscripts) to clean Unicode with zero raw LaTeX leaks.
+#[must_use]
+pub fn normalize_latex_symbols(input: &str, aggressive_math: bool) -> String {
     let mut s = input.to_string();
+
+    for wrapper_2 in ["\\resizebox", "\\scalebox"] {
+        s = replace_two_arg_keep_second(&s, wrapper_2);
+    }
+    s = replace_one_arg_transform(&s, "\\fittowidth", |inner| inner.to_string());
+    s = replace_one_arg_transform(&s, "\\textsuperscript", to_unicode_superscript);
+    s = replace_one_arg_transform(&s, "\\text", |inner| inner.to_string());
+    s = replace_one_arg_transform(&s, "\\mathrm", |inner| inner.to_string());
+    s = replace_one_arg_transform(&s, "\\mathbf", |inner| inner.to_string());
+
+    for (pat, rep) in [
+        ("$^{\\dagger}$", "†"),
+        ("$^\\dagger$", "†"),
+        ("$\\dagger$", "†"),
+        ("$^{\\ddagger}$", "‡"),
+        ("$^\\ddagger$", "‡"),
+        ("$\\ddagger$", "‡"),
+        ("$\\le$", "≤"),
+        ("$\\leq$", "≤"),
+        ("$\\leqslant$", "≤"),
+        ("$\\ge$", "≥"),
+        ("$\\geq$", "≥"),
+        ("$\\geqslant$", "≥"),
+        ("$\\pm$", "±"),
+        ("$\\times$", "×"),
+        ("$\\approx$", "≈"),
+        ("$\\neq$", "≠"),
+        ("$\\ne$", "≠"),
+        ("$\\sim$", "∼"),
+        ("$\\infty$", "∞"),
+        ("$\\S$", "§"),
+        ("$^\\circ$", "°"),
+        ("$^{\\circ}$", "°"),
+        ("\\textdaggerdbl", "‡"),
+        ("\\textdagger", "†"),
+        ("\\textsection", "§"),
+        ("\\textpm", "±"),
+        ("\\texttimes", "×"),
+        ("\\textmu", "μ"),
+        ("\\textdegree", "°"),
+        ("\\S{}", "§"),
+        ("\\S~", "§ "),
+        ("\\ldots", "…"),
+        ("\\dots", "…"),
+        ("\\dagger", "†"),
+        ("\\ddagger", "‡"),
+    ] {
+        s = s.replace(pat, rep);
+    }
+    s = replace_macro_boundary(&s, "\\S", "§");
+
+    if aggressive_math {
+        s = convert_inline_math_to_unicode(&s);
+        for (cmd, sym) in [
+            ("\\leqslant", "≤"),
+            ("\\leq", "≤"),
+            ("\\le", "≤"),
+            ("\\geqslant", "≥"),
+            ("\\geq", "≥"),
+            ("\\ge", "≥"),
+            ("\\pm", "±"),
+            ("\\mp", "∓"),
+            ("\\times", "×"),
+            ("\\approx", "≈"),
+            ("\\neq", "≠"),
+            ("\\ne", "≠"),
+            ("\\sim", "∼"),
+            ("\\infty", "∞"),
+            ("\\cdot", "·"),
+            ("\\leftrightarrow", "↔"),
+            ("\\rightarrow", "→"),
+            ("\\leftarrow", "←"),
+            ("\\to", "→"),
+            ("\\alpha", "α"),
+            ("\\beta", "β"),
+            ("\\gamma", "γ"),
+            ("\\delta", "δ"),
+            ("\\epsilon", "ε"),
+            ("\\lambda", "λ"),
+            ("\\mu", "μ"),
+            ("\\pi", "π"),
+            ("\\rho", "ρ"),
+            ("\\sigma", "σ"),
+            ("\\tau", "τ"),
+            ("\\chi", "χ"),
+            ("\\omega", "ω"),
+            ("\\Delta", "Δ"),
+            ("\\Sigma", "Σ"),
+            ("\\Omega", "Ω"),
+            ("\\circ", "°"),
+            ("\\,", " "),
+            ("\\;", " "),
+            ("\\:", " "),
+            ("\\!", ""),
+        ] {
+            s = replace_macro_boundary(&s, cmd, sym);
+        }
+    }
+
+    s
+}
+
+fn replace_macro_boundary(input: &str, macro_cmd: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    let bytes = input.as_bytes();
+    while let Some(rel) = input[pos..].find(macro_cmd) {
+        let start = pos + rel;
+        let end = start + macro_cmd.len();
+        let next_is_alpha = bytes.get(end).is_some_and(u8::is_ascii_alphabetic);
+        if next_is_alpha {
+            out.push_str(&input[pos..end]);
+            pos = end;
+            continue;
+        }
+        out.push_str(&input[pos..start]);
+        out.push_str(replacement);
+        if input[end..].starts_with("{}") {
+            pos = end + 2;
+        } else {
+            pos = end;
+        }
+    }
+    out.push_str(&input[pos..]);
+    out
+}
+
+fn convert_inline_math_to_unicode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && bytes.get(i + 1) == Some(&b'$') {
+            out.push_str("\\$");
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'$' {
+            let start = i + 1;
+            let mut end = None;
+            let mut j = start;
+            while j < bytes.len() {
+                if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                    j += 2;
+                    continue;
+                }
+                if bytes[j] == b'$' {
+                    end = Some(j);
+                    break;
+                }
+                j += 1;
+            }
+            if let Some(e) = end {
+                let inner = &input[start..e];
+                out.push_str(&format_math_fragment_unicode(inner));
+                i = e + 1;
+                continue;
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn format_math_fragment_unicode(inner: &str) -> String {
+    let mut out = String::with_capacity(inner.len());
+    let bytes = inner.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'^' {
+            if bytes.get(i + 1) == Some(&b'{') {
+                if let Some((arg, after)) = read_balanced_braces(inner, i + 1) {
+                    out.push_str(&to_unicode_superscript(&arg));
+                    i = after;
+                    continue;
+                }
+            } else if let Some(ch) = inner[i + 1..].chars().next() {
+                out.push_str(&to_unicode_superscript(&ch.to_string()));
+                i += 1 + ch.len_utf8();
+                continue;
+            }
+        }
+        let ch = inner[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn to_unicode_superscript(s: &str) -> String {
+    let trimmed = s.trim();
+    if trimmed == "\\dagger" || trimmed == "†" {
+        return "†".to_string();
+    }
+    if trimmed == "\\ddagger" || trimmed == "‡" {
+        return "‡".to_string();
+    }
+    if trimmed == "\\circ" || trimmed == "°" {
+        return "°".to_string();
+    }
+    let mut out = String::new();
+    for ch in trimmed.chars() {
+        match ch {
+            '0' => out.push('⁰'),
+            '1' => out.push('¹'),
+            '2' => out.push('²'),
+            '3' => out.push('³'),
+            '4' => out.push('⁴'),
+            '5' => out.push('⁵'),
+            '6' => out.push('⁶'),
+            '7' => out.push('⁷'),
+            '8' => out.push('⁸'),
+            '9' => out.push('⁹'),
+            '+' => out.push('⁺'),
+            '-' => out.push('⁻'),
+            'n' => out.push('ⁿ'),
+            'i' => out.push('ⁱ'),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn clean_table_cell_text(raw: &str, bib_map: &HashMap<String, BibEntry>) -> String {
+    let mut s = raw.to_string();
+    for sz in [
+        "\\tiny",
+        "\\scriptsize",
+        "\\footnotesize",
+        "\\small",
+        "\\normalsize",
+        "\\large",
+        "\\bfseries",
+        "\\itshape",
+        "\\ttfamily",
+        "\\sffamily",
+        "\\rmfamily",
+    ] {
+        s = replace_macro_boundary(&s, sz, "");
+    }
+    s = normalize_latex_symbols(&s, true);
+    let rich = convert_rich_inline_latex(&s, bib_map);
+    clean_latex_plain(&rich).replace("\\$", "$")
+}
+
+/// Converts LaTeX `\(...\)` inline math delimiters into `$...$` (trimming inner spaces
+/// so Markdown inline math parsing recognizes them reliably).
+fn convert_paren_inline_math(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    while let Some(rel) = input[pos..].find("\\(") {
+        let start = pos + rel;
+        // Skip escaped `\\(`
+        let backslashes = input[..start]
+            .bytes()
+            .rev()
+            .take_while(|&b| b == b'\\')
+            .count();
+        if backslashes % 2 == 1 {
+            out.push_str(&input[pos..start + 2]);
+            pos = start + 2;
+            continue;
+        }
+        let body_start = start + 2;
+        if let Some(end_rel) = input[body_start..].find("\\)") {
+            let inner = input[body_start..body_start + end_rel].trim();
+            out.push_str(&input[pos..start]);
+            if !inner.is_empty() {
+                out.push('$');
+                out.push_str(inner);
+                out.push('$');
+            }
+            pos = body_start + end_rel + 2;
+        } else {
+            out.push_str(&input[pos..start + 2]);
+            pos = start + 2;
+        }
+    }
+    out.push_str(&input[pos..]);
+    out
+}
+
+/// Temporarily replaces `$...$` inline math spans with PUA placeholders so prose transforms
+/// (like `\\` -> space, `--` -> en-dash, and `\{` unescaping) never corrupt inline LaTeX math.
+fn protect_inline_math_spans(input: &str) -> (String, Vec<String>) {
+    let mut out = String::with_capacity(input.len());
+    let mut saved: Vec<String> = Vec::new();
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            if let Some(ch) = input[i + 1..].chars().next() {
+                out.push('\\');
+                out.push(ch);
+                i += 1 + ch.len_utf8();
+                continue;
+            }
+        }
+        if bytes[i] == b'$' && bytes.get(i + 1) != Some(&b'$') {
+            let start = i + 1;
+            let mut j = start;
+            let mut end = None;
+            while j < bytes.len() {
+                if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                    if let Some(ch) = input[j + 1..].chars().next() {
+                        j += 1 + ch.len_utf8();
+                        continue;
+                    }
+                }
+                if bytes[j] == b'$' {
+                    end = Some(j);
+                    break;
+                }
+                if let Some(ch) = input[j..].chars().next() {
+                    j += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            if let Some(e) = end {
+                let inner = input[start..e].trim();
+                if !inner.is_empty() && !inner.contains('\n') {
+                    let idx = saved.len();
+                    saved.push(format!("${inner}$"));
+                    out.push_str(&format!("\u{E000}HHMATH{idx}\u{E001}"));
+                    i = e + 1;
+                    continue;
+                }
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    (out, saved)
+}
+
+fn restore_inline_math_spans(input: &str, saved: &[String]) -> String {
+    let mut s = input.to_string();
+    for (idx, span) in saved.iter().enumerate() {
+        let tok = format!("\u{E000}HHMATH{idx}\u{E001}");
+        s = s.replace(&tok, span);
+    }
+    s
+}
+
+/// Converts inline LaTeX (including `\texorpdfstring`, `\MakeUppercase`, `\textcolor`,
+/// `\parencites`, `\textcite`, `\code`, accents `\'e`, and typographic symbols) into clean
+/// Markdown inline syntax.
+fn convert_rich_inline_latex(input: &str, bib_map: &HashMap<String, BibEntry>) -> String {
+    let mut s = normalize_latex_symbols(input, false);
+    s = convert_paren_inline_math(&s);
+    let (mut s, saved_math) = protect_inline_math_spans(&s);
     // \texorpdfstring{A}{B} -> A
     s = replace_two_arg_keep_first(&s, "\\texorpdfstring");
     // \textcolor{color}{text} -> text
@@ -2116,6 +3037,8 @@ fn convert_rich_inline_latex(input: &str, bib_map: &HashMap<String, BibEntry>) -
         "\\normalsize",
         "\\small",
         "\\footnotesize",
+        "\\scriptsize",
+        "\\tiny",
         "\\noindent",
     ] {
         s = s.replace(wrapper, "");
@@ -2133,7 +3056,8 @@ fn convert_rich_inline_latex(input: &str, bib_map: &HashMap<String, BibEntry>) -
         .replace("--", "–");
 
     // Delegate standard inline commands (\textbf, \textit, \code, \texttt, \href, \url, \hyperref, \ref, etc.)
-    crate::latex::convert_inline_latex(&s)
+    let converted = crate::latex::convert_inline_latex(&s);
+    restore_inline_math_spans(&converted, &saved_math)
 }
 
 fn resolve_harvard_citations(input: &str, bib_map: &HashMap<String, BibEntry>) -> String {
@@ -2781,5 +3705,405 @@ Ethics clearance protocol M2502103.
         for (_, bytes) in &split.files {
             crate::validate_xml_archive_bytes(bytes).unwrap();
         }
+    }
+
+    #[test]
+    fn split_docx_emits_scoped_toc_lof_lot_with_dot_leaders_and_short_headings() {
+        let root = make_temp_thesis_dir("scoped_toc");
+        let proj = OverleafProject::from_dir(&root).unwrap();
+        let split = compile_overleaf_split_docx(&proj, &DocxOptions::default()).unwrap();
+        assert_eq!(split.files.len(), 5);
+
+        let by_name: HashMap<&str, &[u8]> = split
+            .files
+            .iter()
+            .map(|(n, b)| (n.as_str(), b.as_slice()))
+            .collect();
+
+        // EVERY single split .docx MUST contain its own TOC, LOF, LOT OOXML fields + dot leaders!
+        for (name, bytes) in &split.files {
+            crate::validate_xml_archive_bytes(bytes).unwrap();
+            let zr = ZipReader::from_bytes(bytes).unwrap();
+            let doc_xml = zr.read_text("word/document.xml").unwrap();
+            let settings = zr.read_text("word/settings.xml").unwrap();
+            assert!(
+                settings.contains(r#"<w:updateFields w:val="true"/>"#),
+                "{name} missing w:updateFields"
+            );
+            assert!(
+                doc_xml.contains(r#"TOC \o &quot;1-3&quot;"#),
+                "{name} missing TOC field"
+            );
+            assert!(doc_xml.contains(r#"TOC \f F"#), "{name} missing LOF field");
+            assert!(doc_xml.contains(r#"TOC \f T"#), "{name} missing LOT field");
+            assert!(
+                doc_xml.contains(r#"w:leader="dot""#),
+                "{name} missing right-aligned dot-leader tabs"
+            );
+        }
+
+        // Chapter 1 split DOCX: scoped to Chapter 1 headings + SHORT figure heading ONLY
+        let ch1_xml = ZipReader::from_bytes(by_name["01_Chapter_1.docx"])
+            .unwrap()
+            .read_text("word/document.xml")
+            .unwrap();
+        assert!(ch1_xml.contains("Introduction"));
+        assert!(ch1_xml.contains("Background"));
+        assert!(ch1_xml.contains("Figure 1: Pipeline architecture."));
+        assert!(ch1_xml.contains("No tables in this section."));
+        assert!(!ch1_xml.contains("Benchmark metrics."));
+        // Verify LOF pre-populated hyperlink uses ONLY short heading, NEVER full multi-sentence caption
+        let lof_section_pos = ch1_xml.find("List of Figures").unwrap();
+        let lot_section_pos = ch1_xml.find("List of Tables").unwrap();
+        let lof_slice = &ch1_xml[lof_section_pos..lot_section_pos];
+        assert!(lof_slice.contains("Figure 1: Pipeline architecture."));
+        assert!(!lof_slice.contains("Full multi-caller Nextflow pipeline architecture."));
+
+        // Chapter 2 split DOCX: scoped to Chapter 2 headings + SHORT table heading ONLY
+        let ch2_xml = ZipReader::from_bytes(by_name["02_Chapter_2.docx"])
+            .unwrap()
+            .read_text("word/document.xml")
+            .unwrap();
+        assert!(ch2_xml.contains("Methods"));
+        assert!(ch2_xml.contains("Table 1: Benchmark metrics."));
+        assert!(ch2_xml.contains("No figures in this section."));
+        assert!(!ch2_xml.contains("Pipeline architecture."));
+        let ch2_lot_pos = ch2_xml.find("List of Tables").unwrap();
+        let ch2_body_pos = ch2_xml[ch2_lot_pos..]
+            .find("<w:pBdr>")
+            .map(|p| ch2_lot_pos + p)
+            .unwrap();
+        let lot_slice = &ch2_xml[ch2_lot_pos..ch2_body_pos];
+        assert!(lot_slice.contains("Table 1: Benchmark metrics."));
+        assert!(!lot_slice.contains("Full stratified benchmark metrics across callers."));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn overleaf_table_parser_preserves_multirow_multicolumn_longtable_xltabular_landscape_and_math_symbols() {
+        let mut zw = ZipWriter::new();
+        let tex = r"\documentclass[12pt,a4paper]{report}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{xltabular}
+\usepackage{pdflscape}
+\title{Complex Thesis Tables}
+\author{Academic Researcher}
+\begin{document}
+\chapter{Empirical Benchmarks}
+\begin{landscape}
+\begin{table}[htbp]
+\caption[Stratified caller accuracy.]{Stratified caller accuracy across deletion and duplication classes with significance thresholds.}
+\resizebox{\textwidth}{!}{%
+\begin{tabularx}{\linewidth}{lcccc}
+\toprule
+\multirow{2}{*}{Caller} & \multicolumn{2}{c}{Deletions} & \multicolumn{2}{c}{Duplications} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5}
+ & Recall & Precision & Recall & Precision \\
+\midrule
+\multirow{2}{*}{Ensemble} & 0.94 $\pm$ 0.01 & $\ge$ 0.92 & 0.89 $\times$ 10$^{-1}$ & $\le$ 0.05$^{\dagger}$ \\
+ & 0.95 & 0.93 & 0.90$^{\ddagger}$ & \S~4.2 \\
+\midrule
+\multicolumn{5}{l}{\textit{Note: $\dagger$ p $\le$ 0.01; $\ddagger$ p $\le$ 0.001.}} \\
+\bottomrule
+\end{tabularx}}
+\end{table}
+\end{landscape}
+
+\begin{longtable}[c]{lcc}
+\caption[Multi-page longtable summary.]{Multi-page longtable summary across cohorts.} \\
+\toprule
+Cohort & Samples & Coverage \\
+\midrule
+\endfirsthead
+\multicolumn{3}{l}{\textit{Continued from previous page}} \\
+\toprule
+Cohort & Samples & Coverage \\
+\midrule
+\endhead
+\midrule
+\multicolumn{3}{r}{\textit{Continued on next page}} \\
+\endfoot
+\bottomrule
+\endlastfoot
+Cohort A & 500 & 85$\times$ \\
+Cohort B & 350 & 72$\times$ \\
+\end{longtable}
+
+\begin{xltabular}{\linewidth}{lXX}
+\caption[Wide xltabular matrix.]{Wide xltabular matrix with descriptive notes.} \\
+\toprule
+Tool & Paradigm & Threshold \\
+\midrule
+\endfirsthead
+\toprule
+Tool & Paradigm & Threshold \\
+\midrule
+\endhead
+\bottomrule
+\endlastfoot
+ExomeDepth & Beta-Binomial & BF $\ge$ 10 \\
+\end{xltabular}
+\end{document}
+";
+        zw.add_deflated("main.tex", tex.as_bytes()).unwrap();
+        let zip_bytes = zw.finish().unwrap();
+
+        let proj = OverleafProject::from_zip_bytes(&zip_bytes).unwrap();
+        let tables: Vec<&Table> = proj
+            .full_document
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Table(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tables.len(), 3, "expected tabularx, longtable, and xltabular");
+
+        // Table 1: super_headers + multirow + multicolumn + clean math symbols
+        let t1 = tables[0];
+        assert_eq!(t1.super_headers.len(), 1);
+        assert_eq!(t1.super_headers[0].1[0].v_merge, VerticalMerge::Restart);
+        assert_eq!(t1.super_headers[0].1[1].col_span, 2);
+        assert_eq!(t1.super_headers[0].1[2].col_span, 2);
+        assert_eq!(t1.header_spans[0].v_merge, VerticalMerge::Continue);
+        assert_eq!(t1.row_spans[0][0].v_merge, VerticalMerge::Restart);
+        assert_eq!(t1.row_spans[1][0].v_merge, VerticalMerge::Continue);
+        assert_eq!(t1.row_spans[2][0].col_span, 5);
+
+        // Table 2 (longtable): continuation header/footer stripped cleanly (only 2 body rows!)
+        assert_eq!(tables[1].rows.len(), 2);
+        assert_eq!(tables[1].rows[0][2], "85×");
+
+        // Table 3 (xltabular): parsed cleanly with clean ≥ symbol
+        assert_eq!(tables[2].rows.len(), 1);
+        assert_eq!(tables[2].rows[0][2], "BF ≥ 10");
+
+        // Compile to DOCX and verify OOXML w:gridSpan, w:vMerge, landscape width, zero minification, and clean Unicode symbols
+        let docx_bytes = compile_overleaf_to_docx(&proj, &DocxOptions::default()).unwrap();
+        crate::validate_xml_archive_bytes(&docx_bytes).unwrap();
+        let zr = ZipReader::from_bytes(&docx_bytes).unwrap();
+        let doc_xml = zr.read_text("word/document.xml").unwrap();
+
+        assert!(doc_xml.contains(r#"w:orient="landscape""#));
+        assert!(doc_xml.contains(r#"<w:tblW w:w="12960" w:type="dxa"/>"#));
+        assert!(doc_xml.contains(r#"<w:gridSpan w:val="2"/>"#));
+        assert!(doc_xml.contains(r#"<w:gridSpan w:val="5"/>"#));
+        assert!(doc_xml.contains(r#"<w:vMerge w:val="restart"/>"#));
+        assert!(doc_xml.contains("<w:vMerge/>"));
+        assert!(doc_xml.contains(r#"<w:sz w:val="20"/><w:szCs w:val="20"/>"#));
+        assert!(doc_xml.contains("0.94 ± 0.01"));
+        assert!(doc_xml.contains("≥ 0.92"));
+        assert!(doc_xml.contains("0.89 × 10⁻¹"));
+        assert!(doc_xml.contains("≤ 0.05†"));
+        assert!(doc_xml.contains("0.90‡"));
+        assert!(doc_xml.contains("§ 4.2"));
+        assert!(!doc_xml.contains("\\multirow"));
+        assert!(!doc_xml.contains("\\multicolumn"));
+        assert!(!doc_xml.contains("\\resizebox"));
+        assert!(!doc_xml.contains("Continued from previous page"));
+    }
+
+    #[test]
+    fn overleaf_preserves_multiline_math_environments_and_bidirectional_docx_roundtrip() {
+        let mut zw = ZipWriter::new();
+        let tex = r"\documentclass[12pt,a4paper]{article}
+\usepackage{amsmath}
+\title{Multiline Equation Visual Parity}
+\author{Academic Researcher}
+\begin{document}
+\section{Equations}
+Inline formulas $E = mc^2$, $\alpha_i + \beta^2$, $\frac{a}{b}$, and \(x^2 + y^2 = r^2\) stay inline.
+
+\begin{align}
+\label{eq:loss}
+a &= b + c \tag{4.1} \\
+d &= e + f \nonumber \\
+g &= h + i \notag
+\end{align}
+
+\begin{align*}
+f(x) &= \begin{cases} x^2 & x \ge 0 \\ -x & x < 0 \end{cases} \\
+g(x) &= \begin{bmatrix} 1 & 2 \\ 3 & 4 \end{bmatrix} \begin{pmatrix} u \\ v \end{pmatrix}
+\end{align*}
+
+\begin{gather}
+p = q + 1 \\
+r = s + 2
+\end{gather}
+
+\begin{flalign*}
+u &= v & w &= z \\
+m &= n & k &= l
+\end{flalign*}
+
+\begin{multline}
+x_1 + x_2 + x_3 \\
++ x_4 + x_5
+\end{multline}
+
+\begin{eqnarray*}
+A & = & B + C \\
+D & = & E + F
+\end{eqnarray*}
+
+\begin{equation}
+\label{eq:split}
+\begin{split}
+S_n &= \sum_{k=1}^{n} k \\
+    &= \frac{n(n+1)}{2}
+\end{split}
+\end{equation}
+
+\begin{equation*}
+\begin{aligned}
+\mu &= \frac{1}{N} \sum_{i=1}^{N} x_i \\
+\sigma^2 &= \frac{1}{N} \sum_{i=1}^{N} (x_i - \mu)^2
+\end{aligned}
+\end{equation*}
+
+\[
+y_1 = \alpha + \beta \\
+y_2 = \gamma + \delta
+\]
+\end{document}
+";
+        zw.add_deflated("main.tex", tex.as_bytes()).unwrap();
+        let zip_bytes = zw.finish().unwrap();
+
+        let proj = OverleafProject::from_zip_bytes(&zip_bytes).unwrap();
+
+        // 1. Verify inline math stayed Inline::Math inside Block::Paragraph
+        let inline_maths: Vec<&str> = proj
+            .full_document
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Paragraph(inls) => Some(inls),
+                _ => None,
+            })
+            .flat_map(|inls| inls.iter())
+            .filter_map(|i| match i {
+                Inline::Math(m) => Some(m.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            inline_maths,
+            vec!["E = mc^2", "\\alpha_i + \\beta^2", "\\frac{a}{b}", "x^2 + y^2 = r^2"]
+        );
+
+        // 2. Verify ALL 9 display math blocks preserved environment names AND explicit newlines!
+        let math_blocks: Vec<&str> = proj
+            .full_document
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::MathBlock(m) => Some(m.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(math_blocks.len(), 9, "expected 9 display math blocks: {math_blocks:?}");
+        assert!(math_blocks[0].starts_with("\\begin{align}\n") && math_blocks[0].ends_with("\n\\end{align}"));
+        assert!(math_blocks[0].contains("\\tag{4.1}"));
+        assert!(math_blocks[0].contains("\\nonumber"));
+        assert!(math_blocks[0].contains("\\notag"));
+        assert!(!math_blocks[0].contains("\\label{"));
+        assert!(math_blocks[1].starts_with("\\begin{align*}\n") && math_blocks[1].contains("\\begin{cases}"));
+        assert!(math_blocks[2].starts_with("\\begin{gather}\n"));
+        assert!(math_blocks[3].starts_with("\\begin{flalign*}\n"));
+        assert!(math_blocks[4].starts_with("\\begin{multline}\n"));
+        assert!(math_blocks[5].starts_with("\\begin{eqnarray*}\n"));
+        assert!(math_blocks[6].starts_with("\\begin{equation}\n") && math_blocks[6].contains("\\begin{split}\n"));
+        assert!(math_blocks[7].starts_with("\\begin{equation*}\n") && math_blocks[7].contains("\\begin{aligned}\n"));
+        assert!(math_blocks[8].contains('\n'), "display \\[...\\] must preserve explicit newlines");
+
+        // 3. Compile LaTeX -> DOCX 1 and validate OOXML structure
+        let docx1 = compile_overleaf_to_docx(&proj, &DocxOptions::default()).unwrap();
+        crate::validate_xml_archive_bytes(&docx1).unwrap();
+        let xml1 = ZipReader::from_bytes(&docx1)
+            .unwrap()
+            .read_text("word/document.xml")
+            .unwrap();
+        assert_eq!(xml1.matches("<m:eqArr>").count(), 9, "all 9 display blocks should emit <m:eqArr>");
+        assert!(xml1.matches("<m:aln/>").count() >= 15);
+        assert!(xml1.contains("(4.1)"));
+        assert!(xml1.contains("(1)"));
+        assert!(xml1.contains("(2)"));
+        assert!(xml1.contains("(3)"));
+        assert!(xml1.contains("(4)"));
+        assert!(xml1.contains("<m:m>"));
+
+        // 4. Reverse DOCX 1 -> Document -> LaTeX -> DOCX 2 round-trip!
+        let imported1 = crate::docx::import_docx_bytes(&docx1).unwrap();
+        assert_eq!(
+            imported1.table_count(),
+            0,
+            "equation layout tables must import back as MathBlock, never as Block::Table"
+        );
+
+        let rt_inline_maths: Vec<&str> = imported1
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Paragraph(inls) => Some(inls),
+                _ => None,
+            })
+            .flat_map(|inls| inls.iter())
+            .filter_map(|i| match i {
+                Inline::Math(m) => Some(m.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rt_inline_maths.len(), 4, "all 4 inline formulas must stay inline");
+
+        let rt_display_maths: Vec<&str> = imported1
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::MathBlock(m) => Some(m.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rt_display_maths.len(), 9, "all 9 display formulas must stay Block::MathBlock");
+        assert!(rt_display_maths[0].contains("\\tag{4.1}"));
+        assert!(rt_display_maths[1].contains("\\begin{cases}"));
+        assert!(rt_display_maths[1].contains("\\begin{bmatrix}"));
+        assert!(rt_display_maths[1].contains("\\begin{matrix}"));
+        assert!(rt_display_maths[6].contains("\\sum_{k=1}^{n}"));
+        assert!(rt_display_maths[6].contains("\\frac{n(n+1)}{2}"));
+
+        // Convert imported Document -> Markdown -> standalone LaTeX -> OverleafProject -> DOCX 2!
+        let rt_md = render_markdown(&imported1);
+        let rt_tex = crate::latex::markdown_to_latex(&rt_md, true);
+        let mut zw2 = ZipWriter::new();
+        zw2.add_deflated("main.tex", rt_tex.as_bytes()).unwrap();
+        let proj2 = OverleafProject::from_zip_bytes(&zw2.finish().unwrap()).unwrap();
+        let docx2 = compile_overleaf_to_docx(&proj2, &DocxOptions::default()).unwrap();
+        crate::validate_xml_archive_bytes(&docx2).unwrap();
+        let xml2 = ZipReader::from_bytes(&docx2)
+            .unwrap()
+            .read_text("word/document.xml")
+            .unwrap();
+        assert_eq!(
+            xml2.matches("<m:eqArr>").count(),
+            9,
+            "DOCX 2 must preserve all 9 multiline <m:eqArr> blocks"
+        );
+        assert_eq!(
+            xml1.matches("<m:aln/>").count(),
+            xml2.matches("<m:aln/>").count(),
+            "DOCX 2 must preserve exact <m:aln/> alignment marker count"
+        );
+        assert_eq!(
+            xml1.matches("<m:m>").count(),
+            xml2.matches("<m:m>").count(),
+            "DOCX 2 must preserve every cases/matrix <m:m> block"
+        );
+        assert!(xml2.contains("(4.1)"));
     }
 }
