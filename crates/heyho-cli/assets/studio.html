@@ -1,172 +1,269 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" dir="ltr" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hey-Ho Studio — Offline Pure-Rust Writing &amp; Publishing Suite</title>
+<title>Hey-Ho Studio — 100% Pure-Rust Offline Publishing Suite</title>
 <style>
   :root, [data-theme="light"] {
-    --bg: #f6f7f9;
+    --bg: #f4f6f9;
     --surface: #ffffff;
-    --surface-alt: #eef1f5;
+    --surface-alt: #eef2f6;
     --border: #d5dce4;
     --text: #1c2430;
     --muted: #5a6778;
     --accent: #0072b2;
     --accent-hover: #005b8f;
     --ok: #009e73;
-    --warn: #e69f00;
+    --warn: #d97706;
     --err: #d55e00;
     --paper: #ffffff;
-    --code-bg: #f1f4f8;
+    --code-bg: #f1f5f9;
+    --editor-font: 'Source Serif 4', Georgia, serif;
+    --editor-size: 11pt;
   }
   [data-theme="dark"] {
-    --bg: #12161c;
-    --surface: #1b212a;
-    --surface-alt: #242c38;
-    --border: #323d4d;
+    --bg: #11161d;
+    --surface: #1a212b;
+    --surface-alt: #232c39;
+    --border: #334155;
     --text: #e6edf5;
-    --muted: #98a6b8;
+    --muted: #9aa8ba;
     --accent: #56b4e9;
     --accent-hover: #7cc6f0;
     --ok: #2bc49a;
     --warn: #f0b429;
     --err: #ff7b47;
-    --paper: #181e26;
-    --code-bg: #141920;
+    --paper: #171d26;
+    --code-bg: #131820;
   }
   [data-theme="sepia"] {
-    --bg: #ede5d4;
+    --bg: #ece3d1;
     --surface: #f7f1e3;
-    --surface-alt: #e9dec7;
-    --border: #cfc0a4;
+    --surface-alt: #e8dcc4;
+    --border: #cdbe9f;
     --text: #3a2e21;
-    --muted: #705d47;
+    --muted: #6f5c45;
     --accent: #8c4a1c;
     --accent-hover: #6e3711;
     --ok: #2e7d5b;
     --warn: #b87300;
     --err: #b33f18;
     --paper: #faf4e6;
-    --code-bg: #efe6d2;
+    --code-bg: #efe5cf;
   }
   * { box-sizing: border-box; }
   html, body {
     margin: 0; padding: 0; height: 100%;
     background: var(--bg); color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Georgia, serif;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
   body { display: flex; flex-direction: column; }
   header {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 14px; background: var(--surface); border-bottom: 1px solid var(--border);
     flex-wrap: wrap;
   }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; }
   .badge {
     font-size: 11px; padding: 2px 8px; border-radius: 999px;
     background: var(--surface-alt); color: var(--ok); border: 1px solid var(--border);
     font-weight: 600;
   }
-  .toolbar, .tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  button, select {
+  .toolbar, .tabs, .presets { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  button, select, input[type="text"], input[type="number"] {
     background: var(--surface-alt); color: var(--text); border: 1px solid var(--border);
-    border-radius: 6px; padding: 6px 10px; font-size: 12.5px; cursor: pointer;
-    font-family: inherit;
+    border-radius: 6px; padding: 5px 9px; font-size: 12px; font-family: inherit;
   }
+  button, select { cursor: pointer; }
   button:hover { border-color: var(--accent); }
   button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
   button.primary:hover { background: var(--accent-hover); }
-  button.tab.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  button.tab.active, button.preset.active {
+    background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600;
+  }
+  button.preset { font-size: 11.5px; padding: 4px 8px; border-radius: 999px; }
+  button.hidden-tab { display: none; }
+  nav.presetbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 5px 14px; background: var(--bg); border-bottom: 1px solid var(--border);
+    flex-wrap: wrap; font-size: 12px;
+  }
   nav.subbar {
-    display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    padding: 8px 16px; background: var(--surface); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 14px; background: var(--surface); border-bottom: 1px solid var(--border);
     flex-wrap: wrap;
+  }
+  .editor-ribbon {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    padding: 6px 10px; background: var(--surface-alt); border-bottom: 1px solid var(--border);
   }
   main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
   .panel { display: none; flex: 1; min-height: 0; width: 100%; }
   .panel.active { display: flex; }
-  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px; width: 100%; height: 100%; }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px; width: 100%; height: 100%; }
   .pane {
     display: flex; flex-direction: column; min-height: 0;
     background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
   }
   .pane-head {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 8px 12px; background: var(--surface-alt); border-bottom: 1px solid var(--border);
-    font-size: 12px; font-weight: 600; color: var(--muted);
+    padding: 7px 11px; background: var(--surface-alt); border-bottom: 1px solid var(--border);
+    font-size: 12px; font-weight: 600; color: var(--muted); flex-wrap: wrap;
   }
   textarea {
     flex: 1; width: 100%; border: 0; outline: none; resize: none;
-    padding: 14px; background: var(--paper); color: var(--text);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 13.5px; line-height: 1.55;
+    padding: 12px; background: var(--paper); color: var(--text);
+    font-family: ui-monospace, 'JetBrains Mono', SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 10pt; line-height: 1.45;
   }
   .preview {
-    flex: 1; overflow: auto; padding: 18px 22px; background: var(--paper); color: var(--text);
-    line-height: 1.6; font-size: 14.5px;
+    flex: 1; overflow: auto; padding: 16px 20px; background: var(--paper); color: var(--text);
+    font-family: var(--editor-font); font-size: var(--editor-size); line-height: 1.6;
   }
-  .preview h1, .preview h2, .preview h3 { margin-top: 1.1em; margin-bottom: 0.4em; }
-  .preview table { border-collapse: collapse; width: 100%; margin: 12px 0; }
-  .preview th, .preview td { border-bottom: 1px solid var(--border); padding: 6px 8px; text-align: left; }
+  .preview h1, .preview h2, .preview h3 { margin-top: 1em; margin-bottom: 0.4em; }
+  .preview table { border-collapse: collapse; width: 100%; margin: 10px 0; }
+  .preview th, .preview td { border-bottom: 1px solid var(--border); padding: 5px 8px; text-align: start; }
   .preview th { border-top: 2px solid var(--text); border-bottom: 1.5px solid var(--text); }
-  .preview pre, .preview code {
-    background: var(--code-bg); border-radius: 4px; font-family: ui-monospace, monospace;
+  /* Standardized 10pt monospace code blocks with 1.15 line-height & preserved whitespace */
+  .preview pre {
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: 5px;
+    padding: 10px 12px; overflow-x: auto; white-space: pre;
+    font-family: ui-monospace, 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+    font-size: 10pt; line-height: 1.15;
   }
-  .preview pre { padding: 10px; overflow: auto; }
-  .preview code { padding: 1px 4px; }
+  .preview code {
+    background: var(--code-bg); border-radius: 3px; padding: 1px 4px;
+    font-family: ui-monospace, 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+    font-size: 10pt;
+  }
+  .preview pre code { background: transparent; padding: 0; font-size: 10pt; line-height: 1.15; }
+  .tok-kw { color: #0072b2; font-weight: 600; }
+  .tok-str { color: #009e73; }
+  .tok-num { color: #d55e00; }
+  .tok-cmt { color: var(--muted); font-style: italic; }
+  .callout-box {
+    border-inline-start: 4px solid var(--accent); background: var(--surface-alt);
+    padding: 10px 12px; border-radius: 4px; margin: 10px 0;
+  }
+  /* Paginated A4 / Letter Print Preview Sheets */
+  .paginated-wrap {
+    display: flex; flex-direction: column; align-items: center; gap: 18px;
+    background: var(--bg); padding: 18px;
+  }
+  .print-page {
+    width: 210mm; max-width: 100%; min-height: 250mm;
+    background: var(--paper); color: var(--text);
+    border: 1px solid var(--border); box-shadow: 0 4px 16px rgba(0,0,0,0.09);
+    padding: 20mm 22mm 16mm 22mm; display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .print-page.letter { width: 215.9mm; min-height: 245mm; }
+  .print-page.landscape { width: 297mm; min-height: 185mm; }
+  .print-footer {
+    margin-top: 16px; padding-top: 6px; border-top: 1px dashed var(--border);
+    display: flex; justify-content: space-between; font-size: 10pt; color: var(--muted);
+  }
+  .toc-line { display: flex; align-items: baseline; gap: 6px; font-size: 10.5pt; margin: 3px 0; }
+  .toc-dots { flex: 1; border-bottom: 1px dotted var(--muted); margin-bottom: 3px; }
   .svg-stage {
     flex: 1; overflow: auto; display: flex; align-items: center; justify-content: center;
-    padding: 16px; background: var(--paper);
+    padding: 14px; background: var(--paper);
   }
   .svg-stage svg { max-width: 100%; height: auto; }
+  .form-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 8px; padding: 10px; border-bottom: 1px solid var(--border); background: var(--surface);
+  }
+  .field { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--muted); }
   .metric-grid {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 10px; margin-bottom: 14px;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 8px; margin-bottom: 12px;
   }
   .metric-card {
     background: var(--surface-alt); border: 1px solid var(--border);
-    border-radius: 8px; padding: 10px 12px;
+    border-radius: 7px; padding: 8px 10px;
   }
-  .metric-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-  .metric-value { font-size: 20px; font-weight: 700; margin-top: 4px; }
+  .metric-label { font-size: 10.5px; color: var(--muted); text-transform: uppercase; }
+  .metric-value { font-size: 18px; font-weight: 700; margin-top: 2px; }
   .issue {
-    padding: 8px 10px; border-left: 3px solid var(--warn); background: var(--surface-alt);
-    margin-bottom: 8px; border-radius: 4px; font-size: 13px;
+    padding: 7px 10px; border-inline-start: 3px solid var(--warn); background: var(--surface-alt);
+    margin-bottom: 7px; border-radius: 4px; font-size: 12.5px;
   }
-  .issue.err { border-left-color: var(--err); }
-  .issue.ok { border-left-color: var(--ok); }
-  footer {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 6px 16px; background: var(--surface); border-top: 1px solid var(--border);
-    font-size: 12px; color: var(--muted);
-  }
+  .issue.err { border-inline-start-color: var(--err); }
+  .issue.ok { border-inline-start-color: var(--ok); }
   .slide-card {
-    border: 1px solid var(--border); border-radius: 10px; padding: 24px 28px;
-    background: var(--paper); box-shadow: 0 4px 16px rgba(0,0,0,0.08);
-    min-height: 240px; margin-bottom: 14px;
+    border: 1px solid var(--border); border-radius: 8px; padding: 20px 24px;
+    background: var(--paper); box-shadow: 0 3px 12px rgba(0,0,0,0.07);
+    min-height: 200px; margin-bottom: 12px;
   }
   .slide-notes {
-    font-size: 12.5px; color: var(--muted); background: var(--surface-alt);
-    padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border);
+    font-size: 12px; color: var(--muted); background: var(--surface-alt);
+    padding: 8px 10px; border-radius: 5px; border: 1px solid var(--border);
   }
-  @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+  .card-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px;
+  }
+  .cork-card {
+    background: var(--surface-alt); border: 1px solid var(--border);
+    border-top: 4px solid var(--accent); border-radius: 6px; padding: 10px; font-size: 12.5px;
+  }
+  .modal-backdrop {
+    display: none; position: fixed; inset: 0; background: rgba(10,16,26,0.55);
+    z-index: 999; align-items: center; justify-content: center; padding: 16px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    background: var(--surface); color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; max-width: 820px; width: 100%; max-height: 85vh;
+    display: flex; flex-direction: column; overflow: hidden;
+    box-shadow: 0 18px 48px rgba(0,0,0,0.28);
+  }
+  .modal-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 11px 16px; background: var(--surface-alt); border-bottom: 1px solid var(--border);
+    font-weight: 700;
+  }
+  .modal-body { padding: 14px 16px; overflow: auto; }
+  .sym-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+    gap: 6px; margin-top: 10px;
+  }
+  .sym-btn {
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    padding: 7px 4px; font-size: 16px;
+  }
+  .sym-btn small { font-size: 9.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; max-width: 72px; white-space: nowrap; }
+  footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 5px 14px; background: var(--surface); border-top: 1px solid var(--border);
+    font-size: 11.5px; color: var(--muted); flex-wrap: wrap;
+  }
+  @media (max-width: 960px) { .split { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
 <header>
   <div class="brand">
-    <span>Hey-Ho Studio</span>
+    <span id="appTitle">Hey-Ho Studio</span>
     <span class="badge" id="healthBadge">127.0.0.1 Offline Rust</span>
   </div>
   <div class="toolbar">
-    <label for="themeSelect" style="font-size:12px;color:var(--muted);">Theme:</label>
-    <select id="themeSelect">
+    <select id="localeSelect" title="Language / RTL">
+      <option value="en">EN (LTR)</option>
+      <option value="es">ES (LTR)</option>
+      <option value="fr">FR (LTR)</option>
+      <option value="de">DE (LTR)</option>
+      <option value="ar">AR (RTL)</option>
+      <option value="he">HE (RTL)</option>
+    </select>
+    <select id="themeSelect" title="Theme">
       <option value="light">Light</option>
       <option value="dark">Dark</option>
       <option value="sepia">Book Sepia</option>
     </select>
-    <button class="primary" onclick="exportBinary('docx','manuscript.docx')">Export .docx</button>
+    <button onclick="openModal('welcomeModal')">Welcome Hub</button>
+    <button onclick="openModal('shortcutsModal')" title="Keyboard Shortcuts (?)">?</button>
+    <button class="primary" id="btnExportDocx" onclick="exportBinary('docx','manuscript.docx')">Export .docx</button>
     <button onclick="exportBinary('odt','manuscript.odt')">.odt</button>
     <button onclick="exportBinary('pptx','slides.pptx')">.pptx</button>
     <button onclick="exportBinary('xlsx','data.xlsx')">.xlsx</button>
@@ -176,131 +273,333 @@
   </div>
 </header>
 
-<nav class="subbar">
-  <div class="tabs">
-    <button class="tab active" data-panel="write">Write (MD / LaTeX / Word / Scrivener)</button>
-    <button class="tab" data-panel="diagrams">Mermaid SVG</button>
-    <button class="tab" data-panel="slides">Slides</button>
-    <button class="tab" data-panel="refs">References (BibTeX / RIS)</button>
-    <button class="tab" data-panel="data">Data / Calc / Charts</button>
-    <button class="tab" data-panel="quality">Quality Linter &amp; Audit</button>
+<nav class="presetbar">
+  <div class="presets">
+    <strong style="color:var(--muted);">Workspace Focus:</strong>
+    <button class="preset active" data-preset="full" onclick="applyPreset('full', this)">Full Studio</button>
+    <button class="preset" data-preset="academic" onclick="applyPreset('academic', this)">Academic &amp; LaTeX</button>
+    <button class="preset" data-preset="novel" onclick="applyPreset('novel', this)">Novel &amp; Scrivener</button>
+    <button class="preset" data-preset="data" onclick="applyPreset('data', this)">Data, SQL &amp; Notebooks</button>
+    <button class="preset" data-preset="office" onclick="applyPreset('office', this)">Office Suite</button>
   </div>
   <div class="toolbar">
-    <button onclick="insertSnippet('\n<!-- section:page-number roman start=1 -->\n')">+ Roman Pages</button>
-    <button onclick="insertSnippet('\n<!-- section:page-number arabic start=1 -->\n')">+ Arabic Pages</button>
-    <button onclick="insertSnippet('\n<!-- section:landscape -->\n')">+ Landscape</button>
-    <button onclick="insertSnippet('{++inserted text++}')">+ Critic Insert</button>
-    <button onclick="insertSnippet('{>>Reviewer comment<<}')">+ Comment</button>
+    <span style="color:var(--muted);">Font:</span>
+    <select id="fontPicker" onchange="applyTypography()"></select>
+    <select id="fontSizePicker" onchange="applyTypography()"></select>
+    <input type="number" id="customFontSize" min="6" max="144" step="0.5" placeholder="pt" style="width:58px;" onchange="applyCustomFontSize()">
+    <button onclick="openSymbolPicker()">Ω Symbols (350+)</button>
+  </div>
+</nav>
+
+<nav class="subbar">
+  <div class="tabs" id="mainTabs">
+    <button class="tab active" data-panel="write" data-presets="full,academic,novel,office">Write</button>
+    <button class="tab" data-panel="tables" data-presets="full,academic,office">Complex Tables</button>
+    <button class="tab" data-panel="diagrams" data-presets="full,academic,data">Mermaid &amp; SVG Annotator</button>
+    <button class="tab" data-panel="data" data-presets="full,academic,data,office">Data, Calc &amp; Charts</button>
+    <button class="tab" data-panel="planning" data-presets="full,novel">Plottr / Chronology / Corkboard</button>
+    <button class="tab" data-panel="slides" data-presets="full,academic,office">Slides</button>
+    <button class="tab" data-panel="refs" data-presets="full,academic">References (CSL 1.0.2)</button>
+    <button class="tab" data-panel="skills" data-presets="full,academic,novel,data">15 Offline AI Skills</button>
+    <button class="tab" data-panel="quality" data-presets="full,academic,novel,office">Privacy, Quality &amp; Print</button>
   </div>
 </nav>
 
 <main>
+  <!-- 1. WRITE PANEL -->
   <section id="panel-write" class="panel active">
     <div class="split">
       <div class="pane">
         <div class="pane-head">
-          <span>Manuscript Source (Markdown + CriticMarkup + Section Page Numbering)</span>
+          <span>Manuscript Source (Markdown / LaTeX / Short LOF-LOT / CriticMarkup)</span>
           <span id="wordCount">0 words</span>
+        </div>
+        <div class="editor-ribbon">
+          <button id="btnInlineCode" onclick="insertInlineCode()" title="Wrap selection in inline monospace code">Inline Code</button>
+          <select id="codeLangPicker" title="Code Block Language (40 languages)"></select>
+          <button id="btnCodeBlock" class="primary" onclick="insertCodeBlock()" title="Insert 10pt monospace fenced code block">Code Block (10pt)</button>
+          <button onclick="insertSnippet('\n<!-- toc -->\n<!-- lof -->\n<!-- lot -->\n')">+ TOC/LOF/LOT</button>
+          <button onclick="insertSnippet('\n<!-- section:page-number roman start=1 -->\n')">+ Roman (i..N)</button>
+          <button onclick="insertSnippet('\n<!-- section:page-number arabic start=1 -->\n')">+ Arabic (1..N)</button>
+          <button onclick="insertSnippet('\n<!-- section:landscape -->\n')">+ Landscape</button>
+          <button onclick="insertSnippet('{++inserted++}')">+ Track Insert</button>
+          <button onclick="insertSnippet('{>>Comment<<}')">+ Comment</button>
         </div>
         <textarea id="mdInput"><!-- section:page-number roman start=1 -->
 
 # Hey-Ho Pure-Rust Publishing Suite
 
-This document demonstrates **100% offline**, commercially-safe (`MIT OR Apache-2.0`) multi-format publishing in pure Rust [@wolberg2026].
+<!-- toc -->
+<!-- lof -->
+<!-- lot -->
+
+## Abstract
+
+This manuscript demonstrates **100% offline**, commercially-safe (`MIT OR Apache-2.0`) publishing with native OOXML equations, dot-leader TOC/LOF/LOT short captions, and 10 pt code blocks [@wolberg2026].
 
 <!-- section:page-number arabic start=1 -->
 
-## Core Capabilities
+# Chapter 1: Methods and Consensus Workflow
 
-- Native OOXML `.docx` with Booktabs tables, per-section Roman/Arabic page numbering, Track Changes {++verified++}, and comments {>>Ready for sign-off<<}.
-- Native OASIS ODF 1.2 `.odt`, PresentationML `.pptx`, SpreadsheetML `.xlsx`, Scrivener 3 `.scriv`, and EPUB 3 `.epub`.
+$$
+F_1 = \frac{2 \cdot \mathrm{TP}}{2 \cdot \mathrm{TP} + \mathrm{FP} + \mathrm{FN}}
+$$
+
+```python
+def f1_score(tp: int, fp: int, fn: int) -> float:
+    return (2.0 * tp) / max(1.0, 2.0 * tp + fp + fn)
+```
+
+<!-- lof: Multi-caller precision vs recall curve -->
+![Multi-caller precision vs recall curve showing consensus ensemble gain across 505 exomes.](data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="420" height="180"><rect width="420" height="180" fill="#f8fafc" stroke="#0072b2" stroke-width="2"/><text x="210" y="95" text-anchor="middle" font-size="14" fill="#1c2430">Vector Consensus Benchmark Figure</text></svg>)
 
 <!-- section:landscape -->
 
-## Wide Cohort Comparison Table
-
-| Caller | Precision | Recall | F1 Score | Runtime (s) |
-| --- | --- | --- | --- | --- |
-| ExomeDepth | 0.91 | 0.87 | 0.89 | 42 |
-| GATK-gCNV | 0.94 | 0.92 | 0.93 | 185 |
-| Consensus | 0.97 | 0.95 | 0.96 | 240 |
+<!-- lot: Cohort benchmark metrics across CNV callers -->
+<!-- caption: Cohort benchmark metrics across CNV callers evaluated on 505 exomes with 95% confidence intervals. -->
+| \diagbox{Caller}{Metric} | Precision | Recall | F1 Score |
+| --- | --- | --- | --- |
+| ExomeDepth | 0.91 | 0.87 | 0.89 |
+| GATK-gCNV | 0.94 | 0.92 | 0.93 |
+| Consensus | 0.97 | 0.95 | 0.96 |
 
 <!-- section:portrait -->
 
-## Concluding Summary
+# References
 
-All outputs are audited deterministically on `127.0.0.1` with zero external network calls.</textarea>
+Wolberg, Y. A., Lombard, Z., & Hazelhurst, S. (2026). Exome CNV Consensus Workflow. Bioinformatics.</textarea>
       </div>
       <div class="pane">
         <div class="pane-head">
-          <span>Live Semantic Preview</span>
-          <button onclick="refreshPreview()">Refresh Preview</button>
+          <span>Preview</span>
+          <div class="toolbar">
+            <select id="previewMode" onchange="refreshPreview()">
+              <option value="semantic">Semantic Flow</option>
+              <option value="a4">Paginated A4 (i..N -> 1..N)</option>
+              <option value="letter">Paginated Letter (i..N -> 1..N)</option>
+            </select>
+            <button onclick="refreshPreview()">Refresh</button>
+          </div>
         </div>
         <div id="mdPreview" class="preview"></div>
       </div>
     </div>
   </section>
 
+  <!-- 2. COMPLEX TABLE BUILDER -->
+  <section id="panel-tables" class="panel">
+    <div class="split">
+      <div class="pane">
+        <div class="pane-head">
+          <span>Complex Booktabs Table Builder (colspan / rowspan / \diagbox / Panel A-C / footnotes)</span>
+          <button class="primary" onclick="insertComplexTable()">Insert into Manuscript</button>
+        </div>
+        <div class="form-grid">
+          <label class="field">LOT Short Heading
+            <input type="text" id="tblShortCap" value="Cohort caller accuracy summary">
+          </label>
+          <label class="field">Full Detailed Table Caption
+            <input type="text" id="tblFullCap" value="Cohort caller accuracy summary comparing precision, recall, and F1 across Panel A (UK) and Panel B (Africa).">
+          </label>
+          <label class="field">Diagonal Top-Left (\diagbox Row|Col)
+            <input type="text" id="tblDiag" value="Caller|Metric">
+          </label>
+          <label class="field">Panel Banner Title
+            <input type="text" id="tblPanel" value="Panel A: Primary Exome Benchmark">
+          </label>
+          <label class="field">Table Footnote (\threeparttable)
+            <input type="text" id="tblNote" value="All values represent probe-level 5-fold cross-validated estimates.">
+          </label>
+        </div>
+        <textarea id="tblCsvInput" oninput="previewComplexTable()">Header,Precision,Recall,F1
+ExomeDepth,0.91,0.87,0.89
+GATK-gCNV,0.94,0.92,0.93
+Consensus,0.97,0.95,0.96</textarea>
+      </div>
+      <div class="pane">
+        <div class="pane-head"><span>Generated Markdown + LaTeX Booktabs Preview</span></div>
+        <div id="tblBuilderPreview" class="preview"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. MERMAID & SVG FIGURE ANNOTATOR -->
   <section id="panel-diagrams" class="panel">
     <div class="split">
       <div class="pane">
         <div class="pane-head">
-          <span>Mermaid Source (flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie)</span>
-          <button class="primary" onclick="renderMermaid()">Render SVG</button>
+          <span>Mermaid Compiler &amp; Interactive SVG Figure Annotator (7 MIT Stencils)</span>
+          <div class="toolbar">
+            <button onclick="renderMermaid()">Render Mermaid</button>
+            <button class="primary" onclick="renderAnnotatedSvg()">Render Annotated SVG</button>
+          </div>
         </div>
-        <textarea id="mmdInput">flowchart TD
-  subgraph Ingestion
-    A[Markdown / LaTeX / Scrivener] --> B(Pure-Rust IR)
-  end
-  subgraph Export
-    B --> C[OOXML .docx / .pptx / .xlsx]
-    B --> D[ODF 1.2 .odt / EPUB 3]
-    B --> E{Parity Auditor}
-  end
-  C --> E
-  D --> E</textarea>
+        <div class="form-grid">
+          <label class="field">LOF Short Heading
+            <input type="text" id="figShortCap" value="Annotated genomic workflow schematic">
+          </label>
+          <label class="field">Full Detailed Figure Caption
+            <input type="text" id="figFullCap" value="Annotated genomic workflow schematic with panel badges, scale bar, and MIT scientific stencils.">
+          </label>
+          <label class="field">Add MIT Scientific Stencil
+            <select id="stencilPicker">
+              <option value="dna_helix">dna_helix</option>
+              <option value="chromosome">chromosome</option>
+              <option value="cell">cell</option>
+              <option value="pipeline_node">pipeline_node</option>
+              <option value="database">database</option>
+              <option value="cohort_icon">cohort_icon</option>
+              <option value="microscope">microscope</option>
+            </select>
+          </label>
+          <div class="field" style="justify-content:flex-end;">
+            <button onclick="addStencilToSpec()">+ Add Stencil</button>
+            <button onclick="insertAnnotatedFigure()">Insert Figure w/ LOF</button>
+          </div>
+        </div>
+        <textarea id="annotSpecInput" style="flex:0.55;">{
+  "width": 620,
+  "height": 340,
+  "snap_to_grid": true,
+  "grid_size": 10,
+  "items": [
+    {"type": "panel_badge", "id": "pA", "letter": "A", "x": 14, "y": 14},
+    {"type": "stencil", "id": "s1", "stencil": "dna_helix", "x": 40, "y": 80, "scale": 1.1},
+    {"type": "arrow", "id": "a1", "x1": 120, "y1": 115, "x2": 220, "y2": 115, "label": "BAM/CRAM"},
+    {"type": "stencil", "id": "s2", "stencil": "pipeline_node", "x": 230, "y": 85, "scale": 1.1},
+    {"type": "bezier", "id": "b1", "x0": 310, "y0": 115, "cx1": 360, "cy1": 50, "cx2": 410, "cy2": 180, "x1": 460, "y1": 115, "dashed": true},
+    {"type": "stencil", "id": "s3", "stencil": "database", "x": 470, "y": 85, "scale": 1.1},
+    {"type": "text", "id": "t1", "x": 40, "y": 210, "text": "Pure-Rust Zero-Cloud CNV Pipeline", "bold": true},
+    {"type": "scale_bar", "id": "sb1", "x": 460, "y": 290, "length_px": 100, "label": "50 kb"}
+  ]
+}</textarea>
+        <div class="pane-head"><span>Mermaid Source</span></div>
+        <textarea id="mmdInput" style="flex:0.45;">flowchart TD
+  A[Exome Input] --> B(Consensus Callers)
+  B --> C[CatBoost Filter]
+  C --> D{Clinical Sign-Off}</textarea>
       </div>
       <div class="pane">
         <div class="pane-head">
-          <span>Offline Vector SVG Output</span>
-          <button onclick="downloadSvg('mmdStage','diagram.svg')">Download .svg</button>
+          <span>Vector SVG Stage</span>
+          <button onclick="downloadSvg('mmdStage','figure.svg')">Download .svg</button>
         </div>
         <div id="mmdStage" class="svg-stage"></div>
       </div>
     </div>
   </section>
 
+  <!-- 4. DATA, CALC, CHARTS & NOTEBOOKS -->
+  <section id="panel-data" class="panel">
+    <div class="split">
+      <div class="pane">
+        <div class="pane-head">
+          <span>CSV / Calc Formula Evaluator / Pivot / Okabe-Ito Charts</span>
+          <div class="toolbar">
+            <select id="chartKind">
+              <option value="bar">Bar Chart</option>
+              <option value="line">Line Chart</option>
+              <option value="scatter">Scatter Plot</option>
+              <option value="roc">ROC Curve</option>
+            </select>
+            <button class="primary" onclick="renderChart()">Render SVG</button>
+            <button onclick="exportBinary('xlsx','data.xlsx')">Export .xlsx</button>
+          </div>
+        </div>
+        <div class="form-grid">
+          <label class="field">LOF Short Heading (Chart)
+            <input type="text" id="chartShortCap" value="Caller F1 comparison chart">
+          </label>
+          <label class="field">Full Detailed Chart Caption
+            <input type="text" id="chartFullCap" value="Empirical F1 comparison across exome CNV callers using the Okabe-Ito colorblind-safe palette.">
+          </label>
+          <label class="field">Calc Formula (=XLOOKUP / SUMIFS / FILTER / SORT / UNIQUE)
+            <input type="text" id="calcFormula" value="=AVERAGE(D2:D5)">
+          </label>
+          <div class="field" style="justify-content:flex-end;">
+            <button onclick="runCalcFormula()">Evaluate Formula</button>
+            <button onclick="insertChartWithLof()">Insert Chart w/ LOF</button>
+          </div>
+        </div>
+        <textarea id="csvInput">Caller,Cohort,Precision,F1
+CANOES,UK,0.84,0.81
+ExomeDepth,UK,0.91,0.89
+GATK-gCNV,AFR,0.94,0.93
+Consensus,AFR,0.97,0.96</textarea>
+      </div>
+      <div class="pane">
+        <div class="pane-head">
+          <span>Chart SVG &amp; Calc Formula Result</span>
+          <button onclick="downloadSvg('chartStage','chart.svg')">Download .svg</button>
+        </div>
+        <div id="calcOutput" style="padding:8px 12px;border-bottom:1px solid var(--border);font-size:12.5px;background:var(--surface-alt);">Formula output will appear here.</div>
+        <div id="chartStage" class="svg-stage"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. PLANNING: PLOTTR / AEON CHRONOLOGY / WORLD BIBLE / CORKBOARD -->
+  <section id="panel-planning" class="panel">
+    <div class="split">
+      <div class="pane">
+        <div class="pane-head">
+          <span>Plottr Timeline, Aeon Chronology &amp; World Bible (JSON)</span>
+          <button class="primary" onclick="checkChronologyParadoxes()">Detect Ages &amp; Paradoxes</button>
+        </div>
+        <textarea id="planningJson">{
+  "timeline": {
+    "chapters": ["Ch1", "Ch2"],
+    "plotlines": [{"id": "main", "name": "Main Arc", "color": "#0072B2"}],
+    "cards": [
+      {"id": "c1", "plotline_id": "main", "chapter_id": "Ch1", "order": 1, "title": "Discovery", "summary": "Dr. Mokoena flags a rare locus."}
+    ]
+  },
+  "chronology": {
+    "entities": [
+      {"id": "mokoena", "name": "Dr. Mokoena", "birth_year": 1985, "death_year": 2050}
+    ],
+    "events": [
+      {"id": "e1", "title": "Cohort Launch", "start_year": 2025, "end_year": 2026, "participants": ["mokoena"], "summary": "Valid event (age 40)."},
+      {"id": "e2", "title": "Pre-Birth Paradox Demo", "start_year": 1980, "participants": ["mokoena"], "summary": "Occurs 5 years before birth."}
+    ]
+  },
+  "corkboard": [
+    {"id": "k1", "title": "Act I — Discovery", "synopsis": "Introduce cohort and anomaly.", "status": "revised", "word_count": 1400, "word_target": 2000, "label_color": "#0072B2"},
+    {"id": "k2", "title": "Act II — Validation", "synopsis": "Cross-cohort confirmation.", "status": "draft", "word_count": 900, "word_target": 2500, "label_color": "#009E73"}
+  ]
+}</textarea>
+      </div>
+      <div class="pane">
+        <div class="pane-head"><span>Chronology Paradox Audit &amp; Corkboard View</span></div>
+        <div id="planningOutput" class="preview">Click "Detect Ages &amp; Paradoxes" to run Aeon Chronology checks and render Corkboard cards.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. SLIDES -->
   <section id="panel-slides" class="panel">
     <div class="split">
       <div class="pane">
         <div class="pane-head">
-          <span>Slide Deck Markdown (split slides with --- and add Note: speaker notes)</span>
-          <button class="primary" onclick="exportSlides()">Export .pptx</button>
+          <span>Slide Deck Markdown (split on ---, add Note: speaker notes)</span>
+          <button class="primary" onclick="exportBinary('pptx','slides.pptx')">Export .pptx</button>
         </div>
         <textarea id="slideInput"># Hey-Ho Studio
-Pure-Rust Offline Publishing Suite
+100% Pure-Rust Offline Publishing Suite
 
-Note: Welcome the audience and highlight the zero-dependency Rust architecture.
+Note: Welcome the audience and emphasize zero external dependencies.
 
 ---
 
-## Multi-Format Output Matrix
+## Benchmarks &amp; Architecture
 
-| Format | Engine | Standards |
+| Component | Standard | Status |
 | --- | --- | --- |
-| Word | Native Rust | ECMA-376 + Booktabs + svgBlip |
-| ODT | Native Rust | OASIS ODF 1.2 |
-| Slides | Native Rust | PresentationML + Notes |
+| Word | ECMA-376 + OMML + TC | Native Rust |
+| ODT | OASIS ODF 1.2 | Native Rust |
+| Vault | PBKDF2-600k + HMAC | Native Rust |
 
-Note: Emphasize deterministic offline builds and commercial MIT/Apache-2.0 safety.
-
----
-
-## Live Demo Summary
-
-- Zero external crates.io dependencies
-- Strict 127.0.0.1 air-gapped studio server
-- Built-in OpenXML parity auditor</textarea>
+Note: Highlight 10pt monospace code blocks and dot-leader TOC/LOF/LOT.</textarea>
       </div>
       <div class="pane">
         <div class="pane-head">
@@ -312,11 +611,12 @@ Note: Emphasize deterministic offline builds and commercial MIT/Apache-2.0 safet
     </div>
   </section>
 
+  <!-- 7. REFERENCES (CSL 1.0.2) -->
   <section id="panel-refs" class="panel">
     <div class="split">
       <div class="pane">
         <div class="pane-head">
-          <span>BibTeX / RIS Input</span>
+          <span>BibTeX / RIS -> Offline CSL 1.0.2 (6 Styles)</span>
           <div class="toolbar">
             <select id="bibStyle">
               <option value="apa7">APA 7</option>
@@ -324,112 +624,273 @@ Note: Emphasize deterministic offline builds and commercial MIT/Apache-2.0 safet
               <option value="vancouver">Vancouver</option>
               <option value="ieee">IEEE</option>
               <option value="chicago">Chicago</option>
+              <option value="harvard">Harvard</option>
             </select>
-            <button class="primary" onclick="runBibtex()">Clean &amp; Format</button>
+            <button class="primary" onclick="runCsl()">Format CSL 1.0.2</button>
           </div>
         </div>
         <textarea id="bibInput">@article{wolberg2026,
   author = {Wolberg, Yonatan Ariel and Lombard, Zane and Hazelhurst, Scott},
-  title = {{A Bioinformatics Workflow to Improve Exome CNV Analysis}},
+  title = {{Exome CNV Consensus Workflow}},
   journal = {Bioinformatics},
   year = {2026},
   volume = {42},
-  pages = {101-114},
+  number = {3},
+  pages = {101--114},
   doi = {https://doi.org/10.1093/bioinformatics/btaf001},
-  file = {:C\:/Users/mendeley/paper.pdf:pdf},
   mendeley-groups = {PhD}
 }</textarea>
       </div>
       <div class="pane">
-        <div class="pane-head"><span>Formatted Bibliography, Mendeley Cleanup &amp; Duplicate Report</span></div>
+        <div class="pane-head"><span>Formatted CSL 1.0.2 Bibliography &amp; In-Text Citations</span></div>
         <div id="bibOutput" class="preview"></div>
       </div>
     </div>
   </section>
 
-  <section id="panel-data" class="panel">
+  <!-- 8. 15 OFFLINE AI SKILLS & NUMBER GUARD -->
+  <section id="panel-skills" class="panel">
     <div class="split">
       <div class="pane">
         <div class="pane-head">
-          <span>CSV / Calc Table Input</span>
+          <span>15 Built-In Offline AI Skills (16 GB RAM-Safe Loopback Ollama)</span>
           <div class="toolbar">
-            <select id="chartKind">
-              <option value="bar">Bar Chart</option>
-              <option value="line">Line Chart</option>
-              <option value="scatter">Scatter Plot</option>
-              <option value="roc">ROC Curve</option>
+            <select id="skillSelect"></select>
+            <select id="modelSelect">
+              <option value="smollm2:1.7b">smollm2:1.7b (2 GB)</option>
+              <option value="phi4-mini" selected>phi4-mini (4 GB)</option>
+              <option value="mistral:7b-instruct">mistral:7b-instruct (6 GB)</option>
             </select>
-            <button class="primary" onclick="renderChart()">Render Okabe-Ito SVG</button>
-            <button onclick="exportCsvXlsx()">Export .xlsx</button>
+            <button class="primary" onclick="runSkillPreview()">Build Map-Reduce Plan</button>
           </div>
         </div>
-        <textarea id="csvInput">Caller,Precision,Recall,F1
-CANOES,0.84,0.78,0.81
-ExomeDepth,0.91,0.87,0.89
-GATK-gCNV,0.94,0.92,0.93
-Consensus,0.97,0.95,0.96</textarea>
+        <div id="skillListView" class="preview" style="flex:0.55;border-bottom:1px solid var(--border);">Loading 15 skills...</div>
+        <div class="pane-head">
+          <span>Number-Hallucination Guard &amp; CriticMarkup Patch</span>
+          <button onclick="runNumberGuard()">Verify Numbers &amp; Diff</button>
+        </div>
+        <textarea id="candidateProse" style="flex:0.45;">Across 505 exomes, Consensus achieved precision 0.97 and recall 0.95 (F1 0.96).</textarea>
       </div>
       <div class="pane">
-        <div class="pane-head">
-          <span>Publication SVG Chart (Okabe-Ito Palette)</span>
-          <button onclick="downloadSvg('chartStage','chart.svg')">Download .svg</button>
-        </div>
-        <div id="chartStage" class="svg-stage"></div>
+        <div class="pane-head"><span>Skill Execution Plan, Number Guard &amp; Tracked-Change Patch</span></div>
+        <div id="skillOutput" class="preview">Select any of the 15 offline skills or click "Verify Numbers &amp; Diff".</div>
       </div>
     </div>
   </section>
 
+  <!-- 9. PRIVACY PRE-FLIGHT, QUALITY LINTER, AUDIT & SPINE CALCULATOR -->
   <section id="panel-quality" class="panel">
     <div class="split">
       <div class="pane">
         <div class="pane-head">
-          <span>Writing Quality Linter Controls</span>
+          <span>Privacy Pre-Flight (100% Redaction) &amp; Quality Linter</span>
           <div class="toolbar">
             <select id="lintLocale">
-              <option value="gb">British English (en-GB)</option>
-              <option value="us">American English (en-US)</option>
+              <option value="gb">en-GB</option>
+              <option value="us">en-US</option>
             </select>
-            <button class="primary" onclick="runLint()">Run Linter</button>
-            <button onclick="runAudit()">Round-Trip Audit .docx</button>
+            <button class="primary" onclick="runPrivacyScan()">Privacy Scan</button>
+            <button onclick="runLint()">Lint Prose</button>
+            <button onclick="runAudit()">Audit .docx</button>
           </div>
         </div>
-        <div id="lintResults" class="preview">Click "Run Linter" to analyse the manuscript in the Write tab.</div>
+        <div class="form-grid">
+          <label class="field">Spine Pages
+            <input type="number" id="spinePages" value="300" min="24" max="828">
+          </label>
+          <label class="field">Print Vendor
+            <select id="spineVendor">
+              <option value="kdp">KDP</option>
+              <option value="ingramspark">IngramSpark</option>
+            </select>
+          </label>
+          <label class="field">Paper Stock
+            <select id="spinePaper">
+              <option value="white">White</option>
+              <option value="cream">Cream</option>
+              <option value="standard_color">Standard Color</option>
+              <option value="premium_color">Premium Color</option>
+            </select>
+          </label>
+          <div class="field" style="justify-content:flex-end;">
+            <button onclick="runSpineCalc()">Calculate Spine &amp; Bleed</button>
+          </div>
+        </div>
+        <div id="lintResults" class="preview">Run Privacy Scan, Prose Lint, or Spine Calculator.</div>
       </div>
       <div class="pane">
-        <div class="pane-head"><span>Dual-Engine OpenXML &amp; Parity Audit Report</span></div>
-        <div id="auditResults" class="preview">Click "Round-Trip Audit .docx" to compile and verify OOXML structure, Booktabs tables, and zero LaTeX leaks.</div>
+        <div class="pane-head"><span>Redacted Privacy Report / OpenXML Parity Audit / Print Spec</span></div>
+        <div id="auditResults" class="preview">Results appear here.</div>
       </div>
     </div>
   </section>
 </main>
 
+<!-- WELCOME HUB MODAL -->
+<div class="modal-backdrop" id="welcomeModal">
+  <div class="modal">
+    <div class="modal-head">
+      <span id="welcomeTitle">Quick-Start Welcome Hub</span>
+      <button onclick="closeModal('welcomeModal')">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <p>Choose a starter workspace template — 100% offline, pure Rust <code>std</code>, zero telemetry, <code>MIT OR Apache-2.0</code>.</p>
+      <div class="card-grid">
+        <div class="cork-card">
+          <strong>Academic Thesis &amp; LaTeX</strong>
+          <p>Roman front matter (i..N), Arabic chapters (1..N), OMML equations, dot-leader TOC/LOF/LOT short captions.</p>
+          <button class="primary" onclick="loadTemplate('academic')">Load Thesis Starter</button>
+        </div>
+        <div class="cork-card" style="border-top-color:var(--ok);">
+          <strong>Novel &amp; Scrivener</strong>
+          <p>Focus preset with Plottr timeline, Aeon Chronology age/paradox checks, World Bible, and Corkboard.</p>
+          <button class="primary" onclick="loadTemplate('novel')">Load Novel Starter</button>
+        </div>
+        <div class="cork-card" style="border-top-color:var(--warn);">
+          <strong>Data, Calc &amp; Charts</strong>
+          <p>CSV table, Calc formulas (XLOOKUP/SUMIFS/FILTER), Okabe-Ito SVG charts with LOF short captions.</p>
+          <button class="primary" onclick="loadTemplate('data')">Open Data Studio</button>
+        </div>
+        <div class="cork-card" style="border-top-color:#cc79a7;">
+          <strong>Slides &amp; Defence Deck</strong>
+          <p>Native PresentationML .pptx with Booktabs tables and presenter speaker notes.</p>
+          <button class="primary" onclick="loadTemplate('slides')">Open Slide Studio</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SHORTCUT CHEAT-SHEET MODAL (?) -->
+<div class="modal-backdrop" id="shortcutsModal">
+  <div class="modal" style="max-width:540px;">
+    <div class="modal-head">
+      <span id="shortcutsTitle">Keyboard Shortcuts</span>
+      <button onclick="closeModal('shortcutsModal')">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <table>
+        <tr><th>Shortcut</th><th>Action</th></tr>
+        <tr><td><code>?</code></td><td>Open Shortcut Cheat-Sheet</td></tr>
+        <tr><td><code>Esc</code></td><td>Close active modal</td></tr>
+        <tr><td><code>Ctrl/Cmd + Shift + P</code></td><td>Toggle Paginated A4 Print Preview</td></tr>
+        <tr><td><code>Ctrl/Cmd + `</code></td><td>Insert Inline Code</td></tr>
+        <tr><td><code>Ctrl/Cmd + Shift + K</code></td><td>Insert 10 pt Code Block</td></tr>
+        <tr><td><code>Ctrl/Cmd + Shift + S</code></td><td>Open 350+ Cross-Editor Symbol Picker</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- 350+ 12-CATEGORY SYMBOL PICKER MODAL -->
+<div class="modal-backdrop" id="symbolModal">
+  <div class="modal">
+    <div class="modal-head">
+      <span>Cross-Editor Symbol Picker (350+ Symbols · 12 Categories)</span>
+      <button onclick="closeModal('symbolModal')">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <div class="toolbar" style="margin-bottom:8px;">
+        <input type="text" id="symSearch" placeholder="Search symbol or \latex..." oninput="renderSymbolGrid()" style="flex:1;">
+        <select id="symCat" onchange="renderSymbolGrid()"></select>
+        <select id="symInsertMode">
+          <option value="unicode">Insert Unicode</option>
+          <option value="latex">Insert LaTeX (\cmd)</option>
+        </select>
+      </div>
+      <div id="symCountLine" style="font-size:11.5px;color:var(--muted);"></div>
+      <div id="symGrid" class="sym-grid"></div>
+    </div>
+  </div>
+</div>
+
 <footer>
   <span id="statusLine">Ready — 100% local pure-Rust engine.</span>
-  <span>License: MIT OR Apache-2.0 · Zero External Dependencies</span>
+  <span>MIT OR Apache-2.0 · Zero External Dependencies · 10 pt Code Blocks</span>
 </footer>
 
 <script>
 const $ = (id) => document.getElementById(id);
+let TYPO_DATA = null;
+let SKILLS_DATA = null;
+
 function setStatus(msg) { $('statusLine').textContent = msg; }
 function escHtml(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
+function openModal(id) { $(id).classList.add('open'); }
+function closeModal(id) { $(id).classList.remove('open'); }
+function closeAllModals() {
+  document.querySelectorAll('.modal-backdrop').forEach((m) => m.classList.remove('open'));
+}
+
+function toRoman(num) {
+  if (num <= 0 || num > 3999) return String(num);
+  const map = [[1000,'m'],[900,'cm'],[500,'d'],[400,'cd'],[100,'c'],[90,'xc'],[50,'l'],[40,'xl'],[10,'x'],[9,'ix'],[5,'v'],[4,'iv'],[1,'i']];
+  let n = num, out = '';
+  for (const [v, sym] of map) { while (n >= v) { out += sym; n -= v; } }
+  return out;
+}
 
 $('themeSelect').addEventListener('change', (e) => {
   document.documentElement.setAttribute('data-theme', e.target.value);
-  renderMermaid();
 });
 
-document.querySelectorAll('button.tab').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('button.tab').forEach((b) => b.classList.remove('active'));
-    document.querySelectorAll('section.panel').forEach((p) => p.classList.remove('active'));
-    btn.classList.add('active');
-    $('panel-' + btn.dataset.panel).classList.add('active');
-    if (btn.dataset.panel === 'diagrams') renderMermaid();
-    if (btn.dataset.panel === 'slides') renderSlidesPreview();
-    if (btn.dataset.panel === 'data') renderChart();
+$('localeSelect').addEventListener('change', async (e) => {
+  const loc = e.target.value;
+  try {
+    const res = await fetch('/api/i18n', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locale: loc })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      document.documentElement.setAttribute('lang', data.locale);
+      document.documentElement.setAttribute('dir', data.dir);
+      if (data.strings) {
+        if (data.strings.app_title) $('appTitle').textContent = data.strings.app_title;
+        if (data.strings.export_docx) $('btnExportDocx').textContent = data.strings.export_docx;
+        if (data.strings.welcome_title) $('welcomeTitle').textContent = data.strings.welcome_title;
+        if (data.strings.shortcuts_title) $('shortcutsTitle').textContent = data.strings.shortcuts_title;
+      }
+      setStatus('Locale switched to ' + data.locale + ' (' + data.dir.toUpperCase() + ').');
+    }
+  } catch (_) {}
+});
+
+function applyPreset(preset, btn) {
+  document.querySelectorAll('button.preset').forEach((b) => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  let firstVisible = null;
+  document.querySelectorAll('#mainTabs button.tab').forEach((tab) => {
+    const allowed = (tab.dataset.presets || 'full').split(',');
+    const show = preset === 'full' || allowed.includes(preset);
+    tab.classList.toggle('hidden-tab', !show);
+    if (show && !firstVisible) firstVisible = tab;
   });
+  const active = document.querySelector('#mainTabs button.tab.active');
+  if (active && active.classList.contains('hidden-tab') && firstVisible) {
+    firstVisible.click();
+  }
+  setStatus('Workspace Focus Preset: ' + preset);
+}
+
+function activateTab(panelName) {
+  document.querySelectorAll('#mainTabs button.tab').forEach((b) => {
+    b.classList.toggle('active', b.dataset.panel === panelName);
+  });
+  document.querySelectorAll('section.panel').forEach((p) => {
+    p.classList.toggle('active', p.id === 'panel-' + panelName);
+  });
+  if (panelName === 'diagrams') renderAnnotatedSvg();
+  if (panelName === 'slides') renderSlidesPreview();
+  if (panelName === 'data') renderChart();
+  if (panelName === 'tables') previewComplexTable();
+}
+
+document.querySelectorAll('#mainTabs button.tab').forEach((btn) => {
+  btn.addEventListener('click', () => activateTab(btn.dataset.panel));
 });
 
 function insertSnippet(snippet) {
@@ -437,14 +898,80 @@ function insertSnippet(snippet) {
   const start = ta.selectionStart || 0;
   const end = ta.selectionEnd || 0;
   ta.value = ta.value.slice(0, start) + snippet + ta.value.slice(end);
+  ta.selectionStart = ta.selectionEnd = start + snippet.length;
   ta.focus();
   refreshPreview();
+}
+
+function insertInlineCode() {
+  const ta = $('mdInput');
+  const start = ta.selectionStart || 0;
+  const end = ta.selectionEnd || 0;
+  const sel = ta.value.slice(start, end) || 'inline_code';
+  insertSnippet('`' + sel + '`');
+  setStatus('Inserted inline monospace code.');
+}
+
+function insertCodeBlock() {
+  const lang = $('codeLangPicker').value || 'python';
+  const ta = $('mdInput');
+  const start = ta.selectionStart || 0;
+  const end = ta.selectionEnd || 0;
+  const sel = ta.value.slice(start, end) || '# 10pt monospace code block\nprint("hello hey-ho")';
+  insertSnippet('\n```' + lang + '\n' + sel + '\n```\n');
+  setStatus('Inserted 10pt monospace ' + lang + ' code block.');
+}
+
+function applyTypography() {
+  const fontVal = $('fontPicker').value;
+  const sizeVal = $('fontSizePicker').value;
+  if (fontVal) document.documentElement.style.setProperty('--editor-font', fontVal);
+  if (sizeVal) document.documentElement.style.setProperty('--editor-size', sizeVal + 'pt');
+}
+
+function applyCustomFontSize() {
+  const v = parseFloat($('customFontSize').value);
+  if (!Number.isNaN(v) && v >= 6 && v <= 144) {
+    document.documentElement.style.setProperty('--editor-size', v + 'pt');
+    setStatus('Custom preview font size set to ' + v + ' pt.');
+  }
+}
+
+function openSymbolPicker() {
+  renderSymbolGrid();
+  openModal('symbolModal');
+}
+
+function renderSymbolGrid() {
+  if (!TYPO_DATA || !TYPO_DATA.symbols) return;
+  const q = ($('symSearch').value || '').trim().toLowerCase();
+  const cat = $('symCat').value || 'all';
+  const list = TYPO_DATA.symbols.filter((s) => {
+    const catOk = cat === 'all' || s.c === cat;
+    const qOk = !q || s.n.toLowerCase().includes(q) || s.l.toLowerCase().includes(q) || s.u.includes(q);
+    return catOk && qOk;
+  });
+  $('symCountLine').textContent = 'Showing ' + list.length + ' of ' + TYPO_DATA.symbols.length + ' symbols across 12 categories';
+  $('symGrid').innerHTML = list.slice(0, 200).map((s, idx) =>
+    '<button class="sym-btn" data-idx="' + idx + '" title="' + escHtml(s.n + ' (' + s.l + ')') + '">' +
+    '<span>' + escHtml(s.u) + '</span><small>' + escHtml(s.n) + '</small></button>'
+  ).join('');
+  $('symGrid').querySelectorAll('button.sym-btn').forEach((b, idx) => {
+    b.addEventListener('click', () => {
+      const sym = list[idx];
+      const mode = $('symInsertMode').value;
+      insertSnippet(mode === 'latex' ? sym.l : sym.u);
+      closeModal('symbolModal');
+      setStatus('Inserted symbol ' + sym.u + ' (' + sym.l + ').');
+    });
+  });
 }
 
 async function refreshPreview() {
   const md = $('mdInput').value;
   const words = md.trim() ? md.trim().split(/\s+/).length : 0;
   $('wordCount').textContent = words + ' words';
+  const mode = $('previewMode').value;
   try {
     const res = await fetch('/api/export/html', {
       method: 'POST',
@@ -452,11 +979,187 @@ async function refreshPreview() {
       body: JSON.stringify({ markdown: md, fragment: true })
     });
     if (res.ok) {
-      $('mdPreview').innerHTML = await res.text();
+      const frag = await res.text();
+      if (mode === 'semantic') {
+        $('mdPreview').innerHTML = frag;
+      } else {
+        $('mdPreview').innerHTML = renderPaginatedHtml(md, frag, mode);
+      }
       return;
     }
   } catch (_) {}
   $('mdPreview').innerHTML = '<pre>' + escHtml(md) + '</pre>';
+}
+
+function renderPaginatedHtml(md, htmlFrag, paperMode) {
+  const sections = htmlFrag.split(/<div class="section-marker">[\s\S]*?<\/div>/);
+  const markers = [...md.matchAll(/<!--\s*section:([^>]+)-->/g)].map((m) => m[1]);
+  let fmt = 'arabic', num = 1, orient = 'portrait';
+  let pagesHtml = '<div class="paginated-wrap">';
+  sections.forEach((secHtml, i) => {
+    if (i > 0 && markers[i - 1]) {
+      const m = markers[i - 1];
+      if (m.includes('landscape')) orient = 'landscape';
+      if (m.includes('portrait')) orient = 'portrait';
+      if (m.includes('roman')) fmt = 'roman';
+      else if (m.includes('arabic')) fmt = 'arabic';
+      else if (m.includes('none')) fmt = 'none';
+      const st = m.match(/start=(\d+)/);
+      if (st) num = parseInt(st[1], 10);
+    }
+    if (!secHtml.trim()) return;
+    const label = fmt === 'none' ? '' : (fmt === 'roman' ? toRoman(num) : String(num));
+    const cls = 'print-page ' + (paperMode === 'letter' ? 'letter ' : '') + (orient === 'landscape' ? 'landscape' : '');
+    pagesHtml += '<div class="' + cls + '"><div>' + secHtml + '</div><div class="print-footer"><span>' +
+      paperMode.toUpperCase() + ' · ' + orient + '</span><span>' + escHtml(label) + '</span></div></div>';
+    num += 1;
+  });
+  pagesHtml += '</div>';
+  return pagesHtml;
+}
+
+function previewComplexTable() {
+  const shortCap = $('tblShortCap').value.trim();
+  const fullCap = $('tblFullCap').value.trim();
+  const diag = $('tblDiag').value.trim();
+  const panel = $('tblPanel').value.trim();
+  const note = $('tblNote').value.trim();
+  const lines = $('tblCsvInput').value.trim().split('\n').filter(Boolean);
+  if (!lines.length) return;
+  const rows = lines.map((l) => l.split(',').map((c) => c.trim()));
+  const hdr = rows[0].slice();
+  if (diag.includes('|')) {
+    const [rLbl, cLbl] = diag.split('|');
+    hdr[0] = '\\diagbox{' + rLbl.trim() + '}{' + cLbl.trim() + '}';
+  }
+  let md = '<!-- lot: ' + shortCap + ' -->\n<!-- caption: ' + fullCap + ' -->\n';
+  if (note) md += '<!-- table-note: ' + note + ' -->\n';
+  md += '| ' + hdr.join(' | ') + ' |\n| ' + hdr.map(() => '---').join(' | ') + ' |\n';
+  if (panel) md += '| ' + panel + ' |' + hdr.slice(1).map(() => ' ').join('|') + '|\n';
+  for (const r of rows.slice(1)) md += '| ' + r.join(' | ') + ' |\n';
+  $('tblBuilderPreview').innerHTML = '<h3>Markdown / Word OOXML Source</h3><pre>' + escHtml(md) + '</pre>';
+  return md;
+}
+
+function insertComplexTable() {
+  const md = previewComplexTable();
+  if (md) {
+    insertSnippet('\n' + md + '\n');
+    activateTab('write');
+    setStatus('Inserted complex table with LOT short heading & full caption.');
+  }
+}
+
+function addStencilToSpec() {
+  try {
+    const spec = JSON.parse($('annotSpecInput').value);
+    spec.items = spec.items || [];
+    const st = $('stencilPicker').value;
+    spec.items.push({ type: 'stencil', id: 'st_' + (spec.items.length + 1), stencil: st, x: 60 + (spec.items.length * 40) % 450, y: 180, scale: 1.0 });
+    $('annotSpecInput').value = JSON.stringify(spec, null, 2);
+    renderAnnotatedSvg();
+  } catch (e) { setStatus('Invalid annotator JSON: ' + e.message); }
+}
+
+async function renderAnnotatedSvg() {
+  const res = await fetch('/api/annotate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: $('annotSpecInput').value
+  });
+  if (!res.ok) { $('mmdStage').textContent = 'Error: ' + await res.text(); return; }
+  const data = await res.json();
+  $('mmdStage').innerHTML = data.svg;
+  setStatus('Annotated vector SVG rendered.');
+}
+
+function insertAnnotatedFigure() {
+  const svg = $('mmdStage').innerHTML.trim();
+  const shortCap = $('figShortCap').value.trim();
+  const fullCap = $('figFullCap').value.trim() || shortCap;
+  if (!svg.startsWith('<svg')) { setStatus('Render an SVG first.'); return; }
+  const snippet = '\n<!-- lof: ' + shortCap + ' -->\n![' + fullCap + '](data:image/svg+xml;utf8,' + svg.replace(/\n+/g, '') + ')\n';
+  insertSnippet(snippet);
+  activateTab('write');
+  setStatus('Inserted annotated SVG figure with LOF short heading.');
+}
+
+async function renderMermaid() {
+  const res = await fetch('/api/mermaid', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source: $('mmdInput').value, theme: $('themeSelect').value })
+  });
+  if (!res.ok) { $('mmdStage').textContent = 'Error: ' + await res.text(); return; }
+  const data = await res.json();
+  $('mmdStage').innerHTML = data.svg;
+  setStatus('Mermaid SVG compiled offline.');
+}
+
+async function renderChart() {
+  const res = await fetch('/api/chart', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ csv: $('csvInput').value, kind: $('chartKind').value, title: $('chartShortCap').value || 'Chart' })
+  });
+  if (!res.ok) { $('chartStage').textContent = 'Error: ' + await res.text(); return; }
+  const data = await res.json();
+  $('chartStage').innerHTML = data.svg;
+  setStatus('Okabe-Ito publication chart rendered.');
+}
+
+function insertChartWithLof() {
+  const svg = $('chartStage').innerHTML.trim();
+  const shortCap = $('chartShortCap').value.trim();
+  const fullCap = $('chartFullCap').value.trim() || shortCap;
+  if (!svg.startsWith('<svg')) { setStatus('Render a chart first.'); return; }
+  insertSnippet('\n<!-- lof: ' + shortCap + ' -->\n![' + fullCap + '](data:image/svg+xml;utf8,' + svg.replace(/\n+/g, '') + ')\n');
+  activateTab('write');
+  setStatus('Inserted chart with LOF short heading & full caption.');
+}
+
+async function runCalcFormula() {
+  const res = await fetch('/api/calc', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ csv: $('csvInput').value, formula: $('calcFormula').value })
+  });
+  if (!res.ok) { $('calcOutput').textContent = 'Error: ' + await res.text(); return; }
+  const data = await res.json();
+  $('calcOutput').innerHTML = '<strong>' + escHtml($('calcFormula').value) + '</strong> = <code>' + escHtml(data.display) + '</code>';
+  setStatus('Calc formula evaluated offline.');
+}
+
+async function checkChronologyParadoxes() {
+  const res = await fetch('/api/planning/paradoxes', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: $('planningJson').value
+  });
+  if (!res.ok) { $('planningOutput').textContent = 'Error: ' + await res.text(); return; }
+  const data = await res.json();
+  let html = '<h3>Aeon Chronology Paradoxes (' + data.paradox_count + ')</h3>';
+  if (data.paradox_count === 0) {
+    html += '<div class="issue ok">Zero chronological paradoxes detected.</div>';
+  } else {
+    for (const p of data.paradoxes) {
+      html += '<div class="issue err"><strong>[' + escHtml(p.kind) + ']</strong> ' + escHtml(p.message) + '</div>';
+    }
+  }
+  try {
+    const ws = JSON.parse($('planningJson').value);
+    if (ws.corkboard && ws.corkboard.length) {
+      html += '<h3>Corkboard (' + ws.corkboard.length + ' cards)</h3><div class="card-grid">';
+      for (const c of ws.corkboard) {
+        html += '<div class="cork-card" style="border-top-color:' + escHtml(c.label_color || '#0072B2') + '"><strong>' +
+          escHtml(c.title) + '</strong><p>' + escHtml(c.synopsis || '') + '</p><small>' +
+          escHtml(c.status || 'draft') + ' · ' + (c.word_count || 0) + '/' + (c.word_target || 0) + ' words</small></div>';
+      }
+      html += '</div>';
+    }
+  } catch (_) {}
+  $('planningOutput').innerHTML = html;
+  setStatus('Chronology audit complete.');
 }
 
 function renderSlidesPreview() {
@@ -465,21 +1168,144 @@ function renderSlidesPreview() {
   $('slideCounter').textContent = parts.length + ' slides';
   $('slidePreview').innerHTML = parts.map((chunk, idx) => {
     const lines = chunk.trim().split('\n');
-    const noteLines = [];
-    const bodyLines = [];
-    for (const line of lines) {
-      if (line.trim().startsWith('Note:')) noteLines.push(line.trim().slice(5).trim());
-      else bodyLines.push(line);
+    const notes = [], body = [];
+    for (const l of lines) {
+      if (l.trim().startsWith('Note:')) notes.push(l.trim().slice(5).trim());
+      else body.push(l);
     }
-    return '<div class="slide-card"><div style="font-size:11px;color:var(--muted);margin-bottom:6px;">Slide ' +
-      (idx + 1) + '</div><div>' + escHtml(bodyLines.join('\n')).replace(/\n/g,'<br>') + '</div>' +
-      (noteLines.length ? '<div class="slide-notes" style="margin-top:12px;"><strong>Notes:</strong> ' + escHtml(noteLines.join(' ')) + '</div>' : '') +
-      '</div>';
+    return '<div class="slide-card"><div style="font-size:11px;color:var(--muted);">Slide ' + (idx + 1) + '</div><div>' +
+      escHtml(body.join('\n')).replace(/\n/g,'<br>') + '</div>' +
+      (notes.length ? '<div class="slide-notes" style="margin-top:10px;"><strong>Notes:</strong> ' + escHtml(notes.join(' ')) + '</div>' : '') + '</div>';
   }).join('');
 }
 
+async function runCsl() {
+  const res = await fetch('/api/csl', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source: $('bibInput').value, style: $('bibStyle').value })
+  });
+  if (!res.ok) { $('bibOutput').textContent = 'Error: ' + await res.text(); return; }
+  const data = await res.json();
+  let html = '<h3>CSL 1.0.2 (' + escHtml(data.style) + ')</h3>';
+  html += '<div class="issue ok">In-text sample: <strong>' + escHtml(data.in_text_sample || '') + '</strong></div><ol>';
+  for (const item of data.formatted) html += '<li>' + escHtml(item) + '</li>';
+  html += '</ol>';
+  $('bibOutput').innerHTML = html;
+  setStatus('CSL 1.0.2 references formatted (' + data.count + ' entries).');
+}
+
+async function runSkillPreview() {
+  const res = await fetch('/api/skills/prompt', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      skill: $('skillSelect').value,
+      model: $('modelSelect').value,
+      manuscript: $('mdInput').value
+    })
+  });
+  if (!res.ok) { $('skillOutput').innerHTML = '<div class="issue err">' + escHtml(await res.text()) + '</div>'; return; }
+  const data = await res.json();
+  $('skillOutput').innerHTML = '<div class="issue ok"><strong>Skill #' + data.skill_number + ': ' + escHtml(data.skill_name) + '</strong> · Model: <code>' +
+    escHtml(data.model) + '</code> · Map-Reduce Chunks: ' + data.chunk_count + '</div><pre>' + escHtml(data.system_prompt) + '</pre>';
+  setStatus('Built Map-Reduce plan for skill #' + data.skill_number + '.');
+}
+
+async function runNumberGuard() {
+  const res = await fetch('/api/skills/guard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      evidence: $('mdInput').value,
+      prose: $('candidateProse').value,
+      original: 'Across 505 exomes, ExomeDepth achieved precision 0.91.',
+      revised: $('candidateProse').value
+    })
+  });
+  if (!res.ok) { $('skillOutput').textContent = 'Error: ' + await res.text(); return; }
+  const data = await res.json();
+  $('skillOutput').innerHTML =
+    '<div class="issue ' + (data.guard.passed ? 'ok' : 'err') + '"><strong>Number-Hallucination Guard: ' +
+    (data.guard.passed ? 'PASSED' : 'UNGROUNDED NUMBERS FOUND') + '</strong><br>Verified: ' +
+    escHtml(data.guard.verified_numbers.join(', ')) + '<br>Ungrounded: ' +
+    escHtml(data.guard.ungrounded_numbers.join(', ') || 'None') + '</div>' +
+    '<h3>CriticMarkup Tracked-Change Patch</h3><pre>' + escHtml(data.critic_patch) + '</pre>';
+  setStatus('Number guard & CriticMarkup patch verified.');
+}
+
+async function runPrivacyScan() {
+  const res = await fetch('/api/privacy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: $('mdInput').value })
+  });
+  if (!res.ok) { $('auditResults').textContent = 'Error: ' + await res.text(); return; }
+  const r = await res.json();
+  let html = '<div class="issue ' + (r.passed ? 'ok' : 'err') + '"><strong>Privacy Pre-Flight: ' +
+    (r.passed ? 'CLEAN (0 findings)' : r.finding_count + ' redacted finding(s)') + '</strong></div>';
+  for (const f of r.findings) {
+    html += '<div class="issue err"><strong>[' + escHtml(f.category) + ']</strong> Line ' + f.line + ': <code>' + escHtml(f.redacted_context) + '</code></div>';
+  }
+  $('auditResults').innerHTML = html;
+  setStatus('Privacy pre-flight scan finished.');
+}
+
+async function runLint() {
+  const res = await fetch('/api/lint', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: $('mdInput').value, locale: $('lintLocale').value })
+  });
+  if (!res.ok) return;
+  const r = await res.json();
+  let html = '<div class="metric-grid">' +
+    '<div class="metric-card"><div class="metric-label">Words</div><div class="metric-value">' + r.word_count + '</div></div>' +
+    '<div class="metric-card"><div class="metric-label">Flesch</div><div class="metric-value">' + r.flesch_reading_ease.toFixed(1) + '</div></div>' +
+    '<div class="metric-card"><div class="metric-label">FK Grade</div><div class="metric-value">' + r.flesch_kincaid_grade.toFixed(1) + '</div></div>' +
+    '<div class="metric-card"><div class="metric-label">Issues</div><div class="metric-value">' + r.issues.length + '</div></div></div>';
+  for (const iss of r.issues) html += '<div class="issue"><strong>[' + escHtml(iss.category) + ']</strong> ' + escHtml(iss.message) + '</div>';
+  $('lintResults').innerHTML = html;
+  setStatus('Quality lint complete.');
+}
+
+async function runAudit() {
+  const res = await fetch('/api/audit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ markdown: $('mdInput').value })
+  });
+  if (!res.ok) return;
+  const a = await res.json();
+  let html = '<div class="issue ' + (a.passed ? 'ok' : 'err') + '"><strong>OpenXML Audit: ' + (a.passed ? 'PASSED' : 'FAILED') +
+    '</strong> · XML Parts: ' + a.xml_parts_checked + ' · Tables: ' + a.table_count + ' · pgNumTypes: ' + a.page_num_type_count + '</div>';
+  for (const iss of a.issues) html += '<div class="issue err"><strong>' + escHtml(iss.code) + '</strong>: ' + escHtml(iss.message) + '</div>';
+  $('auditResults').innerHTML = html;
+  setStatus('OpenXML parity audit finished.');
+}
+
+async function runSpineCalc() {
+  const res = await fetch('/api/spine', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      pages: parseInt($('spinePages').value, 10) || 300,
+      vendor: $('spineVendor').value,
+      paper: $('spinePaper').value,
+      trim: '6x9'
+    })
+  });
+  if (!res.ok) { $('auditResults').textContent = 'Error: ' + await res.text(); return; }
+  const s = await res.json();
+  $('auditResults').innerHTML = '<div class="issue ok"><strong>' + escHtml(s.vendor.toUpperCase()) + ' (' + escHtml(s.paper) + ', ' + s.page_count + ' pp)</strong><br>' +
+    'Spine: <strong>' + s.spine_width_in + ' in (' + s.spine_width_mm + ' mm)</strong> · Bleed: ' + s.bleed_in + ' in<br>' +
+    'Full Wrap Cover: ' + s.full_cover_width_in + ' × ' + s.full_cover_height_in + ' in (' + s.cover_width_px_300dpi + ' × ' + s.cover_height_px_300dpi + ' px @ 300 DPI)<br>' +
+    'Spine Text Allowed: ' + (s.spine_text_allowed ? 'YES' : 'NO') + '</div>';
+  setStatus('Paperback spine & bleed calculated.');
+}
+
 async function exportBinary(fmt, filename) {
-  setStatus('Exporting ' + filename + ' via native Rust...');
+  setStatus('Exporting ' + filename + '...');
   const payload = fmt === 'pptx' ? { markdown: $('slideInput').value } :
                   fmt === 'xlsx' ? { csv: $('csvInput').value } :
                                    { markdown: $('mdInput').value };
@@ -495,20 +1321,16 @@ async function exportBinary(fmt, filename) {
 }
 
 async function exportText(fmt, filename) {
-  setStatus('Exporting ' + filename + '...');
   const res = await fetch('/api/export/' + fmt, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ markdown: $('mdInput').value })
   });
-  if (!res.ok) { setStatus('Export failed: ' + await res.text()); return; }
+  if (!res.ok) return;
   const txt = await res.text();
   triggerDownload(new Blob([txt], { type: 'text/plain;charset=utf-8' }), filename);
-  setStatus('Exported ' + filename + ' (' + txt.length + ' chars).');
+  setStatus('Exported ' + filename + '.');
 }
-
-function exportSlides() { exportBinary('pptx', 'slides.pptx'); }
-function exportCsvXlsx() { exportBinary('xlsx', 'data.xlsx'); }
 
 function triggerDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -518,103 +1340,77 @@ function triggerDownload(blob, filename) {
 }
 
 function downloadSvg(stageId, filename) {
-  const svg = $(stageId).innerHTML;
-  triggerDownload(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), filename);
+  triggerDownload(new Blob([$(stageId).innerHTML], { type: 'image/svg+xml;charset=utf-8' }), filename);
 }
 
-async function renderMermaid() {
-  const res = await fetch('/api/mermaid', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ source: $('mmdInput').value, theme: $('themeSelect').value })
-  });
-  if (!res.ok) { $('mmdStage').textContent = 'Error: ' + await res.text(); return; }
-  const data = await res.json();
-  $('mmdStage').innerHTML = data.svg;
-  setStatus('Mermaid diagram compiled offline.');
+function loadTemplate(kind) {
+  closeModal('welcomeModal');
+  if (kind === 'academic') { applyPreset('academic', document.querySelector('[data-preset="academic"]')); activateTab('write'); }
+  else if (kind === 'novel') { applyPreset('novel', document.querySelector('[data-preset="novel"]')); activateTab('planning'); checkChronologyParadoxes(); }
+  else if (kind === 'data') { applyPreset('data', document.querySelector('[data-preset="data"]')); activateTab('data'); }
+  else if (kind === 'slides') { applyPreset('office', document.querySelector('[data-preset="office"]')); activateTab('slides'); }
 }
 
-async function runBibtex() {
-  const res = await fetch('/api/bibtex', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ source: $('bibInput').value, style: $('bibStyle').value, clean: true })
-  });
-  if (!res.ok) { $('bibOutput').textContent = 'Error: ' + await res.text(); return; }
-  const data = await res.json();
-  let html = '<h3>Formatted References (' + escHtml(data.style) + ')</h3><ol>';
-  for (const item of data.formatted) html += '<li>' + escHtml(item) + '</li>';
-  html += '</ol><h3>Cleaned BibTeX</h3><pre>' + escHtml(data.cleaned_bibtex) + '</pre>';
-  html += '<div class="issue ok">Entries parsed: ' + data.count + ' · Duplicate groups: ' + data.duplicates.length + '</div>';
-  $('bibOutput').innerHTML = html;
-  setStatus('BibTeX processed (' + data.count + ' entries).');
-}
-
-async function renderChart() {
-  const res = await fetch('/api/chart', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ csv: $('csvInput').value, kind: $('chartKind').value, title: 'Empirical Benchmark' })
-  });
-  if (!res.ok) { $('chartStage').textContent = 'Error: ' + await res.text(); return; }
-  const data = await res.json();
-  $('chartStage').innerHTML = data.svg;
-  setStatus('Publication SVG chart rendered.');
-}
-
-async function runLint() {
-  const res = await fetch('/api/lint', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: $('mdInput').value, locale: $('lintLocale').value })
-  });
-  if (!res.ok) { $('lintResults').textContent = 'Error: ' + await res.text(); return; }
-  const r = await res.json();
-  let html = '<div class="metric-grid">' +
-    '<div class="metric-card"><div class="metric-label">Words</div><div class="metric-value">' + r.word_count + '</div></div>' +
-    '<div class="metric-card"><div class="metric-label">Flesch Ease</div><div class="metric-value">' + r.flesch_reading_ease.toFixed(1) + '</div></div>' +
-    '<div class="metric-card"><div class="metric-label">FK Grade</div><div class="metric-value">' + r.flesch_kincaid_grade.toFixed(1) + '</div></div>' +
-    '<div class="metric-card"><div class="metric-label">Issues</div><div class="metric-value">' + r.issues.length + '</div></div></div>';
-  if (r.issues.length === 0) {
-    html += '<div class="issue ok">Zero readability, passive-voice, spelling, or terminology issues detected.</div>';
-  } else {
-    for (const iss of r.issues) {
-      html += '<div class="issue"><strong>[' + escHtml(iss.category) + ']</strong> ' + escHtml(iss.message) + '</div>';
-    }
+document.addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+  const inInput = tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT';
+  if (e.key === 'Escape') { closeAllModals(); return; }
+  if (e.key === '?' && !inInput) { e.preventDefault(); openModal('shortcutsModal'); return; }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+    e.preventDefault();
+    $('previewMode').value = $('previewMode').value === 'a4' ? 'semantic' : 'a4';
+    refreshPreview();
+  } else if ((e.ctrlKey || e.metaKey) && e.key === '`') {
+    e.preventDefault(); insertInlineCode();
+  } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'k') {
+    e.preventDefault(); insertCodeBlock();
+  } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 's') {
+    e.preventDefault(); openSymbolPicker();
   }
-  $('lintResults').innerHTML = html;
-  setStatus('Writing quality lint complete.');
-}
-
-async function runAudit() {
-  const res = await fetch('/api/audit', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ markdown: $('mdInput').value })
-  });
-  if (!res.ok) { $('auditResults').textContent = 'Error: ' + await res.text(); return; }
-  const a = await res.json();
-  let html = '<div class="issue ' + (a.passed ? 'ok' : 'err') + '"><strong>Status: ' + (a.passed ? 'PASSED' : 'FAILED') + '</strong> · XML Parts: ' + a.xml_parts_checked + ' · Tables: ' + a.table_count + ' · Word Ratio: ' + a.word_ratio.toFixed(2) + '</div>';
-  for (const iss of a.issues) {
-    html += '<div class="issue err"><strong>' + escHtml(iss.code) + '</strong>: ' + escHtml(iss.message) + '</div>';
-  }
-  $('auditResults').innerHTML = html;
-  setStatus('OpenXML parity audit finished.');
-}
+});
 
 $('mdInput').addEventListener('input', refreshPreview);
 $('slideInput').addEventListener('input', renderSlidesPreview);
 
 (async () => {
   try {
-    const res = await fetch('/api/health');
-    if (res.ok) {
-      const h = await res.json();
+    const [hRes, tRes, sRes] = await Promise.all([
+      fetch('/api/health'),
+      fetch('/api/typography'),
+      fetch('/api/skills')
+    ]);
+    if (hRes.ok) {
+      const h = await hRes.json();
       $('healthBadge').textContent = '127.0.0.1 v' + h.version + ' · Offline';
+    }
+    if (tRes.ok) {
+      TYPO_DATA = await tRes.json();
+      $('fontPicker').innerHTML = TYPO_DATA.fonts.map((f) =>
+        '<option value="' + escHtml(f.css_stack) + '">' + escHtml(f.name) + (f.is_office_alias ? ' (Alias)' : '') + '</option>'
+      ).join('');
+      $('fontSizePicker').innerHTML = TYPO_DATA.font_sizes_pt.map((pt) =>
+        '<option value="' + pt + '"' + (pt === 11 ? ' selected' : '') + '>' + pt + ' pt</option>'
+      ).join('');
+      $('codeLangPicker').innerHTML = TYPO_DATA.code_languages.map((l) =>
+        '<option value="' + escHtml(l) + '">' + escHtml(l) + '</option>'
+      ).join('');
+      $('symCat').innerHTML = '<option value="all">All 12 Categories (' + TYPO_DATA.symbol_count + ')</option>' +
+        TYPO_DATA.symbol_categories.map((c) => '<option value="' + escHtml(c) + '">' + escHtml(c) + '</option>').join('');
+    }
+    if (sRes.ok) {
+      SKILLS_DATA = await sRes.json();
+      $('skillSelect').innerHTML = SKILLS_DATA.skills.map((s) =>
+        '<option value="' + s.number + '">#' + s.number + ' ' + escHtml(s.name) + '</option>'
+      ).join('');
+      $('skillListView').innerHTML = SKILLS_DATA.skills.map((s) =>
+        '<div class="issue ok"><strong>#' + s.number + ' ' + escHtml(s.name) + '</strong> (' + escHtml(s.category) + ' · ' + escHtml(s.recommended_model) + ')' +
+        (s.enforces_number_guard ? ' · Number-Guard' : '') + '</div>'
+      ).join('');
     }
   } catch (_) {}
   refreshPreview();
   renderSlidesPreview();
+  previewComplexTable();
 })();
 </script>
 </body>

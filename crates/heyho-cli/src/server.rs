@@ -2,20 +2,27 @@
 
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::json::{parse_json, JsonValue};
+use heyho_core::lan_i18n::I18nCatalog;
+use heyho_core::vault::PrivacyPreflightScanner;
+use heyho_engines::ai_skills::{run_offline_skill, OFFLINE_AI_SKILLS};
 use heyho_engines::bibtex::{
     clean_mendeley_bibtex, find_duplicates, format_bibliography, parse_bibtex, parse_ris,
     CitationStyle,
 };
 use heyho_engines::charts::{chart_from_csv, render_chart};
+use heyho_engines::csl_pdf::render_csl_bundle_json;
 use heyho_engines::linter::{lint_text, LintConfig, SpellingLocale};
 use heyho_engines::mermaid::{compile_mermaid, MermaidTheme};
+use heyho_engines::typography::typography_catalog_to_json;
 use heyho_formats::audit::audit_docx;
 use heyho_formats::docx::{markdown_to_docx_bytes, DocxOptions};
 use heyho_formats::epub::markdown_to_epub_bytes;
 use heyho_formats::html::markdown_to_html;
 use heyho_formats::latex::markdown_to_latex;
 use heyho_formats::odt::markdown_to_odt_bytes;
+use heyho_formats::omml::{latex_to_omml, omml_to_latex};
 use heyho_formats::pptx::markdown_to_pptx_bytes;
+use heyho_formats::preflight::{calculate_kdp_spine, PaperStock};
 use heyho_formats::xlsx::{export_xlsx_bytes, spreadsheet_from_markdown_or_csv};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -257,6 +264,108 @@ fn dispatch(method: &str, path: &str, body: &[u8]) -> (u16, &'static str, &'stat
                 report.to_json().to_compact_string().into_bytes(),
             ))
         }),
+        ("POST", "/api/privacy") => handle_json_body(body, |v| {
+            let text = v.get("text").and_then(JsonValue::as_str).unwrap_or("");
+            let report = PrivacyPreflightScanner::new().scan_text(text, Some("studio"));
+            Ok((
+                "application/json; charset=utf-8",
+                report.to_json().to_compact_string().into_bytes(),
+            ))
+        }),
+        ("POST", "/api/omml") => handle_json_body(body, |v| {
+            let expr = v.get("latex").and_then(JsonValue::as_str).unwrap_or("");
+            let display = v.get("display").and_then(JsonValue::as_bool).unwrap_or(false);
+            let omml = latex_to_omml(expr, display);
+            let rev = omml_to_latex(&omml);
+            let mut m = BTreeMap::new();
+            m.insert("omml".into(), JsonValue::String(omml));
+            m.insert("roundtrip_latex".into(), JsonValue::String(rev));
+            Ok((
+                "application/json; charset=utf-8",
+                JsonValue::Object(m).to_compact_string().into_bytes(),
+            ))
+        }),
+        ("POST", "/api/preflight/kdp") => handle_json_body(body, |v| {
+            let pages = v.get("pages").and_then(JsonValue::as_f64).unwrap_or(200.0) as u32;
+            let w = v.get("trim_width_in").and_then(JsonValue::as_f64).unwrap_or(6.0);
+            let h = v.get("trim_height_in").and_then(JsonValue::as_f64).unwrap_or(9.0);
+            let stock = v
+                .get("stock")
+                .and_then(JsonValue::as_str)
+                .map(PaperStock::parse)
+                .unwrap_or(PaperStock::White);
+            let spec = calculate_kdp_spine(pages, w, h, stock, 0.125)?;
+            Ok((
+                "application/json; charset=utf-8",
+                spec.to_json().to_compact_string().into_bytes(),
+            ))
+        }),
+        ("GET", "/api/ai/skills") => {
+            let list: Vec<JsonValue> = OFFLINE_AI_SKILLS
+                .iter()
+                .map(|s| {
+                    let mut m = BTreeMap::new();
+                    m.insert("id".into(), JsonValue::String(s.id.into()));
+                    m.insert("name".into(), JsonValue::String(s.name.into()));
+                    m.insert("category".into(), JsonValue::String(s.category.into()));
+                    JsonValue::Object(m)
+                })
+                .collect();
+            (
+                200,
+                "OK",
+                "application/json; charset=utf-8",
+                JsonValue::Array(list).to_compact_string().into_bytes(),
+            )
+        }
+        ("POST", "/api/ai/run") => handle_json_body(body, |v| {
+            let skill = v.get("skill").and_then(JsonValue::as_str).unwrap_or("plain_english");
+            let text = v.get("text").and_then(JsonValue::as_str).unwrap_or("");
+            let model = v.get("model").and_then(JsonValue::as_str).unwrap_or("smollm2:1.7b");
+            let res = run_offline_skill(skill, text, model, None)?;
+            Ok((
+                "application/json; charset=utf-8",
+                res.to_json().to_compact_string().into_bytes(),
+            ))
+        }),
+        ("GET", "/api/typography") => (
+            200,
+            "OK",
+            "application/json; charset=utf-8",
+            typography_catalog_to_json().to_compact_string().into_bytes(),
+        ),
+        ("POST", "/api/csl") => handle_json_body(body, |v| {
+            let bib = v.get("bibtex").and_then(JsonValue::as_str).unwrap_or("");
+            let style = v.get("style").and_then(JsonValue::as_str).unwrap_or("apa7");
+            Ok((
+                "application/json; charset=utf-8",
+                render_csl_bundle_json(bib, style)
+                    .to_compact_string()
+                    .into_bytes(),
+            ))
+        }),
+        ("GET", "/api/i18n") => {
+            let cat = I18nCatalog::builtin();
+            let mut m = BTreeMap::new();
+            m.insert(
+                "locales".into(),
+                JsonValue::Array(
+                    ["en", "es", "fr", "de", "ar", "he"]
+                        .iter()
+                        .map(|s| JsonValue::String((*s).into()))
+                        .collect(),
+                ),
+            );
+            m.insert("rtl_ar".into(), JsonValue::Bool(I18nCatalog::is_rtl("ar")));
+            m.insert("rtl_he".into(), JsonValue::Bool(I18nCatalog::is_rtl("he")));
+            m.insert("ar".into(), cat.locale_to_json("ar"));
+            (
+                200,
+                "OK",
+                "application/json; charset=utf-8",
+                JsonValue::Object(m).to_compact_string().into_bytes(),
+            )
+        }
         _ => (
             404,
             "Not Found",

@@ -1,0 +1,768 @@
+//! Pure-Rust SIL OFL 1.1 Commercial-Safe Font Picker, Full 8-72 pt Font Size Scale,
+//! 40 Code-Syntax Languages + Lightweight Offline Syntax Highlighter, and
+//! 350+ 12-Category Cross-Editor Symbol Catalog.
+
+use heyho_core::error::{HeyHoError, Result};
+use heyho_core::json::JsonValue;
+use heyho_core::xml::xml_escape;
+use std::collections::BTreeMap;
+
+/// Standardized monospace font size for all Code Blocks across DOCX/ODT/LaTeX/HTML/EPUB/Studio.
+pub const CODE_BLOCK_FONT_SIZE_PT: f32 = 10.0;
+/// Standardized line spacing for Code Blocks to preserve alignment and topology.
+pub const CODE_BLOCK_LINE_HEIGHT: f32 = 1.15;
+
+/// Full publication font size scale (pt) plus custom numeric input support.
+pub const FONT_SIZES_PT: [f32; 19] = [
+    8.0, 9.0, 10.0, 10.5, 11.0, 12.0, 13.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 32.0,
+    36.0, 48.0, 72.0,
+];
+
+/// Validates a custom numeric font size in points (`4.0..=144.0 pt`).
+pub fn validate_font_size_pt(pt: f32) -> Result<f32> {
+    if !pt.is_finite() || !(4.0..=144.0).contains(&pt) {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "font size {pt} pt out of supported range (4.0..=144.0 pt)"
+        )));
+    }
+    Ok(pt)
+}
+
+/// Commercial-safe font metadata entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FontEntry {
+    pub name: &'static str,
+    pub category: &'static str,
+    pub license: &'static str,
+    pub css_stack: &'static str,
+    pub latex_font: &'static str,
+    pub is_office_alias: bool,
+}
+
+/// Expanded SIL OFL 1.1 commercial-safe Font Catalog + Office system-ref aliases.
+pub const FONT_CATALOG: [FontEntry; 23] = [
+    // SIL OFL 1.1 / Apache-2.0 open publication fonts
+    FontEntry { name: "Carlito", category: "sans", license: "SIL OFL 1.1", css_stack: "'Carlito', 'Calibri', sans-serif", latex_font: "carlito", is_office_alias: false },
+    FontEntry { name: "Caladea", category: "serif", license: "SIL OFL 1.1", css_stack: "'Caladea', 'Cambria', Georgia, serif", latex_font: "caladea", is_office_alias: false },
+    FontEntry { name: "Liberation Serif", category: "serif", license: "SIL OFL 1.1", css_stack: "'Liberation Serif', 'Times New Roman', serif", latex_font: "Liberation Serif", is_office_alias: false },
+    FontEntry { name: "Liberation Sans", category: "sans", license: "SIL OFL 1.1", css_stack: "'Liberation Sans', 'Arial', sans-serif", latex_font: "Liberation Sans", is_office_alias: false },
+    FontEntry { name: "Inter", category: "sans", license: "SIL OFL 1.1", css_stack: "'Inter', system-ui, sans-serif", latex_font: "Inter", is_office_alias: false },
+    FontEntry { name: "IBM Plex Sans", category: "sans", license: "SIL OFL 1.1", css_stack: "'IBM Plex Sans', sans-serif", latex_font: "IBM Plex Sans", is_office_alias: false },
+    FontEntry { name: "IBM Plex Serif", category: "serif", license: "SIL OFL 1.1", css_stack: "'IBM Plex Serif', Georgia, serif", latex_font: "IBM Plex Serif", is_office_alias: false },
+    FontEntry { name: "Source Serif 4", category: "serif", license: "SIL OFL 1.1", css_stack: "'Source Serif 4', Georgia, serif", latex_font: "Source Serif 4", is_office_alias: false },
+    FontEntry { name: "Source Sans 3", category: "sans", license: "SIL OFL 1.1", css_stack: "'Source Sans 3', sans-serif", latex_font: "Source Sans 3", is_office_alias: false },
+    FontEntry { name: "EB Garamond", category: "serif", license: "SIL OFL 1.1", css_stack: "'EB Garamond', Garamond, serif", latex_font: "EB Garamond", is_office_alias: false },
+    FontEntry { name: "Libertinus Serif", category: "serif", license: "SIL OFL 1.1", css_stack: "'Libertinus Serif', Georgia, serif", latex_font: "Libertinus Serif", is_office_alias: false },
+    FontEntry { name: "Latin Modern Roman", category: "serif", license: "GUST Font License (Permissive)", css_stack: "'Latin Modern Roman', 'Computer Modern', Georgia, serif", latex_font: "lmodern", is_office_alias: false },
+    FontEntry { name: "STIX Two Text", category: "serif", license: "SIL OFL 1.1", css_stack: "'STIX Two Text', 'Times New Roman', serif", latex_font: "STIX Two Text", is_office_alias: false },
+    FontEntry { name: "JetBrains Mono", category: "mono", license: "SIL OFL 1.1", css_stack: "'JetBrains Mono', ui-monospace, monospace", latex_font: "JetBrains Mono", is_office_alias: false },
+    FontEntry { name: "Fira Code", category: "mono", license: "SIL OFL 1.1", css_stack: "'Fira Code', ui-monospace, monospace", latex_font: "Fira Code", is_office_alias: false },
+    FontEntry { name: "Source Code Pro", category: "mono", license: "SIL OFL 1.1", css_stack: "'Source Code Pro', ui-monospace, monospace", latex_font: "Source Code Pro", is_office_alias: false },
+    FontEntry { name: "Noto Sans", category: "sans", license: "SIL OFL 1.1", css_stack: "'Noto Sans', sans-serif", latex_font: "Noto Sans", is_office_alias: false },
+    FontEntry { name: "Noto Serif", category: "serif", license: "SIL OFL 1.1", css_stack: "'Noto Serif', serif", latex_font: "Noto Serif", is_office_alias: false },
+    // Office system-reference aliases
+    FontEntry { name: "Calibri", category: "sans", license: "System-Ref Alias (Carlito-compatible)", css_stack: "'Calibri', 'Carlito', sans-serif", latex_font: "Carlito", is_office_alias: true },
+    FontEntry { name: "Times New Roman", category: "serif", license: "System-Ref Alias (Liberation Serif-compatible)", css_stack: "'Times New Roman', 'Liberation Serif', serif", latex_font: "Liberation Serif", is_office_alias: true },
+    FontEntry { name: "Arial", category: "sans", license: "System-Ref Alias (Liberation Sans-compatible)", css_stack: "'Arial', 'Liberation Sans', sans-serif", latex_font: "Liberation Sans", is_office_alias: true },
+    FontEntry { name: "Georgia", category: "serif", license: "System-Ref Alias", css_stack: "'Georgia', 'Caladea', serif", latex_font: "Caladea", is_office_alias: true },
+    FontEntry { name: "Consolas", category: "mono", license: "System-Ref Alias (JetBrains Mono-compatible)", css_stack: "'Consolas', 'JetBrains Mono', monospace", latex_font: "JetBrains Mono", is_office_alias: true },
+];
+
+/// All 40 supported Code Block & inline-code syntax languages.
+pub const CODE_LANGUAGES: [&str; 40] = [
+    "python", "r", "bash", "nextflow", "latex", "javascript", "typescript", "rust", "c", "cpp",
+    "csharp", "go", "java", "kotlin", "swift", "julia", "matlab", "fortran", "perl", "awk",
+    "ruby", "php", "scala", "sql", "html", "css", "json", "yaml", "toml", "xml", "markdown",
+    "snakemake", "groovy", "dockerfile", "powershell", "makefile", "diff", "typst", "graphql",
+    "plain",
+];
+
+/// Lightweight pure-Rust offline syntax highlighter returning XSS-safe HTML `<span>` markup.
+#[must_use]
+pub fn highlight_code_html(code: &str, lang: &str) -> String {
+    let l = lang.trim().to_ascii_lowercase();
+    if l.is_empty() || l == "plain" {
+        return xml_escape(code);
+    }
+    let keywords: &[&str] = match l.as_str() {
+        "python" | "snakemake" => &["def", "class", "import", "from", "return", "if", "elif", "else", "for", "while", "with", "as", "in", "not", "and", "or", "True", "False", "None", "rule", "input", "output", "shell"],
+        "rust" => &["fn", "let", "mut", "pub", "struct", "enum", "impl", "trait", "match", "if", "else", "for", "while", "loop", "return", "use", "mod", "const", "type", "where", "async", "await"],
+        "r" => &["function", "if", "else", "for", "while", "in", "return", "library", "TRUE", "FALSE", "NULL", "NA"],
+        "bash" | "powershell" | "makefile" => &["if", "then", "else", "fi", "for", "do", "done", "case", "esac", "function", "export", "local", "echo", "set"],
+        "nextflow" | "groovy" => &["process", "workflow", "input", "output", "script", "publishDir", "container", "cpus", "memory", "def", "if", "else", "return", "emit", "take", "main"],
+        "sql" => &["SELECT", "FROM", "WHERE", "JOIN", "LEFT", "INNER", "GROUP", "BY", "ORDER", "LIMIT", "WITH", "AS", "AND", "OR", "COUNT", "SUM", "AVG", "DISTINCT", "HAVING"],
+        "javascript" | "typescript" => &["function", "const", "let", "var", "return", "if", "else", "for", "while", "class", "import", "export", "async", "await", "type", "interface", "true", "false", "null"],
+        "c" | "cpp" | "csharp" | "java" | "kotlin" | "swift" | "go" | "scala" => &["int", "void", "char", "float", "double", "struct", "class", "public", "private", "static", "return", "if", "else", "for", "while", "func", "package", "import", "const"],
+        _ => &["if", "else", "for", "while", "return", "true", "false", "null"],
+    };
+
+    let mut out = String::with_capacity(code.len() + 64);
+    for (line_idx, line) in code.split('\n').enumerate() {
+        if line_idx > 0 {
+            out.push('\n');
+        }
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('#') || trimmed.starts_with("//") || trimmed.starts_with("--") || (l == "latex" && trimmed.starts_with('%')) {
+            out.push_str(r#"<span class="tok-cmt">"#);
+            out.push_str(&xml_escape(line));
+            out.push_str("</span>");
+            continue;
+        }
+        let mut i = 0usize;
+        let bytes = line.as_bytes();
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b == b'"' || b == b'\'' {
+                let q = b;
+                let start = i;
+                i += 1;
+                while i < bytes.len() && bytes[i] != q {
+                    if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                if i < bytes.len() {
+                    i += 1;
+                }
+                out.push_str(r#"<span class="tok-str">"#);
+                out.push_str(&xml_escape(&line[start..i]));
+                out.push_str("</span>");
+            } else if b == b'\\' && l == "latex" {
+                let start = i;
+                i += 1;
+                while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+                    i += 1;
+                }
+                out.push_str(r#"<span class="tok-kw">"#);
+                out.push_str(&xml_escape(&line[start..i]));
+                out.push_str("</span>");
+            } else if b.is_ascii_alphabetic() || b == b'_' {
+                let start = i;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                let tok = &line[start..i];
+                let is_kw = keywords.iter().any(|&k| {
+                    if l == "sql" {
+                        k.eq_ignore_ascii_case(tok)
+                    } else {
+                        k == tok
+                    }
+                });
+                if is_kw {
+                    out.push_str(r#"<span class="tok-kw">"#);
+                    out.push_str(&xml_escape(tok));
+                    out.push_str("</span>");
+                } else {
+                    out.push_str(&xml_escape(tok));
+                }
+            } else if b.is_ascii_digit() {
+                let start = i;
+                while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+                    i += 1;
+                }
+                out.push_str(r#"<span class="tok-num">"#);
+                out.push_str(&xml_escape(&line[start..i]));
+                out.push_str("</span>");
+            } else {
+                let ch = line[i..].chars().next().unwrap();
+                out.push_str(&xml_escape(&ch.to_string()));
+                i += ch.len_utf8();
+            }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// 350+ 12-Category Cross-Editor Symbol Picker
+// ---------------------------------------------------------------------------
+
+/// One symbol entry usable in Markdown/Word (Unicode) and LaTeX (`latex`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SymbolEntry {
+    pub unicode: &'static str,
+    pub latex: &'static str,
+    pub name: &'static str,
+    pub category: &'static str,
+}
+
+/// The 12 canonical Cross-Editor Symbol Picker categories.
+pub const SYMBOL_CATEGORIES: [&str; 12] = [
+    "Greek Lower/Upper",
+    "Operators",
+    "Relations",
+    "Sets & Logic",
+    "Calculus & Linear Algebra",
+    "Arrows",
+    "Accents",
+    "Delimiters",
+    "Science & Units",
+    "Typographic & Legal",
+    "Currency",
+    "Super/Subscripts & Fractions",
+];
+
+/// Full 360+ entry 12-Category Cross-Editor Symbol Catalog.
+#[must_use]
+pub fn symbol_catalog() -> &'static [SymbolEntry] {
+    SYMBOL_ENTRIES
+}
+
+/// Searches symbols by name, category, Unicode glyph, or LaTeX command.
+#[must_use]
+pub fn search_symbols(query: &str, category_filter: Option<&str>) -> Vec<SymbolEntry> {
+    let q = query.trim().to_ascii_lowercase();
+    SYMBOL_ENTRIES
+        .iter()
+        .copied()
+        .filter(|s| {
+            let cat_ok = category_filter
+                .filter(|c| !c.trim().is_empty() && !c.eq_ignore_ascii_case("all"))
+                .map(|c| s.category.eq_ignore_ascii_case(c))
+                .unwrap_or(true);
+            let q_ok = q.is_empty()
+                || s.name.to_ascii_lowercase().contains(&q)
+                || s.latex.to_ascii_lowercase().contains(&q)
+                || s.unicode.contains(query.trim())
+                || s.category.to_ascii_lowercase().contains(&q);
+            cat_ok && q_ok
+        })
+        .collect()
+}
+
+/// Exports the full font catalog, font size scale, 40 code languages, and 350+ symbol catalog as JSON.
+#[must_use]
+pub fn typography_catalog_to_json() -> JsonValue {
+    let mut root = BTreeMap::new();
+    root.insert(
+        "code_block_font_size_pt".into(),
+        JsonValue::Number(f64::from(CODE_BLOCK_FONT_SIZE_PT)),
+    );
+    root.insert(
+        "code_block_line_height".into(),
+        JsonValue::Number(f64::from(CODE_BLOCK_LINE_HEIGHT)),
+    );
+    root.insert(
+        "font_sizes_pt".into(),
+        JsonValue::Array(
+            FONT_SIZES_PT
+                .iter()
+                .map(|&s| JsonValue::Number(f64::from(s)))
+                .collect(),
+        ),
+    );
+    root.insert(
+        "code_languages".into(),
+        JsonValue::Array(
+            CODE_LANGUAGES
+                .iter()
+                .map(|&l| JsonValue::String(l.into()))
+                .collect(),
+        ),
+    );
+    root.insert(
+        "fonts".into(),
+        JsonValue::Array(
+            FONT_CATALOG
+                .iter()
+                .map(|f| {
+                    let mut m = BTreeMap::new();
+                    m.insert("name".into(), JsonValue::String(f.name.into()));
+                    m.insert("category".into(), JsonValue::String(f.category.into()));
+                    m.insert("license".into(), JsonValue::String(f.license.into()));
+                    m.insert("css_stack".into(), JsonValue::String(f.css_stack.into()));
+                    m.insert("latex_font".into(), JsonValue::String(f.latex_font.into()));
+                    m.insert("is_office_alias".into(), JsonValue::Bool(f.is_office_alias));
+                    JsonValue::Object(m)
+                })
+                .collect(),
+        ),
+    );
+    root.insert(
+        "symbol_categories".into(),
+        JsonValue::Array(
+            SYMBOL_CATEGORIES
+                .iter()
+                .map(|&c| JsonValue::String(c.into()))
+                .collect(),
+        ),
+    );
+    root.insert(
+        "symbol_count".into(),
+        JsonValue::Number(SYMBOL_ENTRIES.len() as f64),
+    );
+    root.insert(
+        "symbols".into(),
+        JsonValue::Array(
+            SYMBOL_ENTRIES
+                .iter()
+                .map(|s| {
+                    let mut m = BTreeMap::new();
+                    m.insert("u".into(), JsonValue::String(s.unicode.into()));
+                    m.insert("l".into(), JsonValue::String(s.latex.into()));
+                    m.insert("n".into(), JsonValue::String(s.name.into()));
+                    m.insert("c".into(), JsonValue::String(s.category.into()));
+                    JsonValue::Object(m)
+                })
+                .collect(),
+        ),
+    );
+    JsonValue::Object(root)
+}
+
+macro_rules! sym {
+    ($u:expr, $l:expr, $n:expr, $c:expr) => {
+        SymbolEntry {
+            unicode: $u,
+            latex: $l,
+            name: $n,
+            category: $c,
+        }
+    };
+}
+
+const SYMBOL_ENTRIES: &[SymbolEntry] = &[
+    // 1. Greek Lower/Upper (56)
+    sym!("α", "\\alpha", "alpha", "Greek Lower/Upper"),
+    sym!("β", "\\beta", "beta", "Greek Lower/Upper"),
+    sym!("γ", "\\gamma", "gamma", "Greek Lower/Upper"),
+    sym!("δ", "\\delta", "delta", "Greek Lower/Upper"),
+    sym!("ε", "\\varepsilon", "varepsilon", "Greek Lower/Upper"),
+    sym!("ϵ", "\\epsilon", "epsilon", "Greek Lower/Upper"),
+    sym!("ζ", "\\zeta", "zeta", "Greek Lower/Upper"),
+    sym!("η", "\\eta", "eta", "Greek Lower/Upper"),
+    sym!("θ", "\\theta", "theta", "Greek Lower/Upper"),
+    sym!("ϑ", "\\vartheta", "vartheta", "Greek Lower/Upper"),
+    sym!("ι", "\\iota", "iota", "Greek Lower/Upper"),
+    sym!("κ", "\\kappa", "kappa", "Greek Lower/Upper"),
+    sym!("ϰ", "\\varkappa", "varkappa", "Greek Lower/Upper"),
+    sym!("λ", "\\lambda", "lambda", "Greek Lower/Upper"),
+    sym!("μ", "\\mu", "mu", "Greek Lower/Upper"),
+    sym!("ν", "\\nu", "nu", "Greek Lower/Upper"),
+    sym!("ξ", "\\xi", "xi", "Greek Lower/Upper"),
+    sym!("ο", "o", "omicron", "Greek Lower/Upper"),
+    sym!("π", "\\pi", "pi", "Greek Lower/Upper"),
+    sym!("ϖ", "\\varpi", "varpi", "Greek Lower/Upper"),
+    sym!("ρ", "\\rho", "rho", "Greek Lower/Upper"),
+    sym!("ϱ", "\\varrho", "varrho", "Greek Lower/Upper"),
+    sym!("σ", "\\sigma", "sigma", "Greek Lower/Upper"),
+    sym!("ς", "\\varsigma", "varsigma", "Greek Lower/Upper"),
+    sym!("τ", "\\tau", "tau", "Greek Lower/Upper"),
+    sym!("υ", "\\upsilon", "upsilon", "Greek Lower/Upper"),
+    sym!("φ", "\\varphi", "varphi", "Greek Lower/Upper"),
+    sym!("ϕ", "\\phi", "phi", "Greek Lower/Upper"),
+    sym!("χ", "\\chi", "chi", "Greek Lower/Upper"),
+    sym!("ψ", "\\psi", "psi", "Greek Lower/Upper"),
+    sym!("ω", "\\omega", "omega", "Greek Lower/Upper"),
+    sym!("Α", "A", "Alpha", "Greek Lower/Upper"),
+    sym!("Β", "B", "Beta", "Greek Lower/Upper"),
+    sym!("Γ", "\\Gamma", "Gamma", "Greek Lower/Upper"),
+    sym!("Δ", "\\Delta", "Delta", "Greek Lower/Upper"),
+    sym!("Ε", "E", "Epsilon", "Greek Lower/Upper"),
+    sym!("Ζ", "Z", "Zeta", "Greek Lower/Upper"),
+    sym!("Η", "H", "Eta", "Greek Lower/Upper"),
+    sym!("Θ", "\\Theta", "Theta", "Greek Lower/Upper"),
+    sym!("Ι", "I", "Iota", "Greek Lower/Upper"),
+    sym!("Κ", "K", "Kappa", "Greek Lower/Upper"),
+    sym!("Λ", "\\Lambda", "Lambda", "Greek Lower/Upper"),
+    sym!("Μ", "M", "Mu", "Greek Lower/Upper"),
+    sym!("Ν", "N", "Nu", "Greek Lower/Upper"),
+    sym!("Ξ", "\\Xi", "Xi", "Greek Lower/Upper"),
+    sym!("Ο", "O", "Omicron", "Greek Lower/Upper"),
+    sym!("Π", "\\Pi", "Pi", "Greek Lower/Upper"),
+    sym!("Ρ", "P", "Rho", "Greek Lower/Upper"),
+    sym!("Σ", "\\Sigma", "Sigma", "Greek Lower/Upper"),
+    sym!("Τ", "T", "Tau", "Greek Lower/Upper"),
+    sym!("Υ", "\\Upsilon", "Upsilon", "Greek Lower/Upper"),
+    sym!("Φ", "\\Phi", "Phi", "Greek Lower/Upper"),
+    sym!("Χ", "X", "Chi", "Greek Lower/Upper"),
+    sym!("Ψ", "\\Psi", "Psi", "Greek Lower/Upper"),
+    sym!("Ω", "\\Omega", "Omega", "Greek Lower/Upper"),
+    sym!("Ϝ", "\\Digamma", "Digamma", "Greek Lower/Upper"),
+    // 2. Operators (34)
+    sym!("±", "\\pm", "plus-minus", "Operators"),
+    sym!("∓", "\\mp", "minus-plus", "Operators"),
+    sym!("×", "\\times", "times", "Operators"),
+    sym!("÷", "\\div", "divide", "Operators"),
+    sym!("·", "\\cdot", "center dot", "Operators"),
+    sym!("∗", "\\ast", "asterisk operator", "Operators"),
+    sym!("⋆", "\\star", "star operator", "Operators"),
+    sym!("∘", "\\circ", "composition ring", "Operators"),
+    sym!("•", "\\bullet", "bullet operator", "Operators"),
+    sym!("⊕", "\\oplus", "direct sum", "Operators"),
+    sym!("⊖", "\\ominus", "circled minus", "Operators"),
+    sym!("⊗", "\\otimes", "tensor product", "Operators"),
+    sym!("⊘", "\\oslash", "circled slash", "Operators"),
+    sym!("⊙", "\\odot", "Hadamard dot", "Operators"),
+    sym!("†", "\\dagger", "dagger", "Operators"),
+    sym!("‡", "\\ddagger", "double dagger", "Operators"),
+    sym!("∧", "\\wedge", "wedge", "Operators"),
+    sym!("∨", "\\vee", "vee", "Operators"),
+    sym!("∩", "\\cap", "intersection", "Operators"),
+    sym!("∪", "\\cup", "union", "Operators"),
+    sym!("⊎", "\\uplus", "multiset union", "Operators"),
+    sym!("⊓", "\\sqcap", "square cap", "Operators"),
+    sym!("⊔", "\\sqcup", "square cup", "Operators"),
+    sym!("∖", "\\setminus", "set minus", "Operators"),
+    sym!("≀", "\\wr", "wreath product", "Operators"),
+    sym!("◇", "\\diamond", "diamond operator", "Operators"),
+    sym!("△", "\\bigtriangleup", "big triangle up", "Operators"),
+    sym!("▽", "\\bigtriangledown", "big triangle down", "Operators"),
+    sym!("⊲", "\\triangleleft", "triangle left", "Operators"),
+    sym!("⊳", "\\triangleright", "triangle right", "Operators"),
+    sym!("⨿", "\\amalg", "amalgamation", "Operators"),
+    sym!("√", "\\sqrt{}", "square root", "Operators"),
+    sym!("∛", "\\sqrt[3]{}", "cube root", "Operators"),
+    sym!("∜", "\\sqrt[4]{}", "fourth root", "Operators"),
+    // 3. Relations (36)
+    sym!("≠", "\\neq", "not equal", "Relations"),
+    sym!("≤", "\\leq", "less or equal", "Relations"),
+    sym!("≥", "\\geq", "greater or equal", "Relations"),
+    sym!("≪", "\\ll", "much less than", "Relations"),
+    sym!("≫", "\\gg", "much greater than", "Relations"),
+    sym!("≈", "\\approx", "approximately equal", "Relations"),
+    sym!("≡", "\\equiv", "identically equal", "Relations"),
+    sym!("≢", "\\not\\equiv", "not identical", "Relations"),
+    sym!("∼", "\\sim", "distributed as / tilde", "Relations"),
+    sym!("≃", "\\simeq", "asymptotically equal", "Relations"),
+    sym!("≅", "\\cong", "congruent", "Relations"),
+    sym!("≆", "\\ncong", "not congruent", "Relations"),
+    sym!("∝", "\\propto", "proportional to", "Relations"),
+    sym!("≜", "\\triangleq", "defined equal", "Relations"),
+    sym!("≔", "\\coloneqq", "colon equals", "Relations"),
+    sym!("≕", "\\eqqcolon", "equals colon", "Relations"),
+    sym!("≐", "\\doteq", "approaches limit", "Relations"),
+    sym!("≺", "\\prec", "precedes", "Relations"),
+    sym!("≻", "\\succ", "succeeds", "Relations"),
+    sym!("⪯", "\\preceq", "precedes or equal", "Relations"),
+    sym!("⪰", "\\succeq", "succeeds or equal", "Relations"),
+    sym!("⊥", "\\perp", "perpendicular / independent", "Relations"),
+    sym!("∥", "\\parallel", "parallel", "Relations"),
+    sym!("∦", "\\nparallel", "not parallel", "Relations"),
+    sym!("∣", "\\mid", "divides / conditional", "Relations"),
+    sym!("∤", "\\nmid", "does not divide", "Relations"),
+    sym!("⋈", "\\bowtie", "natural join", "Relations"),
+    sym!("⋉", "\\ltimes", "left semidirect", "Relations"),
+    sym!("⋊", "\\rtimes", "right semidirect", "Relations"),
+    sym!("⌢", "\\frown", "frown", "Relations"),
+    sym!("⌣", "\\smile", "smile", "Relations"),
+    sym!("≍", "\\asymp", "asymptotic", "Relations"),
+    sym!("≲", "\\lesssim", "less than or similar", "Relations"),
+    sym!("≳", "\\gtrsim", "greater than or similar", "Relations"),
+    sym!("≦", "\\leqq", "less over equal", "Relations"),
+    sym!("≧", "\\geqq", "greater over equal", "Relations"),
+    // 4. Sets & Logic (34)
+    sym!("∈", "\\in", "element of", "Sets & Logic"),
+    sym!("∉", "\\notin", "not element of", "Sets & Logic"),
+    sym!("∋", "\\ni", "contains as member", "Sets & Logic"),
+    sym!("∌", "\\not\\ni", "does not contain", "Sets & Logic"),
+    sym!("⊂", "\\subset", "proper subset", "Sets & Logic"),
+    sym!("⊃", "\\supset", "proper superset", "Sets & Logic"),
+    sym!("⊆", "\\subseteq", "subset or equal", "Sets & Logic"),
+    sym!("⊇", "\\supseteq", "superset or equal", "Sets & Logic"),
+    sym!("⊄", "\\not\\subset", "not subset", "Sets & Logic"),
+    sym!("⊈", "\\nsubseteq", "not subset or equal", "Sets & Logic"),
+    sym!("⊉", "\\nsupseteq", "not superset or equal", "Sets & Logic"),
+    sym!("⊊", "\\subsetneq", "strict subset", "Sets & Logic"),
+    sym!("⊋", "\\supsetneq", "strict superset", "Sets & Logic"),
+    sym!("∅", "\\emptyset", "empty set", "Sets & Logic"),
+    sym!("∀", "\\forall", "for all", "Sets & Logic"),
+    sym!("∃", "\\exists", "there exists", "Sets & Logic"),
+    sym!("∄", "\\nexists", "there does not exist", "Sets & Logic"),
+    sym!("¬", "\\neg", "logical not", "Sets & Logic"),
+    sym!("⊤", "\\top", "tautology top", "Sets & Logic"),
+    sym!("⊢", "\\vdash", "proves turnstile", "Sets & Logic"),
+    sym!("⊣", "\\dashv", "left tack", "Sets & Logic"),
+    sym!("⊨", "\\models", "entails / models", "Sets & Logic"),
+    sym!("⊭", "\\nvDash", "does not model", "Sets & Logic"),
+    sym!("∴", "\\therefore", "therefore", "Sets & Logic"),
+    sym!("∵", "\\because", "because", "Sets & Logic"),
+    sym!("ℕ", "\\mathbb{N}", "natural numbers", "Sets & Logic"),
+    sym!("ℤ", "\\mathbb{Z}", "integers", "Sets & Logic"),
+    sym!("ℚ", "\\mathbb{Q}", "rationals", "Sets & Logic"),
+    sym!("ℝ", "\\mathbb{R}", "real numbers", "Sets & Logic"),
+    sym!("ℂ", "\\mathbb{C}", "complex numbers", "Sets & Logic"),
+    sym!("ℙ", "\\mathbb{P}", "probability measure", "Sets & Logic"),
+    sym!("𝔼", "\\mathbb{E}", "expectation", "Sets & Logic"),
+    sym!("ℵ", "\\aleph", "aleph cardinal", "Sets & Logic"),
+    sym!("℘", "\\wp", "Weierstrass power set", "Sets & Logic"),
+    // 5. Calculus & Linear Algebra (28)
+    sym!("∑", "\\sum", "summation", "Calculus & Linear Algebra"),
+    sym!("∏", "\\prod", "product", "Calculus & Linear Algebra"),
+    sym!("∐", "\\coprod", "coproduct", "Calculus & Linear Algebra"),
+    sym!("∫", "\\int", "integral", "Calculus & Linear Algebra"),
+    sym!("∬", "\\iint", "double integral", "Calculus & Linear Algebra"),
+    sym!("∭", "\\iiint", "triple integral", "Calculus & Linear Algebra"),
+    sym!("∮", "\\oint", "contour integral", "Calculus & Linear Algebra"),
+    sym!("∯", "\\oiint", "surface integral", "Calculus & Linear Algebra"),
+    sym!("∂", "\\partial", "partial derivative", "Calculus & Linear Algebra"),
+    sym!("∇", "\\nabla", "nabla / gradient", "Calculus & Linear Algebra"),
+    sym!("∞", "\\infty", "infinity", "Calculus & Linear Algebra"),
+    sym!("ℓ", "\\ell", "script l", "Calculus & Linear Algebra"),
+    sym!("′", "'", "prime", "Calculus & Linear Algebra"),
+    sym!("″", "''", "double prime", "Calculus & Linear Algebra"),
+    sym!("‴", "'''", "triple prime", "Calculus & Linear Algebra"),
+    sym!("∆", "\\Delta", "Laplacian / increment", "Calculus & Linear Algebra"),
+    sym!("□", "\\Box", "d'Alembertian / QED", "Calculus & Linear Algebra"),
+    sym!("■", "\\blacksquare", "filled QED", "Calculus & Linear Algebra"),
+    sym!("⊤", "^\\top", "matrix transpose", "Calculus & Linear Algebra"),
+    sym!("†", "^\\dagger", "Hermitian adjoint", "Calculus & Linear Algebra"),
+    sym!("⊗", "\\otimes", "Kronecker product", "Calculus & Linear Algebra"),
+    sym!("⊕", "\\oplus", "block direct sum", "Calculus & Linear Algebra"),
+    sym!("‖", "\\|", "matrix/vector norm", "Calculus & Linear Algebra"),
+    sym!("⟨", "\\langle", "bra angle", "Calculus & Linear Algebra"),
+    sym!("⟩", "\\rangle", "ket angle", "Calculus & Linear Algebra"),
+    sym!("ℜ", "\\Re", "real part", "Calculus & Linear Algebra"),
+    sym!("ℑ", "\\Im", "imaginary part", "Calculus & Linear Algebra"),
+    sym!("ℏ", "\\hbar", "reduced Planck constant", "Calculus & Linear Algebra"),
+    // 6. Arrows (36)
+    sym!("→", "\\rightarrow", "right arrow", "Arrows"),
+    sym!("←", "\\leftarrow", "left arrow", "Arrows"),
+    sym!("↑", "\\uparrow", "up arrow", "Arrows"),
+    sym!("↓", "\\downarrow", "down arrow", "Arrows"),
+    sym!("↔", "\\leftrightarrow", "left-right arrow", "Arrows"),
+    sym!("↕", "\\updownarrow", "up-down arrow", "Arrows"),
+    sym!("⇒", "\\Rightarrow", "implies right double", "Arrows"),
+    sym!("⇐", "\\Leftarrow", "implied by left double", "Arrows"),
+    sym!("⇑", "\\Uparrow", "up double arrow", "Arrows"),
+    sym!("⇓", "\\Downarrow", "down double arrow", "Arrows"),
+    sym!("⇔", "\\Leftrightarrow", "if and only if", "Arrows"),
+    sym!("⇕", "\\Updownarrow", "up-down double arrow", "Arrows"),
+    sym!("↦", "\\mapsto", "maps to", "Arrows"),
+    sym!("⟼", "\\longmapsto", "long maps to", "Arrows"),
+    sym!("⟶", "\\longrightarrow", "long right arrow", "Arrows"),
+    sym!("⟵", "\\longleftarrow", "long left arrow", "Arrows"),
+    sym!("⟷", "\\longleftrightarrow", "long left-right arrow", "Arrows"),
+    sym!("⟹", "\\Longrightarrow", "long implies", "Arrows"),
+    sym!("⟸", "\\Longleftarrow", "long implied by", "Arrows"),
+    sym!("⟺", "\\Longleftrightarrow", "long iff", "Arrows"),
+    sym!("↪", "\\hookrightarrow", "hook right arrow", "Arrows"),
+    sym!("↩", "\\hookleftarrow", "hook left arrow", "Arrows"),
+    sym!("↗", "\\nearrow", "northeast arrow", "Arrows"),
+    sym!("↘", "\\searrow", "southeast arrow", "Arrows"),
+    sym!("↙", "\\swarrow", "southwest arrow", "Arrows"),
+    sym!("↖", "\\nwarrow", "northwest arrow", "Arrows"),
+    sym!("⇀", "\\rightharpoonup", "right harpoon up", "Arrows"),
+    sym!("⇁", "\\rightharpoondown", "right harpoon down", "Arrows"),
+    sym!("↼", "\\leftharpoonup", "left harpoon up", "Arrows"),
+    sym!("↽", "\\leftharpoondown", "left harpoon down", "Arrows"),
+    sym!("⇌", "\\rightleftharpoons", "equilibrium harpoons", "Arrows"),
+    sym!("⇄", "\\rightleftarrows", "right over left arrows", "Arrows"),
+    sym!("⇆", "\\leftrightarrows", "left over right arrows", "Arrows"),
+    sym!("⇝", "\\leadsto", "squiggly arrow", "Arrows"),
+    sym!("↠", "\\twoheadrightarrow", "surjection arrow", "Arrows"),
+    sym!("↣", "\\rightarrowtail", "injection arrow", "Arrows"),
+    // 7. Accents (24)
+    sym!("x̂", "\\hat{x}", "hat accent", "Accents"),
+    sym!("x̄", "\\bar{x}", "bar / sample mean", "Accents"),
+    sym!("x̅", "\\overline{x}", "overline", "Accents"),
+    sym!("x̃", "\\tilde{x}", "tilde accent", "Accents"),
+    sym!("x⃗", "\\vec{x}", "vector arrow", "Accents"),
+    sym!("ẋ", "\\dot{x}", "first time derivative dot", "Accents"),
+    sym!("ẍ", "\\ddot{x}", "second derivative ddot", "Accents"),
+    sym!("x̌", "\\check{x}", "check / caron", "Accents"),
+    sym!("x̆", "\\breve{x}", "breve accent", "Accents"),
+    sym!("x́", "\\acute{x}", "acute accent", "Accents"),
+    sym!("x̀", "\\grave{x}", "grave accent", "Accents"),
+    sym!("x̊", "\\mathring{x}", "ring accent", "Accents"),
+    sym!("ŷ", "\\hat{y}", "predicted y-hat", "Accents"),
+    sym!("p̂", "\\hat{p}", "estimated proportion p-hat", "Accents"),
+    sym!("θ̂", "\\hat{\\theta}", "MLE theta-hat", "Accents"),
+    sym!("μ̂", "\\hat{\\mu}", "estimated mean mu-hat", "Accents"),
+    sym!("σ̂", "\\hat{\\sigma}", "estimated sd sigma-hat", "Accents"),
+    sym!("β̂", "\\hat{\\beta}", "regression beta-hat", "Accents"),
+    sym!("π̂", "\\hat{\\pi}", "estimated prior pi-hat", "Accents"),
+    sym!("é", "\\'{e}", "e acute", "Accents"),
+    sym!("è", "\\`{e}", "e grave", "Accents"),
+    sym!("ë", "\\\"{e}", "e diaeresis", "Accents"),
+    sym!("ñ", "\\~{n}", "n tilde", "Accents"),
+    sym!("ü", "\\\"{u}", "u umlaut", "Accents"),
+    // 8. Delimiters (24)
+    sym!("(", "(", "left parenthesis", "Delimiters"),
+    sym!(")", ")", "right parenthesis", "Delimiters"),
+    sym!("[", "[", "left bracket", "Delimiters"),
+    sym!("]", "]", "right bracket", "Delimiters"),
+    sym!("{", "\\{", "left brace", "Delimiters"),
+    sym!("}", "\\}", "right brace", "Delimiters"),
+    sym!("⌊", "\\lfloor", "left floor", "Delimiters"),
+    sym!("⌋", "\\rfloor", "right floor", "Delimiters"),
+    sym!("⌈", "\\lceil", "left ceiling", "Delimiters"),
+    sym!("⌉", "\\rceil", "right ceiling", "Delimiters"),
+    sym!("⟨", "\\langle", "left angle", "Delimiters"),
+    sym!("⟩", "\\rangle", "right angle", "Delimiters"),
+    sym!("|", "|", "vertical bar", "Delimiters"),
+    sym!("‖", "\\|", "double vertical bar", "Delimiters"),
+    sym!("⟦", "\\llbracket", "left white bracket", "Delimiters"),
+    sym!("⟧", "\\rrbracket", "right white bracket", "Delimiters"),
+    sym!("⟪", "\\llangle", "left double angle", "Delimiters"),
+    sym!("⟫", "\\rrangle", "right double angle", "Delimiters"),
+    sym!("«", "\\guillemotleft", "left guillemet", "Delimiters"),
+    sym!("»", "\\guillemotright", "right guillemet", "Delimiters"),
+    sym!("‹", "\\guilsinglleft", "single left angle quote", "Delimiters"),
+    sym!("›", "\\guilsinglright", "single right angle quote", "Delimiters"),
+    sym!("⌜", "\\ulcorner", "upper left corner", "Delimiters"),
+    sym!("⌝", "\\urcorner", "upper right corner", "Delimiters"),
+    // 9. Science & Units (30)
+    sym!("°", "^\\circ", "degree", "Science & Units"),
+    sym!("℃", "^\\circ\\text{C}", "degrees Celsius", "Science & Units"),
+    sym!("℉", "^\\circ\\text{F}", "degrees Fahrenheit", "Science & Units"),
+    sym!("µ", "\\mu", "micro prefix", "Science & Units"),
+    sym!("µL", "\\mu\\text{L}", "microlitre", "Science & Units"),
+    sym!("µM", "\\mu\\text{M}", "micromolar", "Science & Units"),
+    sym!("µm", "\\mu\\text{m}", "micrometre", "Science & Units"),
+    sym!("µg", "\\mu\\text{g}", "microgram", "Science & Units"),
+    sym!("Å", "\\text{\\AA}", "Angstrom", "Science & Units"),
+    sym!("Ω", "\\Omega", "Ohm", "Science & Units"),
+    sym!("‰", "\\textperthousand", "per mille", "Science & Units"),
+    sym!("‱", "\\textpertenthousand", "basis point", "Science & Units"),
+    sym!("♀", "\\female", "female", "Science & Units"),
+    sym!("♂", "\\male", "male", "Science & Units"),
+    sym!("⚥", "\\hermaphrodite", "intersex / combined", "Science & Units"),
+    sym!("⇌", "\\rightleftharpoons", "reversible reaction", "Science & Units"),
+    sym!("↑", "\\uparrow", "upregulated / gas evolved", "Science & Units"),
+    sym!("↓", "\\downarrow", "downregulated / precipitate", "Science & Units"),
+    sym!("∆", "\\Delta", "change in", "Science & Units"),
+    sym!("λ", "\\lambda", "wavelength", "Science & Units"),
+    sym!("ν", "\\nu", "frequency", "Science & Units"),
+    sym!("χ²", "\\chi^2", "chi-squared statistic", "Science & Units"),
+    sym!("R²", "R^2", "coefficient of determination", "Science & Units"),
+    sym!("p < 0.05", "p < 0.05", "significance p<0.05", "Science & Units"),
+    sym!("p < 0.001", "p < 0.001", "significance p<0.001", "Science & Units"),
+    sym!("log₂", "\\log_2", "log base 2", "Science & Units"),
+    sym!("log₁₀", "\\log_{10}", "log base 10", "Science & Units"),
+    sym!("H₀", "H_0", "null hypothesis", "Science & Units"),
+    sym!("H₁", "H_1", "alternative hypothesis", "Science & Units"),
+    sym!("α = 0.05", "\\alpha = 0.05", "significance level alpha", "Science & Units"),
+    // 10. Typographic & Legal (30)
+    sym!("—", "---", "em dash", "Typographic & Legal"),
+    sym!("–", "--", "en dash", "Typographic & Legal"),
+    sym!("−", "-", "minus sign", "Typographic & Legal"),
+    sym!("…", "\\ldots", "ellipsis", "Typographic & Legal"),
+    sym!("§", "\\S", "section sign", "Typographic & Legal"),
+    sym!("¶", "\\P", "pilcrow paragraph", "Typographic & Legal"),
+    sym!("©", "\\copyright", "copyright", "Typographic & Legal"),
+    sym!("®", "\\textregistered", "registered trademark", "Typographic & Legal"),
+    sym!("™", "\\texttrademark", "trademark", "Typographic & Legal"),
+    sym!("℠", "\\textservicemark", "service mark", "Typographic & Legal"),
+    sym!("℗", "\\textcircled{P}", "sound recording copyright", "Typographic & Legal"),
+    sym!("№", "\\textnumero", "numero sign", "Typographic & Legal"),
+    sym!("ª", "\\textordfeminine", "feminine ordinal", "Typographic & Legal"),
+    sym!("º", "\\textordmasculine", "masculine ordinal", "Typographic & Legal"),
+    sym!("†", "\\dag", "footnote dagger", "Typographic & Legal"),
+    sym!("‡", "\\ddag", "footnote double dagger", "Typographic & Legal"),
+    sym!("•", "\\textbullet", "bullet", "Typographic & Legal"),
+    sym!("◦", "\\circ", "hollow bullet", "Typographic & Legal"),
+    sym!("‣", "\\triangleright", "triangular bullet", "Typographic & Legal"),
+    sym!("※", "\\textreferencemark", "reference mark", "Typographic & Legal"),
+    sym!("✓", "\\checkmark", "check mark", "Typographic & Legal"),
+    sym!("✗", "\\times", "ballot cross", "Typographic & Legal"),
+    sym!("★", "\\bigstar", "filled star", "Typographic & Legal"),
+    sym!("☆", "\\star", "outline star", "Typographic & Legal"),
+    sym!("“", "``", "left double quote", "Typographic & Legal"),
+    sym!("”", "''", "right double quote", "Typographic & Legal"),
+    sym!("‘", "`", "left single quote", "Typographic & Legal"),
+    sym!("’", "'", "right single quote", "Typographic & Legal"),
+    sym!("¡", "!`", "inverted exclamation", "Typographic & Legal"),
+    sym!("¿", "?`", "inverted question", "Typographic & Legal"),
+    // 11. Currency (24)
+    sym!("$", "\\$", "US Dollar", "Currency"),
+    sym!("€", "\\euro", "Euro", "Currency"),
+    sym!("£", "\\pounds", "British Pound", "Currency"),
+    sym!("¥", "\\yen", "Japanese Yen / Yuan", "Currency"),
+    sym!("R", "\\text{R}", "South African Rand", "Currency"),
+    sym!("₪", "\\text{ILS}", "Israeli New Shekel", "Currency"),
+    sym!("₹", "\\text{INR}", "Indian Rupee", "Currency"),
+    sym!("₩", "\\text{KRW}", "South Korean Won", "Currency"),
+    sym!("₽", "\\text{RUB}", "Russian Ruble", "Currency"),
+    sym!("₺", "\\text{TRY}", "Turkish Lira", "Currency"),
+    sym!("₦", "\\text{NGN}", "Nigerian Naira", "Currency"),
+    sym!("₵", "\\text{GHS}", "Ghanaian Cedi", "Currency"),
+    sym!("₱", "\\text{PHP}", "Philippine Peso", "Currency"),
+    sym!("฿", "\\text{THB}", "Thai Baht", "Currency"),
+    sym!("₫", "\\text{VND}", "Vietnamese Dong", "Currency"),
+    sym!("₴", "\\text{UAH}", "Ukrainian Hryvnia", "Currency"),
+    sym!("₸", "\\text{KZT}", "Kazakhstani Tenge", "Currency"),
+    sym!("₡", "\\text{CRC}", "Costa Rican Colon", "Currency"),
+    sym!("₲", "\\text{PYG}", "Paraguayan Guarani", "Currency"),
+    sym!("₿", "\\text{BTC}", "Bitcoin", "Currency"),
+    sym!("¢", "\\textcent", "cent", "Currency"),
+    sym!("¤", "\\textcurrency", "generic currency", "Currency"),
+    sym!("ƒ", "\\textflorin", "florin / guilder", "Currency"),
+    sym!("CHF", "\\text{CHF}", "Swiss Franc", "Currency"),
+    // 12. Super/Subscripts & Fractions (44)
+    sym!("⁰", "^0", "superscript 0", "Super/Subscripts & Fractions"),
+    sym!("¹", "^1", "superscript 1", "Super/Subscripts & Fractions"),
+    sym!("²", "^2", "superscript 2", "Super/Subscripts & Fractions"),
+    sym!("³", "^3", "superscript 3", "Super/Subscripts & Fractions"),
+    sym!("⁴", "^4", "superscript 4", "Super/Subscripts & Fractions"),
+    sym!("⁵", "^5", "superscript 5", "Super/Subscripts & Fractions"),
+    sym!("⁶", "^6", "superscript 6", "Super/Subscripts & Fractions"),
+    sym!("⁷", "^7", "superscript 7", "Super/Subscripts & Fractions"),
+    sym!("⁸", "^8", "superscript 8", "Super/Subscripts & Fractions"),
+    sym!("⁹", "^9", "superscript 9", "Super/Subscripts & Fractions"),
+    sym!("⁺", "^+", "superscript plus", "Super/Subscripts & Fractions"),
+    sym!("⁻", "^-", "superscript minus", "Super/Subscripts & Fractions"),
+    sym!("⁼", "^=", "superscript equals", "Super/Subscripts & Fractions"),
+    sym!("⁽", "^(", "superscript left paren", "Super/Subscripts & Fractions"),
+    sym!("⁾", "^)", "superscript right paren", "Super/Subscripts & Fractions"),
+    sym!("ⁿ", "^n", "superscript n", "Super/Subscripts & Fractions"),
+    sym!("ⁱ", "^i", "superscript i", "Super/Subscripts & Fractions"),
+    sym!("₀", "_0", "subscript 0", "Super/Subscripts & Fractions"),
+    sym!("₁", "_1", "subscript 1", "Super/Subscripts & Fractions"),
+    sym!("₂", "_2", "subscript 2", "Super/Subscripts & Fractions"),
+    sym!("₃", "_3", "subscript 3", "Super/Subscripts & Fractions"),
+    sym!("₄", "_4", "subscript 4", "Super/Subscripts & Fractions"),
+    sym!("₅", "_5", "subscript 5", "Super/Subscripts & Fractions"),
+    sym!("₆", "_6", "subscript 6", "Super/Subscripts & Fractions"),
+    sym!("₇", "_7", "subscript 7", "Super/Subscripts & Fractions"),
+    sym!("₈", "_8", "subscript 8", "Super/Subscripts & Fractions"),
+    sym!("₉", "_9", "subscript 9", "Super/Subscripts & Fractions"),
+    sym!("₊", "_+", "subscript plus", "Super/Subscripts & Fractions"),
+    sym!("₋", "_-", "subscript minus", "Super/Subscripts & Fractions"),
+    sym!("₌", "_=", "subscript equals", "Super/Subscripts & Fractions"),
+    sym!("₍", "_(", "subscript left paren", "Super/Subscripts & Fractions"),
+    sym!("₎", "_)", "subscript right paren", "Super/Subscripts & Fractions"),
+    sym!("ᵢ", "_i", "subscript i", "Super/Subscripts & Fractions"),
+    sym!("ⱼ", "_j", "subscript j", "Super/Subscripts & Fractions"),
+    sym!("ₖ", "_k", "subscript k", "Super/Subscripts & Fractions"),
+    sym!("ₙ", "_n", "subscript n", "Super/Subscripts & Fractions"),
+    sym!("½", "\\frac{1}{2}", "one half", "Super/Subscripts & Fractions"),
+    sym!("⅓", "\\frac{1}{3}", "one third", "Super/Subscripts & Fractions"),
+    sym!("⅔", "\\frac{2}{3}", "two thirds", "Super/Subscripts & Fractions"),
+    sym!("¼", "\\frac{1}{4}", "one quarter", "Super/Subscripts & Fractions"),
+    sym!("¾", "\\frac{3}{4}", "three quarters", "Super/Subscripts & Fractions"),
+    sym!("⅕", "\\frac{1}{5}", "one fifth", "Super/Subscripts & Fractions"),
+    sym!("⅛", "\\frac{1}{8}", "one eighth", "Super/Subscripts & Fractions"),
+    sym!("⅜", "\\frac{3}{8}", "three eighths", "Super/Subscripts & Fractions"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalogs_meet_symbol_font_size_and_language_counts() {
+        assert!(symbol_catalog().len() >= 350, "got {}", symbol_catalog().len());
+        assert_eq!(SYMBOL_CATEGORIES.len(), 12);
+        for cat in SYMBOL_CATEGORIES {
+            let count = search_symbols("", Some(cat)).len();
+            assert!(count >= 20, "category '{cat}' had only {count} symbols");
+        }
+        assert_eq!(FONT_SIZES_PT.len(), 19);
+        assert_eq!(CODE_LANGUAGES.len(), 40);
+        assert!(FONT_CATALOG.iter().any(|f| f.name == "Carlito"));
+        assert!(FONT_CATALOG.iter().any(|f| f.name == "STIX Two Text"));
+        assert!(FONT_CATALOG.iter().any(|f| f.name == "JetBrains Mono"));
+        assert!(FONT_CATALOG.iter().any(|f| f.name == "Calibri" && f.is_office_alias));
+        assert!(validate_font_size_pt(10.5).is_ok());
+        assert!(validate_font_size_pt(2.0).is_err());
+
+        let hl = highlight_code_html("def f(x):\n    # comment\n    return \"ok\"\n", "python");
+        assert!(hl.contains("tok-kw"));
+        assert!(hl.contains("tok-cmt"));
+        assert!(hl.contains("tok-str"));
+    }
+}

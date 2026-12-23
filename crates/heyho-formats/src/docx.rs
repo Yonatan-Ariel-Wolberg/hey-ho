@@ -203,14 +203,19 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
                     );
                     body_xml.push_str("</w:p>\n");
                 }
-                Block::CodeBlock { code, .. } | Block::MathBlock(code) => {
+                Block::CodeBlock { code, .. } => {
                     for line in code.lines() {
                         body_xml.push_str(
-                            r#"<w:p><w:pPr><w:pStyle w:val="Code"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/></w:rPr><w:t xml:space="preserve">"#,
+                            r#"<w:p><w:pPr><w:pStyle w:val="Code"/><w:spacing w:line="276" w:lineRule="auto"/><w:shd w:val="clear" w:fill="F1F5F9"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t xml:space="preserve">"#,
                         );
                         body_xml.push_str(&xml_escape(line));
                         body_xml.push_str("</w:t></w:r></w:p>\n");
                     }
+                }
+                Block::MathBlock(code) => {
+                    body_xml.push_str("<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>");
+                    body_xml.push_str(&crate::omml::latex_to_omml(code, true));
+                    body_xml.push_str("</w:p>\n");
                 }
                 Block::List { ordered, items } => {
                     let num_id = if *ordered { 2 } else { 1 };
@@ -548,9 +553,7 @@ fn write_inlines_ooxml(
                 out.push_str("</w:t></w:r>");
             }
             Inline::Math(m) => {
-                out.push_str(r#"<w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">"#);
-                out.push_str(&xml_escape(m));
-                out.push_str("</w:t></w:r>");
+                out.push_str(&crate::omml::latex_to_omml(m, false));
             }
             Inline::CriticInsert(s) => {
                 let id = *rev_id;
@@ -1011,18 +1014,31 @@ fn parse_ooxml_paragraph(
     while pos < p_xml.len() {
         let rest = &p_xml[pos..];
         let next_hl = rest.find("<w:hyperlink");
+        let next_omath = rest.find("<m:oMath");
         let next_ins = rest.find("<w:ins");
         let next_del = rest.find("<w:del");
         let next_run = rest.find("<w:r>");
         let next_run_attr = rest.find("<w:r ");
         let next_cmt = rest.find("<w:commentReference");
 
-        let min = [next_hl, next_ins, next_del, next_run, next_run_attr, next_cmt]
+        let min = [next_hl, next_omath, next_ins, next_del, next_run, next_run_attr, next_cmt]
             .into_iter()
             .flatten()
             .min();
         let Some(rel) = min else { break };
         let abs = pos + rel;
+
+        if Some(rel) == next_omath {
+            if let Some(end) = p_xml[abs..].find("</m:oMath>") {
+                let chunk = &p_xml[abs..abs + end + "</m:oMath>".len()];
+                let tex = crate::omml::omml_to_latex(chunk);
+                if !tex.is_empty() {
+                    inlines.push(Inline::Math(tex));
+                }
+                pos = abs + end + "</m:oMath>".len();
+                continue;
+            }
+        }
 
         if Some(rel) == next_hl {
             if let Some(end) = p_xml[abs..].find("</w:hyperlink>") {
@@ -1282,5 +1298,18 @@ mod tests {
         assert!(rt.contains("[Hey-Ho Docs](https://example.org/docs?a=1&b=2)"));
         assert!(rt.contains("[Methods](#sec_methods)"));
         assert!(rt.contains("[https://rust-lang.org](https://rust-lang.org)"));
+    }
+
+    #[test]
+    fn docx_emits_native_omml_and_10pt_code_blocks() {
+        let md = "Inline math $\\frac{1}{2}$ and code:\n\n```rust\nfn main() {}\n```\n";
+        let bytes = markdown_to_docx_bytes(md, &DocxOptions::default()).unwrap();
+        let zr = ZipReader::from_bytes(&bytes).unwrap();
+        let doc_xml = zr.read_text("word/document.xml").unwrap();
+        assert!(doc_xml.contains("<m:oMath"));
+        assert!(doc_xml.contains("<m:f>"));
+        assert!(doc_xml.contains(r#"<w:sz w:val="20"/>"#));
+        let rt = import_docx_to_markdown(&bytes).unwrap();
+        assert!(rt.contains("\\frac{1}{2}"));
     }
 }

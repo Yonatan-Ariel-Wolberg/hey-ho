@@ -10,6 +10,8 @@ pub mod ir;
 pub mod latex;
 pub mod markdown;
 pub mod odt;
+pub mod omml;
 pub mod pptx;
+pub mod preflight;
 pub mod scrivener;
 pub mod xlsx;

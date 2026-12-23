@@ -5,14 +5,22 @@ mod server;
 use heyho_core::binder::BinderProject;
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::fs_safe::{atomic_write, atomic_write_bytes};
+use heyho_core::lan_i18n::{generate_file_associations, I18nCatalog};
 use heyho_core::search::Bm25Index;
+use heyho_core::vault::{
+    seal_path_to_vault, unseal_vault_to_dir, PrivacyPreflightScanner, DEFAULT_PBKDF2_ITERS,
+};
 use heyho_core::zip::{create_backup_zip, verify_backup_zip};
+use heyho_engines::ai_skills::{run_offline_skill, OFFLINE_AI_SKILLS};
 use heyho_engines::bibtex::{
     clean_mendeley_bibtex, find_duplicates, format_bibliography, parse_bibtex, parse_ris,
     CitationStyle,
 };
+use heyho_engines::csl_pdf::{extract_pdf_highlights, highlights_to_markdown, render_csl_bundle_json};
 use heyho_engines::linter::{lint_text, LintConfig, SpellingLocale};
 use heyho_engines::mermaid::{compile_mermaid, MermaidTheme};
+use heyho_engines::ollama::OllamaClient;
+use heyho_engines::typography::typography_catalog_to_json;
 use heyho_formats::audit::audit_docx;
 use heyho_formats::docx::{import_docx_to_markdown, markdown_to_docx_bytes, DocxOptions};
 use heyho_formats::epub::markdown_to_epub_bytes;
@@ -20,7 +28,11 @@ use heyho_formats::html::markdown_to_html;
 use heyho_formats::latex::{latex_to_markdown, markdown_to_latex};
 use heyho_formats::markdown::{accept_critic_markup, parse_markdown, reject_critic_markup};
 use heyho_formats::odt::markdown_to_odt_bytes;
+use heyho_formats::omml::{latex_to_omml, omml_to_latex};
 use heyho_formats::pptx::markdown_to_pptx_bytes;
+use heyho_formats::preflight::{
+    calculate_kdp_spine, convert_to_pdfa_2b, inspect_pdf_bytes, PaperStock,
+};
 use heyho_formats::scrivener::{export_document_to_scriv, import_scriv};
 use heyho_formats::xlsx::{export_xlsx_bytes, spreadsheet_from_markdown_or_csv};
 use std::env;
@@ -59,6 +71,15 @@ fn run(args: &[String]) -> Result<()> {
         "bibtex" => cmd_bibtex(&args[1..]),
         "backup" => cmd_backup(&args[1..]),
         "verify-backup" => cmd_verify_backup(&args[1..]),
+        "privacy" => cmd_privacy(&args[1..]),
+        "vault" => cmd_vault(&args[1..]),
+        "omml" => cmd_omml(&args[1..]),
+        "preflight" => cmd_preflight(&args[1..]),
+        "ai-skills" => cmd_ai_skills(&args[1..]),
+        "typography" => cmd_typography(),
+        "csl" => cmd_csl(&args[1..]),
+        "i18n" => cmd_i18n(&args[1..]),
+        "file-assoc" => cmd_file_assoc(&args[1..]),
         "serve" => cmd_serve(&args[1..]),
         other => Err(HeyHoError::InvalidFormat(format!(
             "unknown subcommand '{other}'. Run `hey-ho --help`."
@@ -369,6 +390,185 @@ fn cmd_serve(args: &[String]) -> Result<()> {
     server::run_server(port)
 }
 
+fn cmd_privacy(args: &[String]) -> Result<()> {
+    let target = args.first().ok_or_else(|| {
+        HeyHoError::InvalidFormat("usage: hey-ho privacy <file_or_dir> [--json]".into())
+    })?;
+    let report = PrivacyPreflightScanner::new().scan_path(Path::new(target))?;
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", report.to_json().to_pretty_string());
+    } else {
+        println!(
+            "Privacy Gate {}: files={}, findings={}",
+            if report.passed { "CLEAN" } else { "BLOCKED" },
+            report.files_scanned,
+            report.findings.len()
+        );
+        for f in &report.findings {
+            println!("  [{}] L{}: {} ({})", f.severity, f.line, f.redacted_token, f.redacted_context);
+        }
+    }
+    if report.passed {
+        Ok(())
+    } else {
+        Err(HeyHoError::SecurityViolation(format!(
+            "privacy pre-flight detected {} sensitive finding(s)",
+            report.findings.len()
+        )))
+    }
+}
+
+fn cmd_vault(args: &[String]) -> Result<()> {
+    let action = args.first().map(String::as_str).unwrap_or("");
+    match action {
+        "seal" => {
+            let src = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho vault seal <src> -o <out.hhvault> --pass <pass>".into())
+            })?;
+            let out = flag_value(args, "-o")
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.hhvault>".into()))?;
+            let pass = flag_value(args, "--pass")
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing --pass <passphrase>".into()))?;
+            let n = seal_path_to_vault(Path::new(src), Path::new(out), pass, DEFAULT_PBKDF2_ITERS)?;
+            println!("Sealed {n} file(s) -> {out} (PBKDF2-HMAC-SHA256 {DEFAULT_PBKDF2_ITERS} iters)");
+            Ok(())
+        }
+        "unseal" => {
+            let src = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho vault unseal <in.hhvault> -o <dir> --pass <pass>".into())
+            })?;
+            let out = flag_value(args, "-o")
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <target_dir>".into()))?;
+            let pass = flag_value(args, "--pass")
+                .ok_or_else(|| HeyHoError::InvalidFormat("missing --pass <passphrase>".into()))?;
+            let n = unseal_vault_to_dir(Path::new(src), Path::new(out), pass)?;
+            println!("Unsealed {n} file(s) -> {out}");
+            Ok(())
+        }
+        _ => Err(HeyHoError::InvalidFormat(
+            "usage: hey-ho vault <seal|unseal> <path> -o <out> --pass <passphrase>".into(),
+        )),
+    }
+}
+
+fn cmd_omml(args: &[String]) -> Result<()> {
+    let reverse = args.iter().any(|a| a == "--reverse");
+    let display = args.iter().any(|a| a == "--display");
+    let expr = args
+        .iter()
+        .find(|a| !a.starts_with("--"))
+        .ok_or_else(|| HeyHoError::InvalidFormat("usage: hey-ho omml <latex_or_xml> [--display|--reverse]".into()))?;
+    if reverse {
+        println!("{}", omml_to_latex(expr));
+    } else {
+        println!("{}", latex_to_omml(expr, display));
+    }
+    Ok(())
+}
+
+fn cmd_preflight(args: &[String]) -> Result<()> {
+    let sub = args.first().map(String::as_str).unwrap_or("");
+    match sub {
+        "kdp" => {
+            let pages: u32 = flag_value(args, "--pages")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(200);
+            let w: f64 = flag_value(args, "--width").and_then(|s| s.parse().ok()).unwrap_or(6.0);
+            let h: f64 = flag_value(args, "--height").and_then(|s| s.parse().ok()).unwrap_or(9.0);
+            let stock = flag_value(args, "--stock").map(PaperStock::parse).unwrap_or(PaperStock::White);
+            let spec = calculate_kdp_spine(pages, w, h, stock, 0.125)?;
+            println!("{}", spec.to_json().to_pretty_string());
+            Ok(())
+        }
+        "pdf" => {
+            let pdf_path = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho preflight pdf <in.pdf> [--pdfa-out <out.pdf>]".into())
+            })?;
+            let rep = if let Some(out_pdf) = flag_value(args, "--pdfa-out") {
+                convert_to_pdfa_2b(Path::new(pdf_path), Path::new(out_pdf))?
+            } else {
+                inspect_pdf_bytes(&fs::read(pdf_path)?)
+            };
+            println!("{}", rep.to_json().to_pretty_string());
+            if rep.passed {
+                Ok(())
+            } else {
+                Err(HeyHoError::IntegrityError("PDF preflight failed".into()))
+            }
+        }
+        _ => Err(HeyHoError::InvalidFormat(
+            "usage: hey-ho preflight <kdp --pages N|pdf <in.pdf> [--pdfa-out out.pdf]>".into(),
+        )),
+    }
+}
+
+fn cmd_ai_skills(args: &[String]) -> Result<()> {
+    if args.is_empty() || args[0] == "list" {
+        for s in OFFLINE_AI_SKILLS {
+            println!("  {:22} [{}] {}", s.id, s.category, s.name);
+        }
+        return Ok(());
+    }
+    let skill_id = &args[0];
+    let file = args.get(1).ok_or_else(|| {
+        HeyHoError::InvalidFormat("usage: hey-ho ai-skills <list|<skill_id> <file> [--model smollm2:1.7b]>".into())
+    })?;
+    let model = flag_value(args, "--model").unwrap_or("smollm2:1.7b");
+    let text = fs::read_to_string(file)?;
+    let client = OllamaClient::default_loopback();
+    let res = run_offline_skill(skill_id, &text, model, Some(&client))?;
+    println!("{}", res.to_json().to_pretty_string());
+    Ok(())
+}
+
+fn cmd_typography() -> Result<()> {
+    println!("{}", typography_catalog_to_json().to_pretty_string());
+    Ok(())
+}
+
+fn cmd_csl(args: &[String]) -> Result<()> {
+    let sub = args.first().map(String::as_str).unwrap_or("");
+    match sub {
+        "highlights" => {
+            let pdf = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho csl highlights <file.pdf>".into())
+            })?;
+            let notes = extract_pdf_highlights(&fs::read(pdf)?);
+            print!("{}", highlights_to_markdown(pdf, &notes));
+            Ok(())
+        }
+        _ => {
+            let bib = args.first().ok_or_else(|| {
+                HeyHoError::InvalidFormat("usage: hey-ho csl <file.bib|highlights file.pdf> [--style apa7]".into())
+            })?;
+            let style = flag_value(args, "--style").unwrap_or("apa7");
+            let raw = fs::read_to_string(bib)?;
+            println!("{}", render_csl_bundle_json(&raw, style).to_pretty_string());
+            Ok(())
+        }
+    }
+}
+
+fn cmd_i18n(args: &[String]) -> Result<()> {
+    let loc = args.first().map(String::as_str).unwrap_or("en");
+    let cat = I18nCatalog::builtin();
+    println!("{}", cat.locale_to_json(loc).to_pretty_string());
+    Ok(())
+}
+
+fn cmd_file_assoc(args: &[String]) -> Result<()> {
+    let bin = flag_value(args, "--bin").unwrap_or("/usr/local/bin/hey-ho");
+    let bundle = generate_file_associations(bin);
+    println!(
+        "Generated 3-OS file associations: linux_desktop={} B, linux_mime={} B, macos_plist={} B, windows_reg={} B",
+        bundle.linux_desktop.len(),
+        bundle.linux_mime_xml.len(),
+        bundle.macos_info_plist.len(),
+        bundle.windows_hkcu_reg.len()
+    );
+    Ok(())
+}
+
 fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.windows(2)
         .find(|w| w[0] == flag)
@@ -389,6 +589,15 @@ USAGE:
   hey-ho bibtex <file.bib|ris> [--style apa7|nature|vancouver|ieee|chicago] [--clean] [--dups]
   hey-ho backup <project_dir> -o <out.hhbackup.zip>
   hey-ho verify-backup <archive.hhbackup.zip>
+  hey-ho privacy <file_or_dir> [--json]
+  hey-ho vault <seal|unseal> <path> -o <out> --pass <passphrase>
+  hey-ho omml <latex_or_xml> [--display|--reverse]
+  hey-ho preflight <kdp --pages N|pdf <in.pdf> [--pdfa-out out.pdf]>
+  hey-ho ai-skills <list|<skill_id> <file> [--model smollm2:1.7b]>
+  hey-ho typography
+  hey-ho csl <file.bib|highlights file.pdf> [--style apa7]
+  hey-ho i18n [en|es|fr|de|ar|he]
+  hey-ho file-assoc [--bin /usr/local/bin/hey-ho]
   hey-ho serve [--port 0]",
         env!("CARGO_PKG_VERSION")
     );

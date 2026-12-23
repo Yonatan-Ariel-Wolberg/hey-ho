@@ -153,7 +153,8 @@ h1, h2, h3 { font-family: sans-serif; }
 table { border-collapse: collapse; width: 100%; margin: 1em 0; }
 th, td { border-bottom: 1px solid #bbb; padding: 4px 8px; text-align: left; }
 th { border-top: 2px solid #000; border-bottom: 1.5px solid #000; }
-pre, code { font-family: monospace; background: #f4f4f4; }
+pre { font-family: ui-monospace, 'JetBrains Mono', 'Courier New', monospace; font-size: 10pt; line-height: 1.15; white-space: pre; overflow-x: auto; background: #f4f4f4; padding: 10px; border-radius: 4px; }
+code { font-family: ui-monospace, 'JetBrains Mono', 'Courier New', monospace; font-size: 10pt; background: #f4f4f4; }
 "#;
 
 #[cfg(test)]

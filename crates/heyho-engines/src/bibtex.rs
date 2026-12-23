@@ -13,6 +13,7 @@ pub enum CitationStyle {
     Vancouver,
     Ieee,
     Chicago,
+    Harvard,
 }
 
 impl CitationStyle {
@@ -24,6 +25,7 @@ impl CitationStyle {
             "vancouver" => Self::Vancouver,
             "ieee" => Self::Ieee,
             "chicago" => Self::Chicago,
+            "harvard" => Self::Harvard,
             _ => Self::Apa7,
         }
     }
@@ -37,6 +39,7 @@ impl CitationStyle {
             Self::Vancouver => "vancouver",
             Self::Ieee => "ieee",
             Self::Chicago => "chicago",
+            Self::Harvard => "harvard",
         }
     }
 }
@@ -511,6 +514,10 @@ pub fn format_citation(c: &Citation, style: CitationStyle, index: usize) -> Stri
             "{authors}. {}. \"{}.\" {} {}: {}.{doi_part}",
             c.year, c.title, c.journal, c.volume, c.pages
         ),
+        CitationStyle::Harvard => format!(
+            "{authors} ({}) '{}', {}, {}, pp. {}.{doi_part}",
+            c.year, c.title, c.journal, c.volume, c.pages
+        ),
     }
 }
 
@@ -529,7 +536,7 @@ fn format_authors(authors: &[String], style: CitationStyle) -> String {
         return "Anonymous".to_string();
     }
     match style {
-        CitationStyle::Apa7 | CitationStyle::Chicago => {
+        CitationStyle::Apa7 | CitationStyle::Chicago | CitationStyle::Harvard => {
             if authors.len() == 1 {
                 authors[0].clone()
             } else if authors.len() == 2 {
