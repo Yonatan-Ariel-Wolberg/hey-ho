@@ -222,6 +222,16 @@ pub struct Table {
     pub headers: Vec<String>,
     pub rows: Vec<Vec<String>>,
     pub caption: Option<String>,
+    /// Optional concise caption for List of Tables (`TC \f T` OOXML field / `\caption[Short]{Full}`).
+    pub short_caption: Option<String>,
+}
+
+/// Automated Word / LaTeX frontmatter index field kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TocFieldKind {
+    TableOfContents,
+    ListOfFigures,
+    ListOfTables,
 }
 
 /// Block-level document element.
@@ -240,8 +250,11 @@ pub enum Block {
         src: String,
         /// Optional raw SVG XML payload for native vector embedding (`<asvg:svgBlip>`).
         svg_data: Option<String>,
+        /// Optional concise caption for List of Figures (`TC \f F` OOXML field / `\caption[Short]{Full}`).
+        short_caption: Option<String>,
     },
     MathBlock(String),
+    TocField(TocFieldKind),
 }
 
 /// Format-independent document model.
@@ -289,7 +302,58 @@ impl Document {
                         out.push(alt.clone());
                     }
                 }
-                Block::HorizontalRule | Block::SectionBreak(_) => {}
+                Block::HorizontalRule | Block::SectionBreak(_) | Block::TocField(_) => {}
+            }
+        }
+        out.join("\n")
+    }
+
+    /// Extracts prose-only text (excluding fenced code blocks and display/inline math)
+    /// for leak auditing without false positives on LaTeX code examples.
+    #[must_use]
+    pub fn prose_text_for_audit(&self) -> String {
+        let mut out = Vec::new();
+        let collect_non_code = |inlines: &[Inline]| -> String {
+            inlines
+                .iter()
+                .filter(|inl| !matches!(inl, Inline::Code(_) | Inline::Math(_)))
+                .map(Inline::plain_text)
+                .collect()
+        };
+        for b in &self.blocks {
+            match b {
+                Block::Heading { inlines, .. }
+                | Block::Paragraph(inlines)
+                | Block::BlockQuote(inlines) => {
+                    let s = collect_non_code(inlines);
+                    if !s.trim().is_empty() {
+                        out.push(s);
+                    }
+                }
+                Block::List { items, .. } => {
+                    for it in items {
+                        let s = collect_non_code(it);
+                        if !s.trim().is_empty() {
+                            out.push(s);
+                        }
+                    }
+                }
+                Block::Table(t) => {
+                    out.push(t.headers.join(" "));
+                    for row in &t.rows {
+                        out.push(row.join(" "));
+                    }
+                }
+                Block::Image { alt, .. } => {
+                    if !alt.is_empty() {
+                        out.push(alt.clone());
+                    }
+                }
+                Block::CodeBlock { .. }
+                | Block::MathBlock(_)
+                | Block::HorizontalRule
+                | Block::SectionBreak(_)
+                | Block::TocField(_) => {}
             }
         }
         out.join("\n")

@@ -1,12 +1,17 @@
-//! Zero-cloud LAN Peer Sync (Loopback / RFC1918 only, HMAC-SHA256 authenticated),
-//! 6-Locale JSON i18n & RTL Engine (`en`, `es`, `fr`, `de`, `ar` RTL, `he` RTL),
-//! SHA-256 Trust-Gated Local Plugin SDK Registry, and OS File-Type Association Generator.
+//! Zero-cloud LAN Peer Sync (Loopback / RFC1918 only, PBKDF2-salted HMAC-SHA256 authenticated,
+//! replay-window & monotonic sequence protected),
+//! 6-Locale JSON i18n & RTL Engine (`en`, `es`, `fr`, `de`, `ar` RTL, `he` RTL + custom overlays),
+//! SHA-256 Trust-Gated Local Plugin SDK Registry (strict permission allowlist),
+//! and hardened OS File-Type Association Generator.
 
 use crate::error::{HeyHoError, Result};
 use crate::fs_safe::{atomic_write, safe_join};
 use crate::json::{parse_json, JsonValue};
-use crate::sha256::{sha256_bytes, sha256_file};
-use crate::vault::{ct_eq, hmac_sha256_two, random_bytes, sha256_ctr_xor};
+use crate::sha256::sha256_file;
+use crate::vault::{
+    ct_eq, hmac_sha256, hmac_sha256_two, pbkdf2_hmac_sha256, random_bytes, sha256_ctr_xor,
+    zeroize_bytes,
+};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
@@ -14,13 +19,21 @@ use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// Default clock-skew / replay freshness window for LAN sync envelopes (5 minutes).
+pub const LAN_REPLAY_WINDOW_SECS: u64 = 300;
+/// PBKDF2-HMAC-SHA256 iterations for per-envelope salted LAN key derivation.
+pub const LAN_PBKDF2_ITERS: u32 = 10_000;
+const MAX_LAN_ENVELOPE_BYTES: usize = 4 * 1024 * 1024;
+
 // ---------------------------------------------------------------------------
 // 1. Encrypted Loopback / RFC1918 Zero-Cloud LAN Peer Sync
 // ---------------------------------------------------------------------------
 
 /// Validates that a peer socket address is strictly loopback (`127.0.0.0/8`, `::1`),
-/// RFC1918 private LAN (`10/8`, `172.16/12`, `192.168/16`), or IPv6 ULA (`fc00::/7`) /
-/// link-local (`fe80::/10`). Rejects all public/cloud IPs and external DNS names.
+/// RFC1918 private LAN (`10/8`, `172.16/12`, `192.168/16`), or IPv6 ULA (`fc00::/7`).
+///
+/// Explicitly rejects all public/cloud IPs, DNS hostnames, and IPv4 link-local (`169.254.0.0/16`)
+/// to prevent cloud instance metadata service (`169.254.169.254`) SSRF.
 pub fn validate_lan_peer_addr(endpoint: &str) -> Result<SocketAddr> {
     let clean = endpoint
         .trim()
@@ -39,20 +52,37 @@ pub fn validate_lan_peer_addr(endpoint: &str) -> Result<SocketAddr> {
                 || a == 10
                 || (a == 172 && (16..=31).contains(&b))
                 || (a == 192 && b == 168)
-                || (a == 169 && b == 254)
         }
         IpAddr::V6(v6) => {
             let seg0 = v6.segments()[0];
-            v6.is_loopback() || (seg0 & 0xfe00) == 0xfc00 || (seg0 & 0xffc0) == 0xfe80
+            v6.is_loopback() || (seg0 & 0xfe00) == 0xfc00
         }
     };
     if !allowed {
         return Err(HeyHoError::SecurityViolation(format!(
-            "air-gap LAN guard rejected non-RFC1918 public address '{}'",
+            "air-gap LAN guard rejected non-RFC1918 or link-local address '{}'",
             addr.ip()
         )));
     }
     Ok(addr)
+}
+
+/// Validates and sanitizes a LAN `peer_id` (strictly `[A-Za-z0-9._-]`, 1..=128 bytes).
+pub fn validate_peer_id(peer_id: &str) -> Result<()> {
+    if peer_id.is_empty() || peer_id.len() > 128 {
+        return Err(HeyHoError::SecurityViolation(
+            "LAN peer_id must be 1..=128 characters".into(),
+        ));
+    }
+    if !peer_id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "LAN peer_id contains disallowed delimiter or control characters: '{peer_id}'"
+        )));
+    }
+    Ok(())
 }
 
 /// Authenticated and encrypted LAN peer sync envelope.
@@ -67,58 +97,97 @@ pub struct LanSyncEnvelope {
 }
 
 impl LanSyncEnvelope {
-    /// Encrypts and HMAC-SHA256 authenticates `payload` for zero-cloud LAN peer sync.
+    /// Encrypts and HMAC-SHA256 authenticates `payload` for zero-cloud LAN peer sync
+    /// using per-envelope salted PBKDF2-HMAC-SHA256 key derivation and length-prefixed header MAC.
     pub fn seal(shared_secret: &str, peer_id: &str, seq: u64, payload: &[u8]) -> Result<Self> {
         if shared_secret.len() < 8 {
             return Err(HeyHoError::SecurityViolation(
                 "LAN sync shared secret must be at least 8 bytes".into(),
             ));
         }
-        let enc_key = derive_lan_subkey(shared_secret, b"HEYHO-LAN-ENC");
-        let mac_key = derive_lan_subkey(shared_secret, b"HEYHO-LAN-MAC");
+        validate_peer_id(peer_id)?;
         let nonce: [u8; 16] = random_bytes()?;
-        let ts = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let (mut enc_key, mut mac_key) = derive_lan_keys(shared_secret, &nonce);
+        let ts = now_epoch_secs();
         let ct = sha256_ctr_xor(&enc_key, &nonce, payload);
-        let header = format!("{peer_id}|{seq}|{ts}|{}", to_hex(&nonce));
+        let nonce_hex = to_hex(&nonce);
+        let header = format_lan_mac_header(peer_id, seq, ts, &nonce_hex);
         let mac = hmac_sha256_two(&mac_key, header.as_bytes(), &ct);
+
+        zeroize_bytes(&mut enc_key);
+        zeroize_bytes(&mut mac_key);
 
         Ok(Self {
             peer_id: peer_id.to_string(),
             seq,
             timestamp_epoch: ts,
-            nonce_hex: to_hex(&nonce),
+            nonce_hex,
             ciphertext_hex: to_hex(&ct),
             mac_hex: to_hex(&mac),
         })
     }
 
-    /// Constant-time HMAC-SHA256 verification and decryption of a LAN sync envelope.
+    /// Constant-time HMAC-SHA256 verification and decryption of a LAN sync envelope,
+    /// enforcing `peer_id` sanitization and the default [`LAN_REPLAY_WINDOW_SECS`] timestamp window.
     pub fn open(&self, shared_secret: &str) -> Result<Vec<u8>> {
-        let enc_key = derive_lan_subkey(shared_secret, b"HEYHO-LAN-ENC");
-        let mac_key = derive_lan_subkey(shared_secret, b"HEYHO-LAN-MAC");
+        self.open_with_replay_check(shared_secret, None, LAN_REPLAY_WINDOW_SECS)
+    }
+
+    /// Verifies `peer_id`, monotonic `seq > last_seen_seq`, timestamp freshness within
+    /// `±max_clock_skew_secs`, constant-time HMAC-SHA256, and decrypts the envelope.
+    pub fn open_with_replay_check(
+        &self,
+        shared_secret: &str,
+        last_seen_seq: Option<u64>,
+        max_clock_skew_secs: u64,
+    ) -> Result<Vec<u8>> {
+        validate_peer_id(&self.peer_id)?;
+        let now = now_epoch_secs();
+        if now.abs_diff(self.timestamp_epoch) > max_clock_skew_secs {
+            return Err(HeyHoError::SecurityViolation(format!(
+                "LAN sync replay window exceeded (envelope epoch {}, local epoch {now}, max skew {max_clock_skew_secs}s)",
+                self.timestamp_epoch
+            )));
+        }
+        if let Some(prev_seq) = last_seen_seq {
+            if self.seq <= prev_seq {
+                return Err(HeyHoError::SecurityViolation(format!(
+                    "LAN sync replay detected for peer '{}': seq {} <= last seen {prev_seq}",
+                    self.peer_id, self.seq
+                )));
+            }
+        }
+
         let nonce_vec = from_hex(&self.nonce_hex)?;
         if nonce_vec.len() != 16 {
-            return Err(HeyHoError::InvalidFormat("invalid LAN sync nonce length".into()));
+            return Err(HeyHoError::InvalidFormat(
+                "invalid LAN sync nonce length".into(),
+            ));
         }
         let mut nonce = [0u8; 16];
         nonce.copy_from_slice(&nonce_vec);
         let ct = from_hex(&self.ciphertext_hex)?;
         let mac = from_hex(&self.mac_hex)?;
 
-        let header = format!(
-            "{}|{}|{}|{}",
-            self.peer_id, self.seq, self.timestamp_epoch, self.nonce_hex
+        let (mut enc_key, mut mac_key) = derive_lan_keys(shared_secret, &nonce);
+        let header = format_lan_mac_header(
+            &self.peer_id,
+            self.seq,
+            self.timestamp_epoch,
+            &self.nonce_hex,
         );
         let expected = hmac_sha256_two(&mac_key, header.as_bytes(), &ct);
-        if !ct_eq(&expected, &mac) {
-            return Err(HeyHoError::IntegrityError(
+        let valid = ct_eq(&expected, &mac);
+        let result = if valid {
+            Ok(sha256_ctr_xor(&enc_key, &nonce, &ct))
+        } else {
+            Err(HeyHoError::IntegrityError(
                 "LAN sync envelope HMAC verification failed".into(),
-            ));
-        }
-        Ok(sha256_ctr_xor(&enc_key, &nonce, &ct))
+            ))
+        };
+        zeroize_bytes(&mut enc_key);
+        zeroize_bytes(&mut mac_key);
+        result
     }
 
     /// Serializes envelope to compact JSON.
@@ -148,8 +217,10 @@ impl LanSyncEnvelope {
                 .map(ToString::to_string)
                 .ok_or_else(|| HeyHoError::InvalidFormat(format!("missing LAN envelope field '{k}'")))
         };
+        let peer_id = get("peer_id")?;
+        validate_peer_id(&peer_id)?;
         Ok(Self {
-            peer_id: get("peer_id")?,
+            peer_id,
             seq: v
                 .get("seq")
                 .and_then(JsonValue::as_u64)
@@ -165,6 +236,43 @@ impl LanSyncEnvelope {
     }
 }
 
+/// Stateful per-peer replay guard enforcing strictly increasing `seq` numbers and clock-skew bounds.
+#[derive(Clone, Debug)]
+pub struct LanReplayGuard {
+    last_seq_by_peer: BTreeMap<String, u64>,
+    max_clock_skew_secs: u64,
+}
+
+impl Default for LanReplayGuard {
+    fn default() -> Self {
+        Self::new(LAN_REPLAY_WINDOW_SECS)
+    }
+}
+
+impl LanReplayGuard {
+    /// Creates a replay guard with the specified maximum clock-skew window in seconds.
+    #[must_use]
+    pub fn new(max_clock_skew_secs: u64) -> Self {
+        Self {
+            last_seq_by_peer: BTreeMap::new(),
+            max_clock_skew_secs,
+        }
+    }
+
+    /// Verifies freshness, monotonic sequence number, and HMAC before decrypting and recording `seq`.
+    pub fn verify_and_open(
+        &mut self,
+        env: &LanSyncEnvelope,
+        shared_secret: &str,
+    ) -> Result<Vec<u8>> {
+        let last_seq = self.last_seq_by_peer.get(&env.peer_id).copied();
+        let plaintext =
+            env.open_with_replay_check(shared_secret, last_seq, self.max_clock_skew_secs)?;
+        self.last_seq_by_peer.insert(env.peer_id.clone(), env.seq);
+        Ok(plaintext)
+    }
+}
+
 /// Sends an encrypted [`LanSyncEnvelope`] over TCP strictly to a validated loopback/RFC1918 peer.
 pub fn send_lan_envelope(endpoint: &str, env: &LanSyncEnvelope) -> Result<()> {
     let addr = validate_lan_peer_addr(endpoint)?;
@@ -177,26 +285,55 @@ pub fn send_lan_envelope(endpoint: &str, env: &LanSyncEnvelope) -> Result<()> {
 }
 
 /// Reads and parses a [`LanSyncEnvelope`] from an accepted local TCP connection.
+/// Explicitly rejects payloads exceeding [`MAX_LAN_ENVELOPE_BYTES`] (4 MiB) instead of truncating.
 pub fn receive_lan_envelope(stream: TcpStream) -> Result<LanSyncEnvelope> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut raw = Vec::new();
-    stream.take(4 * 1024 * 1024).read_to_end(&mut raw)?;
+    stream
+        .take((MAX_LAN_ENVELOPE_BYTES + 1) as u64)
+        .read_to_end(&mut raw)?;
+    if raw.len() > MAX_LAN_ENVELOPE_BYTES {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "LAN sync envelope exceeds {MAX_LAN_ENVELOPE_BYTES}-byte maximum payload limit"
+        )));
+    }
     let s = std::str::from_utf8(&raw)
         .map_err(|_| HeyHoError::InvalidFormat("LAN sync payload is not valid UTF-8".into()))?;
     let val = parse_json(s)?;
     LanSyncEnvelope::from_json(&val)
 }
 
-fn derive_lan_subkey(secret: &str, domain: &[u8]) -> [u8; 32] {
-    let mut data = Vec::with_capacity(domain.len() + 1 + secret.len());
-    data.extend_from_slice(domain);
-    data.push(b':');
-    data.extend_from_slice(secret.as_bytes());
-    sha256_bytes(&data)
+fn format_lan_mac_header(peer_id: &str, seq: u64, ts: u64, nonce_hex: &str) -> String {
+    format!(
+        "v2:{}:{}:{}:{}:{}",
+        peer_id.len(),
+        peer_id,
+        seq,
+        ts,
+        nonce_hex
+    )
+}
+
+fn derive_lan_keys(secret: &str, nonce: &[u8; 16]) -> ([u8; 32], [u8; 32]) {
+    let mut salt = Vec::with_capacity(17 + 16);
+    salt.extend_from_slice(b"HEYHO-LAN-KDF-V2:");
+    salt.extend_from_slice(nonce);
+    let mut master = pbkdf2_hmac_sha256(secret.as_bytes(), &salt, LAN_PBKDF2_ITERS, 32);
+    let enc_key = hmac_sha256(&master, b"HEYHO-LAN-ENC-V2");
+    let mac_key = hmac_sha256(&master, b"HEYHO-LAN-MAC-V2");
+    zeroize_bytes(&mut master);
+    (enc_key, mac_key)
+}
+
+fn now_epoch_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 // ---------------------------------------------------------------------------
-// 2. 6-Locale JSON i18n & RTL Engine (en, es, fr, de, ar RTL, he RTL)
+// 2. 6-Locale JSON i18n & RTL Engine (en, es, fr, de, ar RTL, he RTL + overlays)
 // ---------------------------------------------------------------------------
 
 /// UI text layout direction.
@@ -219,7 +356,7 @@ impl TextDirection {
 /// Supported built-in locale codes.
 pub const SUPPORTED_LOCALES: [&str; 6] = ["en", "es", "fr", "de", "ar", "he"];
 
-/// In-memory & JSON-serializable multi-locale UI catalog with RTL detection.
+/// In-memory & JSON-serializable multi-locale UI catalog with RTL detection and custom overlay support.
 #[derive(Clone, Debug)]
 pub struct I18nCatalog {
     bundles: BTreeMap<String, BTreeMap<String, String>>,
@@ -341,27 +478,41 @@ impl I18nCatalog {
         Self { bundles }
     }
 
-    /// Returns whether `locale` uses right-to-left script (`ar`, `he`).
+    /// Returns whether `locale` uses right-to-left script (`ar`, `he`, `fa`, `ur`).
     #[must_use]
     pub fn direction(locale: &str) -> TextDirection {
-        match normalize_locale(locale) {
-            "ar" | "he" => TextDirection::Rtl,
+        match primary_locale_subtag(locale).as_str() {
+            "ar" | "he" | "fa" | "ur" => TextDirection::Rtl,
             _ => TextDirection::Ltr,
         }
     }
 
-    /// Returns `true` for RTL locales (`ar`, `he`).
+    /// Returns `true` for RTL locales (`ar`, `he`, `fa`, `ur`).
     #[must_use]
     pub fn is_rtl(locale: &str) -> bool {
         Self::direction(locale) == TextDirection::Rtl
     }
 
+    /// Resolves `locale` against loaded bundles (including custom JSON overlays) before falling back to `"en"`.
+    fn resolve_loaded_locale(&self, locale: &str) -> String {
+        let full = locale.trim().to_ascii_lowercase().replace('_', "-");
+        if self.bundles.contains_key(&full) {
+            return full;
+        }
+        let primary = primary_locale_subtag(locale);
+        if self.bundles.contains_key(&primary) {
+            primary
+        } else {
+            "en".to_string()
+        }
+    }
+
     /// Translates `key` in `locale`, falling back to `en`, then returning `key`.
     #[must_use]
     pub fn translate<'a>(&'a self, locale: &str, key: &'a str) -> &'a str {
-        let code = normalize_locale(locale);
+        let code = self.resolve_loaded_locale(locale);
         self.bundles
-            .get(code)
+            .get(&code)
             .and_then(|m| m.get(key))
             .or_else(|| self.bundles.get("en").and_then(|m| m.get(key)))
             .map(String::as_str)
@@ -371,17 +522,17 @@ impl I18nCatalog {
     /// Returns JSON payload for one locale including `dir` and all translated strings.
     #[must_use]
     pub fn locale_to_json(&self, locale: &str) -> JsonValue {
-        let code = normalize_locale(locale);
+        let code = self.resolve_loaded_locale(locale);
         let mut root = BTreeMap::new();
-        root.insert("locale".into(), JsonValue::String(code.into()));
+        root.insert("locale".into(), JsonValue::String(code.clone()));
         root.insert(
             "dir".into(),
-            JsonValue::String(Self::direction(code).as_str().into()),
+            JsonValue::String(Self::direction(&code).as_str().into()),
         );
-        root.insert("rtl".into(), JsonValue::Bool(Self::is_rtl(code)));
+        root.insert("rtl".into(), JsonValue::Bool(Self::is_rtl(&code)));
         let strings: BTreeMap<String, JsonValue> = self
             .bundles
-            .get(code)
+            .get(&code)
             .or_else(|| self.bundles.get("en"))
             .map(|b| {
                 b.iter()
@@ -393,7 +544,7 @@ impl I18nCatalog {
         JsonValue::Object(root)
     }
 
-    /// Loads or merges custom JSON locale bundles (`{"en": {"k": "v"}}`).
+    /// Loads or merges custom JSON locale bundles (`{"pt": {"app_title": "Estúdio Hey-Ho"}}`).
     pub fn load_json_overlay(&mut self, raw_json: &str) -> Result<usize> {
         let val = parse_json(raw_json)?;
         let obj = val
@@ -402,7 +553,8 @@ impl I18nCatalog {
         let mut count = 0usize;
         for (loc, entries) in obj {
             if let Some(map) = entries.as_object() {
-                let target = self.bundles.entry(loc.to_ascii_lowercase()).or_default();
+                let normalized = loc.trim().to_ascii_lowercase().replace('_', "-");
+                let target = self.bundles.entry(normalized).or_default();
                 for (k, v) in map {
                     if let Some(s) = v.as_str() {
                         target.insert(k.clone(), s.to_string());
@@ -415,20 +567,12 @@ impl I18nCatalog {
     }
 }
 
-fn normalize_locale(locale: &str) -> &str {
-    let lower = locale.trim();
-    if lower.starts_with("es") || lower.starts_with("ES") {
-        "es"
-    } else if lower.starts_with("fr") || lower.starts_with("FR") {
-        "fr"
-    } else if lower.starts_with("de") || lower.starts_with("DE") {
-        "de"
-    } else if lower.starts_with("ar") || lower.starts_with("AR") {
-        "ar"
-    } else if lower.starts_with("he") || lower.starts_with("HE") || lower.starts_with("iw") {
-        "he"
-    } else {
-        "en"
+fn primary_locale_subtag(locale: &str) -> String {
+    let lower = locale.trim().to_ascii_lowercase();
+    let sub = lower.split(['-', '_']).next().unwrap_or("");
+    match sub {
+        "iw" => "he".to_string(),
+        other => other.to_string(),
     }
 }
 
@@ -436,7 +580,7 @@ fn normalize_locale(locale: &str) -> &str {
 // 3. SHA-256 Trust-Gated Local Plugin SDK Manifest Registry
 // ---------------------------------------------------------------------------
 
-/// Local plugin manifest gated by pinned SHA-256 digest and air-gap permissions.
+/// Local plugin manifest gated by pinned SHA-256 digest and strict air-gap permission allowlist.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginManifest {
     pub id: String,
@@ -448,7 +592,14 @@ pub struct PluginManifest {
     pub license: String,
 }
 
-const PROHIBITED_PLUGIN_PERMS: &[&str] = &["network", "cloud", "internet", "telemetry", "shell_unrestricted"];
+/// Strict allowlist of safe air-gapped local plugin permissions.
+pub const ALLOWED_PLUGIN_PERMS: &[&str] = &[
+    "read_doc",
+    "format_doc",
+    "lint_doc",
+    "export_local",
+    "analyze_local",
+];
 
 /// Trust-gated local plugin registry.
 #[derive(Clone, Debug, Default)]
@@ -458,7 +609,7 @@ pub struct PluginRegistry {
 
 impl PluginRegistry {
     /// Verifies and registers a plugin inside `plugins_root`.
-    /// Rejects path traversal, prohibited network/cloud permissions, and SHA-256 mismatch.
+    /// Rejects path traversal, any permission outside [`ALLOWED_PLUGIN_PERMS`], and SHA-256 mismatch.
     pub fn register_verified(
         &mut self,
         plugins_root: &Path,
@@ -469,9 +620,9 @@ impl PluginRegistry {
         }
         for perm in &manifest.permissions {
             let p = perm.trim().to_ascii_lowercase();
-            if PROHIBITED_PLUGIN_PERMS.contains(&p.as_str()) {
+            if !ALLOWED_PLUGIN_PERMS.contains(&p.as_str()) {
                 return Err(HeyHoError::SecurityViolation(format!(
-                    "plugin '{}' requests prohibited air-gap permission '{perm}'",
+                    "plugin '{}' requests non-allowlisted air-gap permission '{perm}'",
                     manifest.id
                 )));
             }
@@ -560,22 +711,77 @@ pub struct FileAssociationBundle {
     pub windows_hkcu_reg: String,
 }
 
+impl FileAssociationBundle {
+    /// Encodes `windows_hkcu_reg` as UTF-16LE with BOM (standard Windows Registry Editor v5.00 format).
+    #[must_use]
+    pub fn windows_hkcu_reg_utf16le(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(2 + self.windows_hkcu_reg.len() * 2);
+        out.extend_from_slice(&[0xff, 0xfe]); // UTF-16LE BOM
+        for unit in self.windows_hkcu_reg.encode_utf16() {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+        out
+    }
+}
+
+/// Sanitizes binary path against newline/control injection, quotes XDG `.desktop` `Exec`
+/// cleanly per Freedesktop Desktop Entry Specification, and escapes Windows `.reg` paths.
+fn sanitize_binary_path(binary_path: &str) -> String {
+    let cleaned: String = binary_path
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    if cleaned.is_empty() {
+        "hey-ho".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Escapes an executable path for double-quoted inclusion inside a Freedesktop `.desktop` `Exec=` key.
+fn escape_desktop_exec_arg(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len() + 4);
+    for ch in arg.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '`' => out.push_str("\\`"),
+            '$' => out.push_str("\\$"),
+            '%' => out.push_str("%%"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Escapes a path for inclusion inside a quoted Windows `.reg` string value (`\` and `"`).
+fn escape_windows_reg_string(s: &str) -> String {
+    let normalized = s.replace('/', "\\");
+    let mut out = String::with_capacity(normalized.len() + 8);
+    for ch in normalized.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 /// Generates offline desktop file-association descriptors for Linux XDG, macOS `Info.plist`,
 /// and Windows HKCU `.reg` covering `.heyho`, `.hhvault`, `.md`, `.tex`, `.docx`, `.scriv`.
 #[must_use]
 pub fn generate_file_associations(binary_path: &str) -> FileAssociationBundle {
-    let bin = if binary_path.trim().is_empty() {
-        "hey-ho"
-    } else {
-        binary_path.trim()
-    };
+    let bin = sanitize_binary_path(binary_path);
+    let desktop_bin = escape_desktop_exec_arg(&bin);
 
     let linux_desktop = format!(
         "[Desktop Entry]\n\
          Type=Application\n\
          Name=Hey-Ho Studio\n\
          Comment=100% Pure-Rust Offline Writing and Publishing Suite\n\
-         Exec={bin} serve\n\
+         Exec=\"{desktop_bin}\" serve %f\n\
          Terminal=false\n\
          Categories=Office;Publishing;TextEditor;\n\
          MimeType=application/x-heyho-project;application/x-heyho-vault;text/markdown;text/x-tex;application/vnd.openxmlformats-officedocument.wordprocessingml.document;\n"
@@ -635,7 +841,7 @@ pub fn generate_file_associations(binary_path: &str) -> FileAssociationBundle {
 "#
     .to_string();
 
-    let win_bin = bin.replace('/', "\\").replace('\\', "\\\\");
+    let win_bin = escape_windows_reg_string(&bin);
     let windows_hkcu_reg = format!(
         "Windows Registry Editor Version 5.00\r\n\r\n\
          [HKEY_CURRENT_USER\\Software\\Classes\\.heyho]\r\n\
@@ -643,9 +849,9 @@ pub fn generate_file_associations(binary_path: &str) -> FileAssociationBundle {
          [HKEY_CURRENT_USER\\Software\\Classes\\.hhvault]\r\n\
          @=\"HeyHo.Vault\"\r\n\r\n\
          [HKEY_CURRENT_USER\\Software\\Classes\\HeyHo.Project\\shell\\open\\command]\r\n\
-         @=\"\\\"{win_bin}\\\" serve\"\r\n\r\n\
+         @=\"\\\"{win_bin}\\\" serve \\\"%1\\\"\"\r\n\r\n\
          [HKEY_CURRENT_USER\\Software\\Classes\\HeyHo.Vault\\shell\\open\\command]\r\n\
-         @=\"\\\"{win_bin}\\\" vault unseal \\\"%1\\\"\"\r\n"
+         @=\"\\\"{win_bin}\\\" serve --vault \\\"%1\\\"\"\r\n"
     );
 
     FileAssociationBundle {
@@ -736,17 +942,32 @@ mod tests {
     use std::thread;
 
     #[test]
-    fn lan_sync_enforces_rfc1918_and_authenticates_envelopes() {
+    fn lan_sync_enforces_rfc1918_blocks_metadata_ssrf_and_replays() {
         assert!(validate_lan_peer_addr("127.0.0.1:9444").is_ok());
         assert!(validate_lan_peer_addr("10.0.0.15:9444").is_ok());
         assert!(validate_lan_peer_addr("172.16.4.2:9444").is_ok());
         assert!(validate_lan_peer_addr("192.168.1.42:9444").is_ok());
+        // Cloud metadata SSRF 169.254.0.0/16 MUST be blocked!
+        assert!(matches!(
+            validate_lan_peer_addr("169.254.169.254:80"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(matches!(
+            validate_lan_peer_addr("169.254.1.2:9444"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
         assert!(matches!(
             validate_lan_peer_addr("8.8.8.8:443"),
             Err(HeyHoError::SecurityViolation(_))
         ));
         assert!(matches!(
             validate_lan_peer_addr("sync.cloud.example:443"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // Disallow delimiter injection in peer_id
+        assert!(matches!(
+            LanSyncEnvelope::seal("lan-secret-2026", "peer|injected", 1, b"x"),
             Err(HeyHoError::SecurityViolation(_))
         ));
 
@@ -759,7 +980,26 @@ mod tests {
         });
         send_lan_envelope(&addr.to_string(), &env).unwrap();
         let received = recv_thread.join().unwrap();
-        assert_eq!(received.open("lan-secret-2026").unwrap(), b"Chapter diff");
+
+        // Replay guard accepts first delivery and rejects replay of same or lower seq
+        let mut guard = LanReplayGuard::default();
+        assert_eq!(
+            guard.verify_and_open(&received, "lan-secret-2026").unwrap(),
+            b"Chapter diff"
+        );
+        assert!(matches!(
+            guard.verify_and_open(&received, "lan-secret-2026"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // Reject expired timestamp outside replay window
+        let mut stale = received.clone();
+        stale.timestamp_epoch = stale.timestamp_epoch.saturating_sub(3600);
+        assert!(matches!(
+            stale.open("lan-secret-2026"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
         assert!(received.open("wrong-secret-99").is_err());
 
         let mut tampered = received;
@@ -768,8 +1008,8 @@ mod tests {
     }
 
     #[test]
-    fn six_locale_i18n_and_rtl_detection() {
-        let cat = I18nCatalog::builtin();
+    fn six_locale_i18n_and_rtl_detection_and_overlays() {
+        let mut cat = I18nCatalog::builtin();
         for loc in SUPPORTED_LOCALES {
             assert!(!cat.translate(loc, "app_title").is_empty());
         }
@@ -778,7 +1018,17 @@ mod tests {
         assert!(!I18nCatalog::is_rtl("fr"));
         assert!(!I18nCatalog::is_rtl("de"));
         assert!(I18nCatalog::is_rtl("ar"));
+        assert!(I18nCatalog::is_rtl("Ar-SA"));
         assert!(I18nCatalog::is_rtl("he"));
+        // Must not misclassify "est" as "es" or "arc" as "ar"
+        assert!(!I18nCatalog::is_rtl("arc"));
+        assert_eq!(cat.translate("est", "tab_write"), "Write");
+
+        // Custom locale overlay works
+        cat.load_json_overlay(r#"{"pt": {"tab_write": "Escrever"}}"#)
+            .unwrap();
+        assert_eq!(cat.translate("pt-BR", "tab_write"), "Escrever");
+
         let he_json = cat.locale_to_json("he");
         assert_eq!(he_json.get("dir").and_then(JsonValue::as_str), Some("rtl"));
     }
@@ -801,20 +1051,22 @@ mod tests {
         let good_hash = sha256_hex(content);
 
         let mut reg = PluginRegistry::default();
-        assert!(reg
-            .register_verified(
-                &root,
-                PluginManifest {
-                    id: "bad-net".into(),
-                    name: "Cloud Plugin".into(),
-                    version: "1.0.0".into(),
-                    entry_rel_path: "formatter.json".into(),
-                    expected_sha256: good_hash.clone(),
-                    permissions: vec!["network".into()],
-                    license: "MIT".into(),
-                }
-            )
-            .is_err());
+        for bad_perm in ["network", "http", "exec", "shell", "subprocess"] {
+            assert!(reg
+                .register_verified(
+                    &root,
+                    PluginManifest {
+                        id: "bad-net".into(),
+                        name: "Disallowed Plugin".into(),
+                        version: "1.0.0".into(),
+                        entry_rel_path: "formatter.json".into(),
+                        expected_sha256: good_hash.clone(),
+                        permissions: vec![bad_perm.into()],
+                        license: "MIT".into(),
+                    }
+                )
+                .is_err());
+        }
 
         assert!(reg
             .register_verified(
@@ -845,6 +1097,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(reg.verify_all(&root).unwrap(), 1);
+
+        // Verify .desktop quoting, newline stripping, and .reg quote escaping
+        let tricky = generate_file_associations("/opt/My \"App\"\nEvil=1/hey-ho");
+        assert!(tricky.linux_desktop.contains("Exec=\"/opt/My \\\"App\\\"Evil=1/hey-ho\" serve %f"));
+        assert!(!tricky.linux_desktop.contains("\nEvil=1"));
+        assert!(tricky.windows_hkcu_reg.contains("\\\\opt\\\\My \\\"App\\\"Evil=1\\\\hey-ho"));
+        assert!(tricky.windows_hkcu_reg_utf16le().starts_with(&[0xff, 0xfe]));
 
         let assoc_dir = root.join("assoc");
         let written = write_file_associations("all", "/usr/local/bin/hey-ho", &assoc_dir).unwrap();

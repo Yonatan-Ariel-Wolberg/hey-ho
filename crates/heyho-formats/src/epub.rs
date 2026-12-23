@@ -1,14 +1,16 @@
-//! Pure-Rust EPUB 3.0 Exporter (uncompressed entry 0 `mimetype`, `META-INF/container.xml`,
-//! `OEBPS/content.opf`, `OEBPS/nav.xhtml`, and XHTML5 chapter documents).
+//! Pure-Rust EPUB 3.0 Exporter & Importer (uncompressed entry 0 `mimetype`,
+//! `META-INF/container.xml`, `OEBPS/content.opf`, `OEBPS/nav.xhtml`, and XHTML5 chapters).
 
-use crate::html::render_blocks_html;
+use crate::html::{extract_heading_anchor_html, html_to_markdown, render_blocks_html_with_rewriter};
 use crate::ir::{Block, Document, Inline};
 use crate::markdown::parse_markdown;
-use heyho_core::error::Result;
-use heyho_core::fs_safe::atomic_write_bytes;
-use heyho_core::xml::xml_escape;
-use heyho_core::zip::ZipWriter;
+use heyho_core::error::{HeyHoError, Result};
+use heyho_core::sha256::sha256_bytes;
+use heyho_core::xml::{extract_attr, xml_escape};
+use heyho_core::zip::{ZipReader, ZipWriter};
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const EPUB_MIMETYPE: &[u8] = b"application/epub+zip";
 
@@ -18,14 +20,31 @@ pub fn markdown_to_epub_bytes(md: &str) -> Result<Vec<u8>> {
     export_epub_bytes(&doc)
 }
 
-/// Exports a [`Document`] into a standards-compliant EPUB 3.0 archive.
+/// Exports a [`Document`] into a standards-compliant EPUB 3.0 archive with deterministic
+/// unique UUIDv5 identifier, current UTC ISO-8601 `dcterms:modified`, cross-chapter `#anchor`
+/// rewriting, and optional language/RTL progression support.
 pub fn export_epub_bytes(doc: &Document) -> Result<Vec<u8>> {
-    let mut chapters: Vec<(String, Vec<Block>)> = Vec::new();
-    let mut cur_title = if doc.title.is_empty() {
-        "Chapter 1".to_string()
+    let book_title = if doc.title.trim().is_empty() {
+        "Untitled Book".to_string()
     } else {
         doc.title.clone()
     };
+    let lang = doc
+        .metadata
+        .get("lang")
+        .or_else(|| doc.metadata.get("language"))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "en".to_string());
+    let primary_lang = lang
+        .split(['-', '_'])
+        .next()
+        .unwrap_or("en")
+        .to_ascii_lowercase();
+    let is_rtl = matches!(primary_lang.as_str(), "ar" | "he" | "fa" | "ur");
+
+    let mut chapters: Vec<(String, Vec<Block>)> = Vec::new();
+    let mut cur_title = book_title.clone();
     let mut cur_blocks: Vec<Block> = Vec::new();
 
     for block in &doc.blocks {
@@ -33,12 +52,32 @@ pub fn export_epub_bytes(doc: &Document) -> Result<Vec<u8>> {
             if !cur_blocks.is_empty() {
                 chapters.push((cur_title, std::mem::take(&mut cur_blocks)));
             }
-            cur_title = inlines.iter().map(Inline::plain_text).collect();
+            let t: String = inlines.iter().map(Inline::plain_text).collect();
+            cur_title = if t.trim().is_empty() {
+                format!("Chapter {}", chapters.len() + 1)
+            } else {
+                t
+            };
         }
         cur_blocks.push(block.clone());
     }
     if !cur_blocks.is_empty() || chapters.is_empty() {
         chapters.push((cur_title, cur_blocks));
+    }
+
+    // Index heading slugs to chapter filenames so cross-chapter `#anchor` links resolve!
+    let mut slug_to_file: HashMap<String, String> = HashMap::new();
+    for (idx, (_, blocks)) in chapters.iter().enumerate() {
+        let file = format!("chapter{}.xhtml", idx + 1);
+        for b in blocks {
+            if let Block::Heading { inlines, .. } = b {
+                let plain: String = inlines.iter().map(Inline::plain_text).collect();
+                let (_, slug) = extract_heading_anchor_html(inlines, &plain);
+                if !slug.is_empty() {
+                    slug_to_file.entry(slug).or_insert_with(|| file.clone());
+                }
+            }
+        }
     }
 
     let mut zip = ZipWriter::new();
@@ -50,15 +89,31 @@ pub fn export_epub_bytes(doc: &Document) -> Result<Vec<u8>> {
     let mut manifest_items = String::new();
     let mut spine_items = String::new();
     let mut nav_links = String::new();
+    let mut content_fingerprint = String::new();
+    content_fingerprint.push_str(&book_title);
+    content_fingerprint.push('|');
+    content_fingerprint.push_str(&doc.author);
+    content_fingerprint.push('|');
+    let dir_attr = if is_rtl { r#" dir="rtl""# } else { "" };
 
     for (idx, (title, blocks)) in chapters.iter().enumerate() {
         let n = idx + 1;
         let file = format!("chapter{n}.xhtml");
-        let body_html = render_blocks_html(blocks);
+        let body_html = render_blocks_html_with_rewriter(blocks, |href| {
+            if let Some(anc) = href.strip_prefix('#') {
+                if let Some(target_file) = slug_to_file.get(anc) {
+                    if target_file != &file {
+                        return format!("{target_file}#{anc}");
+                    }
+                }
+            }
+            href.to_string()
+        });
+        content_fingerprint.push_str(&body_html);
         let xhtml = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{lang_esc}" lang="{lang_esc}"{dir_attr}>
 <head>
   <meta charset="utf-8"/>
   <title>{}</title>
@@ -69,7 +124,9 @@ pub fn export_epub_bytes(doc: &Document) -> Result<Vec<u8>> {
 </body>
 </html>
 "#,
-            xml_escape(title)
+            xml_escape(title),
+            lang_esc = xml_escape(&lang),
+            dir_attr = dir_attr,
         );
         zip.add_deflated(&format!("OEBPS/{file}"), xhtml.as_bytes())?;
         manifest_items.push_str(&format!(
@@ -88,7 +145,7 @@ pub fn export_epub_bytes(doc: &Document) -> Result<Vec<u8>> {
     let nav_xhtml = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en" lang="en">
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="{lang_esc}" lang="{lang_esc}"{dir_attr}>
 <head>
   <meta charset="utf-8"/>
   <title>Table of Contents</title>
@@ -101,43 +158,177 @@ pub fn export_epub_bytes(doc: &Document) -> Result<Vec<u8>> {
   </nav>
 </body>
 </html>
-"#
+"#,
+        lang_esc = xml_escape(&lang),
+        dir_attr = dir_attr,
     );
     zip.add_deflated("OEBPS/nav.xhtml", nav_xhtml.as_bytes())?;
+
+    let pub_uuid = deterministic_uuid_v5(content_fingerprint.as_bytes());
+    let modified_iso = current_utc_iso8601();
+    let spine_dir = if is_rtl {
+        r#" page-progression-direction="rtl""#
+    } else {
+        ""
+    };
 
     let opf = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:identifier id="pub-id">urn:uuid:heyho-epub-2026</dc:identifier>
+    <dc:identifier id="pub-id">urn:uuid:{pub_uuid}</dc:identifier>
     <dc:title>{}</dc:title>
     <dc:creator>{}</dc:creator>
-    <dc:language>en</dc:language>
-    <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
+    <dc:language>{}</dc:language>
+    <meta property="dcterms:modified">{modified_iso}</meta>
   </metadata>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
     <item id="css" href="style.css" media-type="text/css"/>
 {manifest_items}  </manifest>
-  <spine>
+  <spine{spine_dir}>
 {spine_items}  </spine>
 </package>
 "#,
-        xml_escape(&doc.title),
+        xml_escape(&book_title),
         xml_escape(if doc.author.is_empty() {
             "Hey-Ho Author"
         } else {
             &doc.author
-        })
+        }),
+        xml_escape(&lang),
     );
     zip.add_deflated("OEBPS/content.opf", opf.as_bytes())?;
     zip.finish()
 }
 
-/// Atomically writes an EPUB 3 archive to `out_path`.
+/// Atomically writes a verified EPUB 3 archive to `out_path` (verify-before-overwrite).
 pub fn write_epub_file(doc: &Document, out_path: &Path) -> Result<()> {
     let bytes = export_epub_bytes(doc)?;
-    atomic_write_bytes(out_path, &bytes)
+    crate::write_verified_archive_file(out_path, &bytes)?;
+    Ok(())
+}
+
+/// Imports an EPUB 2/3 archive by reading `META-INF/container.xml`, locating the OPF
+/// `<manifest>` + `<spine>`, and converting each spine XHTML chapter to Markdown.
+pub fn import_epub_to_markdown(bytes: &[u8]) -> Result<String> {
+    let zr = ZipReader::from_bytes(bytes)?;
+    let opf_path = zr
+        .read_text("META-INF/container.xml")
+        .ok()
+        .and_then(|c| {
+            let pos = c.find("<rootfile")?;
+            let gt = pos + c[pos..].find('>')?;
+            extract_attr(&c[pos..=gt], "full-path")
+        })
+        .or_else(|| {
+            zr.entries()
+                .iter()
+                .find(|e| e.name.ends_with(".opf"))
+                .map(|e| e.name.clone())
+        })
+        .ok_or_else(|| HeyHoError::InvalidFormat("EPUB archive missing OPF package file".into()))?;
+
+    let opf_xml = zr.read_text(&opf_path)?;
+    let opf_dir = match opf_path.rfind('/') {
+        Some(idx) => &opf_path[..=idx],
+        None => "",
+    };
+
+    // Parse <manifest> items (id -> href)
+    let mut id_to_href: BTreeMap<String, String> = BTreeMap::new();
+    let mut mpos = 0usize;
+    while let Some(rel) = opf_xml[mpos..].find("<item ") {
+        let start = mpos + rel;
+        let Some(gt) = opf_xml[start..].find('>') else {
+            break;
+        };
+        let tag = &opf_xml[start..=start + gt];
+        if let (Some(id), Some(href)) = (extract_attr(tag, "id"), extract_attr(tag, "href")) {
+            let media = extract_attr(tag, "media-type").unwrap_or_default();
+            if media.contains("html") || href.ends_with(".xhtml") || href.ends_with(".html") || href.ends_with(".htm") {
+                id_to_href.insert(id, format!("{opf_dir}{}", href.trim_start_matches('/')));
+            }
+        }
+        mpos = start + gt + 1;
+    }
+
+    // Parse <spine> order
+    let mut spine_files: Vec<String> = Vec::new();
+    let mut spos = 0usize;
+    while let Some(rel) = opf_xml[spos..].find("<itemref ") {
+        let start = spos + rel;
+        let Some(gt) = opf_xml[start..].find('>') else {
+            break;
+        };
+        let tag = &opf_xml[start..=start + gt];
+        if let Some(idref) = extract_attr(tag, "idref") {
+            if let Some(href) = id_to_href.get(&idref) {
+                spine_files.push(href.clone());
+            }
+        }
+        spos = start + gt + 1;
+    }
+
+    if spine_files.is_empty() {
+        spine_files = id_to_href.into_values().collect();
+    }
+
+    let mut chapters_md = Vec::new();
+    for path in spine_files {
+        if let Ok(xhtml) = zr.read_text(&path) {
+            let md = html_to_markdown(&xhtml);
+            if !md.trim().is_empty() {
+                chapters_md.push(md.trim().to_string());
+            }
+        }
+    }
+
+    if chapters_md.is_empty() {
+        return Err(HeyHoError::InvalidFormat(
+            "EPUB archive yielded no readable XHTML spine chapters".into(),
+        ));
+    }
+    Ok(chapters_md.join("\n\n") + "\n")
+}
+
+fn deterministic_uuid_v5(seed: &[u8]) -> String {
+    let mut hash = sha256_bytes(seed);
+    // Set RFC 4122 version 5 (0101) and variant 1 (10xx)
+    hash[6] = (hash[6] & 0x0f) | 0x50;
+    hash[8] = (hash[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        hash[0], hash[1], hash[2], hash[3],
+        hash[4], hash[5],
+        hash[6], hash[7],
+        hash[8], hash[9],
+        hash[10], hash[11], hash[12], hash[13], hash[14], hash[15]
+    )
+}
+
+fn current_utc_iso8601() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(1_767_225_600); // 2026-01-01T00:00:00Z fallback
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let min = (rem % 3_600) / 60;
+    let sec = rem % 60;
+    // Civil-from-days (Howard Hinnant algorithm)
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
 }
 
 const CONTAINER_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -161,19 +352,38 @@ code { font-family: ui-monospace, 'JetBrains Mono', 'Courier New', monospace; fo
 mod tests {
     use super::*;
     use heyho_core::xml::validate_well_formed_xml;
-    use heyho_core::zip::ZipReader;
 
     #[test]
-    fn epub3_valid_structure_and_stored_mimetype() {
-        let md = "# Chapter One\n\nHello EPUB 3.\n\n# Chapter Two\n\nSecond chapter.\n";
+    fn epub3_valid_structure_stored_mimetype_unique_uuid_and_import() {
+        let md = "# Chapter One {#ch1}\n\nHello EPUB 3. See [Chapter Two](#ch2).\n\n# Chapter Two {#ch2}\n\nSecond chapter.\n";
         let bytes = markdown_to_epub_bytes(md).unwrap();
         let zr = ZipReader::from_bytes(&bytes).unwrap();
         assert_eq!(zr.entries()[0].name, "mimetype");
         assert_eq!(zr.entries()[0].method, 0);
         assert_eq!(zr.read_text("mimetype").unwrap(), "application/epub+zip");
-        validate_well_formed_xml(&zr.read_text("OEBPS/content.opf").unwrap()).unwrap();
+        let opf = zr.read_text("OEBPS/content.opf").unwrap();
+        validate_well_formed_xml(&opf).unwrap();
+        assert!(!opf.contains("urn:uuid:heyho-epub-2026"));
+        assert!(opf.contains("urn:uuid:"));
         validate_well_formed_xml(&zr.read_text("OEBPS/nav.xhtml").unwrap()).unwrap();
-        validate_well_formed_xml(&zr.read_text("OEBPS/chapter1.xhtml").unwrap()).unwrap();
-        validate_well_formed_xml(&zr.read_text("OEBPS/chapter2.xhtml").unwrap()).unwrap();
+        let ch1 = zr.read_text("OEBPS/chapter1.xhtml").unwrap();
+        let ch2 = zr.read_text("OEBPS/chapter2.xhtml").unwrap();
+        validate_well_formed_xml(&ch1).unwrap();
+        validate_well_formed_xml(&ch2).unwrap();
+        // Cross-chapter link rewritten to chapter2.xhtml#ch2
+        assert!(ch1.contains(r#"href="chapter2.xhtml#ch2""#));
+
+        // Distinct books produce distinct UUIDs
+        let b2 = markdown_to_epub_bytes("# Different Book\n\nBody.\n").unwrap();
+        let opf2 = ZipReader::from_bytes(&b2)
+            .unwrap()
+            .read_text("OEBPS/content.opf")
+            .unwrap();
+        assert_ne!(opf, opf2);
+
+        // Roundtrip EPUB -> Markdown import
+        let imported = import_epub_to_markdown(&bytes).unwrap();
+        assert!(imported.contains("# Chapter One"));
+        assert!(imported.contains("Second chapter."));
     }
 }

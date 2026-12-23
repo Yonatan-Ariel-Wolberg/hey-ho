@@ -3,15 +3,16 @@
 //! Verifies:
 //! - Hardened ZIP structural & CRC-32 integrity.
 //! - Required OOXML parts present (`[Content_Types].xml`, `_rels/.rels`, `word/document.xml`, `word/styles.xml`).
-//! - Well-formed XML across every `.xml` and `.rels` part.
-//! - Zero raw LaTeX leaks in body text (`\section{`, `\textbf{`, `\cite{`, `\begin{`, `\toprule`, etc.).
-//! - Booktabs table DXA integrity (`tblW`, `tblGrid`, `tblHeader`, `cantSplit`).
+//! - Well-formed XML across every `.xml` and `.rels` part + internal relationship target existence.
+//! - Zero raw LaTeX leaks in body prose (excluding fenced code blocks and math blocks).
+//! - Per-table Booktabs DXA integrity (`tblW`, `tblGrid`, `tblHeader`, `cantSplit`).
 //! - Word-count ratio, heading-count parity, and table-count parity against reference Markdown.
 
 use crate::docx::import_docx_bytes;
+use crate::find_matching_xml_close;
 use crate::markdown::parse_markdown;
 use heyho_core::json::JsonValue;
-use heyho_core::xml::validate_well_formed_xml;
+use heyho_core::xml::{extract_attr, validate_well_formed_xml};
 use heyho_core::zip::ZipReader;
 use std::collections::BTreeMap;
 
@@ -112,8 +113,9 @@ const LATEX_LEAK_TOKENS: &[&str] = &[
     "\\ref{",
 ];
 
-/// Audits a `.docx` byte buffer for ZIP/XML validity, zero raw LaTeX leaks,
-/// Booktabs table quality, and optional cross-engine parity with reference Markdown.
+/// Audits a `.docx` byte buffer for ZIP/XML validity, internal rels integrity,
+/// zero raw LaTeX leaks in body prose, per-table Booktabs DXA quality,
+/// and optional cross-engine parity with reference Markdown.
 #[must_use]
 pub fn audit_docx(docx_bytes: &[u8], reference_markdown: Option<&str>) -> AuditReport {
     let mut issues = Vec::new();
@@ -158,7 +160,10 @@ pub fn audit_docx(docx_bytes: &[u8], reference_markdown: Option<&str>) -> AuditR
     }
 
     for entry in reader.entries() {
-        if entry.name.ends_with(".xml") || entry.name.ends_with(".rels") {
+        if entry.name.ends_with(".xml")
+            || entry.name.ends_with(".rels")
+            || entry.name.ends_with(".svg")
+        {
             match std::str::from_utf8(&entry.data) {
                 Ok(text) => {
                     xml_parts_checked += 1;
@@ -176,6 +181,39 @@ pub fn audit_docx(docx_bytes: &[u8], reference_markdown: Option<&str>) -> AuditR
                     message: format!("XML part '{}' is not valid UTF-8", entry.name),
                 }),
             }
+        }
+    }
+
+    // Verify internal relationship targets in word/_rels/document.xml.rels exist in the ZIP
+    if let Ok(rels_xml) = reader.read_text("word/_rels/document.xml.rels") {
+        let mut rpos = 0usize;
+        while let Some(rel) = rels_xml[rpos..].find("<Relationship ") {
+            let start = rpos + rel;
+            let Some(gt) = rels_xml[start..].find('>') else {
+                break;
+            };
+            let tag = &rels_xml[start..=start + gt];
+            let target_mode = extract_attr(tag, "TargetMode").unwrap_or_default();
+            if !target_mode.eq_ignore_ascii_case("External") {
+                if let Some(target) = extract_attr(tag, "Target") {
+                    let clean = target.trim_start_matches('/');
+                    let full_target = if clean.starts_with("word/") {
+                        clean.to_string()
+                    } else {
+                        format!("word/{clean}")
+                    };
+                    if reader.get(&full_target).is_none() {
+                        issues.push(AuditIssue {
+                            severity: "ERROR".into(),
+                            code: "BROKEN_REL_TARGET".into(),
+                            message: format!(
+                                "word/_rels/document.xml.rels references missing part '{full_target}'"
+                            ),
+                        });
+                    }
+                }
+            }
+            rpos = start + gt + 1;
         }
     }
 
@@ -206,9 +244,10 @@ pub fn audit_docx(docx_bytes: &[u8], reference_markdown: Option<&str>) -> AuditR
         }
     };
 
-    let body_text = imported.plain_text();
+    // Scan prose-only text (excludes fenced code blocks & math blocks)
+    let prose_text = imported.prose_text_for_audit();
     for leak in LATEX_LEAK_TOKENS {
-        if body_text.contains(leak) {
+        if prose_text.contains(leak) {
             issues.push(AuditIssue {
                 severity: "ERROR".into(),
                 code: "LATEX_LEAK".into(),
@@ -217,34 +256,45 @@ pub fn audit_docx(docx_bytes: &[u8], reference_markdown: Option<&str>) -> AuditR
         }
     }
 
+    // Per-table structural DXA & pagination verification
     let table_count = imported.table_count();
-    if table_count > 0 {
-        if !doc_xml.contains("<w:tblW ") {
+    let tables_xml = extract_top_level_tables(&doc_xml);
+    for (idx, tbl_xml) in tables_xml.iter().enumerate() {
+        let t_num = idx + 1;
+        if !tbl_xml.contains("<w:tblW ") {
             issues.push(AuditIssue {
                 severity: "ERROR".into(),
                 code: "TBL_MISSING_WIDTH".into(),
-                message: "Tables present without explicit DXA <w:tblW>".into(),
+                message: format!("Table {t_num} missing explicit DXA <w:tblW>"),
             });
         }
-        if !doc_xml.contains("<w:tblGrid>") {
+        if !tbl_xml.contains("<w:tblGrid>") {
             issues.push(AuditIssue {
                 severity: "ERROR".into(),
                 code: "TBL_MISSING_GRID".into(),
-                message: "Tables present without explicit <w:tblGrid>".into(),
+                message: format!("Table {t_num} missing explicit <w:tblGrid>"),
             });
         }
-        if !doc_xml.contains("<w:tblHeader/>") {
+        let has_hdr_repeat = tbl_xml.contains("<w:tblHeader/>")
+            || tbl_xml.contains(r#"<w:tblHeader w:val="true"/>"#)
+            || tbl_xml.contains(r#"<w:tblHeader w:val="1"/>"#)
+            || tbl_xml.contains("<w:tblHeader ");
+        if !has_hdr_repeat {
             issues.push(AuditIssue {
                 severity: "WARN".into(),
                 code: "TBL_MISSING_HEADER_REPEAT".into(),
-                message: "Tables missing <w:tblHeader/> repeat-header flag".into(),
+                message: format!("Table {t_num} missing <w:tblHeader/> repeat-header flag"),
             });
         }
-        if !doc_xml.contains("<w:cantSplit/>") {
+        let has_cant_split = tbl_xml.contains("<w:cantSplit/>")
+            || tbl_xml.contains(r#"<w:cantSplit w:val="true"/>"#)
+            || tbl_xml.contains(r#"<w:cantSplit w:val="1"/>"#)
+            || tbl_xml.contains("<w:cantSplit ");
+        if !has_cant_split {
             issues.push(AuditIssue {
                 severity: "WARN".into(),
                 code: "TBL_MISSING_CANT_SPLIT".into(),
-                message: "Tables missing <w:cantSplit/> row pagination guard".into(),
+                message: format!("Table {t_num} missing <w:cantSplit/> row pagination guard"),
             });
         }
     }
@@ -258,7 +308,16 @@ pub fn audit_docx(docx_bytes: &[u8], reference_markdown: Option<&str>) -> AuditR
         let ref_doc = parse_markdown(ref_md);
         let ref_words = ref_doc.word_count();
         word_count_reference = Some(ref_words);
-        if ref_words > 0 {
+        if ref_words == 0 && word_count_docx > 0 {
+            word_ratio = f64::INFINITY;
+            issues.push(AuditIssue {
+                severity: "ERROR".into(),
+                code: "WORD_PARITY_DRIFT".into(),
+                message: format!(
+                    "Word count parity mismatch: ref has 0 words but docx has {word_count_docx}"
+                ),
+            });
+        } else if ref_words > 0 {
             word_ratio = word_count_docx as f64 / ref_words as f64;
             if !(0.80..=1.25).contains(&word_ratio) {
                 issues.push(AuditIssue {
@@ -307,6 +366,29 @@ pub fn audit_docx(docx_bytes: &[u8], reference_markdown: Option<&str>) -> AuditR
     }
 }
 
+fn extract_top_level_tables(doc_xml: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while let Some(rel) = doc_xml[pos..].find("<w:tbl") {
+        let start = pos + rel;
+        let after = start + "<w:tbl".len();
+        if !matches!(doc_xml.as_bytes().get(after), Some(b'>' | b' ')) {
+            pos = after;
+            continue;
+        }
+        let Some(gt) = doc_xml[start..].find('>') else {
+            break;
+        };
+        let open_end = start + gt + 1;
+        let Some((_, full_end)) = find_matching_xml_close(doc_xml, "w:tbl", open_end) else {
+            break;
+        };
+        out.push(&doc_xml[start..full_end]);
+        pos = full_end;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,5 +408,19 @@ mod tests {
         let leaked_report = audit_docx(&leaked_bytes, None);
         assert!(!leaked_report.passed);
         assert!(leaked_report.issues.iter().any(|i| i.code == "LATEX_LEAK"));
+
+        // LaTeX inside fenced code block must NOT trigger false-positive LATEX_LEAK
+        let code_md = "# Code Example\n\n```tex\n\\section{Example} \\textbf{ok}\n```\n";
+        let code_bytes = markdown_to_docx_bytes(code_md, &DocxOptions::default()).unwrap();
+        let code_report = audit_docx(&code_bytes, None);
+        assert!(code_report.passed, "unexpected issues: {:?}", code_report.issues);
+
+        // Zero-word ref vs non-empty docx flags WORD_PARITY_DRIFT
+        let empty_ref_report = audit_docx(&bytes, Some(""));
+        assert!(!empty_ref_report.passed);
+        assert!(empty_ref_report
+            .issues
+            .iter()
+            .any(|i| i.code == "WORD_PARITY_DRIFT"));
     }
 }

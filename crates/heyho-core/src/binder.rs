@@ -2,9 +2,10 @@
 //! + Scrivenings composite + metadata/tags/word-targets).
 
 use crate::error::{HeyHoError, Result};
-use crate::fs_safe::{atomic_write, safe_join};
+use crate::fs_safe::{atomic_write, atomic_write_bytes, safe_join};
 use crate::json::{parse_json, JsonValue};
-use crate::versioning::{RecoveryJournal, SnapshotStore};
+use crate::sha256::sha256_hex;
+use crate::versioning::{recover_incomplete_wal, RecoveryJournal, SnapshotStore, WalRecoveryReport};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -77,8 +78,14 @@ pub struct BinderProject {
 impl BinderProject {
     /// Initializes a brand-new Binder project directory with `project.json`,
     /// `draft/`, `research/`, `trash/`, `.heyho/snapshots/`, `.heyho/journal/`,
-    /// and a starter `draft/01_chapter.md`.
+    /// and starter items. Refuses to overwrite an existing `project.json`.
     pub fn init(root: &Path, title: &str) -> Result<Self> {
+        if root.join("project.json").exists() {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "binder project already exists at {}",
+                root.display()
+            )));
+        }
         fs::create_dir_all(root.join("draft"))?;
         fs::create_dir_all(root.join("research"))?;
         fs::create_dir_all(root.join("trash"))?;
@@ -213,6 +220,11 @@ impl BinderProject {
         })
     }
 
+    /// Runs startup WAL crash recovery and orphaned `.tmp.*` sweeping on this project root.
+    pub fn recover_wal(&self) -> Result<WalRecoveryReport> {
+        recover_incomplete_wal(&self.root)
+    }
+
     /// Atomically persists `project.json`.
     pub fn save(&self) -> Result<()> {
         let mut root_map = BTreeMap::new();
@@ -275,6 +287,8 @@ impl BinderProject {
     }
 
     /// Adds a new item to the specified section and atomically writes its Markdown content.
+    /// Strictly rejects empty or duplicate IDs and disambiguates colliding slugs (e.g. `"ch/1"` vs `"ch_1"`)
+    /// so distinct items can never overwrite one another on disk.
     pub fn add_item(
         &mut self,
         id: &str,
@@ -284,7 +298,18 @@ impl BinderProject {
         tags: Vec<String>,
         word_target: Option<usize>,
     ) -> Result<()> {
-        let safe_slug: String = id
+        if id.trim().is_empty() {
+            return Err(HeyHoError::InvalidFormat(
+                "binder item id must not be empty".into(),
+            ));
+        }
+        if self.items.iter().any(|i| i.id == id) {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "duplicate binder item id '{id}'"
+            )));
+        }
+
+        let mapped: String = id
             .chars()
             .map(|c| {
                 if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
@@ -294,7 +319,29 @@ impl BinderProject {
                 }
             })
             .collect();
-        let rel_path = format!("{}/{safe_slug}.md", section.as_str());
+
+        // Append deterministic hash disambiguator whenever characters were lossily normalized
+        // or the slug is empty/underscore-only.
+        let base_slug = if mapped.is_empty() || mapped.chars().all(|c| c == '_') {
+            format!("item_{}", &sha256_hex(id.as_bytes())[..8])
+        } else if mapped != id {
+            format!("{mapped}_{}", &sha256_hex(id.as_bytes())[..8])
+        } else {
+            mapped
+        };
+
+        let mut rel_path = format!("{}/{base_slug}.md", section.as_str());
+        let mut suffix = 2usize;
+        loop {
+            let candidate_full = safe_join(&self.root, &rel_path)?;
+            let in_items = self.items.iter().any(|i| i.rel_path == rel_path);
+            if !in_items && !candidate_full.exists() {
+                break;
+            }
+            rel_path = format!("{}/{base_slug}_{suffix}.md", section.as_str());
+            suffix += 1;
+        }
+
         let full_path = safe_join(&self.root, &rel_path)?;
         atomic_write(&full_path, content)?;
 
@@ -344,6 +391,8 @@ impl BinderProject {
     }
 
     /// Moves an item into the `trash/` section (non-destructive soft delete).
+    /// Preserves exact raw bytes (zero non-UTF-8 corruption), disambiguates colliding trash
+    /// filenames so previously trashed files are never overwritten, and propagates removal errors.
     pub fn move_to_trash(&mut self, id: &str) -> Result<()> {
         let idx = self
             .items
@@ -354,13 +403,33 @@ impl BinderProject {
         let file_name = old_full
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| format!("{id}.md"));
-        let new_rel = format!("trash/{file_name}");
-        let new_full = safe_join(&self.root, &new_rel)?;
-        if old_full.exists() {
+            .unwrap_or_else(|| format!("{}.md", &sha256_hex(id.as_bytes())[..8]));
+
+        let (stem, ext) = match file_name.rsplit_once('.') {
+            Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+            _ => (file_name.clone(), String::new()),
+        };
+
+        let mut new_rel = format!("trash/{file_name}");
+        let mut new_full = safe_join(&self.root, &new_rel)?;
+        let mut counter = 1usize;
+        while new_full != old_full
+            && (new_full.exists()
+                || self
+                    .items
+                    .iter()
+                    .enumerate()
+                    .any(|(j, it)| j != idx && it.rel_path == new_rel))
+        {
+            new_rel = format!("trash/{stem}_{counter}{ext}");
+            new_full = safe_join(&self.root, &new_rel)?;
+            counter += 1;
+        }
+
+        if old_full.exists() && old_full != new_full {
             let data = fs::read(&old_full)?;
-            atomic_write(&new_full, &String::from_utf8_lossy(&data))?;
-            let _ = fs::remove_file(&old_full);
+            atomic_write_bytes(&new_full, &data)?;
+            fs::remove_file(&old_full)?;
         }
         self.items[idx].section = BinderSection::Trash;
         self.items[idx].rel_path = new_rel;
@@ -381,7 +450,7 @@ impl BinderProject {
         for item in &drafts {
             let text = self.read_item(&item.id)?;
             chunks.push(text.trim_end().to_string());
-            total_target += item.word_target.unwrap_or(0);
+            total_target = total_target.saturating_add(item.word_target.unwrap_or(0));
         }
         let combined = chunks.join(separator);
         let total_words = combined.split_whitespace().count();
@@ -411,6 +480,9 @@ mod tests {
             nanos
         ));
         let mut proj = BinderProject::init(&dir, "Thesis Draft").unwrap();
+        // Re-initializing an existing project directory must fail safely
+        assert!(BinderProject::init(&dir, "Overwrite Attempt").is_err());
+
         proj.add_item(
             "ch02",
             "Chapter 2",
@@ -434,6 +506,58 @@ mod tests {
         mut_proj.move_to_trash("ch02").unwrap();
         let scriv2 = mut_proj.compile_scrivenings("\n\n").unwrap();
         assert_eq!(scriv2.included_items, 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn binder_prevents_slug_collisions_and_preserves_non_utf8_bytes_in_trash() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "heyho_binder_hard_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let mut proj = BinderProject::init(&dir, "Hardened Binder").unwrap();
+
+        // Empty and duplicate IDs rejected
+        assert!(proj
+            .add_item("", "Empty", BinderSection::Draft, "x", vec![], None)
+            .is_err());
+        assert!(proj
+            .add_item("ch01", "Dup", BinderSection::Draft, "x", vec![], None)
+            .is_err());
+
+        // Colliding slug IDs ("ch/1" and "ch_1") must get distinct files and never overwrite each other
+        proj.add_item("ch/1", "Slash", BinderSection::Draft, "slash body", vec![], None)
+            .unwrap();
+        proj.add_item("ch_1", "Underscore", BinderSection::Draft, "under body", vec![], None)
+            .unwrap();
+        assert_eq!(proj.read_item("ch/1").unwrap(), "slash body");
+        assert_eq!(proj.read_item("ch_1").unwrap(), "under body");
+
+        // Write non-UTF-8 raw bytes into an item file, then move_to_trash — bytes must be preserved bit-for-bit!
+        let bin_payload: Vec<u8> = vec![0xff, 0xfe, 0x00, 0x41, 0x80, 0xc3, 0x28];
+        let item_path = safe_join(&proj.root, &proj.items.iter().find(|i| i.id == "ch_1").unwrap().rel_path).unwrap();
+        atomic_write_bytes(&item_path, &bin_payload).unwrap();
+
+        // Pre-populate trash/ch_1.md to also test trash filename collision disambiguation
+        atomic_write_bytes(&proj.root.join("trash/ch_1.md"), b"earlier trashed file").unwrap();
+
+        proj.move_to_trash("ch_1").unwrap();
+        let trashed_rel = &proj.items.iter().find(|i| i.id == "ch_1").unwrap().rel_path;
+        assert_ne!(trashed_rel, "trash/ch_1.md");
+        assert_eq!(
+            fs::read(proj.root.join("trash/ch_1.md")).unwrap(),
+            b"earlier trashed file"
+        );
+        assert_eq!(
+            fs::read(safe_join(&proj.root, trashed_rel).unwrap()).unwrap(),
+            bin_payload
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

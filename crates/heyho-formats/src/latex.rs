@@ -3,7 +3,7 @@
 //! page numbering (`\frontmatter`, `\mainmatter`, `\pagenumbering{...}`, `\setcounter{page}{N}`).
 
 use crate::ir::{
-    Block, Inline, PageNumberFormat, SectionDirective, SectionOrientation,
+    Block, Inline, PageNumberFormat, SectionDirective, SectionOrientation, TocFieldKind,
 };
 use crate::markdown::{format_section_comment, parse_markdown};
 
@@ -60,7 +60,7 @@ pub fn markdown_to_latex(md: &str, standalone: bool) -> String {
                 let (rendered, explicit_label) = heading_inlines_to_latex(inlines);
                 body.push_str(&format!("\\{cmd}{{{rendered}}}"));
                 if let Some(lbl) = explicit_label {
-                    body.push_str(&format!("\\label{{{lbl}}}"));
+                    body.push_str(&format!("\\label{{{}}}", sanitize_latex_key(&lbl)));
                 }
                 body.push_str("\n\n");
             }
@@ -74,9 +74,17 @@ pub fn markdown_to_latex(md: &str, standalone: bool) -> String {
                 body.push_str("\n\\end{quote}\n\n");
             }
             Block::CodeBlock { code, .. } => {
-                body.push_str("\\begin{verbatim}\n");
-                body.push_str(code);
-                body.push_str("\n\\end{verbatim}\n\n");
+                // Guard against `\end{verbatim}` breakout / `\write18` injection
+                if code.contains("\\end{verbatim}") {
+                    let safe_code = code.replace("\\end{lstlisting}", "\\end{lstlist\\-ing}");
+                    body.push_str("\\begin{lstlisting}\n");
+                    body.push_str(&safe_code);
+                    body.push_str("\n\\end{lstlisting}\n\n");
+                } else {
+                    body.push_str("\\begin{verbatim}\n");
+                    body.push_str(code);
+                    body.push_str("\n\\end{verbatim}\n\n");
+                }
             }
             Block::MathBlock(expr) => {
                 body.push_str("\\[\n");
@@ -95,7 +103,15 @@ pub fn markdown_to_latex(md: &str, standalone: bool) -> String {
                 let cols = "l".repeat(table.headers.len().max(1));
                 body.push_str("\\begin{table}[htbp]\n\\centering\n");
                 if let Some(cap) = &table.caption {
-                    body.push_str(&format!("\\caption{{{}}}\n", latex_escape(cap)));
+                    if let Some(short) = &table.short_caption {
+                        body.push_str(&format!(
+                            "\\caption[{}]{{{}}}\n",
+                            latex_escape(short),
+                            latex_escape(cap)
+                        ));
+                    } else {
+                        body.push_str(&format!("\\caption{{{}}}\n", latex_escape(cap)));
+                    }
                 }
                 body.push_str(&format!("\\begin{{tabular}}{{{cols}}}\n\\toprule\n"));
                 let hdr: Vec<String> = table.headers.iter().map(|h| latex_escape(h)).collect();
@@ -106,19 +122,55 @@ pub fn markdown_to_latex(md: &str, standalone: bool) -> String {
                 }
                 body.push_str("\\bottomrule\n\\end{tabular}\n\\end{table}\n\n");
             }
-            Block::Image { alt, src, .. } => {
+            Block::Image {
+                alt,
+                src,
+                short_caption,
+                ..
+            } => {
+                let trimmed_src = src.trim();
                 body.push_str("\\begin{figure}[htbp]\n\\centering\n");
-                body.push_str(&format!(
-                    "\\includegraphics[width=0.9\\linewidth]{{{}}}\n",
-                    latex_escape(src)
-                ));
+                if trimmed_src.to_ascii_lowercase().starts_with("data:") {
+                    body.push_str("% Inline data URI omitted from \\includegraphics\n");
+                } else {
+                    let safe_path = sanitize_includegraphics_path(trimmed_src);
+                    if safe_path
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/'))
+                    {
+                        body.push_str(&format!(
+                            "\\includegraphics[width=0.9\\linewidth]{{{safe_path}}}\n"
+                        ));
+                    } else {
+                        body.push_str(&format!(
+                            "\\includegraphics[width=0.9\\linewidth]{{\\detokenize{{{safe_path}}}}}\n"
+                        ));
+                    }
+                }
                 if !alt.is_empty() {
-                    body.push_str(&format!("\\caption{{{}}}\n", latex_escape(alt)));
+                    if let Some(short) = short_caption {
+                        body.push_str(&format!(
+                            "\\caption[{}]{{{}}}\n",
+                            latex_escape(short),
+                            latex_escape(alt)
+                        ));
+                    } else {
+                        body.push_str(&format!("\\caption{{{}}}\n", latex_escape(alt)));
+                    }
                 }
                 body.push_str("\\end{figure}\n\n");
             }
             Block::HorizontalRule => {
                 body.push_str("\\noindent\\rule{\\linewidth}{0.4pt}\n\n");
+            }
+            Block::TocField(kind) => {
+                let cmd = match kind {
+                    TocFieldKind::TableOfContents => "\\tableofcontents",
+                    TocFieldKind::ListOfFigures => "\\listoffigures",
+                    TocFieldKind::ListOfTables => "\\listoftables",
+                };
+                body.push_str(cmd);
+                body.push_str("\n\n");
             }
         }
     }
@@ -139,6 +191,7 @@ pub fn markdown_to_latex(md: &str, standalone: bool) -> String {
     out.push_str("\\usepackage{pdflscape}\n");
     out.push_str("\\usepackage{graphicx}\n");
     out.push_str("\\usepackage{amsmath}\n");
+    out.push_str("\\usepackage{listings}\n");
     out.push_str("\\usepackage[normalem]{ulem}\n");
     out.push_str("\\usepackage{hyperref}\n");
     out.push_str(&format!("\\title{{{}}}\n", latex_escape(&doc.title)));
@@ -154,8 +207,9 @@ pub fn markdown_to_latex(md: &str, standalone: bool) -> String {
     out
 }
 
-/// Converts LaTeX back into Markdown, preserving headings, bold/italic/code, citations,
-/// Booktabs tables, landscape sections, and `\frontmatter`/`\mainmatter`/`\pagenumbering`/`\setcounter{page}`!
+/// Converts LaTeX back into Markdown, preserving headings, labels, bold/italic/code, citations,
+/// Booktabs tables, figures, quotes, math, landscape sections, and
+/// `\frontmatter`/`\mainmatter`/`\pagenumbering`/`\setcounter{page}`!
 #[must_use]
 pub fn latex_to_markdown(tex: &str) -> String {
     let body = if let Some(start) = tex.find("\\begin{document}") {
@@ -174,13 +228,14 @@ pub fn latex_to_markdown(tex: &str) -> String {
     let mut i = 0usize;
 
     while i < lines.len() {
-        let trimmed = lines[i].trim();
+        let trimmed = strip_latex_line_comment(lines[i]).trim().to_string();
         if trimmed.is_empty()
-            || trimmed.starts_with('%')
             || trimmed == "\\maketitle"
             || trimmed.starts_with("\\begin{table}")
             || trimmed == "\\end{table}"
             || trimmed == "\\centering"
+            || trimmed == "\\begin{refsegment}"
+            || trimmed == "\\end{refsegment}"
         {
             i += 1;
             continue;
@@ -211,7 +266,7 @@ pub fn latex_to_markdown(tex: &str) -> String {
         }
 
         // \pagenumbering{...} optionally followed by \setcounter{page}{N} or \thispagestyle{empty}
-        if let Some(arg) = extract_braced_cmd(trimmed, "\\pagenumbering") {
+        if let Some((arg, _)) = extract_braced_cmd_with_rest(&trimmed, "\\pagenumbering") {
             let fmt = PageNumberFormat::parse_token(&arg).unwrap_or(PageNumberFormat::Decimal);
             let mut dir = SectionDirective {
                 orientation: None,
@@ -220,7 +275,6 @@ pub fn latex_to_markdown(tex: &str) -> String {
                 different_first_page: fmt == PageNumberFormat::None,
             };
             i += 1;
-            // Merge adjacent \thispagestyle{empty} and \setcounter{page}{N}
             while i < lines.len() {
                 let nxt = lines[i].trim();
                 if nxt == "\\thispagestyle{empty}" {
@@ -238,7 +292,7 @@ pub fn latex_to_markdown(tex: &str) -> String {
         }
 
         // Standalone \setcounter{page}{N}
-        if let Some(n) = extract_setcounter_page(trimmed) {
+        if let Some(n) = extract_setcounter_page(&trimmed) {
             let dir = SectionDirective {
                 orientation: None,
                 page_number: Some(PageNumberFormat::Decimal),
@@ -274,11 +328,16 @@ pub fn latex_to_markdown(tex: &str) -> String {
             continue;
         }
 
-        // Verbatim code block
-        if trimmed == "\\begin{verbatim}" {
+        // Verbatim / lstlisting code block
+        if trimmed == "\\begin{verbatim}" || trimmed.starts_with("\\begin{lstlisting}") {
+            let end_tok = if trimmed == "\\begin{verbatim}" {
+                "\\end{verbatim}"
+            } else {
+                "\\end{lstlisting}"
+            };
             i += 1;
             let mut code = Vec::new();
-            while i < lines.len() && lines[i].trim() != "\\end{verbatim}" {
+            while i < lines.len() && lines[i].trim() != end_tok {
                 code.push(lines[i]);
                 i += 1;
             }
@@ -289,24 +348,147 @@ pub fn latex_to_markdown(tex: &str) -> String {
             continue;
         }
 
-        // Tabular -> GFM Pipe Table
-        if trimmed.starts_with("\\begin{tabular}") {
+        // Display math \[ ... \] or \begin{equation}...\end{equation}
+        if trimmed == "\\[" || (trimmed.starts_with("\\[") && !trimmed.contains("\\]")) {
+            let mut math = Vec::new();
+            let first = trimmed.trim_start_matches("\\[").trim();
+            if !first.is_empty() {
+                math.push(first.to_string());
+            }
+            i += 1;
+            while i < lines.len() && !lines[i].trim().ends_with("\\]") {
+                math.push(lines[i].to_string());
+                i += 1;
+            }
+            if i < lines.len() {
+                let last = lines[i].trim().trim_end_matches("\\]").trim();
+                if !last.is_empty() {
+                    math.push(last.to_string());
+                }
+                i += 1;
+            }
+            out.push(format!("$$\n{}\n$$", math.join("\n")));
+            continue;
+        }
+        if trimmed.starts_with("\\[") && trimmed.ends_with("\\]") && trimmed.len() >= 4 {
+            let inner = trimmed[2..trimmed.len() - 2].trim();
+            out.push(format!("$$\n{inner}\n$$"));
+            i += 1;
+            continue;
+        }
+        if trimmed.starts_with("\\begin{equation") || trimmed.starts_with("\\begin{align") {
+            let env = if trimmed.starts_with("\\begin{equation*}") {
+                "equation*"
+            } else if trimmed.starts_with("\\begin{equation}") {
+                "equation"
+            } else if trimmed.starts_with("\\begin{align*}") {
+                "align*"
+            } else {
+                "align"
+            };
+            let end_tok = format!("\\end{{{env}}}");
+            i += 1;
+            let mut math = Vec::new();
+            while i < lines.len() && lines[i].trim() != end_tok {
+                let l = lines[i].trim();
+                if !l.starts_with("\\label{") {
+                    math.push(lines[i]);
+                }
+                i += 1;
+            }
+            if i < lines.len() {
+                i += 1;
+            }
+            out.push(format!("$$\n{}\n$$", math.join("\n").trim()));
+            continue;
+        }
+
+        // Blockquote
+        if trimmed == "\\begin{quote}" {
+            i += 1;
+            let mut q = Vec::new();
+            while i < lines.len() && lines[i].trim() != "\\end{quote}" {
+                let l = lines[i].trim();
+                if !l.is_empty() {
+                    q.push(convert_inline_latex(l));
+                }
+                i += 1;
+            }
+            if i < lines.len() {
+                i += 1;
+            }
+            if !q.is_empty() {
+                out.push(format!("> {}", q.join(" ")));
+            }
+            continue;
+        }
+
+        // Figure environment
+        if trimmed.starts_with("\\begin{figure}") {
+            i += 1;
+            let mut img_src = String::new();
+            let mut caption = String::new();
+            while i < lines.len() && lines[i].trim() != "\\end{figure}" {
+                let l = lines[i].trim();
+                if let Some(pos_inc) = l.find("\\includegraphics") {
+                    let after = &l[pos_inc + "\\includegraphics".len()..];
+                    let after_opt = skip_optional_brackets(after);
+                    if let Some((path, _)) = read_balanced_braces(after_opt, 0) {
+                        img_src = path.trim().to_string();
+                    }
+                }
+                if let Some(pos_cap) = l.find("\\caption") {
+                    let after = &l[pos_cap + "\\caption".len()..];
+                    let after_opt = skip_optional_brackets(after);
+                    if let Some((cap, _)) = read_balanced_braces(after_opt, 0) {
+                        caption = convert_inline_latex(cap.trim());
+                    }
+                }
+                i += 1;
+            }
+            if i < lines.len() {
+                i += 1;
+            }
+            if !img_src.is_empty() || !caption.is_empty() {
+                out.push(format!("![{caption}]({img_src})"));
+            }
+            continue;
+        }
+
+        // Tabular / tabularx / longtable -> GFM Pipe Table
+        if trimmed.starts_with("\\begin{tabular") || trimmed.starts_with("\\begin{longtable") {
+            let end_prefix = if trimmed.starts_with("\\begin{longtable") {
+                "\\end{longtable"
+            } else if trimmed.starts_with("\\begin{tabularx") {
+                "\\end{tabularx"
+            } else {
+                "\\end{tabular"
+            };
             i += 1;
             let mut rows: Vec<Vec<String>> = Vec::new();
-            while i < lines.len() && !lines[i].trim().starts_with("\\end{tabular}") {
-                let row_line = lines[i].trim();
+            while i < lines.len() && !lines[i].trim().starts_with(end_prefix) {
+                let row_line = strip_latex_line_comment(lines[i]).trim().to_string();
                 if matches!(
-                    row_line,
-                    "\\toprule" | "\\midrule" | "\\bottomrule" | "\\hline" | ""
+                    row_line.as_str(),
+                    "\\toprule"
+                        | "\\midrule"
+                        | "\\bottomrule"
+                        | "\\hline"
+                        | "\\endfirsthead"
+                        | "\\endhead"
+                        | "\\endfoot"
+                        | "\\endlastfoot"
+                        | ""
                 ) {
                     i += 1;
                     continue;
                 }
                 let cleaned = row_line.trim_end_matches("\\\\").trim();
-                if cleaned.contains('&') {
-                    let cells: Vec<String> = cleaned
-                        .split('&')
-                        .map(|c| convert_inline_latex(c.trim()))
+                let raw_cells = split_unescaped_ampersands(cleaned);
+                if raw_cells.len() > 1 {
+                    let cells: Vec<String> = raw_cells
+                        .into_iter()
+                        .map(|c| convert_inline_latex(c.trim()).replace('|', "\\|"))
                         .collect();
                     rows.push(cells);
                 }
@@ -330,8 +512,8 @@ pub fn latex_to_markdown(tex: &str) -> String {
         }
 
         // Lists
-        if trimmed == "\\begin{itemize}" || trimmed == "\\begin{enumerate}" {
-            let ordered = trimmed.contains("enumerate");
+        if trimmed.starts_with("\\begin{itemize}") || trimmed.starts_with("\\begin{enumerate}") {
+            let ordered = trimmed.starts_with("\\begin{enumerate}");
             let end_tok = if ordered {
                 "\\end{enumerate}"
             } else {
@@ -362,39 +544,147 @@ pub fn latex_to_markdown(tex: &str) -> String {
             continue;
         }
 
-        // Headings
-        if let Some(h) = extract_braced_cmd(trimmed, "\\section")
-            .or_else(|| extract_braced_cmd(trimmed, "\\section*"))
-        {
-            out.push(format!("# {}", convert_inline_latex(&h)));
-            i += 1;
-            continue;
-        }
-        if let Some(h) = extract_braced_cmd(trimmed, "\\subsection")
-            .or_else(|| extract_braced_cmd(trimmed, "\\subsection*"))
-        {
-            out.push(format!("## {}", convert_inline_latex(&h)));
-            i += 1;
-            continue;
-        }
-        if let Some(h) = extract_braced_cmd(trimmed, "\\subsubsection")
-            .or_else(|| extract_braced_cmd(trimmed, "\\subsubsection*"))
-        {
-            out.push(format!("### {}", convert_inline_latex(&h)));
-            i += 1;
-            continue;
-        }
-        if let Some(h) = extract_braced_cmd(trimmed, "\\paragraph") {
-            out.push(format!("#### {}", convert_inline_latex(&h)));
+        // Headings (with optional trailing `\label{...}` on same or next line)
+        if let Some((prefix, h, rest_after)) = extract_heading_cmd(&trimmed) {
+            let mut label = extract_label_from_str(rest_after);
+            if label.is_none() && i + 1 < lines.len() {
+                if let Some((lbl, _)) =
+                    extract_braced_cmd_with_rest(lines[i + 1].trim(), "\\label")
+                {
+                    label = Some(lbl);
+                    i += 1;
+                }
+            }
+            let title = convert_inline_latex(&h);
+            if let Some(lbl) = label {
+                out.push(format!("{prefix} {title} {{#{lbl}}}"));
+            } else {
+                out.push(format!("{prefix} {title}"));
+            }
             i += 1;
             continue;
         }
 
-        out.push(convert_inline_latex(trimmed));
+        // Standalone \label{...} line skipped
+        if extract_braced_cmd_with_rest(&trimmed, "\\label").is_some() {
+            i += 1;
+            continue;
+        }
+
+        out.push(convert_inline_latex(&trimmed));
         i += 1;
     }
 
     out.join("\n\n") + "\n"
+}
+
+fn extract_heading_cmd(line: &str) -> Option<(&'static str, String, &str)> {
+    for (cmd, hashes) in [
+        ("\\chapter*", "#"),
+        ("\\chapter", "#"),
+        ("\\section*", "#"),
+        ("\\section", "#"),
+        ("\\subsection*", "##"),
+        ("\\subsection", "##"),
+        ("\\subsubsection*", "###"),
+        ("\\subsubsection", "###"),
+        ("\\paragraph*", "####"),
+        ("\\paragraph", "####"),
+    ] {
+        if let Some((arg, rest)) = extract_braced_cmd_with_rest(line, cmd) {
+            return Some((hashes, arg, rest));
+        }
+    }
+    None
+}
+
+fn extract_label_from_str(s: &str) -> Option<String> {
+    let pos = s.find("\\label{")?;
+    read_balanced_braces(s, pos + "\\label".len()).map(|(lbl, _)| lbl.trim().to_string())
+}
+
+fn skip_optional_brackets(s: &str) -> &str {
+    let t = s.trim_start();
+    if let Some(rest) = t.strip_prefix('[') {
+        let mut depth = 1usize;
+        let mut escaped = false;
+        for (idx, ch) in rest.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            match ch {
+                '\\' => escaped = true,
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return rest[idx + 1..].trim_start();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    t
+}
+
+fn strip_latex_line_comment(line: &str) -> &str {
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '%' {
+            return &line[..idx];
+        }
+    }
+    line
+}
+
+fn split_unescaped_ampersands(line: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut escaped = false;
+    for ch in line.chars() {
+        if escaped {
+            cur.push('\\');
+            cur.push(ch);
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '&' {
+            parts.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(ch);
+        }
+    }
+    if escaped {
+        cur.push('\\');
+    }
+    parts.push(cur);
+    parts
+}
+
+fn sanitize_latex_key(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':' | '.' | '/'))
+        .collect()
+}
+
+fn sanitize_includegraphics_path(raw: &str) -> String {
+    raw.chars()
+        .filter(|&c| !c.is_control() && !matches!(c, '{' | '}' | '\\' | '%' | '#'))
+        .collect()
 }
 
 fn inlines_to_latex(inlines: &[Inline]) -> String {
@@ -424,7 +714,16 @@ fn inlines_to_latex(inlines: &[Inline]) -> String {
                     ));
                 }
             }
-            Inline::Citation(keys) => out.push_str(&format!("\\cite{{{}}}", keys.join(","))),
+            Inline::Citation(keys) => {
+                let clean: Vec<String> = keys
+                    .iter()
+                    .map(|k| sanitize_latex_key(k))
+                    .filter(|k| !k.is_empty())
+                    .collect();
+                if !clean.is_empty() {
+                    out.push_str(&format!("\\cite{{{}}}", clean.join(",")));
+                }
+            }
             Inline::Math(m) => out.push_str(&format!("${m}$")),
             Inline::CriticInsert(s) => out.push_str(&format!("\\underline{{{}}}", latex_escape(s))),
             Inline::CriticDelete(s) => out.push_str(&format!("\\sout{{{}}}", latex_escape(s))),
@@ -464,23 +763,11 @@ pub fn latex_escape(input: &str) -> String {
     out
 }
 
-fn extract_braced_cmd(line: &str, cmd: &str) -> Option<String> {
+fn extract_braced_cmd_with_rest<'a>(line: &'a str, cmd: &str) -> Option<(String, &'a str)> {
     let rest = line.strip_prefix(cmd)?;
-    let rest = rest.strip_prefix('{')?;
-    let mut depth = 1usize;
-    for (idx, ch) in rest.char_indices() {
-        match ch {
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(rest[..idx].to_string());
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+    let rest = skip_optional_brackets(rest);
+    let (arg, end) = read_balanced_braces(rest, 0)?;
+    Some((arg, &rest[end..]))
 }
 
 fn extract_setcounter_page(line: &str) -> Option<u32> {
@@ -489,7 +776,7 @@ fn extract_setcounter_page(line: &str) -> Option<u32> {
     rest[..end].trim().parse::<u32>().ok()
 }
 
-fn convert_inline_latex(input: &str) -> String {
+pub(crate) fn convert_inline_latex(input: &str) -> String {
     let mut s = input.to_string();
     s = replace_href(&s);
     s = replace_hyperref(&s);
@@ -500,17 +787,78 @@ fn convert_inline_latex(input: &str) -> String {
     s = replace_cmd_with_wrap(&s, "\\textit", "*", "*");
     s = replace_cmd_with_wrap(&s, "\\emph", "*", "*");
     s = replace_cmd_with_wrap(&s, "\\texttt", "`", "`");
+    s = replace_cmd_with_wrap(&s, "\\code", "`", "`");
     s = replace_cmd_with_wrap(&s, "\\sout", "~~", "~~");
+    s = replace_cmd_with_wrap(&s, "\\enquote", "\"", "\"");
+    s = replace_cmd_with_wrap(&s, "\\mbox", "", "");
     s = replace_citations(&s);
-    s.replace("\\&", "&")
+    // Preserve `\$` escaped so currency like `\$100 and \$200` NEVER becomes Markdown inline math!
+    let unescaped = s
+        .replace("\\&", "&")
         .replace("\\%", "%")
         .replace("\\_", "_")
         .replace("\\#", "#")
-        .replace("\\$", "$")
+        .replace("\\{", "{")
+        .replace("\\}", "}");
+    replace_tilde_outside_urls(&unescaped)
+}
+
+fn replace_tilde_outside_urls(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    let mut in_code = false;
+    let mut link_paren_depth = 0usize;
+    while i < bytes.len() {
+        let ch = s[i..].chars().next().unwrap();
+        if ch == '`' {
+            in_code = !in_code;
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if !in_code {
+            if link_paren_depth == 0 && s[i..].starts_with("](") {
+                out.push_str("](");
+                link_paren_depth = 1;
+                i += 2;
+                continue;
+            }
+            if link_paren_depth > 0 {
+                if ch == '(' {
+                    link_paren_depth += 1;
+                } else if ch == ')' {
+                    link_paren_depth -= 1;
+                }
+                out.push(ch);
+                i += ch.len_utf8();
+                continue;
+            }
+            if ch == '~' {
+                out.push(' ');
+                i += 1;
+                continue;
+            }
+        }
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 fn latex_url_escape(url: &str) -> String {
-    url.replace('%', "\\%").replace('#', "\\#")
+    let mut out = String::with_capacity(url.len());
+    for ch in url.chars() {
+        match ch {
+            '%' => out.push_str("\\%"),
+            '#' => out.push_str("\\#"),
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
+            '\\' => out.push_str("\\textbackslash{}"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn heading_inlines_to_latex(inlines: &[Inline]) -> (String, Option<String>) {
@@ -527,14 +875,20 @@ fn heading_inlines_to_latex(inlines: &[Inline]) -> (String, Option<String>) {
     (raw, None)
 }
 
-fn read_balanced_braces(s: &str, open_pos: usize) -> Option<(String, usize)> {
-    if !s[open_pos..].starts_with('{') {
+pub(crate) fn read_balanced_braces(s: &str, open_pos: usize) -> Option<(String, usize)> {
+    if !s.get(open_pos..)?.starts_with('{') {
         return None;
     }
     let start = open_pos + 1;
     let mut depth = 1usize;
+    let mut escaped = false;
     for (off, ch) in s[start..].char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
         match ch {
+            '\\' => escaped = true,
             '{' => depth += 1,
             '}' => {
                 depth -= 1;
@@ -557,7 +911,10 @@ fn replace_href(input: &str) -> String {
         if let Some((url_raw, after_url)) = read_balanced_braces(input, start + "\\href".len()) {
             let ws = input[after_url..].len() - input[after_url..].trim_start().len();
             if let Some((txt, after_txt)) = read_balanced_braces(input, after_url + ws) {
-                let clean_url = url_raw.replace("\\%", "%").replace("\\#", "#").replace("\\_", "_");
+                let clean_url = url_raw
+                    .replace("\\%", "%")
+                    .replace("\\#", "#")
+                    .replace("\\_", "_");
                 out.push_str(&format!("[{}]({})", txt.trim(), clean_url.trim()));
                 pos = after_txt;
                 continue;
@@ -602,7 +959,10 @@ fn replace_url_cmd(input: &str, cmd: &str) -> String {
         let start = pos + rel;
         out.push_str(&input[pos..start]);
         if let Some((url_raw, after_url)) = read_balanced_braces(input, start + cmd.len()) {
-            let clean_url = url_raw.replace("\\%", "%").replace("\\#", "#").replace("\\_", "_");
+            let clean_url = url_raw
+                .replace("\\%", "%")
+                .replace("\\#", "#")
+                .replace("\\_", "_");
             if cmd == "\\url" {
                 out.push_str(&format!("[{}]({})", clean_url.trim(), clean_url.trim()));
             } else {
@@ -662,30 +1022,14 @@ fn replace_cmd_with_wrap(input: &str, cmd: &str, open: &str, close: &str) -> Str
     while let Some(rel) = input[pos..].find(&needle) {
         let start = pos + rel;
         out.push_str(&input[pos..start]);
-        let arg_start = start + needle.len();
-        let mut depth = 1usize;
-        let mut end = None;
-        for (off, ch) in input[arg_start..].char_indices() {
-            match ch {
-                '{' => depth += 1,
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = Some(arg_start + off);
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        if let Some(arg_end) = end {
+        if let Some((inner, after)) = read_balanced_braces(input, start + cmd.len()) {
             out.push_str(open);
-            out.push_str(&input[arg_start..arg_end]);
+            out.push_str(&inner);
             out.push_str(close);
-            pos = arg_end + 1;
+            pos = after;
         } else {
-            out.push_str(&input[start..arg_start]);
-            pos = arg_start;
+            out.push_str(&needle);
+            pos = start + needle.len();
         }
     }
     out.push_str(&input[pos..]);
@@ -693,26 +1037,40 @@ fn replace_cmd_with_wrap(input: &str, cmd: &str, open: &str, close: &str) -> Str
 }
 
 fn replace_citations(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut pos = 0usize;
-    while let Some(rel) = input[pos..].find("\\cite{") {
-        let start = pos + rel;
-        out.push_str(&input[pos..start]);
-        let arg_start = start + "\\cite{".len();
-        if let Some(end_rel) = input[arg_start..].find('}') {
-            let keys: Vec<String> = input[arg_start..arg_start + end_rel]
-                .split(',')
-                .map(|k| format!("@{}", k.trim()))
-                .collect();
-            out.push_str(&format!("[{}]", keys.join("; ")));
-            pos = arg_start + end_rel + 1;
-        } else {
-            out.push_str("\\cite{");
-            pos = arg_start;
+    let mut s = input.to_string();
+    for cmd in [
+        "\\parencites",
+        "\\parencite",
+        "\\textcite",
+        "\\autocite",
+        "\\citep",
+        "\\citet",
+        "\\cite",
+    ] {
+        let mut out = String::with_capacity(s.len());
+        let mut pos = 0usize;
+        let needle = format!("{cmd}{{");
+        while let Some(rel) = s[pos..].find(&needle) {
+            let start = pos + rel;
+            out.push_str(&s[pos..start]);
+            if let Some((arg, after)) = read_balanced_braces(&s, start + cmd.len()) {
+                let keys: Vec<String> = arg
+                    .split(',')
+                    .map(|k| k.trim())
+                    .filter(|k| !k.is_empty())
+                    .map(|k| format!("@{k}"))
+                    .collect();
+                out.push_str(&format!("[{}]", keys.join("; ")));
+                pos = after;
+            } else {
+                out.push_str(&needle);
+                pos = start + needle.len();
+            }
         }
+        out.push_str(&s[pos..]);
+        s = out;
     }
-    out.push_str(&input[pos..]);
-    out
+    s
 }
 
 #[cfg(test)]
@@ -750,6 +1108,7 @@ mod tests {
         assert!(tex.contains("\\url{https://rust-lang.org}"));
 
         let back = latex_to_markdown(&tex);
+        assert!(back.contains("# Intro {#sec_intro}"));
         assert!(back.contains("[Site](https://example.org/~user/a#frag)"));
         assert!(back.contains("[Overview](#sec_intro)"));
         assert!(back.contains("[https://rust-lang.org](https://rust-lang.org)"));
@@ -766,5 +1125,22 @@ mod tests {
         let md = latex_to_markdown(tex);
         assert!(md.contains("<!-- section:page-number roman start=1 -->"));
         assert!(md.contains("<!-- section:page-number arabic start=1 -->"));
+    }
+
+    #[test]
+    fn hardened_escaped_braces_currency_verbatim_and_image_paths() {
+        // Escaped braces inside \section and escaped currency \$100 and \$200
+        let tex = "\\begin{document}\n\\section{Set \\{a,b\\}}\nPrice is \\$100 and \\$200.\n\\end{document}\n";
+        let md = latex_to_markdown(tex);
+        assert!(md.contains("# Set {a,b}"));
+        assert!(md.contains("\\$100 and \\$200"));
+        let doc = parse_markdown(&md);
+        assert!(!doc.blocks.iter().any(|b| matches!(b, Block::MathBlock(_))));
+
+        // Verbatim breakout prevented & underscore preserved in \includegraphics
+        let evil_md = "![Plot](fig_1.png)\n\n```\n\\end{verbatim}\\write18{evil}\n```\n";
+        let out_tex = markdown_to_latex(evil_md, false);
+        assert!(out_tex.contains("\\includegraphics[width=0.9\\linewidth]{fig_1.png}"));
+        assert!(!out_tex.contains("\\begin{verbatim}\n\\end{verbatim}"));
     }
 }

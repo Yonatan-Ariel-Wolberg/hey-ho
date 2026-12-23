@@ -8,9 +8,49 @@ use heyho_core::fs_safe::atomic_write;
 use heyho_core::json::{parse_json, JsonValue};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Maximum number of cells materialized by [`CalcSheet::get_range`] to prevent OOM DoS.
+pub const MAX_RANGE_CELLS: usize = 50_000;
+/// Maximum recursion depth for [`CalcSheet::evaluate`] to prevent stack overflow.
+pub const MAX_EVAL_DEPTH: usize = 64;
+const MAX_EXCEL_COL: usize = 16_384; // XFD
+const MAX_EXCEL_ROW: usize = 1_048_576;
+const SUBPROCESS_TIMEOUT: Duration = Duration::from_secs(60);
+const SUBPROCESS_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+
+/// Neutralizes CSV/spreadsheet formula injection on untrusted cell strings.
+///
+/// Prefixes cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r` (including after leading
+/// ASCII whitespace) with a single quote `'` so Excel and LibreOffice Calc treat them as
+/// literal text. Plain finite signed numeric literals (e.g., `-3.14`, `+42`) are preserved.
+#[must_use]
+pub fn neutralize_formula_cell(cell: &str) -> String {
+    if cell.is_empty() {
+        return String::new();
+    }
+    if cell.starts_with('\t') || cell.starts_with('\r') {
+        return format!("'{cell}");
+    }
+    let trimmed = cell.trim_start();
+    if trimmed.starts_with('=') || trimmed.starts_with('@') {
+        return format!("'{cell}");
+    }
+    if trimmed.starts_with('+') || trimmed.starts_with('-') {
+        let is_plain_num = trimmed.parse::<f64>().is_ok_and(f64::is_finite)
+            && trimmed
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | 'e' | 'E'));
+        if !is_plain_num {
+            return format!("'{cell}");
+        }
+    }
+    cell.to_string()
+}
 
 // ---------------------------------------------------------------------------
 // 1. Calc Formula Evaluator
@@ -122,15 +162,27 @@ impl CalcSheet {
     }
 
     /// Reads a rectangular range `A1:C5` as a 2D matrix of [`CalcValue`].
+    ///
+    /// Returns `None` if the reference is malformed or exceeds [`MAX_RANGE_CELLS`] cells.
     #[must_use]
     pub fn get_range(&self, range_ref: &str) -> Option<Vec<Vec<CalcValue>>> {
         if let Some((a, b)) = range_ref.trim().split_once(':') {
             let (c1, r1) = parse_a1(a)?;
             let (c2, r2) = parse_a1(b)?;
-            let mut out = Vec::new();
-            for r in r1.min(r2)..=r1.max(r2) {
-                let mut row = Vec::new();
-                for c in c1.min(c2)..=c1.max(c2) {
+            let r_lo = r1.min(r2);
+            let r_hi = r1.max(r2);
+            let c_lo = c1.min(c2);
+            let c_hi = c1.max(c2);
+            let row_span = r_hi.checked_sub(r_lo)?.checked_add(1)?;
+            let col_span = c_hi.checked_sub(c_lo)?.checked_add(1)?;
+            let total_cells = row_span.checked_mul(col_span)?;
+            if total_cells > MAX_RANGE_CELLS {
+                return None;
+            }
+            let mut out = Vec::with_capacity(row_span);
+            for r in r_lo..=r_hi {
+                let mut row = Vec::with_capacity(col_span);
+                for c in c_lo..=c_hi {
                     row.push(self.get_cell(c, r));
                 }
                 out.push(row);
@@ -142,124 +194,304 @@ impl CalcSheet {
         }
     }
 
+    /// Evaluates a single cell by 0-based `(col, row)`, resolving formula cells (`=...`)
+    /// with cycle detection (`#CIRC!`) and recursion depth guard (`#DEPTH!`).
+    #[must_use]
+    pub fn evaluate_cell(&self, col: usize, row: usize) -> CalcValue {
+        let mut visiting = BTreeSet::new();
+        self.eval_cell_inner(col, row, 0, &mut visiting)
+    }
+
     /// Evaluates a formula string (with or without leading `=`).
     ///
     /// Supports: `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `XLOOKUP`, `INDEX`, `MATCH`,
     /// `SUMIFS`, `COUNTIFS`, `AVERAGEIFS`, `IFERROR`, `UNIQUE`, `SORT`, `FILTER`,
-    /// cell references, ranges, and basic arithmetic/comparison operators.
+    /// cell references, ranges, unary/binary arithmetic, and comparison operators.
+    /// Guards against deep recursion (`#DEPTH!`), circular cell references (`#CIRC!`),
+    /// oversized ranges (`#RANGE!`), and arbitrary UTF-8 input.
     #[must_use]
     pub fn evaluate(&self, expr: &str) -> CalcValue {
         let trimmed = expr.trim().trim_start_matches('=').trim();
         if trimmed.is_empty() {
             return CalcValue::Empty;
         }
-        self.eval_expr(trimmed)
+        let mut visiting = BTreeSet::new();
+        self.eval_expr_inner(trimmed, 0, &mut visiting)
     }
 
-    fn eval_expr(&self, expr: &str) -> CalcValue {
-        let s = strip_outer_parens(expr.trim());
+    fn eval_cell_inner(
+        &self,
+        col: usize,
+        row: usize,
+        depth: usize,
+        visiting: &mut BTreeSet<(usize, usize)>,
+    ) -> CalcValue {
+        if depth > MAX_EVAL_DEPTH {
+            return CalcValue::Error("#DEPTH!".into());
+        }
+        let raw = self.get_cell(col, row);
+        if let CalcValue::Text(ref s) = raw {
+            let trimmed = s.trim_start();
+            if let Some(formula) = trimmed.strip_prefix('=') {
+                if !visiting.insert((col, row)) {
+                    return CalcValue::Error("#CIRC!".into());
+                }
+                let res = self.eval_expr_inner(formula.trim(), depth + 1, visiting);
+                visiting.remove(&(col, row));
+                return res;
+            }
+        }
+        raw
+    }
+
+    fn eval_range_checked(
+        &self,
+        range_ref: &str,
+        depth: usize,
+        visiting: &mut BTreeSet<(usize, usize)>,
+    ) -> std::result::Result<Option<Vec<Vec<CalcValue>>>, CalcValue> {
+        if depth > MAX_EVAL_DEPTH {
+            return Err(CalcValue::Error("#DEPTH!".into()));
+        }
+        let trimmed = range_ref.trim();
+        let Some((a, b)) = trimmed.split_once(':') else {
+            return Ok(None);
+        };
+        let (Some((c1, r1)), Some((c2, r2))) = (parse_a1(a), parse_a1(b)) else {
+            if looks_like_range_ref(a, b) {
+                return Err(CalcValue::Error("#RANGE!".into()));
+            }
+            return Ok(None);
+        };
+        let r_lo = r1.min(r2);
+        let r_hi = r1.max(r2);
+        let c_lo = c1.min(c2);
+        let c_hi = c1.max(c2);
+        let total = r_hi
+            .checked_sub(r_lo)
+            .and_then(|d| d.checked_add(1))
+            .and_then(|rs| {
+                c_hi.checked_sub(c_lo)
+                    .and_then(|d| d.checked_add(1))
+                    .and_then(|cs| rs.checked_mul(cs))
+            });
+        let Some(total_cells) = total else {
+            return Err(CalcValue::Error("#RANGE!".into()));
+        };
+        if total_cells > MAX_RANGE_CELLS {
+            return Err(CalcValue::Error("#RANGE!".into()));
+        }
+        let mut out = Vec::with_capacity(r_hi - r_lo + 1);
+        for r in r_lo..=r_hi {
+            let mut row = Vec::with_capacity(c_hi - c_lo + 1);
+            for c in c_lo..=c_hi {
+                row.push(self.eval_cell_inner(c, r, depth + 1, visiting));
+            }
+            out.push(row);
+        }
+        Ok(Some(out))
+    }
+
+    fn eval_expr_inner(
+        &self,
+        expr: &str,
+        depth: usize,
+        visiting: &mut BTreeSet<(usize, usize)>,
+    ) -> CalcValue {
+        if depth > MAX_EVAL_DEPTH {
+            return CalcValue::Error("#DEPTH!".into());
+        }
+        let (s, paren_layers) =
+            strip_outer_parens_counted(expr.trim(), MAX_EVAL_DEPTH.saturating_sub(depth) + 1);
+        let depth = depth.saturating_add(paren_layers);
+        if depth > MAX_EVAL_DEPTH {
+            return CalcValue::Error("#DEPTH!".into());
+        }
+        if s.is_empty() {
+            return CalcValue::Empty;
+        }
 
         // String literal
-        if s.starts_with('"') && s.ends_with('"') && s.len() >= 2 && !has_top_level_op(s) {
+        if is_single_string_literal(s) && !has_top_level_op(s) {
             return CalcValue::Text(s[1..s.len() - 1].replace("\"\"", "\""));
         }
 
         // Comparisons (=, <>, >=, <=, >, <) at top level
         for op in ["<>", ">=", "<=", "=", ">", "<"] {
             if let Some(pos) = find_top_level_op(s, op) {
-                let lhs = self.eval_expr(&s[..pos]);
-                let rhs = self.eval_expr(&s[pos + op.len()..]);
+                let lhs = self.eval_expr_inner(&s[..pos], depth + 1, visiting);
+                if matches!(lhs, CalcValue::Error(_)) {
+                    return lhs;
+                }
+                let rhs = self.eval_expr_inner(&s[pos + op.len()..], depth + 1, visiting);
+                if matches!(rhs, CalcValue::Error(_)) {
+                    return rhs;
+                }
                 return eval_comparison(&lhs, op, &rhs);
             }
         }
 
         // Addition / Subtraction at top level (right-to-left scan)
         if let Some((pos, ch)) = find_top_level_add_sub(s) {
-            let lhs = self.eval_expr(&s[..pos]);
-            let rhs = self.eval_expr(&s[pos + 1..]);
-            return match (lhs.as_number(), rhs.as_number()) {
-                (Some(a), Some(b)) => CalcValue::Number(if ch == '+' { a + b } else { a - b }),
-                _ => CalcValue::Error("#VALUE!".into()),
-            };
-        }
-
-        // Multiplication / Division at top level
-        if let Some((pos, ch)) = find_top_level_mul_div(s) {
-            let lhs = self.eval_expr(&s[..pos]);
-            let rhs = self.eval_expr(&s[pos + 1..]);
+            let lhs = self.eval_expr_inner(&s[..pos], depth + 1, visiting);
+            if matches!(lhs, CalcValue::Error(_)) {
+                return lhs;
+            }
+            let rhs = self.eval_expr_inner(&s[pos + 1..], depth + 1, visiting);
+            if matches!(rhs, CalcValue::Error(_)) {
+                return rhs;
+            }
             return match (lhs.as_number(), rhs.as_number()) {
                 (Some(a), Some(b)) => {
-                    if ch == '/' {
-                        if b.abs() < 1e-15 {
-                            CalcValue::Error("#DIV/0!".into())
-                        } else {
-                            CalcValue::Number(a / b)
-                        }
+                    let res = if ch == '+' { a + b } else { a - b };
+                    if res.is_finite() {
+                        CalcValue::Number(res)
                     } else {
-                        CalcValue::Number(a * b)
+                        CalcValue::Error("#NUM!".into())
                     }
                 }
                 _ => CalcValue::Error("#VALUE!".into()),
             };
         }
 
+        // Multiplication / Division at top level
+        if let Some((pos, ch)) = find_top_level_mul_div(s) {
+            let lhs = self.eval_expr_inner(&s[..pos], depth + 1, visiting);
+            if matches!(lhs, CalcValue::Error(_)) {
+                return lhs;
+            }
+            let rhs = self.eval_expr_inner(&s[pos + 1..], depth + 1, visiting);
+            if matches!(rhs, CalcValue::Error(_)) {
+                return rhs;
+            }
+            return match (lhs.as_number(), rhs.as_number()) {
+                (Some(a), Some(b)) => {
+                    if ch == '/' {
+                        if b.abs() < 1e-15 {
+                            CalcValue::Error("#DIV/0!".into())
+                        } else {
+                            let res = a / b;
+                            if res.is_finite() {
+                                CalcValue::Number(res)
+                            } else {
+                                CalcValue::Error("#NUM!".into())
+                            }
+                        }
+                    } else {
+                        let res = a * b;
+                        if res.is_finite() {
+                            CalcValue::Number(res)
+                        } else {
+                            CalcValue::Error("#NUM!".into())
+                        }
+                    }
+                }
+                _ => CalcValue::Error("#VALUE!".into()),
+            };
+        }
+
+        // Unary negation / unary plus (e.g. =-A1, =-(1+2), =-5)
+        if let Some(rest) = s.strip_prefix('-') {
+            let rest = rest.trim();
+            if !rest.is_empty() {
+                let val = self.eval_expr_inner(rest, depth + 1, visiting);
+                if matches!(val, CalcValue::Error(_)) {
+                    return val;
+                }
+                return match val.as_number() {
+                    Some(n) => CalcValue::Number(-n),
+                    None => CalcValue::Error("#VALUE!".into()),
+                };
+            }
+        } else if let Some(rest) = s.strip_prefix('+') {
+            let rest = rest.trim();
+            if !rest.is_empty() {
+                let val = self.eval_expr_inner(rest, depth + 1, visiting);
+                if matches!(val, CalcValue::Error(_)) {
+                    return val;
+                }
+                return match val.as_number() {
+                    Some(n) => CalcValue::Number(n),
+                    None => CalcValue::Error("#VALUE!".into()),
+                };
+            }
+        }
+
         // Function call FUNC(arg1, arg2, ...)
         if let Some((func_name, args_raw)) = split_func_call(s) {
             let args = split_top_level_args(args_raw);
-            return self.eval_function(&func_name.to_ascii_uppercase(), &args);
+            return self.eval_function_inner(
+                &func_name.to_ascii_uppercase(),
+                &args,
+                depth + 1,
+                visiting,
+            );
         }
 
         // Range reference A1:B5
         if s.contains(':') {
-            if let Some(mat) = self.get_range(s) {
-                return CalcValue::Array(mat);
+            match self.eval_range_checked(s, depth + 1, visiting) {
+                Ok(Some(mat)) => return CalcValue::Array(mat),
+                Err(err_val) => return err_val,
+                Ok(None) => {}
             }
         }
 
         // Single cell reference A1
         if let Some((c, r)) = parse_a1(s) {
-            return self.get_cell(c, r);
+            return self.eval_cell_inner(c, r, depth + 1, visiting);
         }
 
         parse_literal(s)
     }
 
-    fn eval_function(&self, name: &str, args: &[&str]) -> CalcValue {
+    fn eval_function_inner(
+        &self,
+        name: &str,
+        args: &[&str],
+        depth: usize,
+        visiting: &mut BTreeSet<(usize, usize)>,
+    ) -> CalcValue {
+        if depth > MAX_EVAL_DEPTH {
+            return CalcValue::Error("#DEPTH!".into());
+        }
         match name {
-            "SUM" => {
-                let nums = self.collect_numbers(args);
-                CalcValue::Number(nums.iter().sum())
-            }
-            "AVERAGE" => {
-                let nums = self.collect_numbers(args);
-                if nums.is_empty() {
-                    CalcValue::Error("#DIV/0!".into())
-                } else {
-                    CalcValue::Number(nums.iter().sum::<f64>() / nums.len() as f64)
-                }
-            }
-            "MIN" => {
-                let nums = self.collect_numbers(args);
-                nums.into_iter()
+            "SUM" => match self.collect_numbers_inner(args, depth, visiting) {
+                Ok(nums) => CalcValue::Number(nums.iter().sum()),
+                Err(err) => err,
+            },
+            "AVERAGE" => match self.collect_numbers_inner(args, depth, visiting) {
+                Ok(nums) if nums.is_empty() => CalcValue::Error("#DIV/0!".into()),
+                Ok(nums) => CalcValue::Number(nums.iter().sum::<f64>() / nums.len() as f64),
+                Err(err) => err,
+            },
+            "MIN" => match self.collect_numbers_inner(args, depth, visiting) {
+                Ok(nums) => nums
+                    .into_iter()
                     .reduce(f64::min)
                     .map(CalcValue::Number)
-                    .unwrap_or(CalcValue::Number(0.0))
-            }
-            "MAX" => {
-                let nums = self.collect_numbers(args);
-                nums.into_iter()
+                    .unwrap_or(CalcValue::Number(0.0)),
+                Err(err) => err,
+            },
+            "MAX" => match self.collect_numbers_inner(args, depth, visiting) {
+                Ok(nums) => nums
+                    .into_iter()
                     .reduce(f64::max)
                     .map(CalcValue::Number)
-                    .unwrap_or(CalcValue::Number(0.0))
-            }
-            "COUNT" => CalcValue::Number(self.collect_numbers(args).len() as f64),
+                    .unwrap_or(CalcValue::Number(0.0)),
+                Err(err) => err,
+            },
+            "COUNT" => match self.collect_numbers_inner(args, depth, visiting) {
+                Ok(nums) => CalcValue::Number(nums.len() as f64),
+                Err(err) => err,
+            },
             "IFERROR" => {
                 if args.len() < 2 {
                     return CalcValue::Error("#VALUE!".into());
                 }
-                let primary = self.eval_expr(args[0]);
+                let primary = self.eval_expr_inner(args[0], depth + 1, visiting);
                 if matches!(primary, CalcValue::Error(_)) {
-                    self.eval_expr(args[1])
+                    self.eval_expr_inner(args[1], depth + 1, visiting)
                 } else {
                     primary
                 }
@@ -268,11 +500,17 @@ impl CalcSheet {
                 if args.len() < 2 {
                     return CalcValue::Error("#VALUE!".into());
                 }
-                let needle = self.eval_expr(args[0]);
-                let arr = self.eval_range_flat(args[1]);
+                let needle = self.eval_expr_inner(args[0], depth + 1, visiting);
+                if matches!(needle, CalcValue::Error(_)) {
+                    return needle;
+                }
+                let arr = match self.eval_range_flat_inner(args[1], depth + 1, visiting) {
+                    Ok(v) => v,
+                    Err(e) => return e,
+                };
                 let match_type = args
                     .get(2)
-                    .and_then(|a| self.eval_expr(a).as_number())
+                    .and_then(|a| self.eval_expr_inner(a, depth + 1, visiting).as_number())
                     .map(|n| n as i32)
                     .unwrap_or(0);
                 if match_type == 0 {
@@ -283,7 +521,6 @@ impl CalcSheet {
                     }
                     CalcValue::Error("#N/A".into())
                 } else {
-                    // Sorted <= lookup (1) or >= lookup (-1)
                     let Some(nv) = needle.as_number() else {
                         return CalcValue::Error("#N/A".into());
                     };
@@ -303,15 +540,18 @@ impl CalcSheet {
                 if args.len() < 2 {
                     return CalcValue::Error("#VALUE!".into());
                 }
-                let mat = self.eval_matrix(args[0]);
+                let mat = match self.eval_matrix_inner(args[0], depth + 1, visiting) {
+                    Ok(m) => m,
+                    Err(e) => return e,
+                };
                 let r_idx = self
-                    .eval_expr(args[1])
+                    .eval_expr_inner(args[1], depth + 1, visiting)
                     .as_number()
                     .map(|n| n as usize)
                     .unwrap_or(0);
                 let c_idx = args
                     .get(2)
-                    .and_then(|a| self.eval_expr(a).as_number())
+                    .and_then(|a| self.eval_expr_inner(a, depth + 1, visiting).as_number())
                     .map(|n| n as usize)
                     .unwrap_or(1);
                 if r_idx == 0 || c_idx == 0 {
@@ -326,9 +566,18 @@ impl CalcSheet {
                 if args.len() < 3 {
                     return CalcValue::Error("#VALUE!".into());
                 }
-                let needle = self.eval_expr(args[0]);
-                let lookup_vals = self.eval_range_flat(args[1]);
-                let return_vals = self.eval_range_flat(args[2]);
+                let needle = self.eval_expr_inner(args[0], depth + 1, visiting);
+                if matches!(needle, CalcValue::Error(_)) {
+                    return needle;
+                }
+                let lookup_vals = match self.eval_range_flat_inner(args[1], depth + 1, visiting) {
+                    Ok(v) => v,
+                    Err(e) => return e,
+                };
+                let return_vals = match self.eval_range_flat_inner(args[2], depth + 1, visiting) {
+                    Ok(v) => v,
+                    Err(e) => return e,
+                };
                 for (i, lv) in lookup_vals.iter().enumerate() {
                     if values_equal(&needle, lv) {
                         return return_vals
@@ -338,7 +587,7 @@ impl CalcSheet {
                     }
                 }
                 if let Some(fallback) = args.get(3) {
-                    self.eval_expr(fallback)
+                    self.eval_expr_inner(fallback, depth + 1, visiting)
                 } else {
                     CalcValue::Error("#N/A".into())
                 }
@@ -347,21 +596,23 @@ impl CalcSheet {
                 if args.len() < 2 || args.len() % 2 != 0 {
                     return CalcValue::Error("#VALUE!".into());
                 }
-                let pairs: Vec<(Vec<CalcValue>, String)> = args
-                    .chunks(2)
-                    .map(|ch| {
-                        let vals = self.eval_range_flat(ch[0]);
-                        let crit = self.eval_expr(ch[1]).to_display_string();
-                        (vals, crit)
-                    })
-                    .collect();
+                let mut pairs = Vec::new();
+                for ch in args.chunks(2) {
+                    let vals = match self.eval_range_flat_inner(ch[0], depth + 1, visiting) {
+                        Ok(v) => v,
+                        Err(e) => return e,
+                    };
+                    let crit = self
+                        .eval_expr_inner(ch[1], depth + 1, visiting)
+                        .to_display_string();
+                    pairs.push((vals, crit));
+                }
                 let n = pairs.first().map(|p| p.0.len()).unwrap_or(0);
                 let mut count = 0usize;
                 for i in 0..n {
-                    if pairs
-                        .iter()
-                        .all(|(vals, crit)| vals.get(i).map(|v| matches_criteria(v, crit)).unwrap_or(false))
-                    {
+                    if pairs.iter().all(|(vals, crit)| {
+                        vals.get(i).map(|v| matches_criteria(v, crit)).unwrap_or(false)
+                    }) {
                         count += 1;
                     }
                 }
@@ -371,20 +622,26 @@ impl CalcSheet {
                 if args.len() < 3 || (args.len() - 1) % 2 != 0 {
                     return CalcValue::Error("#VALUE!".into());
                 }
-                let target_vals = self.eval_range_flat(args[0]);
-                let pairs: Vec<(Vec<CalcValue>, String)> = args[1..]
-                    .chunks(2)
-                    .map(|ch| {
-                        let vals = self.eval_range_flat(ch[0]);
-                        let crit = self.eval_expr(ch[1]).to_display_string();
-                        (vals, crit)
-                    })
-                    .collect();
+                let target_vals = match self.eval_range_flat_inner(args[0], depth + 1, visiting) {
+                    Ok(v) => v,
+                    Err(e) => return e,
+                };
+                let mut pairs = Vec::new();
+                for ch in args[1..].chunks(2) {
+                    let vals = match self.eval_range_flat_inner(ch[0], depth + 1, visiting) {
+                        Ok(v) => v,
+                        Err(e) => return e,
+                    };
+                    let crit = self
+                        .eval_expr_inner(ch[1], depth + 1, visiting)
+                        .to_display_string();
+                    pairs.push((vals, crit));
+                }
                 let mut matched = Vec::new();
                 for (i, tv) in target_vals.iter().enumerate() {
-                    let ok = pairs
-                        .iter()
-                        .all(|(vals, crit)| vals.get(i).map(|v| matches_criteria(v, crit)).unwrap_or(false));
+                    let ok = pairs.iter().all(|(vals, crit)| {
+                        vals.get(i).map(|v| matches_criteria(v, crit)).unwrap_or(false)
+                    });
                     if ok {
                         if let Some(num) = tv.as_number() {
                             matched.push(num);
@@ -403,7 +660,10 @@ impl CalcSheet {
                 if args.is_empty() {
                     return CalcValue::Error("#VALUE!".into());
                 }
-                let mat = self.eval_matrix(args[0]);
+                let mat = match self.eval_matrix_inner(args[0], depth + 1, visiting) {
+                    Ok(m) => m,
+                    Err(e) => return e,
+                };
                 let mut seen = BTreeSet::new();
                 let mut out = Vec::new();
                 for row in mat {
@@ -418,15 +678,18 @@ impl CalcSheet {
                 if args.is_empty() {
                     return CalcValue::Error("#VALUE!".into());
                 }
-                let mut mat = self.eval_matrix(args[0]);
+                let mut mat = match self.eval_matrix_inner(args[0], depth + 1, visiting) {
+                    Ok(m) => m,
+                    Err(e) => return e,
+                };
                 let sort_col = args
                     .get(1)
-                    .and_then(|a| self.eval_expr(a).as_number())
+                    .and_then(|a| self.eval_expr_inner(a, depth + 1, visiting).as_number())
                     .map(|n| (n as usize).saturating_sub(1))
                     .unwrap_or(0);
                 let ascending = args
                     .get(2)
-                    .and_then(|a| self.eval_expr(a).as_number())
+                    .and_then(|a| self.eval_expr_inner(a, depth + 1, visiting).as_number())
                     .map(|n| n >= 0.0)
                     .unwrap_or(true);
                 mat.sort_by(|ra, rb| {
@@ -441,8 +704,15 @@ impl CalcSheet {
                 if args.len() < 2 {
                     return CalcValue::Error("#VALUE!".into());
                 }
-                let mat = self.eval_matrix(args[0]);
-                let mask = self.eval_filter_mask(args[1], mat.len());
+                let mat = match self.eval_matrix_inner(args[0], depth + 1, visiting) {
+                    Ok(m) => m,
+                    Err(e) => return e,
+                };
+                let mask = match self.eval_filter_mask_inner(args[1], mat.len(), depth + 1, visiting)
+                {
+                    Ok(m) => m,
+                    Err(e) => return e,
+                };
                 let mut out = Vec::new();
                 for (row, keep) in mat.into_iter().zip(mask.into_iter()) {
                     if keep {
@@ -451,7 +721,7 @@ impl CalcSheet {
                 }
                 if out.is_empty() {
                     if let Some(empty_fb) = args.get(2) {
-                        self.eval_expr(empty_fb)
+                        self.eval_expr_inner(empty_fb, depth + 1, visiting)
                     } else {
                         CalcValue::Error("#CALC!".into())
                     }
@@ -463,20 +733,37 @@ impl CalcSheet {
         }
     }
 
-    fn eval_filter_mask(&self, cond_expr: &str, expected_len: usize) -> Vec<bool> {
-        let s = strip_outer_parens(cond_expr.trim());
+    fn eval_filter_mask_inner(
+        &self,
+        cond_expr: &str,
+        expected_len: usize,
+        depth: usize,
+        visiting: &mut BTreeSet<(usize, usize)>,
+    ) -> std::result::Result<Vec<bool>, CalcValue> {
+        if depth > MAX_EVAL_DEPTH {
+            return Err(CalcValue::Error("#DEPTH!".into()));
+        }
+        let (s, stripped) =
+            strip_outer_parens_counted(cond_expr.trim(), MAX_EVAL_DEPTH.saturating_sub(depth) + 1);
+        let depth = depth.saturating_add(stripped);
+        if depth > MAX_EVAL_DEPTH {
+            return Err(CalcValue::Error("#DEPTH!".into()));
+        }
         for op in ["<>", ">=", "<=", "=", ">", "<"] {
             if let Some(pos) = find_top_level_op(s, op) {
                 let lhs_str = s[..pos].trim();
-                let rhs = self.eval_expr(s[pos + op.len()..].trim());
-                let lhs_vals = self.eval_range_flat(lhs_str);
-                return lhs_vals
+                let rhs = self.eval_expr_inner(s[pos + op.len()..].trim(), depth + 1, visiting);
+                if matches!(rhs, CalcValue::Error(_)) {
+                    return Err(rhs);
+                }
+                let lhs_vals = self.eval_range_flat_inner(lhs_str, depth + 1, visiting)?;
+                return Ok(lhs_vals
                     .iter()
                     .map(|lv| matches!(eval_comparison(lv, op, &rhs), CalcValue::Bool(true)))
-                    .collect();
+                    .collect());
             }
         }
-        let vals = self.eval_range_flat(s);
+        let vals = self.eval_range_flat_inner(s, depth + 1, visiting)?;
         let mut mask: Vec<bool> = vals
             .iter()
             .map(|v| match v {
@@ -486,33 +773,56 @@ impl CalcSheet {
             })
             .collect();
         mask.resize(expected_len, false);
-        mask
+        Ok(mask)
     }
 
-    fn eval_matrix(&self, arg: &str) -> Vec<Vec<CalcValue>> {
-        if let Some(mat) = self.get_range(arg) {
-            return mat;
+    fn eval_matrix_inner(
+        &self,
+        arg: &str,
+        depth: usize,
+        visiting: &mut BTreeSet<(usize, usize)>,
+    ) -> std::result::Result<Vec<Vec<CalcValue>>, CalcValue> {
+        if let Some(mat) = self.eval_range_checked(arg, depth, visiting)? {
+            return Ok(mat);
         }
-        match self.eval_expr(arg) {
-            CalcValue::Array(m) => m,
-            other => vec![vec![other]],
+        match self.eval_expr_inner(arg, depth + 1, visiting) {
+            CalcValue::Array(m) => Ok(m),
+            CalcValue::Error(e) => Err(CalcValue::Error(e)),
+            other => Ok(vec![vec![other]]),
         }
     }
 
-    fn eval_range_flat(&self, arg: &str) -> Vec<CalcValue> {
-        self.eval_matrix(arg).into_iter().flatten().collect()
+    fn eval_range_flat_inner(
+        &self,
+        arg: &str,
+        depth: usize,
+        visiting: &mut BTreeSet<(usize, usize)>,
+    ) -> std::result::Result<Vec<CalcValue>, CalcValue> {
+        Ok(self
+            .eval_matrix_inner(arg, depth, visiting)?
+            .into_iter()
+            .flatten()
+            .collect())
     }
 
-    fn collect_numbers(&self, args: &[&str]) -> Vec<f64> {
+    fn collect_numbers_inner(
+        &self,
+        args: &[&str],
+        depth: usize,
+        visiting: &mut BTreeSet<(usize, usize)>,
+    ) -> std::result::Result<Vec<f64>, CalcValue> {
         let mut nums = Vec::new();
         for arg in args {
-            for v in self.eval_range_flat(arg) {
+            for v in self.eval_range_flat_inner(arg, depth + 1, visiting)? {
+                if matches!(v, CalcValue::Error(_)) {
+                    return Err(v);
+                }
                 if let Some(n) = v.as_number() {
                     nums.push(n);
                 }
             }
         }
-        nums
+        Ok(nums)
     }
 }
 
@@ -599,8 +909,14 @@ pub fn build_pivot_table(
         for ck in &ordered_cols {
             let vals = buckets.get(&(rk.clone(), ck.clone()));
             let cell = match vals {
-                None => "0".to_string(),
-                Some(v) if v.is_empty() => "0".to_string(),
+                None => match agg {
+                    PivotAgg::Sum | PivotAgg::Count => "0".to_string(),
+                    PivotAgg::Average | PivotAgg::Min | PivotAgg::Max => String::new(),
+                },
+                Some(v) if v.is_empty() => match agg {
+                    PivotAgg::Sum | PivotAgg::Count => "0".to_string(),
+                    PivotAgg::Average | PivotAgg::Min | PivotAgg::Max => String::new(),
+                },
                 Some(v) => {
                     let res = match agg {
                         PivotAgg::Sum => v.iter().sum(),
@@ -862,17 +1178,79 @@ pub struct SubprocessOutcome {
     pub message: String,
 }
 
-/// Detects local Python 3 interpreter.
+fn run_command_with_timeout(
+    cmd: &mut Command,
+    timeout: Duration,
+    max_output_bytes: usize,
+) -> Result<(ExitStatus, String, String)> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| HeyHoError::Other(format!("failed spawning subprocess: {e}")))?;
+
+    let stdout_pipe = child
+        .stdout
+        .take()
+        .ok_or_else(|| HeyHoError::Other("failed capturing subprocess stdout".into()))?;
+    let stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or_else(|| HeyHoError::Other("failed capturing subprocess stderr".into()))?;
+
+    let out_h = thread::spawn(move || -> Vec<u8> {
+        let mut buf = Vec::new();
+        let _ = stdout_pipe
+            .take(max_output_bytes as u64)
+            .read_to_end(&mut buf);
+        buf
+    });
+    let err_h = thread::spawn(move || -> Vec<u8> {
+        let mut buf = Vec::new();
+        let _ = stderr_pipe
+            .take(max_output_bytes.min(1024 * 1024) as u64)
+            .read_to_end(&mut buf);
+        buf
+    });
+
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait()? {
+            Some(st) => break st,
+            None if start.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_h.join();
+                let _ = err_h.join();
+                return Err(HeyHoError::Other(format!(
+                    "subprocess timed out after {}s",
+                    timeout.as_secs()
+                )));
+            }
+            None => thread::sleep(Duration::from_millis(15)),
+        }
+    };
+    let stdout = String::from_utf8_lossy(&out_h.join().unwrap_or_default()).into_owned();
+    let stderr = String::from_utf8_lossy(&err_h.join().unwrap_or_default()).into_owned();
+    Ok((status, stdout, stderr))
+}
+
+/// Detects local Python 3 interpreter (rejecting empty Windows Store alias stubs).
 #[must_use]
 pub fn detect_python() -> Option<String> {
     for bin in ["python3", "python"] {
-        if Command::new(bin)
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-        {
-            return Some(bin.to_string());
+        if let Ok(out) = Command::new(bin).arg("--version").output() {
+            if out.status.success() {
+                let combined = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                if combined.contains("Python 3") {
+                    return Some(bin.to_string());
+                }
+            }
         }
     }
     None
@@ -921,17 +1299,15 @@ pub fn run_python_plot(code: &str, out_path: &Path) -> Result<SubprocessOutcome>
         std::process::id()
     ));
     atomic_write(&tmp_script, code)?;
-    let res = Command::new(&py)
-        .arg(&tmp_script)
+    let mut cmd = Command::new(&py);
+    cmd.arg(&tmp_script)
         .env("MPLBACKEND", "Agg")
-        .env("HEYHO_PLOT_OUT", out_path)
-        .output();
+        .env("HEYHO_PLOT_OUT", out_path);
+    let res = run_command_with_timeout(&mut cmd, SUBPROCESS_TIMEOUT, SUBPROCESS_MAX_OUTPUT_BYTES);
     let _ = fs::remove_file(&tmp_script);
 
-    let out = res.map_err(|e| HeyHoError::Other(format!("failed running {py}: {e}")))?;
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    if !out.status.success() {
+    let (status, stdout, stderr) = res?;
+    if !status.success() {
         return Err(HeyHoError::Other(format!(
             "Python plot script failed: {stderr}"
         )));
@@ -959,6 +1335,11 @@ pub fn run_r_plot(code: &str, out_path: &Path) -> Result<SubprocessOutcome> {
             message: "Local Rscript not found; skipped R plotting gracefully.".into(),
         });
     };
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -968,17 +1349,15 @@ pub fn run_r_plot(code: &str, out_path: &Path) -> Result<SubprocessOutcome> {
         std::process::id()
     ));
     atomic_write(&tmp_script, code)?;
-    let res = Command::new(&rbin)
-        .arg("--vanilla")
+    let mut cmd = Command::new(&rbin);
+    cmd.arg("--vanilla")
         .arg(&tmp_script)
-        .env("HEYHO_PLOT_OUT", out_path)
-        .output();
+        .env("HEYHO_PLOT_OUT", out_path);
+    let res = run_command_with_timeout(&mut cmd, SUBPROCESS_TIMEOUT, SUBPROCESS_MAX_OUTPUT_BYTES);
     let _ = fs::remove_file(&tmp_script);
 
-    let out = res.map_err(|e| HeyHoError::Other(format!("failed running Rscript: {e}")))?;
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    if !out.status.success() {
+    let (status, stdout, stderr) = res?;
+    if !status.success() {
         return Err(HeyHoError::Other(format!("R plot script failed: {stderr}")));
     }
     Ok(SubprocessOutcome {
@@ -991,7 +1370,8 @@ pub fn run_r_plot(code: &str, out_path: &Path) -> Result<SubprocessOutcome> {
     })
 }
 
-/// Executes Python code cells in a [`Notebook`] locally and captures stdout into cell outputs.
+/// Executes Python code cells in a [`Notebook`] in a single persistent Python kernel session
+/// (preserving cross-cell imports and variables) and captures stdout/stderr per cell.
 pub fn execute_notebook_python(nb: &mut Notebook) -> Result<SubprocessOutcome> {
     let Some(py) = detect_python() else {
         return Ok(SubprocessOutcome {
@@ -1003,44 +1383,114 @@ pub fn execute_notebook_python(nb: &mut Notebook) -> Result<SubprocessOutcome> {
             message: "Local Python not found; notebook execution skipped gracefully.".into(),
         });
     };
-    let mut exec_counter = 0u64;
+
+    let mut code_indices = Vec::new();
+    let mut cell_sources_json = Vec::new();
+    for (idx, cell) in nb.cells.iter().enumerate() {
+        if cell.cell_type == "code" && !cell.source.trim().is_empty() {
+            code_indices.push(idx);
+            cell_sources_json.push(JsonValue::String(cell.source.clone()));
+        }
+    }
+    if code_indices.is_empty() {
+        return Ok(SubprocessOutcome {
+            available: true,
+            binary: Some(py),
+            stdout: String::new(),
+            stderr: String::new(),
+            output_path: None,
+            message: "Executed 0 Python code cell(s).".into(),
+        });
+    }
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let payload_path = std::env::temp_dir().join(format!("heyho_nb_cells_{pid}_{nanos}.json"));
+    let runner_path = std::env::temp_dir().join(format!("heyho_nb_runner_{pid}_{nanos}.py"));
+    let payload_str = JsonValue::Array(cell_sources_json).to_compact_string();
+    atomic_write(&payload_path, &payload_str)?;
+
+    let runner_py = r#"import contextlib, io, json, sys, traceback
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    cells = json.load(fh)
+ns = {"__name__": "__main__"}
+results = []
+for src in cells:
+    out_buf, err_buf = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+        try:
+            exec(compile(src, "<heyho-cell>", "exec"), ns, ns)
+        except Exception:
+            traceback.print_exc(file=err_buf)
+    results.append({"stdout": out_buf.getvalue(), "stderr": err_buf.getvalue()})
+sys.stdout.write(json.dumps(results))
+"#;
+    atomic_write(&runner_path, runner_py)?;
+
+    let mut cmd = Command::new(&py);
+    cmd.arg(&runner_path)
+        .arg(&payload_path)
+        .env("MPLBACKEND", "Agg");
+    let res = run_command_with_timeout(&mut cmd, SUBPROCESS_TIMEOUT, SUBPROCESS_MAX_OUTPUT_BYTES);
+    let _ = fs::remove_file(&payload_path);
+    let _ = fs::remove_file(&runner_path);
+
+    let (status, raw_stdout, raw_stderr) = res?;
+    if !status.success() {
+        return Err(HeyHoError::Other(format!(
+            "Python notebook kernel failed: {raw_stderr}"
+        )));
+    }
+    let parsed = parse_json(&raw_stdout)?;
+    let arr = parsed
+        .as_array()
+        .ok_or_else(|| HeyHoError::InvalidFormat("unexpected notebook runner output".into()))?;
+
     let mut combined_stdout = String::new();
-    for cell in &mut nb.cells {
-        if cell.cell_type != "code" || cell.source.trim().is_empty() {
-            continue;
-        }
+    let mut combined_stderr = String::new();
+    let mut exec_counter = 0u64;
+    for (pos, &cell_idx) in code_indices.iter().enumerate() {
         exec_counter += 1;
+        let cell = &mut nb.cells[cell_idx];
         cell.execution_count = Some(exec_counter);
-        let out = Command::new(&py)
-            .arg("-c")
-            .arg(&cell.source)
-            .env("MPLBACKEND", "Agg")
-            .output()
-            .map_err(|e| HeyHoError::Other(format!("failed running {py}: {e}")))?;
-        let so = String::from_utf8_lossy(&out.stdout).to_string();
-        let se = String::from_utf8_lossy(&out.stderr).to_string();
         cell.outputs.clear();
-        if !so.is_empty() {
-            combined_stdout.push_str(&so);
-            cell.outputs.push(NotebookOutput {
-                output_type: "stream".into(),
-                name: "stdout".into(),
-                text: so,
-            });
-        }
-        if !se.is_empty() {
-            cell.outputs.push(NotebookOutput {
-                output_type: "stream".into(),
-                name: "stderr".into(),
-                text: se,
-            });
+        if let Some(obj) = arr.get(pos) {
+            let so = obj
+                .get("stdout")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("")
+                .to_string();
+            let se = obj
+                .get("stderr")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("")
+                .to_string();
+            if !so.is_empty() {
+                combined_stdout.push_str(&so);
+                cell.outputs.push(NotebookOutput {
+                    output_type: "stream".into(),
+                    name: "stdout".into(),
+                    text: so,
+                });
+            }
+            if !se.is_empty() {
+                combined_stderr.push_str(&se);
+                cell.outputs.push(NotebookOutput {
+                    output_type: "stream".into(),
+                    name: "stderr".into(),
+                    text: se,
+                });
+            }
         }
     }
     Ok(SubprocessOutcome {
         available: true,
         binary: Some(py),
         stdout: combined_stdout,
-        stderr: String::new(),
+        stderr: combined_stderr,
         output_path: None,
         message: format!("Executed {exec_counter} Python code cell(s)."),
     })
@@ -1102,17 +1552,15 @@ pub fn transcribe_audio_offline(
         });
     };
     let args = build_whisper_args(model_path, audio_wav, lang);
-    let out = Command::new(&bin)
-        .args(&args)
-        .output()
-        .map_err(|e| HeyHoError::Other(format!("failed running {bin}: {e}")))?;
-    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let mut cmd = Command::new(&bin);
+    cmd.args(&args);
+    let (_status, stdout, stderr) =
+        run_command_with_timeout(&mut cmd, Duration::from_secs(300), SUBPROCESS_MAX_OUTPUT_BYTES)?;
     Ok(SubprocessOutcome {
         available: true,
         binary: Some(bin),
-        stdout,
-        stderr,
+        stdout: stdout.trim().to_string(),
+        stderr: stderr.trim().to_string(),
         output_path: None,
         message: "Offline whisper.cpp transcription completed.".into(),
     })
@@ -1122,11 +1570,19 @@ pub fn transcribe_audio_offline(
 #[must_use]
 pub fn detect_os_tts() -> Option<String> {
     #[cfg(target_os = "macos")]
-    let candidates = ["say", "espeak-ng", "espeak"];
-    #[cfg(not(target_os = "macos"))]
-    let candidates = ["espeak-ng", "espeak", "spd-say"];
+    {
+        if Path::new("/usr/bin/say").is_file()
+            || Command::new("which")
+                .arg("say")
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        {
+            return Some("say".to_string());
+        }
+    }
 
-    for bin in candidates {
+    for bin in ["espeak-ng", "espeak", "spd-say"] {
         if Command::new(bin)
             .arg("--version")
             .output()
@@ -1139,14 +1595,14 @@ pub fn detect_os_tts() -> Option<String> {
     None
 }
 
-/// Builds safe (zero-shell) OS TTS command and arguments.
+/// Builds safe (zero-shell, `--`-terminated) OS TTS command arguments.
 #[must_use]
 pub fn build_tts_args(binary: &str, text: &str, wpm: u16) -> Vec<String> {
     let speed = wpm.clamp(80, 360).to_string();
     match binary {
-        "say" => vec!["-r".into(), speed, text.into()],
-        "espeak-ng" | "espeak" => vec!["-s".into(), speed, text.into()],
-        _ => vec![text.into()],
+        "say" => vec!["-r".into(), speed, "--".into(), text.into()],
+        "espeak-ng" | "espeak" => vec!["-s".into(), speed, "--".into(), text.into()],
+        _ => vec!["--".into(), text.into()],
     }
 }
 
@@ -1164,15 +1620,15 @@ pub fn speak_text_offline(text: &str, wpm: u16) -> Result<SubprocessOutcome> {
         });
     };
     let args = build_tts_args(&bin, text, wpm);
-    let out = Command::new(&bin)
-        .args(&args)
-        .output()
-        .map_err(|e| HeyHoError::Other(format!("failed running local TTS '{bin}': {e}")))?;
+    let mut cmd = Command::new(&bin);
+    cmd.args(&args);
+    let (_status, stdout, stderr) =
+        run_command_with_timeout(&mut cmd, SUBPROCESS_TIMEOUT, SUBPROCESS_MAX_OUTPUT_BYTES)?;
     Ok(SubprocessOutcome {
         available: true,
         binary: Some(bin),
-        stdout: String::from_utf8_lossy(&out.stdout).to_string(),
-        stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+        stdout,
+        stderr,
         output_path: None,
         message: "Spoke text via local offline OS TTS.".into(),
     })
@@ -1205,34 +1661,57 @@ fn parse_a1(cell_ref: &str) -> Option<(usize, usize)> {
     let s = cell_ref.trim().replace('$', "");
     let letters: String = s.chars().take_while(char::is_ascii_alphabetic).collect();
     let digits: String = s.chars().skip(letters.len()).collect();
-    if letters.is_empty() || digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+    if letters.is_empty()
+        || digits.is_empty()
+        || !digits.chars().all(|c| c.is_ascii_digit())
+    {
         return None;
     }
     let mut col = 0usize;
     for ch in letters.to_ascii_uppercase().bytes() {
-        col = col * 26 + usize::from(ch - b'A' + 1);
+        col = col
+            .checked_mul(26)?
+            .checked_add(usize::from(ch - b'A' + 1))?;
+        if col > MAX_EXCEL_COL {
+            return None;
+        }
     }
     let row = digits.parse::<usize>().ok()?;
-    if row == 0 || col == 0 {
+    if row == 0 || row > MAX_EXCEL_ROW || col == 0 {
         return None;
     }
     Some((col - 1, row - 1))
 }
 
-fn strip_outer_parens(mut s: &str) -> &str {
-    loop {
+fn looks_like_range_ref(a: &str, b: &str) -> bool {
+    let is_ref_shape = |part: &str| {
+        let s = part.trim().replace('$', "");
+        let alpha_n = s.chars().take_while(char::is_ascii_alphabetic).count();
+        let rest = &s[alpha_n..];
+        alpha_n > 0 && !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
+    };
+    is_ref_shape(a) && is_ref_shape(b)
+}
+
+fn strip_outer_parens_counted(mut s: &str, max_layers: usize) -> (&str, usize) {
+    let mut layers = 0usize;
+    while layers < max_layers {
         if !(s.starts_with('(') && s.ends_with(')')) {
-            return s;
+            return (s, layers);
         }
         let mut depth = 0usize;
         let mut in_q = false;
         let mut closes_at_end = true;
-        for (idx, b) in s.bytes().enumerate() {
-            match b {
-                b'"' => in_q = !in_q,
-                b'(' if !in_q => depth += 1,
-                b')' if !in_q => {
-                    depth = depth.saturating_sub(1);
+        for (idx, ch) in s.char_indices() {
+            match ch {
+                '"' => in_q = !in_q,
+                '(' if !in_q => depth += 1,
+                ')' if !in_q => {
+                    if depth == 0 {
+                        closes_at_end = false;
+                        break;
+                    }
+                    depth -= 1;
                     if depth == 0 && idx + 1 < s.len() {
                         closes_at_end = false;
                         break;
@@ -1241,23 +1720,43 @@ fn strip_outer_parens(mut s: &str) -> &str {
                 _ => {}
             }
         }
-        if closes_at_end {
+        if closes_at_end && depth == 0 && !in_q {
             s = s[1..s.len() - 1].trim();
+            layers += 1;
         } else {
-            return s;
+            return (s, layers);
         }
     }
+    (s, layers)
+}
+
+fn is_single_string_literal(s: &str) -> bool {
+    if !(s.starts_with('"') && s.ends_with('"') && s.len() >= 2) {
+        return false;
+    }
+    let inner = &s[1..s.len() - 1];
+    let mut chars = inner.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '"' {
+            if chars.peek() == Some(&'"') {
+                chars.next();
+            } else {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn has_top_level_op(s: &str) -> bool {
     let mut depth = 0usize;
     let mut in_q = false;
-    for b in s.bytes() {
-        match b {
-            b'"' => in_q = !in_q,
-            b'(' if !in_q => depth += 1,
-            b')' if !in_q => depth = depth.saturating_sub(1),
-            b'+' | b'-' | b'*' | b'/' | b'=' | b'<' | b'>' if !in_q && depth == 0 => return true,
+    for ch in s.chars() {
+        match ch {
+            '"' => in_q = !in_q,
+            '(' if !in_q => depth += 1,
+            ')' if !in_q => depth = depth.saturating_sub(1),
+            '+' | '-' | '*' | '/' | '=' | '<' | '>' if !in_q && depth == 0 => return true,
             _ => {}
         }
     }
@@ -1268,29 +1767,28 @@ fn find_top_level_op(s: &str, op: &str) -> Option<usize> {
     let mut depth = 0usize;
     let mut in_q = false;
     let bytes = s.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'"' => in_q = !in_q,
-            b'(' if !in_q => depth += 1,
-            b')' if !in_q => depth = depth.saturating_sub(1),
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '"' => in_q = !in_q,
+            '(' if !in_q => depth += 1,
+            ')' if !in_q => depth = depth.saturating_sub(1),
             _ if !in_q && depth == 0 && s[i..].starts_with(op) => {
                 // Avoid matching '=' inside '<=' or '>='
                 if op == "=" && i > 0 && matches!(bytes[i - 1], b'<' | b'>') {
-                    i += 1;
                     continue;
                 }
                 if (op == "<" || op == ">")
-                    && bytes.get(i + 1).copied().is_some_and(|n| n == b'=' || n == b'>')
+                    && bytes
+                        .get(i + 1)
+                        .copied()
+                        .is_some_and(|n| n == b'=' || n == b'>')
                 {
-                    i += 1;
                     continue;
                 }
                 return Some(i);
             }
             _ => {}
         }
-        i += 1;
     }
     None
 }
@@ -1298,20 +1796,25 @@ fn find_top_level_op(s: &str, op: &str) -> Option<usize> {
 fn find_top_level_add_sub(s: &str) -> Option<(usize, char)> {
     let mut depth = 0usize;
     let mut in_q = false;
-    let bytes = s.as_bytes();
+    let mut prev_non_space: Option<char> = None;
     let mut last: Option<(usize, char)> = None;
-    for i in 0..bytes.len() {
-        match bytes[i] {
-            b'"' => in_q = !in_q,
-            b'(' if !in_q => depth += 1,
-            b')' if !in_q => depth = depth.saturating_sub(1),
-            b'+' | b'-' if !in_q && depth == 0 && i > 0 => {
-                let prev = bytes[i - 1];
-                if !matches!(prev, b'+' | b'-' | b'*' | b'/' | b'(' | b',' | b'e' | b'E') {
-                    last = Some((i, bytes[i] as char));
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '"' => in_q = !in_q,
+            '(' if !in_q => depth += 1,
+            ')' if !in_q => depth = depth.saturating_sub(1),
+            '+' | '-' if !in_q && depth == 0 && i > 0 => {
+                if !matches!(
+                    prev_non_space,
+                    None | Some('+' | '-' | '*' | '/' | '(' | ',' | 'e' | 'E')
+                ) {
+                    last = Some((i, ch));
                 }
             }
             _ => {}
+        }
+        if !ch.is_whitespace() {
+            prev_non_space = Some(ch);
         }
     }
     last
@@ -1320,14 +1823,13 @@ fn find_top_level_add_sub(s: &str) -> Option<(usize, char)> {
 fn find_top_level_mul_div(s: &str) -> Option<(usize, char)> {
     let mut depth = 0usize;
     let mut in_q = false;
-    let bytes = s.as_bytes();
     let mut last: Option<(usize, char)> = None;
-    for i in 0..bytes.len() {
-        match bytes[i] {
-            b'"' => in_q = !in_q,
-            b'(' if !in_q => depth += 1,
-            b')' if !in_q => depth = depth.saturating_sub(1),
-            b'*' | b'/' if !in_q && depth == 0 => last = Some((i, bytes[i] as char)),
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '"' => in_q = !in_q,
+            '(' if !in_q => depth += 1,
+            ')' if !in_q => depth = depth.saturating_sub(1),
+            '*' | '/' if !in_q && depth == 0 => last = Some((i, ch)),
             _ => {}
         }
     }
@@ -1347,6 +1849,25 @@ fn split_func_call(s: &str) -> Option<(&str, &str)> {
     {
         return None;
     }
+    // Verify the opening '(' closes at the final ')'.
+    let mut depth = 0usize;
+    let mut in_q = false;
+    for (idx, ch) in s[open..].char_indices() {
+        match ch {
+            '"' => in_q = !in_q,
+            '(' if !in_q => depth += 1,
+            ')' if !in_q => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 && open + idx + 1 < s.len() {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 || in_q {
+        return None;
+    }
     Some((name, &s[open + 1..s.len() - 1]))
 }
 
@@ -1355,12 +1876,12 @@ fn split_top_level_args(s: &str) -> Vec<&str> {
     let mut start = 0usize;
     let mut depth = 0usize;
     let mut in_q = false;
-    for (i, b) in s.bytes().enumerate() {
-        match b {
-            b'"' => in_q = !in_q,
-            b'(' if !in_q => depth += 1,
-            b')' if !in_q => depth = depth.saturating_sub(1),
-            b',' if !in_q && depth == 0 => {
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '"' => in_q = !in_q,
+            '(' if !in_q => depth += 1,
+            ')' if !in_q => depth = depth.saturating_sub(1),
+            ',' if !in_q && depth == 0 => {
                 args.push(s[start..i].trim());
                 start = i + 1;
             }
@@ -1556,6 +2077,73 @@ Consensus,UK,0.97,YES
         let w_args = build_whisper_args(Path::new("ggml-base.bin"), Path::new("note.wav"), "en");
         assert!(w_args.contains(&"--no-timestamps".to_string()));
         let t_args = build_tts_args("espeak-ng", "Hello", 170);
-        assert_eq!(t_args, vec!["-s", "170", "Hello"]);
+        assert_eq!(t_args, vec!["-s", "170", "--", "Hello"]);
+        let flag_args = build_tts_args("say", "-v evil", 170);
+        assert_eq!(flag_args, vec!["-r", "170", "--", "-v evil"]);
+    }
+
+    #[test]
+    fn calc_hardening_utf8_bounds_depth_cycles_unary_and_formula_neutralizer() {
+        let mut sheet = CalcSheet::from_csv("A,B\n10,=A2*2\n");
+        // UTF-8 emoji/non-ASCII expression must never panic
+        assert_eq!(sheet.evaluate("=😀+1"), CalcValue::Error("#VALUE!".into()));
+        assert_eq!(sheet.evaluate("=α+1"), CalcValue::Error("#VALUE!".into()));
+
+        // Oversized range must return None / #RANGE! without OOM
+        assert!(sheet.get_range("A1:ZZ999999").is_none());
+        assert_eq!(
+            sheet.evaluate("=SUM(A1:ZZ999999)"),
+            CalcValue::Error("#RANGE!".into())
+        );
+        assert!(parse_a1("AAAAAAAAAAAAAAAAAAAA1").is_none());
+
+        // Deep parens & deep recursion must terminate cleanly with #DEPTH!
+        let deep_parens = format!("={}1{}", "(".repeat(200), ")".repeat(200));
+        assert_eq!(sheet.evaluate(&deep_parens), CalcValue::Error("#DEPTH!".into()));
+        let deep_sum = format!("=1{}", "+1".repeat(200));
+        assert_eq!(sheet.evaluate(&deep_sum), CalcValue::Error("#DEPTH!".into()));
+
+        // Unary negation & formula-cell chaining
+        assert_eq!(sheet.evaluate("=-A2"), CalcValue::Number(-10.0));
+        assert_eq!(sheet.evaluate("=B2"), CalcValue::Number(20.0));
+
+        // Cycle detection (#CIRC!)
+        sheet.rows.push(vec![
+            CalcValue::Text("=B3".into()),
+            CalcValue::Text("=A3".into()),
+        ]);
+        assert_eq!(sheet.evaluate("=A3"), CalcValue::Error("#CIRC!".into()));
+        assert_eq!(sheet.evaluate_cell(0, 2), CalcValue::Error("#CIRC!".into()));
+
+        // CSV / formula-injection neutralization
+        assert_eq!(neutralize_formula_cell("=CMD|' /C calc'!A0"), "'=CMD|' /C calc'!A0");
+        assert_eq!(neutralize_formula_cell("@SUM(1+1)"), "'@SUM(1+1)");
+        assert_eq!(neutralize_formula_cell("+1+1"), "'+1+1");
+        assert_eq!(neutralize_formula_cell("-1+1"), "'-1+1");
+        assert_eq!(neutralize_formula_cell("\t=1+1"), "'\t=1+1");
+        assert_eq!(neutralize_formula_cell("-3.14"), "-3.14");
+        assert_eq!(neutralize_formula_cell("NormalText"), "NormalText");
+
+        // Persistent Python kernel preserves cross-cell variables when python3 is installed
+        if detect_python().is_some() {
+            let mut nb = Notebook::default();
+            nb.cells.push(NotebookCell {
+                id: "c1".into(),
+                cell_type: "code".into(),
+                source: "shared_val = 40".into(),
+                execution_count: None,
+                outputs: vec![],
+            });
+            nb.cells.push(NotebookCell {
+                id: "c2".into(),
+                cell_type: "code".into(),
+                source: "print(shared_val + 2)".into(),
+                execution_count: None,
+                outputs: vec![],
+            });
+            let res = execute_notebook_python(&mut nb).unwrap();
+            assert!(res.available);
+            assert_eq!(res.stdout.trim(), "42");
+        }
     }
 }

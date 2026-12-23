@@ -108,8 +108,54 @@ fail() {
   exit 1
 }
 
+# Reject ASCII control characters (0x01-0x1F, 0x7F), newlines, carriage returns, and tabs
+validate_safe_path() {
+  local label="$1"
+  local val="$2"
+  [[ -n "$val" ]] || fail "${label} must not be empty."
+  if [[ "$val" == *$'\n'* || "$val" == *$'\r'* || "$val" == *$'\t'* ]]; then
+    fail "Invalid ${label}: control characters or newlines are not permitted."
+  fi
+  if LC_ALL=C printf '%s' "$val" | LC_ALL=C grep -q '[[:cntrl:]]'; then
+    fail "Invalid ${label}: control characters are not permitted."
+  fi
+}
+
+# POSIX-safe single-quote escaping: replaces every ' with '\'' and wraps in '...'
+sh_sq() {
+  local s="$1"
+  printf "'%s'" "${s//\'/\'\\\'\'}"
+}
+
+# FreeDesktop .desktop Exec= double-quoted argument escaping
+# Escapes \, ", $, ` (double-escaped for Desktop Entry string unescaping) and % -> %%
+desktop_exec_quote() {
+  local s="$1"
+  s="${s//\\/\\\\\\\\}"
+  s="${s//\"/\\\\\"}"
+  s="${s//\$/\\\\\$}"
+  s="${s//\`/\\\\\`}"
+  s="${s//%/%%}"
+  printf '"%s"' "$s"
+}
+
 if [[ "$(id -u)" -eq 0 && "$HEYHO_ALLOW_ROOT" != "1" ]]; then
   fail "Refusing to run as root (hey-ho installs cleanly in user-space without sudo). Re-run as your normal user, or pass --allow-root."
+fi
+
+validate_safe_path "--prefix" "$HEYHO_PREFIX"
+[[ "$HEYHO_PREFIX" != -* ]] || fail "Invalid install prefix (cannot start with '-'): ${HEYHO_PREFIX}"
+
+if [[ -n "$HEYHO_LOCAL_REPO" ]]; then
+  validate_safe_path "--local" "$HEYHO_LOCAL_REPO"
+fi
+
+if [[ ! "$HEYHO_REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+  fail "Invalid --repo format (expected owner/repo): ${HEYHO_REPO}"
+fi
+validate_safe_path "--version" "$HEYHO_VERSION"
+if [[ "$HEYHO_VERSION" =~ [[:space:]] || "$HEYHO_VERSION" == *".."* ]]; then
+  fail "Invalid --version value: ${HEYHO_VERSION}"
 fi
 
 # Resolve relative --prefix cleanly
@@ -118,6 +164,7 @@ case "$HEYHO_PREFIX" in
   *)  HEYHO_PREFIX="${PWD}/${HEYHO_PREFIX}" ;;
 esac
 HEYHO_PREFIX="${HEYHO_PREFIX%/}"
+validate_safe_path "resolved --prefix" "$HEYHO_PREFIX"
 [[ -n "$HEYHO_PREFIX" && "$HEYHO_PREFIX" != "/" ]] || fail "Invalid install prefix: ${HEYHO_PREFIX}"
 
 detect_target() {
@@ -144,6 +191,9 @@ json_escape() {
   local s="$1"
   s="${s//\\/\\\\}"
   s="${s//\"/\\\"}"
+  s="${s//$'\t'/\\t}"
+  s="${s//$'\r'/\\r}"
+  s="${s//$'\n'/\\n}"
   printf '%s' "$s"
 }
 
@@ -154,9 +204,9 @@ verify_sha256() {
   expected="$(awk '{print $1}' "$checksum_file" | head -n 1)"
   [[ -z "$expected" ]] && return 0
   if command -v sha256sum >/dev/null 2>&1; then
-    actual="$(sha256sum "$file" | awk '{print $1}')"
+    actual="$(sha256sum -- "$file" | awk '{print $1}')"
   elif command -v shasum >/dev/null 2>&1; then
-    actual="$(shasum -a 256 "$file" | awk '{print $1}')"
+    actual="$(shasum -a 256 -- "$file" | awk '{print $1}')"
   else
     log "Warning: sha256sum/shasum not found; skipping checksum verification."
     return 0
@@ -171,9 +221,9 @@ download_file() {
   local url="$1"
   local dest="$2"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 2 "$url" -o "$dest"
+    curl -fsSL --retry 2 -- "$url" -o "$dest"
   elif command -v wget >/dev/null 2>&1; then
-    wget -qO "$dest" "$url"
+    wget -qO "$dest" -- "$url"
   else
     return 1
   fi
@@ -182,15 +232,16 @@ download_file() {
 stop_running_heyho() {
   local bin_path="${HEYHO_PREFIX}/bin/hey-ho"
   if command -v pgrep >/dev/null 2>&1; then
-    local pids
-    pids="$(pgrep -u "$(id -u)" -f "${bin_path} serve" 2>/dev/null || true)"
+    local pids pid
+    pids="$(pgrep -u "$(id -u)" -f -- "${bin_path} serve" 2>/dev/null || true)"
     if [[ -n "$pids" ]]; then
       if [[ "$HEYHO_DRY_RUN" == "1" ]]; then
         log "[dry-run] Would gracefully stop running hey-ho server PIDs: ${pids}"
       else
         log "Gracefully stopping running hey-ho server before upgrade..."
-        # shellcheck disable=SC2086
-        kill -TERM $pids 2>/dev/null || true
+        while IFS= read -r pid; do
+          [[ "$pid" =~ ^[0-9]+$ ]] && kill -TERM -- "$pid" 2>/dev/null || true
+        done <<< "$pids"
         sleep 1
       fi
     fi
@@ -204,11 +255,11 @@ install_binary() {
     log "[dry-run] Would install executable -> ${bin_dir}/hey-ho"
     return 0
   fi
-  mkdir -p "$bin_dir"
+  mkdir -p -- "$bin_dir"
   local tmp_dest="${bin_dir}/.hey-ho.tmp.$$"
-  cp "$src" "$tmp_dest"
-  chmod 0755 "$tmp_dest"
-  mv -f "$tmp_dest" "${bin_dir}/hey-ho"
+  cp -- "$src" "$tmp_dest"
+  chmod 0755 -- "$tmp_dest"
+  mv -f -- "$tmp_dest" "${bin_dir}/hey-ho"
   log "Installed binary -> ${bin_dir}/hey-ho"
 }
 
@@ -259,7 +310,7 @@ install_from_local() {
       install_binary "${prebuilt}"
     else
       log "Building pure-Rust release binary offline from ${repo_dir}..."
-      (cd "$repo_dir" && cargo build --release --offline --bin hey-ho)
+      (cd -- "$repo_dir" && cargo build --release --offline --bin hey-ho)
       install_binary "$prebuilt"
     fi
   fi
@@ -279,13 +330,13 @@ install_from_source() {
   fi
   log "Cloning ${repo_url} (pure Rust std-only, 0 external crates.io deps)..."
   if [[ "$HEYHO_VERSION" != "latest" ]]; then
-    git clone --depth 1 --branch "$HEYHO_VERSION" "$repo_url" "$src_dir"
+    git clone --depth 1 --branch "$HEYHO_VERSION" -- "$repo_url" "$src_dir"
   else
-    git clone --depth 1 "$repo_url" "$src_dir"
+    git clone --depth 1 -- "$repo_url" "$src_dir"
   fi
 
   log "Building optimized release binary (cargo build --release --bin hey-ho)..."
-  (cd "$src_dir" && cargo build --release --bin hey-ho)
+  (cd -- "$src_dir" && cargo build --release --bin hey-ho)
   install_binary "${src_dir}/target/release/hey-ho"
 }
 
@@ -300,17 +351,17 @@ write_bundled_uninstaller() {
     return 0
   fi
 
-  mkdir -p "$share_dir" "${HEYHO_PREFIX}/bin"
+  mkdir -p -- "$share_dir" "${HEYHO_PREFIX}/bin"
 
   local script_dir=""
   if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
   fi
 
   if [[ -n "$HEYHO_LOCAL_REPO" && -f "${HEYHO_LOCAL_REPO}/docs/uninstall.sh" ]]; then
-    cp "${HEYHO_LOCAL_REPO}/docs/uninstall.sh" "$uninst_path"
+    cp -- "${HEYHO_LOCAL_REPO}/docs/uninstall.sh" "$uninst_path"
   elif [[ -n "$script_dir" && -f "${script_dir}/uninstall.sh" ]]; then
-    cp "${script_dir}/uninstall.sh" "$uninst_path"
+    cp -- "${script_dir}/uninstall.sh" "$uninst_path"
   elif download_file "https://raw.githubusercontent.com/${HEYHO_REPO}/main/docs/uninstall.sh" "$uninst_path" 2>/dev/null; then
     :
   else
@@ -321,28 +372,35 @@ set -euo pipefail
 PREFIX="${HEYHO_PREFIX:-${HOME}/.local}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --prefix) PREFIX="$2"; shift 2 ;;
+    --prefix) PREFIX="${2:?missing value for --prefix}"; shift 2 ;;
     *) shift ;;
   esac
 done
-rm -f "${PREFIX}/bin/hey-ho" "${PREFIX}/bin/hey-ho-uninstall"
-rm -rf "${PREFIX}/share/hey-ho"
+if [[ -z "$PREFIX" || "$PREFIX" == "/" || "$PREFIX" == "$HOME" || "$PREFIX" == *$'\n'* || "$PREFIX" == *$'\r'* ]]; then
+  printf '[hey-ho] error: refusing unsafe prefix\n' >&2
+  exit 1
+fi
+rm -f -- "${PREFIX}/bin/hey-ho" "${PREFIX}/bin/hey-ho-uninstall"
+rm -rf -- "${PREFIX}/share/hey-ho"
 printf '[hey-ho] Removed hey-ho from %s\n' "$PREFIX"
 FALLBACK_EOF
   fi
-  chmod 0755 "$uninst_path"
+  chmod 0755 -- "$uninst_path"
 
+  local sq_uninst sq_prefix
+  sq_uninst="$(sh_sq "$uninst_path")"
+  sq_prefix="$(sh_sq "$HEYHO_PREFIX")"
   cat > "$bin_link" <<EOF
 #!/usr/bin/env bash
-exec "${uninst_path}" --prefix "${HEYHO_PREFIX}" "\$@"
+exec ${sq_uninst} --prefix ${sq_prefix} "\$@"
 EOF
-  chmod 0755 "$bin_link"
+  chmod 0755 -- "$bin_link"
   log "Installed offline uninstaller -> ${bin_link}"
 }
 
 detect_shell_rc() {
   local shell_name
-  shell_name="$(basename "${SHELL:-sh}")"
+  shell_name="$(basename -- "${SHELL:-sh}")"
   case "$shell_name" in
     zsh)  printf '%s' "${HOME}/.zshrc" ;;
     bash)
@@ -359,29 +417,33 @@ detect_shell_rc() {
 configure_shell_path() {
   local rc_file="$1"
   local bin_dir="${HEYHO_PREFIX}/bin"
+  local sq_bin_dir
+  sq_bin_dir="$(sh_sq "$bin_dir")"
 
   if [[ "$HEYHO_MODIFY_PATH" != "1" ]]; then
     log "Skipping shell PATH modification (--no-path)."
     return 0
   fi
 
-  if [[ -f "$rc_file" ]] && grep -Fq "$MARKER_BEGIN" "$rc_file"; then
+  if [[ -f "$rc_file" ]] && grep -Fq -- "$MARKER_BEGIN" "$rc_file"; then
     log "PATH block already configured in ${rc_file}."
     return 0
   fi
 
   if [[ "$HEYHO_DRY_RUN" == "1" ]]; then
-    log "[dry-run] Would append marked PATH block to ${rc_file}: export PATH=\"${bin_dir}:\$PATH\""
+    log "[dry-run] Would append marked PATH block to ${rc_file}: _heyho_bin=${sq_bin_dir}"
     return 0
   fi
 
-  touch "$rc_file"
+  touch -- "$rc_file"
   {
     printf '\n%s\n' "$MARKER_BEGIN"
+    printf '_heyho_bin=%s\n' "$sq_bin_dir"
     printf 'case ":$PATH:" in\n'
-    printf '  *":%s:"*) ;;\n' "$bin_dir"
-    printf '  *) export PATH="%s:$PATH" ;;\n' "$bin_dir"
+    printf '  *":${_heyho_bin}:"*) ;;\n'
+    printf '  *) export PATH="${_heyho_bin}:$PATH" ;;\n'
     printf 'esac\n'
+    printf 'unset _heyho_bin\n'
     printf '%s\n' "$MARKER_END"
   } >> "$rc_file"
   log "Added reversible PATH block to ${rc_file}"
@@ -404,13 +466,15 @@ install_desktop_launcher() {
       log "[dry-run] Would write Linux desktop launcher -> ${HEYHO_LAUNCHER}"
       return 0
     fi
-    mkdir -p "$(dirname "$HEYHO_LAUNCHER")"
+    local quoted_exec
+    quoted_exec="$(desktop_exec_quote "${HEYHO_PREFIX}/bin/hey-ho")"
+    mkdir -p -- "$(dirname -- "$HEYHO_LAUNCHER")"
     cat > "$HEYHO_LAUNCHER" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Hey-Ho Studio
 Comment=Pure-Rust Offline Publishing Suite (127.0.0.1)
-Exec=${HEYHO_PREFIX}/bin/hey-ho serve --port 0
+Exec=${quoted_exec} serve --port 0
 Terminal=true
 Categories=Office;Publishing;TextEditor;
 EOF
@@ -421,12 +485,14 @@ EOF
       log "[dry-run] Would write macOS user launcher -> ${HEYHO_LAUNCHER}"
       return 0
     fi
-    mkdir -p "$(dirname "$HEYHO_LAUNCHER")"
+    local sq_bin
+    sq_bin="$(sh_sq "${HEYHO_PREFIX}/bin/hey-ho")"
+    mkdir -p -- "$(dirname -- "$HEYHO_LAUNCHER")"
     cat > "$HEYHO_LAUNCHER" <<EOF
 #!/usr/bin/env bash
-exec "${HEYHO_PREFIX}/bin/hey-ho" serve --port 0
+exec ${sq_bin} serve --port 0
 EOF
-    chmod 0755 "$HEYHO_LAUNCHER"
+    chmod 0755 -- "$HEYHO_LAUNCHER"
     log "Installed macOS launcher -> ${HEYHO_LAUNCHER}"
   fi
 }
@@ -449,7 +515,7 @@ write_manifest() {
     rc_json="[\"$(json_escape "$rc_file")\"]"
   fi
 
-  mkdir -p "$(dirname "$manifest")"
+  mkdir -p -- "$(dirname -- "$manifest")"
   cat > "$manifest" <<EOF
 {
   "app": "hey-ho",
@@ -470,7 +536,7 @@ EOF
 main() {
   local target rc_file version_str
   HEYHO_WORKDIR="$(mktemp -d)"
-  trap '[[ -n "${HEYHO_WORKDIR:-}" ]] && rm -rf "$HEYHO_WORKDIR"' EXIT
+  trap 'if [[ -n "${HEYHO_WORKDIR:-}" ]]; then rm -rf -- "$HEYHO_WORKDIR"; fi' EXIT
 
   target="$(detect_target)"
   log "Detected target: ${target} (prefix: ${HEYHO_PREFIX}, user-space only)"

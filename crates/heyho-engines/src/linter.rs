@@ -279,10 +279,10 @@ pub fn lint_text(input: &str, cfg: &LintConfig) -> LintReport {
         }
     }
 
-    // Terminology consistency
-    let lower_full = cleaned.to_ascii_lowercase();
+    // Terminology consistency (word-boundary aware)
+    let lower_full = cleaned.to_lowercase();
     for &(a, b) in MIXED_TERM_PAIRS {
-        if lower_full.contains(a) && lower_full.contains(b) {
+        if contains_whole_phrase(&lower_full, a) && contains_whole_phrase(&lower_full, b) {
             terminology_issue_count += 1;
             issues.push(LintIssue {
                 category: "terminology".into(),
@@ -292,7 +292,8 @@ pub fn lint_text(input: &str, cfg: &LintConfig) -> LintReport {
         }
     }
     for (avoid, prefer) in &cfg.preferred_terms {
-        if lower_full.contains(&avoid.to_ascii_lowercase()) {
+        let needle = avoid.trim().to_lowercase();
+        if !needle.is_empty() && contains_whole_phrase(&lower_full, &needle) {
             terminology_issue_count += 1;
             issues.push(LintIssue {
                 category: "terminology".into(),
@@ -317,19 +318,97 @@ pub fn lint_text(input: &str, cfg: &LintConfig) -> LintReport {
     }
 }
 
+fn contains_whole_phrase(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let mut start = 0usize;
+    while let Some(rel) = haystack[start..].find(needle) {
+        let idx = start + rel;
+        let end = idx + needle.len();
+        let before_ok = haystack[..idx]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric());
+        let after_ok = haystack[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric());
+        if before_ok && after_ok {
+            return true;
+        }
+        let step = haystack[idx..].chars().next().map_or(1, char::len_utf8);
+        start = idx + step;
+    }
+    false
+}
+
+fn strip_markdown_links(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut pos = 0usize;
+    while pos < line.len() {
+        if let Some(open_b) = line[pos..].find('[') {
+            let b_abs = pos + open_b;
+            out.push_str(&line[pos..b_abs]);
+            if let Some(close_b) = line[b_abs + 1..].find("](") {
+                let label_start = b_abs + 1;
+                let label_end = label_start + close_b;
+                let url_start = label_end + 2;
+                if let Some(close_p) = line[url_start..].find(')') {
+                    out.push_str(&line[label_start..label_end]);
+                    pos = url_start + close_p + 1;
+                    continue;
+                }
+            }
+            out.push('[');
+            pos = b_abs + 1;
+        } else {
+            out.push_str(&line[pos..]);
+            break;
+        }
+    }
+    out
+}
+
 fn strip_markdown_noise(input: &str) -> String {
+    let mut lines: Vec<&str> = input.lines().collect();
+    // Strip leading YAML frontmatter when formatted as key: value lines
+    if lines.first().map(|l| l.trim()) == Some("---") {
+        if let Some(end_idx) = lines[1..].iter().position(|l| l.trim() == "---") {
+            let fm_lines = &lines[1..1 + end_idx];
+            let looks_yaml = !fm_lines.is_empty()
+                && fm_lines.iter().all(|l| {
+                    let t = l.trim();
+                    t.is_empty()
+                        || t.starts_with('#')
+                        || l.starts_with(' ')
+                        || l.starts_with('\t')
+                        || t.contains(':')
+                });
+            if looks_yaml {
+                lines = lines[end_idx + 2..].to_vec();
+            }
+        }
+    }
+
     let mut out = String::new();
     let mut in_code = false;
-    for line in input.lines() {
+    let mut in_math = false;
+    for line in lines {
         let t = line.trim();
-        if t.starts_with("```") {
+        if t.starts_with("```") || t.starts_with("~~~") {
             in_code = !in_code;
             continue;
         }
-        if in_code || t.starts_with("<!--") || t.starts_with('|') {
+        if t == "$$" {
+            in_math = !in_math;
             continue;
         }
-        let cleaned = t
+        if in_code || in_math || t.starts_with("<!--") || t.starts_with('|') {
+            continue;
+        }
+        let no_links = strip_markdown_links(t);
+        let cleaned = no_links
             .trim_start_matches('#')
             .trim_start_matches('-')
             .trim_start_matches('*')
@@ -356,11 +435,16 @@ fn split_sentences(text: &str) -> Vec<String> {
             .unwrap_or(true);
         if is_term && next_is_boundary {
             let trimmed = cur.trim();
-            let abbrev = trimmed.ends_with("e.g.")
-                || trimmed.ends_with("i.e.")
-                || trimmed.ends_with("al.")
-                || trimmed.ends_with("Dr.")
-                || trimmed.ends_with("Fig.");
+            let last_tok = trimmed.split_whitespace().last().unwrap_or("");
+            let is_numbered_list = last_tok
+                .strip_suffix('.')
+                .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+            let abbrev = is_numbered_list
+                || matches!(
+                    last_tok,
+                    "e.g." | "i.e." | "al." | "Dr." | "Prof." | "Mr." | "Mrs." | "Ms." | "vs."
+                        | "Eq." | "Tab." | "Fig." | "Ref." | "No."
+                );
             if !abbrev && !trimmed.is_empty() {
                 out.push(trimmed.to_string());
                 cur.clear();
@@ -377,8 +461,10 @@ fn extract_words(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     for ch in text.chars() {
-        if ch.is_ascii_alphabetic() {
-            cur.push(ch.to_ascii_lowercase());
+        if ch.is_alphabetic() {
+            for lc in ch.to_lowercase() {
+                cur.push(lc);
+            }
         } else if !cur.is_empty() {
             out.push(std::mem::take(&mut cur));
         }
@@ -411,7 +497,29 @@ fn is_past_participle(word: &str) -> bool {
     if IRREGULAR_PARTICIPLES.contains(&word) {
         return true;
     }
-    word.len() > 4 && word.ends_with("ed") && !matches!(word, "speed" | "need" | "seed" | "bed")
+    const ADJECTIVE_EXCLUSIONS: &[&str] = &[
+        "speed",
+        "need",
+        "seed",
+        "bed",
+        "interested",
+        "detailed",
+        "based",
+        "related",
+        "associated",
+        "involved",
+        "expected",
+        "limited",
+        "complicated",
+        "advanced",
+        "tired",
+        "worried",
+        "pleased",
+        "excited",
+        "confused",
+        "crowded",
+    ];
+    word.len() > 4 && word.ends_with("ed") && !ADJECTIVE_EXCLUSIONS.contains(&word)
 }
 
 fn truncate_excerpt(s: &str, max: usize) -> String {
@@ -438,5 +546,16 @@ mod tests {
         assert!(report.sentence_wall_count >= 1);
         assert!(report.spelling_issue_count >= 3);
         assert!(report.terminology_issue_count >= 1);
+
+        // Word-boundary preferred term lock must not match substrings ("western" != "WES")
+        let mut cfg = LintConfig::default();
+        cfg.preferred_terms = vec![("WES".into(), "ES".into())];
+        let clean_rep = lint_text(
+            "Prof. Zané Lombard evaluated western cohorts that are based on ES data.",
+            &cfg,
+        );
+        assert_eq!(clean_rep.terminology_issue_count, 0);
+        assert_eq!(clean_rep.passive_count, 0);
+        assert_eq!(clean_rep.sentence_count, 1);
     }
 }

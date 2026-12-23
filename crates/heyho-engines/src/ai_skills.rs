@@ -8,6 +8,7 @@ use crate::linter::{lint_text, LintConfig};
 use crate::ollama::OllamaClient;
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::json::JsonValue;
+use heyho_core::vault::PrivacyPreflightScanner;
 use std::collections::BTreeMap;
 
 /// Descriptor for one of the 15 built-in offline AI writing & research skills.
@@ -66,23 +67,30 @@ impl SkillRunResult {
 }
 
 /// Splits a long manuscript cleanly on heading/paragraph boundaries for 16 GB RAM-safe Map-Reduce.
+///
+/// Normalizes `\r\n` line endings and splits oversized single-block paragraphs cleanly on
+/// UTF-8 character/word boundaries so no chunk exceeds `max_chars.max(256)` bytes.
 #[must_use]
 pub fn chunk_manuscript(text: &str, max_chars: usize) -> Vec<String> {
     let cap = max_chars.max(256);
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut chunks = Vec::new();
     let mut cur = String::new();
-    for para in text.split("\n\n") {
+
+    for para in normalized.split("\n\n") {
         let p = para.trim();
         if p.is_empty() {
             continue;
         }
-        if !cur.is_empty() && cur.len() + p.len() + 2 > cap {
-            chunks.push(std::mem::take(&mut cur));
+        for piece in split_oversized_block(p, cap) {
+            if !cur.is_empty() && cur.len() + piece.len() + 2 > cap {
+                chunks.push(std::mem::take(&mut cur));
+            }
+            if !cur.is_empty() {
+                cur.push_str("\n\n");
+            }
+            cur.push_str(piece);
         }
-        if !cur.is_empty() {
-            cur.push_str("\n\n");
-        }
-        cur.push_str(p);
     }
     if !cur.is_empty() {
         chunks.push(cur);
@@ -91,6 +99,52 @@ pub fn chunk_manuscript(text: &str, max_chars: usize) -> Vec<String> {
         chunks.push(String::new());
     }
     chunks
+}
+
+fn split_oversized_block(block: &str, cap: usize) -> Vec<&str> {
+    if block.len() <= cap {
+        return vec![block];
+    }
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    while start < block.len() {
+        let remaining = &block[start..];
+        if remaining.len() <= cap {
+            let tail = remaining.trim();
+            if !tail.is_empty() {
+                parts.push(tail);
+            }
+            break;
+        }
+        // Find largest valid UTF-8 boundary <= cap
+        let mut cut = cap;
+        while cut > 0 && !remaining.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        if cut == 0 {
+            cut = remaining.chars().next().map_or(remaining.len(), char::len_utf8);
+        }
+        // Prefer breaking at newline, sentence boundary, or whitespace inside the second half
+        let search_window = &remaining[..cut];
+        let nice_cut = search_window
+            .rfind('\n')
+            .or_else(|| search_window.rfind(". "))
+            .or_else(|| search_window.rfind(char::is_whitespace))
+            .filter(|&pos| pos >= cut / 3)
+            .map(|pos| pos + 1)
+            .unwrap_or(cut);
+        let safe_cut = if remaining.is_char_boundary(nice_cut) && nice_cut > 0 {
+            nice_cut
+        } else {
+            cut
+        };
+        let slice = remaining[..safe_cut].trim();
+        if !slice.is_empty() {
+            parts.push(slice);
+        }
+        start += safe_cut;
+    }
+    parts
 }
 
 /// Executes a built-in AI skill over local loopback Ollama if available, falling back cleanly
@@ -110,25 +164,27 @@ pub fn run_offline_skill(
         if ol.is_available() {
             let mut partials = Vec::new();
             for (idx, ch) in chunks.iter().enumerate() {
-                let prompt = format!(
-                    "Chunk {}/{}:\n\n{}",
-                    idx + 1,
-                    chunks.len(),
-                    ch
-                );
+                let prompt = format!("Chunk {}/{}:\n\n{}", idx + 1, chunks.len(), ch);
                 let resp = ol.generate(model, &prompt, Some(spec.system_prompt))?;
                 partials.push(resp);
             }
-            let combined = if partials.len() == 1 {
-                partials.remove(0)
-            } else {
-                let reduce_prompt = format!(
-                    "Synthesize these {} chunk analyses into one concise, non-redundant report:\n\n{}",
-                    partials.len(),
-                    partials.join("\n---\n")
-                );
-                ol.generate(model, &reduce_prompt, Some(spec.system_prompt))?
-            };
+            // Hierarchical tree-reduction so large theses never overflow local context.
+            let mut current = partials;
+            let mut round = 0usize;
+            while current.len() > 1 && round < 8 {
+                round += 1;
+                let joined = current.join("\n---\n");
+                let groups = chunk_manuscript(&joined, 3_500);
+                let mut next_round = Vec::with_capacity(groups.len());
+                for grp in groups {
+                    let reduce_prompt = format!(
+                        "Synthesize these partial analyses into one concise, non-redundant report:\n\n{grp}"
+                    );
+                    next_round.push(ol.generate(model, &reduce_prompt, Some(spec.system_prompt))?);
+                }
+                current = next_round;
+            }
+            let combined = current.into_iter().next().unwrap_or_default();
             return Ok(SkillRunResult {
                 skill_id: spec.id.to_string(),
                 mode: format!("ollama_local:{model}"),
@@ -140,6 +196,43 @@ pub fn run_offline_skill(
 
     // Deterministic 100% offline local fallback (zero network, zero hallucinations)
     let report = lint_text(text, &LintConfig::default());
+    let mut lines: Vec<String> = report
+        .issues
+        .iter()
+        .take(8)
+        .map(|f| format!("- [{}] {}", f.category, f.message))
+        .collect();
+
+    if skill_id == "popia_phi_review" {
+        let scan = PrivacyPreflightScanner::default().scan_text(text, Some("manuscript"));
+        lines.insert(
+            0,
+            format!(
+                "- [popia_phi] Privacy preflight findings: {}",
+                scan.findings.len()
+            ),
+        );
+    } else if skill_id == "latex_troubleshoot" {
+        let open_b = text.chars().filter(|&c| c == '{').count();
+        let close_b = text.chars().filter(|&c| c == '}').count();
+        if open_b != close_b {
+            lines.insert(
+                0,
+                format!("- [latex] Unbalanced braces: {open_b} '{{' vs {close_b} '}}'"),
+            );
+        }
+    } else if skill_id == "zero_fabrication_gate" {
+        let upper = text.to_ascii_uppercase();
+        for marker in ["TODO", "TBD", "PLACEHOLDER", "XXX", "NAN"] {
+            if upper.contains(marker) {
+                lines.insert(
+                    0,
+                    format!("- [zero_fabrication] Detected unresolved marker '{marker}'"),
+                );
+            }
+        }
+    }
+
     let summary = format!(
         "[Offline Deterministic Analysis — {} ({} chunk(s))]\nWords: {} | Sentences: {} | FK Grade: {:.1} | Lint findings: {}\n{}",
         spec.name,
@@ -148,13 +241,7 @@ pub fn run_offline_skill(
         report.sentence_count,
         report.flesch_kincaid_grade,
         report.issues.len(),
-        report
-            .issues
-            .iter()
-            .take(8)
-            .map(|f| format!("- [{}] {}", f.category, f.message))
-            .collect::<Vec<_>>()
-            .join("\n")
+        lines.join("\n")
     );
     Ok(SkillRunResult {
         skill_id: spec.id.to_string(),
@@ -183,5 +270,14 @@ mod tests {
         assert_eq!(res.mode, "offline_deterministic_fallback");
         assert!(res.chunk_count >= 1);
         assert!(res.output.contains("Plain-English Academic Rewrite"));
+
+        // Windows CRLF and single-block oversized text chunking
+        let crlf_doc = "Para 1.\r\n\r\nPara 2.\r\n\r\n".repeat(40);
+        let crlf_chunks = chunk_manuscript(&crlf_doc, 300);
+        assert!(crlf_chunks.len() >= 2);
+        let single_wall = "word ".repeat(300);
+        let wall_chunks = chunk_manuscript(&single_wall, 300);
+        assert!(wall_chunks.len() >= 4);
+        assert!(wall_chunks.iter().all(|c| c.len() <= 300));
     }
 }

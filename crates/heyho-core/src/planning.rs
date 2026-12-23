@@ -1,13 +1,13 @@
 //! Creative & Structural Planning Models persisted atomically in pure Rust:
 //! - Plottr Timeline (plotlines, chapters, scene cards)
-//! - Aeon Chronology (events, entity lifespans, character-age calculation, paradox detection)
+//! - Aeon Chronology (events, entity lifespans, overflow-safe character-age & paradox detection)
 //! - World / Entity Bible (characters, locations, cohorts, attributes, relationships)
-//! - Corkboard & Hierarchical Outliner (cards, synopsis, status, word targets)
+//! - Corkboard & Hierarchical Outliner (cycle/orphan-safe tree, synopsis, status, word targets)
 
-use crate::error::Result;
+use crate::error::{HeyHoError, Result};
 use crate::fs_safe::atomic_write;
 use crate::json::{parse_json, JsonValue};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -58,7 +58,13 @@ impl PlottrTimeline {
     }
 
     /// Moves a card to a target chapter/plotline and updates order.
-    pub fn move_card(&mut self, card_id: &str, new_chapter: &str, new_plotline: &str, order: usize) -> bool {
+    pub fn move_card(
+        &mut self,
+        card_id: &str,
+        new_chapter: &str,
+        new_plotline: &str,
+        order: usize,
+    ) -> bool {
         if let Some(c) = self.cards.iter_mut().find(|c| c.id == card_id) {
             c.chapter_id = new_chapter.to_string();
             c.plotline_id = new_plotline.to_string();
@@ -71,7 +77,7 @@ impl PlottrTimeline {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Aeon Chronology (with Character-Age & Paradox Detection)
+// 2. Aeon Chronology (with Overflow-Safe Character-Age & Paradox Detection)
 // ---------------------------------------------------------------------------
 
 /// Temporal entity tracked across the chronology (character, institution, cohort, era).
@@ -103,7 +109,7 @@ pub struct ChronologyParadox {
     pub message: String,
 }
 
-/// Aeon-style chronology timeline with automatic character-age & paradox checking.
+/// Aeon-style chronology timeline with automatic overflow-safe character-age & paradox checking.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AeonChronology {
     pub entities: Vec<ChronoEntity>,
@@ -111,11 +117,19 @@ pub struct AeonChronology {
 }
 
 impl AeonChronology {
-    /// Computes an entity's age in `year` (returns `None` if entity or birth year is unknown).
+    /// Computes an entity's age in `year` using checked `i32` subtraction
+    /// (returns `None` if entity/birth year is unknown or difference overflows `i32`).
     #[must_use]
     pub fn character_age_at(&self, entity_id: &str, year: i32) -> Option<i32> {
         let ent = self.entities.iter().find(|e| e.id == entity_id)?;
-        ent.birth_year.map(|b| year - b)
+        ent.birth_year.and_then(|b| year.checked_sub(b))
+    }
+
+    /// Computes an entity's exact age in `year` as `i64` (never overflows for any `i32` years).
+    #[must_use]
+    pub fn character_age_at_i64(&self, entity_id: &str, year: i32) -> Option<i64> {
+        let ent = self.entities.iter().find(|e| e.id == entity_id)?;
+        ent.birth_year.map(|b| i64::from(year) - i64::from(b))
     }
 
     /// Returns events sorted chronologically by `start_year`.
@@ -127,7 +141,8 @@ impl AeonChronology {
     }
 
     /// Detects lifespan inversions, inverted event intervals, pre-birth participation,
-    /// post-mortem participation, and unknown participant references.
+    /// post-mortem participation (including multi-year events ending after death),
+    /// implausible ages, and unknown participant references using overflow-safe `i64` arithmetic.
     #[must_use]
     pub fn detect_paradoxes(&self) -> Vec<ChronologyParadox> {
         let mut paradoxes = Vec::new();
@@ -184,40 +199,40 @@ impl AeonChronology {
                     }
                     Some(ent) => {
                         if let Some(b) = ent.birth_year {
-                            if ev.start_year < b {
-                                let neg_age = ev.start_year - b;
+                            let start_age = i64::from(ev.start_year) - i64::from(b);
+                            let end_age = i64::from(ev_end) - i64::from(b);
+                            if start_age < 0 {
                                 paradoxes.push(ChronologyParadox {
                                     kind: "PRE_BIRTH_PARTICIPATION".into(),
                                     event_id: Some(ev.id.clone()),
                                     entity_id: Some(ent.id.clone()),
                                     message: format!(
-                                        "'{}' participates in '{}' ({}) before birth ({b}, age {neg_age})",
+                                        "'{}' participates in '{}' ({}) before birth ({b}, age {start_age})",
                                         ent.name, ev.title, ev.start_year
                                     ),
                                 });
-                            } else if ev_end - b > 140 {
+                            } else if end_age > 140 {
                                 paradoxes.push(ChronologyParadox {
                                     kind: "IMPLAUSIBLE_AGE".into(),
                                     event_id: Some(ev.id.clone()),
                                     entity_id: Some(ent.id.clone()),
                                     message: format!(
-                                        "'{}' is age {} during '{}' ({ev_end})",
-                                        ent.name,
-                                        ev_end - b,
-                                        ev.title
+                                        "'{}' is age {end_age} during '{}' ({ev_end})",
+                                        ent.name, ev.title
                                     ),
                                 });
                             }
                         }
                         if let Some(d) = ent.death_year {
-                            if ev.start_year > d {
+                            if ev.start_year > d || ev_end > d {
+                                let year_ref = ev.start_year.max(ev_end);
                                 paradoxes.push(ChronologyParadox {
                                     kind: "POST_MORTEM_PARTICIPATION".into(),
                                     event_id: Some(ev.id.clone()),
                                     entity_id: Some(ent.id.clone()),
                                     message: format!(
-                                        "'{}' participates in '{}' ({}) after death ({d})",
-                                        ent.name, ev.title, ev.start_year
+                                        "'{}' participates in '{}' ({year_ref}) after death ({d})",
+                                        ent.name, ev.title
                                     ),
                                 });
                             }
@@ -301,10 +316,28 @@ pub struct Corkboard {
 
 impl Corkboard {
     /// Returns cards in hierarchical outline order `(depth, &CorkboardCard)`.
+    /// Safely guards against parent cycles (`A <-> B`) and appends any orphaned subtrees
+    /// at root depth so no cards silently disappear from the outliner.
     #[must_use]
     pub fn outline_tree(&self) -> Vec<(usize, &CorkboardCard)> {
         let mut out = Vec::new();
-        self.collect_children(None, 0, &mut out);
+        let mut visited: HashSet<usize> = HashSet::new();
+        self.collect_children(None, 0, &mut visited, &mut out);
+
+        // Append any remaining orphaned or cyclic cards in deterministic order at root depth.
+        let mut remaining: Vec<(usize, &CorkboardCard)> = self
+            .cards
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| !visited.contains(idx))
+            .collect();
+        remaining.sort_by_key(|(_, c)| c.order);
+        for (idx, card) in remaining {
+            if visited.insert(idx) {
+                out.push((0, card));
+                self.collect_children(Some(&card.id), 1, &mut visited, &mut out);
+            }
+        }
         out
     }
 
@@ -312,33 +345,43 @@ impl Corkboard {
         &'a self,
         parent: Option<&str>,
         depth: usize,
+        visited: &mut HashSet<usize>,
         out: &mut Vec<(usize, &'a CorkboardCard)>,
     ) {
         if depth > 16 {
             return;
         }
-        let mut kids: Vec<&CorkboardCard> = self
+        let mut kids: Vec<(usize, &CorkboardCard)> = self
             .cards
             .iter()
-            .filter(|c| c.parent_id.as_deref() == parent)
+            .enumerate()
+            .filter(|(idx, c)| !visited.contains(idx) && c.parent_id.as_deref() == parent)
             .collect();
-        kids.sort_by_key(|c| c.order);
-        for k in kids {
-            out.push((depth, k));
-            self.collect_children(Some(&k.id), depth + 1, out);
+        kids.sort_by_key(|(_, c)| c.order);
+        for (idx, k) in kids {
+            if visited.insert(idx) {
+                out.push((depth, k));
+                self.collect_children(Some(&k.id), depth + 1, visited, out);
+            }
         }
     }
 
-    /// Total words across all corkboard cards.
+    /// Total words across all corkboard cards (saturating on overflow).
     #[must_use]
     pub fn total_words(&self) -> usize {
-        self.cards.iter().map(|c| c.word_count).sum()
+        self.cards
+            .iter()
+            .map(|c| c.word_count)
+            .fold(0usize, usize::saturating_add)
     }
 
-    /// Total target words across cards defining `word_target`.
+    /// Total target words across cards defining `word_target` (saturating on overflow).
     #[must_use]
     pub fn total_target(&self) -> usize {
-        self.cards.iter().filter_map(|c| c.word_target).sum()
+        self.cards
+            .iter()
+            .filter_map(|c| c.word_target)
+            .fold(0usize, usize::saturating_add)
     }
 }
 
@@ -362,11 +405,21 @@ impl PlanningWorkspace {
         atomic_write(path, &json)
     }
 
-    /// Loads a planning workspace from `path`.
+    /// Loads and validates a planning workspace from `path`.
     pub fn load(path: &Path) -> Result<Self> {
         let raw = fs::read_to_string(path)?;
         let val = parse_json(&raw)?;
-        Ok(Self::from_json(&val))
+        Self::try_from_json(&val)
+    }
+
+    /// Strictly parses a [`PlanningWorkspace`] from a JSON object, rejecting wrong root types.
+    pub fn try_from_json(val: &JsonValue) -> Result<Self> {
+        if val.as_object().is_none() {
+            return Err(HeyHoError::InvalidFormat(
+                "planning.json root must be a JSON object".into(),
+            ));
+        }
+        Ok(Self::from_json(val))
     }
 
     /// Serializes the planning workspace into [`JsonValue`].
@@ -590,8 +643,8 @@ impl PlanningWorkspace {
                     ws.chronology.entities.push(ChronoEntity {
                         id: get_str(e, "id"),
                         name: get_str(e, "name"),
-                        birth_year: e.get("birth_year").and_then(JsonValue::as_f64).map(|n| n as i32),
-                        death_year: e.get("death_year").and_then(JsonValue::as_f64).map(|n| n as i32),
+                        birth_year: e.get("birth_year").and_then(JsonValue::as_f64).and_then(f64_to_i32_checked),
+                        death_year: e.get("death_year").and_then(JsonValue::as_f64).and_then(f64_to_i32_checked),
                     });
                 }
             }
@@ -603,8 +656,12 @@ impl PlanningWorkspace {
                         start_year: ev
                             .get("start_year")
                             .and_then(JsonValue::as_f64)
-                            .unwrap_or(0.0) as i32,
-                        end_year: ev.get("end_year").and_then(JsonValue::as_f64).map(|n| n as i32),
+                            .and_then(f64_to_i32_checked)
+                            .unwrap_or(0),
+                        end_year: ev
+                            .get("end_year")
+                            .and_then(JsonValue::as_f64)
+                            .and_then(f64_to_i32_checked),
                         participants: json_to_str_vec(ev.get("participants")),
                         summary: get_str(ev, "summary"),
                     });
@@ -669,6 +726,13 @@ impl PlanningWorkspace {
         }
         ws
     }
+}
+
+fn f64_to_i32_checked(n: f64) -> Option<i32> {
+    if !n.is_finite() || n.fract() != 0.0 || n < f64::from(i32::MIN) || n > f64::from(i32::MAX) {
+        return None;
+    }
+    Some(n as i32)
 }
 
 fn str_vec_to_json(v: &[String]) -> JsonValue {
@@ -812,5 +876,74 @@ mod tests {
         let reloaded = PlanningWorkspace::load(&path).unwrap();
         assert_eq!(ws, reloaded);
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn chronology_handles_extreme_i32_years_and_corkboard_preserves_cycles_and_orphans() {
+        let mut chrono = AeonChronology::default();
+        chrono.entities.push(ChronoEntity {
+            id: "ancient".into(),
+            name: "Extreme Boundary".into(),
+            birth_year: Some(i32::MIN),
+            death_year: Some(100),
+        });
+        chrono.events.push(ChronoEvent {
+            id: "e_extreme".into(),
+            title: "Modern Era".into(),
+            start_year: 2026,
+            end_year: Some(i32::MAX),
+            participants: vec!["ancient".into()],
+            summary: "Must not panic on i32 overflow".into(),
+        });
+        // i32 subtraction overflows -> returns None safely, i64 returns exact difference
+        assert_eq!(chrono.character_age_at("ancient", 2026), None);
+        assert!(chrono.character_age_at_i64("ancient", 2026).is_some());
+        let paradoxes = chrono.detect_paradoxes();
+        assert!(paradoxes.iter().any(|p| p.kind == "IMPLAUSIBLE_AGE"));
+        assert!(paradoxes.iter().any(|p| p.kind == "POST_MORTEM_PARTICIPATION"));
+
+        // Corkboard with cyclic parents and orphaned parent must preserve ALL cards without infinite recursion
+        let mut cb = Corkboard::default();
+        cb.cards.push(CorkboardCard {
+            id: "a".into(),
+            parent_id: Some("b".into()),
+            order: 0,
+            title: "Cycle A".into(),
+            synopsis: String::new(),
+            label_color: String::new(),
+            status: String::new(),
+            word_count: usize::MAX,
+            word_target: None,
+            pov: String::new(),
+            tags: vec![],
+        });
+        cb.cards.push(CorkboardCard {
+            id: "b".into(),
+            parent_id: Some("a".into()),
+            order: 1,
+            title: "Cycle B".into(),
+            synopsis: String::new(),
+            label_color: String::new(),
+            status: String::new(),
+            word_count: 10,
+            word_target: None,
+            pov: String::new(),
+            tags: vec![],
+        });
+        cb.cards.push(CorkboardCard {
+            id: "orphan".into(),
+            parent_id: Some("deleted_parent".into()),
+            order: 2,
+            title: "Orphan".into(),
+            synopsis: String::new(),
+            label_color: String::new(),
+            status: String::new(),
+            word_count: 5,
+            word_target: None,
+            pov: String::new(),
+            tags: vec![],
+        });
+        assert_eq!(cb.outline_tree().len(), 3);
+        assert_eq!(cb.total_words(), usize::MAX);
     }
 }

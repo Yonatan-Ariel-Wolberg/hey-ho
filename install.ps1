@@ -33,6 +33,35 @@ function Write-Log {
     Write-Host "[hey-ho] $Message" -ForegroundColor Cyan
 }
 
+function Assert-SafePrefix {
+    param([string]$Candidate)
+    if ([string]::IsNullOrWhiteSpace($Candidate)) {
+        throw "Invalid install prefix: path cannot be empty."
+    }
+    if ($Candidate -match '[\x00-\x1F\x7F]') {
+        throw "Invalid install prefix: control characters or newlines are not permitted."
+    }
+    if ($Candidate.Contains('"')) {
+        throw "Invalid install prefix: double-quote characters are not permitted."
+    }
+    $norm = $Candidate.TrimEnd("\")
+    if ($norm.Length -lt 4) {
+        throw "Refusing unsafe install prefix: $Candidate"
+    }
+    return $norm
+}
+
+$Prefix = Assert-SafePrefix -Candidate $Prefix
+if ($Repo -notmatch '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$') {
+    throw "Invalid -Repo format (expected owner/repo): $Repo"
+}
+if ($Version -match '[\x00-\x1F\x7F\s]' -or $Version.Contains("..")) {
+    throw "Invalid -Version value: $Version"
+}
+if ($LocalRepo -and ($LocalRepo -match '[\x00-\x1F\x7F]' -or $LocalRepo.Contains('"'))) {
+    throw "Invalid -LocalRepo path: control characters or double quotes are not permitted."
+}
+
 function Broadcast-EnvChange {
     try {
         $sig = @'
@@ -138,11 +167,14 @@ function Install-BundledUninstaller {
             # Offline fallback minimal uninstaller
             @'
 param([string]$Prefix = (Join-Path $env:LOCALAPPDATA "Programs\hey-ho"))
+if ([string]::IsNullOrWhiteSpace($Prefix) -or $Prefix -match '[\x00-\x1F\x7F]' -or $Prefix.Contains('"')) {
+    throw "Refusing unsafe prefix"
+}
 Get-Process -Name "hey-ho" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 $binDir = Join-Path $Prefix "bin"
 $cur = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($cur) {
-    $kept = @($cur.Split(";", [System.StringSplitOptions]::RemoveEmptyEntries) | Where-Object { $_.TrimEnd("\") -ne $binDir.TrimEnd("\") })
+    $kept = @($cur.Split(";", [System.StringSplitOptions]::RemoveEmptyEntries) | Where-Object { $_.TrimEnd("\") -ine $binDir.TrimEnd("\") })
     [Environment]::SetEnvironmentVariable("Path", ($kept -join ";"), "User")
 }
 Remove-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\HeyHo" -Recurse -Force -ErrorAction SilentlyContinue
@@ -162,14 +194,16 @@ function Register-PerUserUninstallEntry {
         Write-Log "[dry-run] Would register per-user Windows Installed Apps entry -> $regPath"
         return
     }
+    $safeUninst = Assert-SafePrefix -Candidate $UninstallerPath
+    $safePrefix = Assert-SafePrefix -Candidate $InstallPrefix
     New-Item -Path $regPath -Force | Out-Null
-    $uninstallCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$UninstallerPath`" -Prefix `"$InstallPrefix`""
+    $uninstallCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$safeUninst`" -Prefix `"$safePrefix`""
     $quietCmd = "$uninstallCmd -Yes"
     Set-ItemProperty -Path $regPath -Name "DisplayName" -Value "Hey-Ho (Pure-Rust Offline Publishing Suite)"
     Set-ItemProperty -Path $regPath -Name "DisplayVersion" -Value $VersionLabel
     Set-ItemProperty -Path $regPath -Name "Publisher" -Value "Yonatan Ariel Wolberg (MIT OR Apache-2.0)"
     Set-ItemProperty -Path $regPath -Name "URLInfoAbout" -Value "https://github.com/$Repo"
-    Set-ItemProperty -Path $regPath -Name "InstallLocation" -Value $InstallPrefix
+    Set-ItemProperty -Path $regPath -Name "InstallLocation" -Value $safePrefix
     Set-ItemProperty -Path $regPath -Name "DisplayIcon" -Value $ExePath
     Set-ItemProperty -Path $regPath -Name "UninstallString" -Value $uninstallCmd
     Set-ItemProperty -Path $regPath -Name "QuietUninstallString" -Value $quietCmd
@@ -240,7 +274,7 @@ function Try-InstallRelease {
 
     $extractDir = Join-Path $WorkDir "extract"
     Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
-    $exe = Get-ChildItem -Path $extractDir -Filter "hey-ho.exe" -Recurse | Select-Object -First 1
+    $exe = Get-ChildItem -LiteralPath $extractDir -Filter "hey-ho.exe" -Recurse | Select-Object -First 1
     if (-not $exe) { return $null }
     return (Install-HeyHoBinary -SourceExe $exe.FullName -InstallPrefix $Prefix)
 }
@@ -260,7 +294,7 @@ function Install-FromLocal {
             Write-Log "[dry-run] Would run cargo build --release --offline --bin hey-ho in $RepoDir"
         } else {
             Write-Log "Building pure-Rust release binary offline in $RepoDir..."
-            Push-Location $RepoDir
+            Push-Location -LiteralPath $RepoDir
             try {
                 & cargo build --release --offline --bin hey-ho
                 if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
@@ -286,14 +320,14 @@ function Install-FromSource {
     }
     Write-Log "Cloning $repoUrl (pure Rust std-only, 0 external crates.io deps)..."
     if ($Version -ne "latest") {
-        & git clone --depth 1 --branch $Version $repoUrl $srcDir
+        & git clone --depth 1 --branch $Version -- $repoUrl $srcDir
     } else {
-        & git clone --depth 1 $repoUrl $srcDir
+        & git clone --depth 1 -- $repoUrl $srcDir
     }
     if ($LASTEXITCODE -ne 0) { throw "git clone failed with exit code $LASTEXITCODE" }
 
     Write-Log "Building optimized release binary (cargo build --release --bin hey-ho)..."
-    Push-Location $srcDir
+    Push-Location -LiteralPath $srcDir
     try {
         & cargo build --release --bin hey-ho
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }

@@ -1,7 +1,9 @@
-//! Pure-Rust RFC 8259 JSON AST, parser (with nesting depth guard), and serializer.
+//! Pure-Rust RFC 8259 JSON AST, strict O(N) parser (with nesting depth guard), and serializer.
 
 use crate::error::{HeyHoError, Result};
 use std::collections::BTreeMap;
+
+const MAX_WRITE_DEPTH: usize = 128;
 
 /// Dynamic JSON value representation.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,11 +41,18 @@ impl JsonValue {
         }
     }
 
-    /// Returns `u64` if this value is a non-negative finite number.
+    /// Returns `u64` if this value is an exact non-negative finite integer within IEEE-754 exact range.
     #[must_use]
     pub fn as_u64(&self) -> Option<u64> {
         match self {
-            Self::Number(n) if n.is_finite() && *n >= 0.0 => Some(*n as u64),
+            Self::Number(n)
+                if n.is_finite()
+                    && *n >= 0.0
+                    && n.fract() == 0.0
+                    && *n <= 9_007_199_254_740_992.0 =>
+            {
+                Some(*n as u64)
+            }
             _ => None,
         }
     }
@@ -85,7 +94,7 @@ impl JsonValue {
     #[must_use]
     pub fn to_compact_string(&self) -> String {
         let mut out = String::new();
-        self.write_fmt(&mut out, false, 0);
+        self.write_fmt(&mut out, false, 0, 0);
         out
     }
 
@@ -93,11 +102,15 @@ impl JsonValue {
     #[must_use]
     pub fn to_pretty_string(&self) -> String {
         let mut out = String::new();
-        self.write_fmt(&mut out, true, 0);
+        self.write_fmt(&mut out, true, 0, 0);
         out
     }
 
-    fn write_fmt(&self, out: &mut String, pretty: bool, indent: usize) {
+    fn write_fmt(&self, out: &mut String, pretty: bool, indent: usize, depth: usize) {
+        if depth > MAX_WRITE_DEPTH {
+            out.push_str("null");
+            return;
+        }
         match self {
             Self::Null => out.push_str("null"),
             Self::Bool(true) => out.push_str("true"),
@@ -124,7 +137,7 @@ impl JsonValue {
                             out.push(' ');
                         }
                     }
-                    item.write_fmt(out, pretty, indent + 2);
+                    item.write_fmt(out, pretty, indent + 2, depth + 1);
                 }
                 if pretty && !items.is_empty() {
                     out.push('\n');
@@ -151,7 +164,7 @@ impl JsonValue {
                     if pretty {
                         out.push(' ');
                     }
-                    v.write_fmt(out, pretty, indent + 2);
+                    v.write_fmt(out, pretty, indent + 2, depth + 1);
                 }
                 if pretty && !map.is_empty() {
                     out.push('\n');
@@ -184,10 +197,12 @@ pub fn write_json_string(s: &str, out: &mut String) {
     out.push('"');
 }
 
-/// Parses an RFC 8259 JSON string into a [`JsonValue`].
+/// Parses an RFC 8259 JSON string into a [`JsonValue`] in strict `O(N)` time.
 pub fn parse_json(input: &str) -> Result<JsonValue> {
+    let trimmed = input.strip_prefix('\u{FEFF}').unwrap_or(input);
     let mut parser = Parser {
-        bytes: input.as_bytes(),
+        input: trimmed,
+        bytes: trimmed.as_bytes(),
         pos: 0,
         depth: 0,
     };
@@ -203,6 +218,7 @@ pub fn parse_json(input: &str) -> Result<JsonValue> {
 }
 
 struct Parser<'a> {
+    input: &'a str,
     bytes: &'a [u8],
     pos: usize,
     depth: usize,
@@ -265,14 +281,27 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Strictly O(N) string scanner: slices uninterrupted non-escaped UTF-8 chunks directly
+    /// from the already-validated `&str` without re-validating `&self.bytes[start..]` per char.
     fn parse_string(&mut self) -> Result<String> {
         if self.peek() != Some(b'"') {
             return Err(HeyHoError::InvalidFormat("expected '\"'".into()));
         }
         self.pos += 1;
         let mut out = String::new();
+        let mut chunk_start = self.pos;
+
         while self.pos < self.bytes.len() {
             let b = self.bytes[self.pos];
+            // Safe UTF-8 fast path: all non-ASCII UTF-8 bytes are >= 0x80 (>= 0x20),
+            // and never collide with '"' (0x22) or '\\' (0x5c).
+            if b >= 0x20 && b != b'"' && b != b'\\' {
+                self.pos += 1;
+                continue;
+            }
+            if self.pos > chunk_start {
+                out.push_str(&self.input[chunk_start..self.pos]);
+            }
             self.pos += 1;
             match b {
                 b'"' => return Ok(out),
@@ -303,6 +332,7 @@ impl<'a> Parser<'a> {
                                                 | (u32::from(low) - 0xdc00));
                                         if let Some(ch) = char::from_u32(combined) {
                                             out.push(ch);
+                                            chunk_start = self.pos;
                                             continue;
                                         }
                                     }
@@ -323,23 +353,14 @@ impl<'a> Parser<'a> {
                             )))
                         }
                     }
+                    chunk_start = self.pos;
                 }
                 0x00..=0x1f => {
                     return Err(HeyHoError::InvalidFormat(
                         "unescaped control character in JSON string".into(),
                     ))
                 }
-                _ => {
-                    let start = self.pos - 1;
-                    let s = std::str::from_utf8(&self.bytes[start..]).map_err(|_| {
-                        HeyHoError::InvalidFormat("invalid UTF-8 in JSON string".into())
-                    })?;
-                    let ch = s.chars().next().ok_or_else(|| {
-                        HeyHoError::InvalidFormat("unexpected EOF in UTF-8".into())
-                    })?;
-                    out.push(ch);
-                    self.pos = start + ch.len_utf8();
-                }
+                _ => unreachable!(),
             }
         }
         Err(HeyHoError::InvalidFormat("unterminated JSON string".into()))
@@ -362,8 +383,21 @@ impl<'a> Parser<'a> {
             self.pos += 1;
         }
         let digits_start = self.pos;
-        while matches!(self.peek(), Some(b'0'..=b'9')) {
-            self.pos += 1;
+        match self.peek() {
+            Some(b'0') => {
+                self.pos += 1;
+                if matches!(self.peek(), Some(b'0'..=b'9')) {
+                    return Err(HeyHoError::InvalidFormat(
+                        "leading zero not permitted in RFC 8259 JSON number".into(),
+                    ));
+                }
+            }
+            Some(b'1'..=b'9') => {
+                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                    self.pos += 1;
+                }
+            }
+            _ => {}
         }
         if self.pos == digits_start {
             return Err(HeyHoError::InvalidFormat("invalid JSON number".into()));
@@ -393,11 +427,15 @@ impl<'a> Parser<'a> {
                 return Err(HeyHoError::InvalidFormat("invalid JSON exponent".into()));
             }
         }
-        let slice = std::str::from_utf8(&self.bytes[start..self.pos])
-            .map_err(|_| HeyHoError::InvalidFormat("invalid UTF-8 number".into()))?;
+        let slice = &self.input[start..self.pos];
         let num = slice
             .parse::<f64>()
             .map_err(|_| HeyHoError::InvalidFormat(format!("invalid number '{slice}'")))?;
+        if !num.is_finite() {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "non-finite JSON number '{slice}'"
+            )));
+        }
         Ok(JsonValue::Number(num))
     }
 
@@ -486,6 +524,7 @@ impl<'a> Parser<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     #[test]
     fn roundtrip_complex_json() {
@@ -505,5 +544,39 @@ mod tests {
             parse_json(&evil),
             Err(HeyHoError::SecurityViolation(_))
         ));
+    }
+
+    #[test]
+    fn parse_string_is_linear_on_large_utf8_payload() {
+        // Regression test for NEW-01: O(N^2) UTF-8 scanning DoS.
+        // 1 MiB mixed ASCII + multi-byte UTF-8 + escapes must parse in milliseconds, not minutes.
+        let chunk = "Research résumé — αβγδ \u{1F4DA} \\\"quoted\\\" line\\n";
+        let repeated = chunk.repeat(20_000); // ~1.0 MiB
+        let json = format!(r#"{{"blob":"{repeated}"}}"#);
+
+        let t0 = Instant::now();
+        let parsed = parse_json(&json).unwrap();
+        let elapsed = t0.elapsed();
+
+        let blob = parsed.get("blob").and_then(JsonValue::as_str).unwrap();
+        assert!(blob.len() > 800_000);
+        assert!(blob.contains("résumé — αβγδ 📚 \"quoted\" line\n"));
+        assert!(
+            elapsed.as_secs() < 2,
+            "JSON string parsing took too long ({elapsed:?}); suspected non-linear regression"
+        );
+    }
+
+    #[test]
+    fn rejects_leading_zeros_overflow_and_accepts_bom() {
+        assert!(parse_json("01").is_err());
+        assert!(parse_json("-00").is_err());
+        assert!(parse_json("1e400").is_err());
+        assert_eq!(JsonValue::Number(1.9).as_u64(), None);
+        assert_eq!(JsonValue::Number(42.0).as_u64(), Some(42));
+
+        let with_bom = "\u{FEFF}{\"ok\":true}";
+        let parsed = parse_json(with_bom).unwrap();
+        assert_eq!(parsed.get("ok").and_then(JsonValue::as_bool), Some(true));
     }
 }

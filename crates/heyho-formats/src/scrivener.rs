@@ -1,5 +1,12 @@
 //! Pure-Rust Scrivener 3 `.scriv` package (`.scrivx` + `Files/Data/<UUID>/content.rtf`)
-//! Importer & Exporter with RTF <-> Markdown conversion.
+//! Importer & Exporter with hardened RTF <-> Markdown conversion.
+//!
+//! Hardening:
+//! - Proper signed 16-bit `\uN?` UTF-16 encoding (including surrogate pairs for emoji/astral chars).
+//! - Full Windows-1252 (`CP1252`) table for `\'80`..`\'9f` and raw non-ASCII bytes.
+//! - Group-scoped `\ucN` skip count, `\plain` formatting reset, and non-clobbering nested
+//!   `skip_group_depth` (so `{\fonttbl{\*\fname ...}}` never leaks stylesheet text).
+//! - Bounded `<BinderItem>` `<Title>` extraction and binary-safe `fs::read` on `.rtf` files.
 
 use crate::ir::{Block, Document, Inline};
 use crate::markdown::parse_markdown;
@@ -66,7 +73,7 @@ pub fn markdown_to_rtf(md: &str) -> String {
                 rtf.push_str(&rtf_escape(&format!("[Figure: {alt}]")));
                 rtf.push_str(r"\par ");
             }
-            Block::SectionBreak(_) => {}
+            Block::SectionBreak(_) | Block::TocField(_) => {}
         }
     }
     rtf.push('}');
@@ -76,15 +83,28 @@ pub fn markdown_to_rtf(md: &str) -> String {
 /// Converts RTF text back into clean Markdown, recovering paragraphs, bold, italic, and Unicode escapes.
 #[must_use]
 pub fn rtf_to_markdown(rtf: &str) -> String {
-    let bytes = rtf.as_bytes();
+    rtf_bytes_to_markdown(rtf.as_bytes())
+}
+
+/// Converts raw RTF bytes (UTF-8 or legacy Windows-1252 / CP1252) cleanly into Markdown.
+#[must_use]
+pub fn rtf_bytes_to_markdown(bytes: &[u8]) -> String {
     let mut i = 0usize;
     let mut out = String::new();
     let mut skip_group_depth: Option<usize> = None;
     let mut depth = 0usize;
     let mut bold_stack: Vec<bool> = vec![false];
     let mut italic_stack: Vec<bool> = vec![false];
+    let mut uc_stack: Vec<usize> = vec![1];
     let mut bold_open = false;
     let mut italic_open = false;
+    let mut pending_high_surrogate: Option<u16> = None;
+
+    let flush_surrogate = |pending: &mut Option<u16>, out: &mut String| {
+        if pending.take().is_some() {
+            out.push('\u{FFFD}');
+        }
+    };
 
     while i < bytes.len() {
         let b = bytes[i];
@@ -93,16 +113,25 @@ pub fn rtf_to_markdown(rtf: &str) -> String {
                 depth += 1;
                 bold_stack.push(*bold_stack.last().unwrap_or(&false));
                 italic_stack.push(*italic_stack.last().unwrap_or(&false));
+                uc_stack.push(*uc_stack.last().unwrap_or(&1));
                 i += 1;
             }
             b'}' => {
+                flush_surrogate(&mut pending_high_surrogate, &mut out);
                 if let Some(sd) = skip_group_depth {
                     if depth == sd {
                         skip_group_depth = None;
                     }
                 }
-                bold_stack.pop();
-                italic_stack.pop();
+                if bold_stack.len() > 1 {
+                    bold_stack.pop();
+                }
+                if italic_stack.len() > 1 {
+                    italic_stack.pop();
+                }
+                if uc_stack.len() > 1 {
+                    uc_stack.pop();
+                }
                 let want_b = *bold_stack.last().unwrap_or(&false);
                 let want_i = *italic_stack.last().unwrap_or(&false);
                 if italic_open && !want_i {
@@ -123,24 +152,45 @@ pub fn rtf_to_markdown(rtf: &str) -> String {
                 }
                 let esc = bytes[i];
                 if esc == b'\\' || esc == b'{' || esc == b'}' {
+                    flush_surrogate(&mut pending_high_surrogate, &mut out);
                     if skip_group_depth.is_none() {
                         out.push(esc as char);
                     }
                     i += 1;
                     continue;
                 }
+                if esc == b'~' {
+                    flush_surrogate(&mut pending_high_surrogate, &mut out);
+                    if skip_group_depth.is_none() {
+                        out.push('\u{00A0}');
+                    }
+                    i += 1;
+                    continue;
+                }
                 if esc == b'\'' && i + 2 < bytes.len() {
+                    flush_surrogate(&mut pending_high_surrogate, &mut out);
                     let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("20");
                     if skip_group_depth.is_none() {
                         if let Ok(code) = u8::from_str_radix(hex, 16) {
-                            out.push(code as char);
+                            out.push(cp1252_to_char(code));
                         }
                     }
                     i += 3;
                     continue;
                 }
                 if esc == b'*' {
-                    skip_group_depth = Some(depth);
+                    // Only enter skip mode if not ALREADY inside an outer skipped group!
+                    if skip_group_depth.is_none() {
+                        skip_group_depth = Some(depth);
+                    }
+                    i += 1;
+                    continue;
+                }
+                if esc == b'\n' || esc == b'\r' {
+                    flush_surrogate(&mut pending_high_surrogate, &mut out);
+                    if skip_group_depth.is_none() {
+                        out.push_str("\n\n");
+                    }
                     i += 1;
                     continue;
                 }
@@ -162,7 +212,7 @@ pub fn rtf_to_markdown(rtf: &str) -> String {
                     std::str::from_utf8(&bytes[num_start..i])
                         .ok()
                         .and_then(|s| s.parse::<i32>().ok())
-                        .map(|n| n * sign)
+                        .map(|n| n.saturating_mul(sign))
                 } else {
                     None
                 };
@@ -172,15 +222,51 @@ pub fn rtf_to_markdown(rtf: &str) -> String {
 
                 if matches!(
                     word,
-                    "fonttbl" | "colortbl" | "stylesheet" | "info" | "header" | "footer"
+                    "fonttbl"
+                        | "colortbl"
+                        | "stylesheet"
+                        | "info"
+                        | "header"
+                        | "footer"
+                        | "pict"
+                        | "listtable"
+                        | "listoverridetable"
                 ) {
-                    skip_group_depth = Some(depth);
+                    if skip_group_depth.is_none() {
+                        skip_group_depth = Some(depth);
+                    }
                     continue;
                 }
                 if skip_group_depth.is_some() {
                     continue;
                 }
+                if word != "u" {
+                    flush_surrogate(&mut pending_high_surrogate, &mut out);
+                }
                 match word {
+                    "uc" => {
+                        if let Some(n) = param {
+                            if let Some(top) = uc_stack.last_mut() {
+                                *top = n.clamp(0, 16) as usize;
+                            }
+                        }
+                    }
+                    "plain" => {
+                        if let Some(top) = bold_stack.last_mut() {
+                            *top = false;
+                        }
+                        if let Some(top) = italic_stack.last_mut() {
+                            *top = false;
+                        }
+                        if italic_open {
+                            out.push('*');
+                            italic_open = false;
+                        }
+                        if bold_open {
+                            out.push_str("**");
+                            bold_open = false;
+                        }
+                    }
                     "par" | "line" => {
                         if italic_open {
                             out.push('*');
@@ -193,6 +279,12 @@ pub fn rtf_to_markdown(rtf: &str) -> String {
                         out.push_str("\n\n");
                     }
                     "tab" => out.push('\t'),
+                    "emdash" => out.push('—'),
+                    "endash" => out.push('–'),
+                    "lquote" => out.push('‘'),
+                    "rquote" => out.push('’'),
+                    "ldblquote" => out.push('“'),
+                    "rdblquote" => out.push('”'),
                     "b" => {
                         let on = param.unwrap_or(1) != 0;
                         if let Some(top) = bold_stack.last_mut() {
@@ -221,16 +313,40 @@ pub fn rtf_to_markdown(rtf: &str) -> String {
                     }
                     "u" => {
                         if let Some(code) = param {
-                            let u = if code < 0 {
-                                (code + 65536) as u32
+                            let unit = if code < 0 {
+                                (code + 65_536) as u32
                             } else {
                                 code as u32
                             };
-                            if let Some(ch) = char::from_u32(u) {
-                                out.push(ch);
+                            if (0xD800..=0xDBFF).contains(&unit) {
+                                flush_surrogate(&mut pending_high_surrogate, &mut out);
+                                pending_high_surrogate = Some(unit as u16);
+                            } else if (0xDC00..=0xDFFF).contains(&unit) {
+                                if let Some(hi) = pending_high_surrogate.take() {
+                                    let pair = [hi, unit as u16];
+                                    if let Some(Ok(ch)) = char::decode_utf16(pair).next() {
+                                        out.push(ch);
+                                    }
+                                }
+                            } else {
+                                flush_surrogate(&mut pending_high_surrogate, &mut out);
+                                if let Some(ch) = char::from_u32(unit) {
+                                    out.push(ch);
+                                }
                             }
-                            if i < bytes.len() && bytes[i] == b'?' {
-                                i += 1;
+                            let skip_count = *uc_stack.last().unwrap_or(&1);
+                            for _ in 0..skip_count {
+                                if i >= bytes.len() {
+                                    break;
+                                }
+                                if bytes[i] == b'\\' && i + 3 < bytes.len() && bytes[i + 1] == b'\''
+                                {
+                                    i += 4;
+                                } else if bytes[i] != b'{' && bytes[i] != b'}' {
+                                    i += 1;
+                                } else {
+                                    break;
+                                }
                             }
                         }
                     }
@@ -239,14 +355,16 @@ pub fn rtf_to_markdown(rtf: &str) -> String {
             }
             b'\r' | b'\n' => i += 1,
             other => {
+                flush_surrogate(&mut pending_high_surrogate, &mut out);
                 if skip_group_depth.is_none() {
-                    out.push(other as char);
+                    out.push(cp1252_to_char(other));
                 }
                 i += 1;
             }
         }
     }
 
+    flush_surrogate(&mut pending_high_surrogate, &mut out);
     if italic_open {
         out.push('*');
     }
@@ -259,6 +377,41 @@ pub fn rtf_to_markdown(rtf: &str) -> String {
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+/// Decodes a single Windows-1252 (CP1252) byte cleanly to its Unicode scalar value.
+fn cp1252_to_char(b: u8) -> char {
+    match b {
+        0x80 => '\u{20AC}',
+        0x82 => '\u{201A}',
+        0x83 => '\u{0192}',
+        0x84 => '\u{201E}',
+        0x85 => '\u{2026}',
+        0x86 => '\u{2020}',
+        0x87 => '\u{2021}',
+        0x88 => '\u{02C6}',
+        0x89 => '\u{2030}',
+        0x8A => '\u{0160}',
+        0x8B => '\u{2039}',
+        0x8C => '\u{0152}',
+        0x8E => '\u{017D}',
+        0x91 => '\u{2018}',
+        0x92 => '\u{2019}',
+        0x93 => '\u{201C}',
+        0x94 => '\u{201D}',
+        0x95 => '\u{2022}',
+        0x96 => '\u{2013}',
+        0x97 => '\u{2014}',
+        0x98 => '\u{02DC}',
+        0x99 => '\u{2122}',
+        0x9A => '\u{0161}',
+        0x9B => '\u{203A}',
+        0x9C => '\u{0153}',
+        0x9E => '\u{017E}',
+        0x9F => '\u{0178}',
+        0x81 | 0x8D | 0x8F | 0x90 | 0x9D => ' ',
+        other => other as char,
+    }
 }
 
 /// Exports a single Markdown [`Document`] into a Scrivener 3 `.scriv` package directory.
@@ -351,8 +504,9 @@ pub fn import_scriv(scriv_dir: &Path) -> Result<Vec<ScrivDocument>> {
             break;
         }
     }
-    let scrivx_path = scrivx_path
-        .ok_or_else(|| HeyHoError::NotFound("no .scrivx manifest found in .scriv package".into()))?;
+    let scrivx_path = scrivx_path.ok_or_else(|| {
+        HeyHoError::NotFound("no .scrivx manifest found in .scriv package".into())
+    })?;
     let xml = fs::read_to_string(&scrivx_path)?;
 
     let mut docs = Vec::new();
@@ -365,20 +519,30 @@ pub fn import_scriv(scriv_dir: &Path) -> Result<Vec<ScrivDocument>> {
         let open_tag = &xml[start..start + gt + 1];
         let item_type = extract_attr(open_tag, "Type").unwrap_or_default();
         let uuid = extract_attr(open_tag, "UUID").unwrap_or_default();
+        let body_start = start + gt + 1;
+        // Bound `<Title>` search strictly to this `<BinderItem>` before `</BinderItem>` or `<Children>`
+        let item_limit = xml[body_start..]
+            .find("</BinderItem>")
+            .into_iter()
+            .chain(xml[body_start..].find("<Children>"))
+            .min()
+            .unwrap_or(xml.len() - body_start);
+        let item_slice = &xml[body_start..body_start + item_limit];
+
         if item_type == "Text" && !uuid.is_empty() {
-            let title = xml[start + gt + 1..]
+            let title = item_slice
                 .find("<Title>")
                 .and_then(|t_rel| {
-                    let t_start = start + gt + 1 + t_rel + "<Title>".len();
-                    let t_end = xml[t_start..].find("</Title>")?;
-                    Some(xml_unescape(&xml[t_start..t_start + t_end]))
+                    let t_start = t_rel + "<Title>".len();
+                    let t_end = item_slice[t_start..].find("</Title>")?;
+                    Some(xml_unescape(&item_slice[t_start..t_start + t_end]))
                 })
                 .unwrap_or_else(|| uuid.clone());
             let rtf_rel = format!("Files/Data/{uuid}/content.rtf");
             let rtf_path = safe_join(scriv_dir, &rtf_rel)?;
             let markdown = if rtf_path.exists() {
-                let raw_rtf = fs::read_to_string(&rtf_path)?;
-                rtf_to_markdown(&raw_rtf)
+                let raw_bytes = fs::read(&rtf_path)?;
+                rtf_bytes_to_markdown(&raw_bytes)
             } else {
                 String::new()
             };
@@ -388,7 +552,7 @@ pub fn import_scriv(scriv_dir: &Path) -> Result<Vec<ScrivDocument>> {
                 markdown,
             });
         }
-        pos = start + gt + 1;
+        pos = body_start;
     }
 
     Ok(docs)
@@ -428,8 +592,10 @@ fn write_rtf_inlines(inlines: &[Inline], out: &mut String) {
     }
 }
 
+/// Encodes non-ASCII Unicode scalars as RTF 1.x signed 16-bit UTF-16 code units (`\uN?`).
 fn rtf_escape(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
+    let mut u16_buf = [0u16; 2];
     for ch in input.chars() {
         match ch {
             '\\' => out.push_str(r"\\"),
@@ -437,7 +603,12 @@ fn rtf_escape(input: &str) -> String {
             '}' => out.push_str(r"\}"),
             '\n' => out.push_str(r"\line "),
             c if c.is_ascii() => out.push(c),
-            c => out.push_str(&format!(r"\u{}?", c as u32)),
+            c => {
+                for unit in c.encode_utf16(&mut u16_buf) {
+                    let signed = *unit as i16;
+                    out.push_str(&format!(r"\u{signed}?"));
+                }
+            }
         }
     }
     out
@@ -449,7 +620,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn scriv_package_roundtrip() {
+    fn scriv_package_roundtrip_and_hardened_rtf_encoding() {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -459,13 +630,23 @@ mod tests {
             std::process::id(),
             nanos
         ));
-        let doc = parse_markdown("# Scrivener Chapter\n\nHello **bold** and *italic* text.");
+        let doc = parse_markdown("# Scrivener Chapter\n\nHello **bold**, *italic*, Zané, —, and 🧬.");
         export_document_to_scriv(&doc, &dir).unwrap();
 
         let imported = import_scriv(&dir).unwrap();
         assert_eq!(imported.len(), 1);
         assert!(imported[0].markdown.contains("**bold**"));
         assert!(imported[0].markdown.contains("*italic*"));
+        assert!(imported[0].markdown.contains("Zané"));
+        assert!(imported[0].markdown.contains('🧬'));
         let _ = fs::remove_dir_all(&dir);
+
+        // Nested skipped group {\fonttbl{\*\fname BadFont;}Georgia;} must NOT leak "Georgia;"
+        let nested_rtf = br"{\rtf1\ansi{\fonttbl{\f0{\*\fname BadFont;}Georgia;}}Real \'93quoted\'94 text\plain  plain\par}";
+        let md = rtf_bytes_to_markdown(nested_rtf);
+        assert!(!md.contains("Georgia"));
+        assert!(!md.contains("BadFont"));
+        assert!(md.contains("“quoted”"));
+        assert!(md.contains("Real"));
     }
 }

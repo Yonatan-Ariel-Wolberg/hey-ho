@@ -2,26 +2,31 @@
 //!
 //! Features:
 //! - Valid ECMA-376 WordprocessingML ZIP (`[Content_Types].xml`, `_rels/.rels`,
-//!   `word/document.xml`, `word/styles.xml`, `word/numbering.xml`, `word/footer1.xml`,
-//!   `word/comments.xml`, `docProps/core.xml`, `docProps/app.xml`).
-//! - Booktabs tables with explicit DXA `<w:tblW>`, `<w:tblGrid>`, `<w:tblHeader/>`, and `<w:cantSplit/>`.
+//!   `word/document.xml`, `word/styles.xml`, `word/numbering.xml`, `word/settings.xml`,
+//!   `word/footer1.xml`, `word/comments.xml`, `docProps/core.xml`, `docProps/app.xml`).
+//! - Booktabs tables with explicit DXA `<w:tblW>`, `<w:tblGrid>`, `<w:tblHeader/>`, `<w:cantSplit/>`,
+//!   captions, and `TC \f T` List of Tables fields.
 //! - Mid-document Portrait <-> Landscape section breaks.
 //! - Per-section page numbering & renumbering (`<w:pgNumType w:fmt="..." w:start="..."/>` + `<w:titlePg/>`).
-//! - Native `<asvg:svgBlip>` vector SVG embedding with valid 1x1 PNG fallback.
+//! - Jailed local PNG/JPEG/SVG embedding (`safe_join` inside optional `base_dir`, blocking symlink LFI),
+//!   SVG XSS sanitization + XML validation, `<asvg:svgBlip>`, and `TC \f F` List of Figures fields.
 //! - Track Changes (`<w:ins>` / `<w:del>`) and Comments (`word/comments.xml`).
-//! - Clean round-trip `.docx` importer preserving headings, tables, Track Changes,
-//!   comments, landscape sections, and page numbering directives.
+//! - Depth-aware round-trip `.docx` importer preserving headings, paragraphs with inline `<w:sectPr>`,
+//!   tables, Track Changes, comments, landscape sections, and page numbering directives.
 
+use crate::find_matching_xml_close;
 use crate::ir::{
     Block, Document, Inline, PageNumberFormat, SectionDirective, SectionOrientation, Table,
+    TocFieldKind,
 };
 use crate::markdown::{parse_markdown, render_markdown};
 use heyho_core::error::Result;
-use heyho_core::fs_safe::atomic_write_bytes;
-use heyho_core::xml::{extract_attr, xml_escape, xml_unescape};
+use heyho_core::fs_safe::safe_join;
+use heyho_core::xml::{extract_attr, validate_well_formed_xml, xml_escape, xml_unescape};
 use heyho_core::zip::{ZipReader, ZipWriter};
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 /// Valid 1x1 transparent PNG fallback paired with `<asvg:svgBlip>` for OOXML compliance.
 const FALLBACK_PNG_1X1: &[u8] = &[
@@ -32,11 +37,20 @@ const FALLBACK_PNG_1X1: &[u8] = &[
     0x42, 0x60, 0x82,
 ];
 
+const MAX_SVG_BYTES: usize = 16 * 1024 * 1024;
+const MAX_RASTER_BYTES: usize = 32 * 1024 * 1024;
+const DEFAULT_IMG_CX_EMU: u64 = 5_486_400; // 6.0 inches
+const DEFAULT_IMG_CY_EMU: u64 = 3_429_000; // 3.75 inches
+const MAX_IMG_CY_EMU: u64 = 4_572_000; // 5.0 inches
+
 /// Configuration options for `.docx` generation.
 #[derive(Clone, Debug)]
 pub struct DocxOptions {
     pub author: String,
     pub date_iso: String,
+    /// Optional workspace root directory jailing local `.png`/`.jpg`/`.svg` figure lookups
+    /// via `safe_join`. When `None` (default), NO filesystem reads are ever performed.
+    pub base_dir: Option<PathBuf>,
 }
 
 impl Default for DocxOptions {
@@ -44,7 +58,17 @@ impl Default for DocxOptions {
         Self {
             author: "Hey-Ho Author".to_string(),
             date_iso: "2026-01-01T00:00:00Z".to_string(),
+            base_dir: None,
         }
+    }
+}
+
+impl DocxOptions {
+    /// Sets a jailed `base_dir` for resolving relative local figure files safely.
+    #[must_use]
+    pub fn with_base_dir(mut self, base_dir: impl Into<PathBuf>) -> Self {
+        self.base_dir = Some(base_dir.into());
+        self
     }
 }
 
@@ -67,17 +91,535 @@ impl Default for SectionState {
     }
 }
 
+enum MediaPayload {
+    SvgWithPngFallback { svg_xml: String },
+    Png { bytes: Vec<u8> },
+    Jpeg { bytes: Vec<u8> },
+}
+
 struct MediaAsset {
-    r_id_png: String,
-    r_id_svg: String,
-    png_target: String,
-    svg_target: String,
-    svg_xml: String,
+    r_id_primary: String,
+    r_id_svg: Option<String>,
+    primary_target: String,
+    svg_target: Option<String>,
+    payload: MediaPayload,
+    cx_emu: u64,
+    cy_emu: u64,
 }
 
 struct CommentRecord {
     id: usize,
     text: String,
+}
+
+/// Sanitizes and validates an SVG XML payload:
+/// - rejects oversized input and `<!ENTITY` (XXE),
+/// - strips `<!DOCTYPE ...>`, `<script>`, `<foreignObject>`, `<iframe>`, `<object>`, `<embed>`,
+/// - strips `on*=` event-handler attributes and `javascript:`/`vbscript:`/`file:`/`data:text/html` hrefs,
+/// - verifies `<svg` root presence and well-formed XML via `validate_well_formed_xml`.
+#[must_use]
+pub fn sanitize_and_validate_svg(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.len() > MAX_SVG_BYTES {
+        return None;
+    }
+    let clean_bom = raw.strip_prefix('\u{FEFF}').unwrap_or(raw).trim();
+    let upper = clean_bom.to_ascii_uppercase();
+    if upper.contains("<!ENTITY") {
+        return None;
+    }
+    let mut s = strip_doctype_decls(clean_bom);
+    for tag in [
+        "script",
+        "foreignObject",
+        "iframe",
+        "object",
+        "embed",
+        "applet",
+    ] {
+        s = strip_xml_element_ci(&s, tag);
+    }
+    s = strip_dangerous_svg_attributes(&s);
+    let trimmed = s.trim();
+    if !has_svg_root(trimmed) {
+        return None;
+    }
+    if validate_well_formed_xml(trimmed).is_err() {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn has_svg_root(xml: &str) -> bool {
+    let mut pos = 0usize;
+    let bytes = xml.as_bytes();
+    while pos < bytes.len() {
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if xml[pos..].starts_with("<?") {
+            if let Some(end) = xml[pos + 2..].find("?>") {
+                pos += 2 + end + 2;
+                continue;
+            }
+            return false;
+        }
+        if xml[pos..].starts_with("<!--") {
+            if let Some(end) = xml[pos + 4..].find("-->") {
+                pos += 4 + end + 3;
+                continue;
+            }
+            return false;
+        }
+        return xml[pos..].starts_with("<svg>")
+            || xml[pos..].starts_with("<svg ")
+            || xml[pos..].starts_with("<svg\n")
+            || xml[pos..].starts_with("<svg\t")
+            || xml[pos..].starts_with("<svg/")
+            || xml[pos..].starts_with("<svg:svg");
+    }
+    false
+}
+
+fn strip_doctype_decls(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    let upper = input.to_ascii_uppercase();
+    while let Some(rel) = upper[pos..].find("<!DOCTYPE") {
+        let start = pos + rel;
+        out.push_str(&input[pos..start]);
+        let mut i = start + "<!DOCTYPE".len();
+        let bytes = input.as_bytes();
+        let mut bracket_depth = 0usize;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'[' => bracket_depth += 1,
+                b']' => bracket_depth = bracket_depth.saturating_sub(1),
+                b'>' if bracket_depth == 0 => {
+                    i += 1;
+                    break;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        pos = i;
+    }
+    out.push_str(&input[pos..]);
+    out
+}
+
+fn strip_xml_element_ci(input: &str, tag: &str) -> String {
+    let lower_tag = tag.to_ascii_lowercase();
+    let open_needle = format!("<{lower_tag}");
+    let close_needle = format!("</{lower_tag}>");
+    let mut out = String::with_capacity(input.len());
+    let lower = input.to_ascii_lowercase();
+    let bytes = input.as_bytes();
+    let mut pos = 0usize;
+
+    while let Some(rel) = lower[pos..].find(&open_needle) {
+        let start = pos + rel;
+        let after_name = start + open_needle.len();
+        if !matches!(
+            bytes.get(after_name),
+            Some(b'>' | b' ' | b'/' | b'\t' | b'\n' | b'\r')
+        ) {
+            out.push_str(&input[pos..after_name]);
+            pos = after_name;
+            continue;
+        }
+        out.push_str(&input[pos..start]);
+        let Some(gt_rel) = input[start..].find('>') else {
+            return out;
+        };
+        let gt_abs = start + gt_rel;
+        if bytes.get(gt_abs.saturating_sub(1)) == Some(&b'/') {
+            pos = gt_abs + 1;
+            continue;
+        }
+        if let Some(close_rel) = lower[gt_abs + 1..].find(&close_needle) {
+            pos = gt_abs + 1 + close_rel + close_needle.len();
+        } else {
+            return out;
+        }
+    }
+    out.push_str(&input[pos..]);
+    out
+}
+
+fn strip_dangerous_svg_attributes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut pos = 0usize;
+
+    while pos < bytes.len() {
+        let Some(lt_rel) = input[pos..].find('<') else {
+            out.push_str(&input[pos..]);
+            break;
+        };
+        let lt = pos + lt_rel;
+        out.push_str(&input[pos..lt]);
+
+        if input[lt..].starts_with("<!--") {
+            if let Some(end) = input[lt + 4..].find("-->") {
+                out.push_str(&input[lt..lt + 4 + end + 3]);
+                pos = lt + 4 + end + 3;
+                continue;
+            }
+        }
+        if input[lt..].starts_with("<![CDATA[") {
+            if let Some(end) = input[lt + 9..].find("]]>") {
+                out.push_str(&input[lt..lt + 9 + end + 3]);
+                pos = lt + 9 + end + 3;
+                continue;
+            }
+        }
+
+        let mut i = lt + 1;
+        let mut quote: Option<u8> = None;
+        while i < bytes.len() {
+            let b = bytes[i];
+            match quote {
+                Some(q) if b == q => quote = None,
+                Some(_) => {}
+                None if b == b'"' || b == b'\'' => quote = Some(b),
+                None if b == b'>' => break,
+                None => {}
+            }
+            i += 1;
+        }
+        if i >= bytes.len() {
+            out.push_str(&input[lt..]);
+            break;
+        }
+        let raw_tag = &input[lt..=i];
+        out.push_str(&clean_svg_tag_attrs(raw_tag));
+        pos = i + 1;
+    }
+    out
+}
+
+fn clean_svg_tag_attrs(tag: &str) -> String {
+    if tag.starts_with("</") || tag.starts_with("<?") || tag.starts_with("<!") {
+        return tag.to_string();
+    }
+    let self_closing = tag.ends_with("/>");
+    let inner_end = if self_closing {
+        tag.len().saturating_sub(2)
+    } else {
+        tag.len().saturating_sub(1)
+    };
+    let inner = &tag[1..inner_end];
+    let bytes = inner.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let tag_name = &inner[..i];
+    let mut out = String::with_capacity(tag.len());
+    out.push('<');
+    out.push_str(tag_name);
+
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let name_start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' {
+            i += 1;
+        }
+        let attr_name = &inner[name_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            if !attr_name.is_empty() && !attr_name.to_ascii_lowercase().starts_with("on") {
+                out.push(' ');
+                out.push_str(attr_name);
+            }
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let (quote, val_raw) = if bytes[i] == b'"' || bytes[i] == b'\'' {
+            let q = bytes[i];
+            i += 1;
+            let vs = i;
+            while i < bytes.len() && bytes[i] != q {
+                i += 1;
+            }
+            let v = &inner[vs..i];
+            if i < bytes.len() {
+                i += 1;
+            }
+            (q as char, v)
+        } else {
+            let vs = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            ('"', &inner[vs..i])
+        };
+
+        let lower_name = attr_name.to_ascii_lowercase();
+        let is_event_handler = lower_name.starts_with("on") && lower_name.len() > 2;
+        let is_dangerous_url = matches!(lower_name.as_str(), "href" | "xlink:href" | "src")
+            && is_unsafe_svg_uri(val_raw);
+        let is_dangerous_style = lower_name == "style" && is_unsafe_svg_uri(val_raw);
+
+        if !is_event_handler && !is_dangerous_url && !is_dangerous_style {
+            out.push(' ');
+            out.push_str(attr_name);
+            out.push('=');
+            out.push(quote);
+            out.push_str(val_raw);
+            out.push(quote);
+        }
+    }
+
+    if self_closing {
+        out.push_str("/>");
+    } else {
+        out.push('>');
+    }
+    out
+}
+
+fn is_unsafe_svg_uri(val: &str) -> bool {
+    let decoded = xml_unescape(val);
+    let compact: String = decoded
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    compact.contains("javascript:")
+        || compact.contains("vbscript:")
+        || compact.starts_with("data:text/html")
+        || compact.starts_with("file:")
+}
+
+/// Resolves an image block strictly within `base_dir` (never escaping `base_dir`, never
+/// following symlinks outside `base_dir`, and never reading the filesystem when `base_dir` is `None`).
+fn resolve_media_asset(
+    alt: &str,
+    src: &str,
+    svg_data: Option<&str>,
+    base_dir: Option<&Path>,
+    idx: usize,
+    next_rid: &mut usize,
+) -> MediaAsset {
+    if let Some(raw_svg) = svg_data {
+        let valid_svg =
+            sanitize_and_validate_svg(raw_svg).unwrap_or_else(|| placeholder_svg(alt));
+        return make_svg_asset(idx, next_rid, valid_svg);
+    }
+
+    if let Some(root) = base_dir {
+        let trimmed = src.trim();
+        let lower_src = trimmed.to_ascii_lowercase();
+        if !trimmed.is_empty()
+            && !lower_src.starts_with("http://")
+            && !lower_src.starts_with("https://")
+            && !lower_src.starts_with("data:")
+        {
+            if let Some(asset) = try_load_jailed_local_asset(root, trimmed, alt, idx, next_rid) {
+                return asset;
+            }
+        }
+    }
+
+    make_svg_asset(idx, next_rid, placeholder_svg(alt))
+}
+
+fn try_load_jailed_local_asset(
+    root: &Path,
+    rel_src: &str,
+    alt: &str,
+    idx: usize,
+    next_rid: &mut usize,
+) -> Option<MediaAsset> {
+    let mut candidates = vec![rel_src.to_string()];
+    let lower = rel_src.to_ascii_lowercase();
+    if lower.ends_with(".pdf") {
+        let stem = &rel_src[..rel_src.len() - 4];
+        candidates.push(format!("{stem}.png"));
+        candidates.push(format!("{stem}.jpg"));
+        candidates.push(format!("{stem}.jpeg"));
+        candidates.push(format!("{stem}.svg"));
+    } else if !lower.ends_with(".png")
+        && !lower.ends_with(".jpg")
+        && !lower.ends_with(".jpeg")
+        && !lower.ends_with(".svg")
+    {
+        candidates.push(format!("{rel_src}.png"));
+        candidates.push(format!("{rel_src}.jpg"));
+        candidates.push(format!("{rel_src}.jpeg"));
+        candidates.push(format!("{rel_src}.svg"));
+    }
+
+    let canon_root = fs::canonicalize(root).ok()?;
+    for cand in candidates {
+        let Ok(joined) = safe_join(&canon_root, &cand) else {
+            continue;
+        };
+        let Ok(meta) = fs::symlink_metadata(&joined) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            let Ok(resolved) = fs::canonicalize(&joined) else {
+                continue;
+            };
+            if !resolved.starts_with(&canon_root) {
+                continue;
+            }
+        }
+        let Ok(file_meta) = fs::metadata(&joined) else {
+            continue;
+        };
+        if !file_meta.is_file() || file_meta.len() as usize > MAX_RASTER_BYTES {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&joined) else {
+            continue;
+        };
+
+        let cand_lower = cand.to_ascii_lowercase();
+        if cand_lower.ends_with(".png") && is_png_bytes(&bytes) {
+            let (cx, cy) = png_dimensions(&bytes)
+                .map(|(w, h)| fit_emu_box(w, h))
+                .unwrap_or((DEFAULT_IMG_CX_EMU, DEFAULT_IMG_CY_EMU));
+            let r_id = format!("rId{}", *next_rid);
+            *next_rid += 1;
+            return Some(MediaAsset {
+                r_id_primary: r_id,
+                r_id_svg: None,
+                primary_target: format!("media/image{idx}.png"),
+                svg_target: None,
+                payload: MediaPayload::Png { bytes },
+                cx_emu: cx,
+                cy_emu: cy,
+            });
+        }
+        if (cand_lower.ends_with(".jpg") || cand_lower.ends_with(".jpeg"))
+            && is_jpeg_bytes(&bytes)
+        {
+            let (cx, cy) = jpeg_dimensions(&bytes)
+                .map(|(w, h)| fit_emu_box(w, h))
+                .unwrap_or((DEFAULT_IMG_CX_EMU, DEFAULT_IMG_CY_EMU));
+            let r_id = format!("rId{}", *next_rid);
+            *next_rid += 1;
+            return Some(MediaAsset {
+                r_id_primary: r_id,
+                r_id_svg: None,
+                primary_target: format!("media/image{idx}.jpg"),
+                svg_target: None,
+                payload: MediaPayload::Jpeg { bytes },
+                cx_emu: cx,
+                cy_emu: cy,
+            });
+        }
+        if cand_lower.ends_with(".svg") && bytes.len() <= MAX_SVG_BYTES {
+            if let Ok(raw_svg) = String::from_utf8(bytes) {
+                let valid =
+                    sanitize_and_validate_svg(&raw_svg).unwrap_or_else(|| placeholder_svg(alt));
+                return Some(make_svg_asset(idx, next_rid, valid));
+            }
+        }
+    }
+    None
+}
+
+fn make_svg_asset(idx: usize, next_rid: &mut usize, svg_xml: String) -> MediaAsset {
+    let r_id_png = format!("rId{}", *next_rid);
+    *next_rid += 1;
+    let r_id_svg = format!("rId{}", *next_rid);
+    *next_rid += 1;
+    MediaAsset {
+        r_id_primary: r_id_png,
+        r_id_svg: Some(r_id_svg),
+        primary_target: format!("media/image{idx}.png"),
+        svg_target: Some(format!("media/image{idx}.svg")),
+        payload: MediaPayload::SvgWithPngFallback { svg_xml },
+        cx_emu: DEFAULT_IMG_CX_EMU,
+        cy_emu: DEFAULT_IMG_CY_EMU,
+    }
+}
+
+fn is_png_bytes(b: &[u8]) -> bool {
+    b.len() >= 24 && b.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+}
+
+fn png_dimensions(b: &[u8]) -> Option<(u32, u32)> {
+    if !is_png_bytes(b) || &b[12..16] != b"IHDR" {
+        return None;
+    }
+    let w = u32::from_be_bytes([b[16], b[17], b[18], b[19]]);
+    let h = u32::from_be_bytes([b[20], b[21], b[22], b[23]]);
+    if w > 0 && h > 0 {
+        Some((w, h))
+    } else {
+        None
+    }
+}
+
+fn is_jpeg_bytes(b: &[u8]) -> bool {
+    b.len() >= 4 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF
+}
+
+fn jpeg_dimensions(b: &[u8]) -> Option<(u32, u32)> {
+    if !is_jpeg_bytes(b) {
+        return None;
+    }
+    let mut i = 2usize;
+    while i + 4 < b.len() {
+        if b[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        while i < b.len() && b[i] == 0xFF {
+            i += 1;
+        }
+        if i >= b.len() {
+            break;
+        }
+        let marker = b[i];
+        i += 1;
+        if marker == 0xD9 || marker == 0xDA || i + 2 > b.len() {
+            break;
+        }
+        let seg_len = usize::from(u16::from_be_bytes([b[i], b[i + 1]]));
+        if seg_len < 2 || i + seg_len > b.len() {
+            break;
+        }
+        if matches!(marker, 0xC0 | 0xC1 | 0xC2) && seg_len >= 7 {
+            let h = u32::from(u16::from_be_bytes([b[i + 3], b[i + 4]]));
+            let w = u32::from(u16::from_be_bytes([b[i + 5], b[i + 6]]));
+            if w > 0 && h > 0 {
+                return Some((w, h));
+            }
+        }
+        i += seg_len;
+    }
+    None
+}
+
+fn fit_emu_box(px_w: u32, px_h: u32) -> (u64, u64) {
+    let raw_w = f64::from(px_w.max(1)) * 9525.0;
+    let raw_h = f64::from(px_h.max(1)) * 9525.0;
+    let scale = ((DEFAULT_IMG_CX_EMU as f64) / raw_w)
+        .min((MAX_IMG_CY_EMU as f64) / raw_h)
+        .min(1.0);
+    let final_w = (raw_w * scale).round().max(457_200.0) as u64;
+    let final_h = (raw_h * scale).round().max(457_200.0) as u64;
+    (final_w, final_h)
 }
 
 /// Exports Markdown directly to `.docx` bytes.
@@ -88,7 +630,6 @@ pub fn markdown_to_docx_bytes(md: &str, opts: &DocxOptions) -> Result<Vec<u8>> {
 
 /// Exports a [`Document`] to valid native OOXML `.docx` bytes.
 pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> {
-    // Partition document blocks into ordered Word sections.
     let mut sections: Vec<(SectionState, Vec<&Block>)> = Vec::new();
     let mut cur_state = SectionState::default();
     let mut cur_blocks: Vec<&Block> = Vec::new();
@@ -98,7 +639,6 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
         if let Block::SectionBreak(dir) = block {
             if has_started_content || !cur_blocks.is_empty() {
                 sections.push((cur_state.clone(), std::mem::take(&mut cur_blocks)));
-                // Reset one-shot start counter unless overridden by the new directive
                 cur_state.page_start = None;
                 cur_state.different_first_page = false;
             }
@@ -125,6 +665,7 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
     let mut comments: Vec<CommentRecord> = Vec::new();
     let mut media: Vec<MediaAsset> = Vec::new();
     let mut ext_links: Vec<(String, String)> = Vec::new();
+    let mut seen_bookmarks: HashSet<String> = HashSet::new();
     let mut bookmark_id = 1usize;
     let mut rev_id = 1usize;
     let mut next_rid = 10usize;
@@ -145,7 +686,8 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
             match block {
                 Block::Heading { level, inlines } => {
                     let style = format!("Heading{}", (*level).clamp(1, 6));
-                    let (clean_inlines, bm_name) = extract_heading_bookmark(inlines);
+                    let (clean_inlines, raw_bm) = extract_heading_bookmark(inlines);
+                    let bm_name = deduplicate_bookmark(&raw_bm, &mut seen_bookmarks);
                     let cur_bm = bookmark_id;
                     bookmark_id += 1;
                     body_xml.push_str("<w:p><w:pPr>");
@@ -204,12 +746,20 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
                     body_xml.push_str("</w:p>\n");
                 }
                 Block::CodeBlock { code, .. } => {
+                    let mut emitted = false;
                     for line in code.lines() {
+                        emitted = true;
                         body_xml.push_str(
                             r#"<w:p><w:pPr><w:pStyle w:val="Code"/><w:spacing w:line="276" w:lineRule="auto"/><w:shd w:val="clear" w:fill="F1F5F9"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t xml:space="preserve">"#,
                         );
                         body_xml.push_str(&xml_escape(line));
                         body_xml.push_str("</w:t></w:r></w:p>\n");
+                    }
+                    if !emitted {
+                        body_xml.push_str(
+                            r#"<w:p><w:pPr><w:pStyle w:val="Code"/><w:shd w:val="clear" w:fill="F1F5F9"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t xml:space="preserve"> </w:t></w:r></w:p>"#,
+                        );
+                        body_xml.push('\n');
                     }
                 }
                 Block::MathBlock(code) => {
@@ -245,28 +795,34 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
                     );
                     body_xml.push('\n');
                 }
-                Block::Image { alt, src, svg_data } => {
-                    let svg_xml = if let Some(raw) = svg_data {
-                        raw.clone()
-                    } else if src.ends_with(".svg") {
-                        std::fs::read_to_string(src).unwrap_or_else(|_| placeholder_svg(alt))
-                    } else {
-                        placeholder_svg(alt)
-                    };
+                Block::Image {
+                    alt,
+                    src,
+                    svg_data,
+                    short_caption,
+                } => {
                     let idx = media.len() + 1;
-                    let r_id_png = format!("rId{next_rid}");
-                    next_rid += 1;
-                    let r_id_svg = format!("rId{next_rid}");
-                    next_rid += 1;
-                    let asset = MediaAsset {
-                        r_id_png: r_id_png.clone(),
-                        r_id_svg: r_id_svg.clone(),
-                        png_target: format!("media/image{idx}.png"),
-                        svg_target: format!("media/image{idx}.svg"),
-                        svg_xml,
-                    };
+                    let asset = resolve_media_asset(
+                        alt,
+                        src,
+                        svg_data.as_deref(),
+                        opts.base_dir.as_deref(),
+                        idx,
+                        &mut next_rid,
+                    );
+                    write_image_paragraph(idx, alt, &asset, &mut body_xml);
+                    if let Some(short) = short_caption {
+                        let visible = if alt.is_empty() {
+                            short.as_str()
+                        } else {
+                            alt.as_str()
+                        };
+                        write_tc_caption_paragraph('F', short, visible, false, &mut body_xml);
+                    }
                     media.push(asset);
-                    write_svg_blip_paragraph(idx, alt, &r_id_png, &r_id_svg, &mut body_xml);
+                }
+                Block::TocField(kind) => {
+                    write_toc_field(*kind, &mut body_xml);
                 }
                 Block::SectionBreak(_) => {}
             }
@@ -297,10 +853,23 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
         body = body_xml
     );
 
+    let has_png = media.iter().any(|m| {
+        matches!(
+            m.payload,
+            MediaPayload::Png { .. } | MediaPayload::SvgWithPngFallback { .. }
+        )
+    });
+    let has_jpg = media
+        .iter()
+        .any(|m| matches!(m.payload, MediaPayload::Jpeg { .. }));
+    let has_svg = media
+        .iter()
+        .any(|m| matches!(m.payload, MediaPayload::SvgWithPngFallback { .. }));
+
     let mut zip = ZipWriter::new();
     zip.add_deflated(
         "[Content_Types].xml",
-        build_content_types(!comments.is_empty(), !media.is_empty()).as_bytes(),
+        build_content_types(!comments.is_empty(), has_png, has_jpg, has_svg).as_bytes(),
     )?;
     zip.add_deflated("_rels/.rels", ROOT_RELS.as_bytes())?;
     zip.add_deflated("word/document.xml", document_xml.as_bytes())?;
@@ -310,6 +879,7 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
     )?;
     zip.add_deflated("word/styles.xml", STYLES_XML.as_bytes())?;
     zip.add_deflated("word/numbering.xml", NUMBERING_XML.as_bytes())?;
+    zip.add_deflated("word/settings.xml", SETTINGS_XML.as_bytes())?;
     zip.add_deflated("word/footer1.xml", FOOTER_PAGE_XML.as_bytes())?;
     zip.add_deflated("word/footer_empty.xml", FOOTER_EMPTY_XML.as_bytes())?;
     zip.add_deflated(
@@ -325,21 +895,32 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
         )?;
     }
     for asset in &media {
-        zip.add_stored(&format!("word/{}", asset.png_target), FALLBACK_PNG_1X1)?;
-        zip.add_deflated(&format!("word/{}", asset.svg_target), asset.svg_xml.as_bytes())?;
+        match &asset.payload {
+            MediaPayload::SvgWithPngFallback { svg_xml } => {
+                zip.add_stored(&format!("word/{}", asset.primary_target), FALLBACK_PNG_1X1)?;
+                if let Some(svg_t) = &asset.svg_target {
+                    zip.add_deflated(&format!("word/{svg_t}"), svg_xml.as_bytes())?;
+                }
+            }
+            MediaPayload::Png { bytes } | MediaPayload::Jpeg { bytes } => {
+                zip.add_stored(&format!("word/{}", asset.primary_target), bytes)?;
+            }
+        }
     }
 
     zip.finish()
 }
 
-/// Atomically writes a `.docx` file to `out_path`.
+/// Atomically writes a verified `.docx` file to `out_path` (verify-before-overwrite).
 pub fn write_docx_file(doc: &Document, out_path: &Path, opts: &DocxOptions) -> Result<()> {
     let bytes = export_docx_bytes(doc, opts)?;
-    atomic_write_bytes(out_path, &bytes)
+    crate::write_verified_archive_file(out_path, &bytes)?;
+    Ok(())
 }
 
-/// Imports a `.docx` archive back into a [`Document`], recovering headings, paragraphs,
-/// inline formatting, tables, Track Changes, comments, landscape sections, and `<w:pgNumType>`/`<w:titlePg/>`!
+/// Imports a `.docx` archive back into a [`Document`], recovering headings, paragraphs
+/// (including paragraphs that carry an inline `<w:sectPr>`), nested tables, inline formatting,
+/// Track Changes, comments, landscape sections, and `<w:pgNumType>`/`<w:titlePg/>`!
 pub fn import_docx_bytes(bytes: &[u8]) -> Result<Document> {
     let reader = ZipReader::from_bytes(bytes)?;
     let doc_xml = reader.read_text("word/document.xml")?;
@@ -381,29 +962,45 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<Document> {
         let abs = pos + rel;
 
         if Some(rel) == next_tbl && is_element_start(&body_content[abs..], "<w:tbl") {
-            if let Some(end_rel) = body_content[abs..].find("</w:tbl>") {
-                let tbl_xml = &body_content[abs..abs + end_rel + "</w:tbl>".len()];
-                if let Some(table) = parse_ooxml_table(tbl_xml) {
-                    section_blocks.push(Block::Table(table));
+            if let Some(gt_rel) = body_content[abs..].find('>') {
+                let open_end = abs + gt_rel + 1;
+                if let Some((_, full_end)) =
+                    find_matching_xml_close(body_content, "w:tbl", open_end)
+                {
+                    let tbl_xml = &body_content[abs..full_end];
+                    if let Some(table) = parse_ooxml_table(tbl_xml) {
+                        section_blocks.push(Block::Table(table));
+                    }
+                    pos = full_end;
+                    continue;
                 }
-                pos = abs + end_rel + "</w:tbl>".len();
-                continue;
             }
         }
 
         if Some(rel) == next_p && is_element_start(&body_content[abs..], "<w:p") {
-            if let Some(end_rel) = body_content[abs..].find("</w:p>") {
-                let p_xml = &body_content[abs..abs + end_rel + "</w:p>".len()];
-                if let Some(sect_xml) = extract_element(p_xml, "<w:sectPr", "</w:sectPr>") {
-                    if let Some(dir) = parse_sect_pr(sect_xml) {
-                        doc.blocks.push(Block::SectionBreak(dir));
-                    }
-                    doc.blocks.append(&mut section_blocks);
-                } else if let Some(block) = parse_ooxml_paragraph(p_xml, &comment_map, &link_rels) {
-                    section_blocks.push(block);
+            if let Some(gt_rel) = body_content[abs..].find('>') {
+                let open_end = abs + gt_rel + 1;
+                if body_content.as_bytes().get(open_end.saturating_sub(2)) == Some(&b'/') {
+                    pos = open_end;
+                    continue;
                 }
-                pos = abs + end_rel + "</w:p>".len();
-                continue;
+                if let Some((_, full_end)) = find_matching_xml_close(body_content, "w:p", open_end)
+                {
+                    let p_xml = &body_content[abs..full_end];
+                    // Always parse paragraph body runs BEFORE applying any inline `<w:sectPr>`
+                    // so paragraphs carrying section breaks NEVER lose their text!
+                    if let Some(block) = parse_ooxml_paragraph(p_xml, &comment_map, &link_rels) {
+                        section_blocks.push(block);
+                    }
+                    if let Some(sect_xml) = extract_element(p_xml, "<w:sectPr", "</w:sectPr>") {
+                        if let Some(dir) = parse_sect_pr(sect_xml) {
+                            doc.blocks.push(Block::SectionBreak(dir));
+                        }
+                        doc.blocks.append(&mut section_blocks);
+                    }
+                    pos = full_end;
+                    continue;
+                }
             }
         }
 
@@ -478,6 +1075,7 @@ fn build_sect_pr(sec: &SectionState) -> String {
     xml
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_inlines_ooxml(
     inlines: &[Inline],
     out: &mut String,
@@ -605,9 +1203,80 @@ fn write_inlines_ooxml(
     }
 }
 
+/// Emits a Caption paragraph carrying a hidden OOXML `TC` field (`\f T` for LOT, `\f F` for LOF).
+fn write_tc_caption_paragraph(
+    flag: char,
+    short_caption: &str,
+    visible_caption: &str,
+    keep_next: bool,
+    out: &mut String,
+) {
+    let clean_tc = short_caption.replace('"', "'").replace(['\r', '\n'], " ");
+    let kn = if keep_next { "<w:keepNext/>" } else { "" };
+    out.push_str(&format!(
+        concat!(
+            r#"<w:p><w:pPr><w:pStyle w:val="Caption"/>{kn}</w:pPr>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r#"<w:r><w:instrText xml:space="preserve"> TC "{tc}" \f {flag} \l 1 </w:instrText></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"<w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">{vis}</w:t></w:r></w:p>"#,
+            "\n"
+        ),
+        kn = kn,
+        tc = xml_escape(clean_tc.trim()),
+        flag = flag,
+        vis = xml_escape(visible_caption.trim())
+    ));
+}
+
+fn write_toc_field(kind: TocFieldKind, out: &mut String) {
+    let (heading, instr, placeholder) = match kind {
+        TocFieldKind::TableOfContents => (
+            "Table of Contents",
+            r#" TOC \o "1-3" \h \z \u "#,
+            "Right-click and choose Update Field in Word/LibreOffice to populate Table of Contents.",
+        ),
+        TocFieldKind::ListOfFigures => (
+            "List of Figures",
+            r#" TOC \f F \h \z \u "#,
+            "Right-click and choose Update Field in Word/LibreOffice to populate List of Figures.",
+        ),
+        TocFieldKind::ListOfTables => (
+            "List of Tables",
+            r#" TOC \f T \h \z \u "#,
+            "Right-click and choose Update Field in Word/LibreOffice to populate List of Tables.",
+        ),
+    };
+    out.push_str(&format!(
+        r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:keepNext/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>"#,
+        xml_escape(heading)
+    ));
+    out.push('\n');
+    out.push_str(&format!(
+        concat!(
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r#"<w:r><w:instrText xml:space="preserve">{instr}</w:instrText></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:rPr><w:i/><w:color w:val="64748B"/></w:rPr><w:t>{ph}</w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+            "\n"
+        ),
+        instr = xml_escape(instr),
+        ph = xml_escape(placeholder)
+    ));
+}
+
 fn write_booktabs_table(table: &Table, total_width_dxa: u32, out: &mut String) {
-    let col_count = table.headers.len().max(1) as u32;
-    let col_w = total_width_dxa / col_count;
+    if let Some(short) = &table.short_caption {
+        let visible = table.caption.as_deref().unwrap_or(short.as_str());
+        write_tc_caption_paragraph('T', short, visible, true, out);
+    } else if let Some(cap) = &table.caption {
+        write_tc_caption_paragraph('T', cap, cap, true, out);
+    }
+
+    let max_row_cols = table.rows.iter().map(Vec::len).max().unwrap_or(0);
+    let col_count = table.headers.len().max(max_row_cols).max(1);
+    let col_w = total_width_dxa / (col_count as u32);
 
     out.push_str("<w:tbl>\n<w:tblPr>");
     out.push_str(&format!(
@@ -623,9 +1292,9 @@ fn write_booktabs_table(table: &Table, total_width_dxa: u32, out: &mut String) {
     }
     out.push_str("</w:tblGrid>\n");
 
-    // Header row with <w:tblHeader/>, <w:cantSplit/>, and Booktabs midrule
     out.push_str("<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>");
-    for h in &table.headers {
+    for c_idx in 0..col_count {
+        let h = table.headers.get(c_idx).map(String::as_str).unwrap_or("");
         out.push_str(&format!(
             r#"<w:tc><w:tcPr><w:tcW w:w="{col_w}" w:type="dxa"/><w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tcBorders></w:tcPr><w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p></w:tc>"#,
             xml_escape(h)
@@ -633,10 +1302,10 @@ fn write_booktabs_table(table: &Table, total_width_dxa: u32, out: &mut String) {
     }
     out.push_str("</w:tr>\n");
 
-    // Body rows with <w:cantSplit/>
     for row in &table.rows {
         out.push_str("<w:tr><w:trPr><w:cantSplit/></w:trPr>");
-        for c in row {
+        for c_idx in 0..col_count {
+            let c = row.get(c_idx).map(String::as_str).unwrap_or("");
             out.push_str(&format!(
                 r#"<w:tc><w:tcPr><w:tcW w:w="{col_w}" w:type="dxa"/></w:tcPr><w:p><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p></w:tc>"#,
                 xml_escape(c)
@@ -647,45 +1316,74 @@ fn write_booktabs_table(table: &Table, total_width_dxa: u32, out: &mut String) {
     out.push_str("</w:tbl>\n");
 }
 
-fn write_svg_blip_paragraph(
-    id: usize,
-    alt: &str,
-    r_id_png: &str,
-    r_id_svg: &str,
-    out: &mut String,
-) {
+fn write_image_paragraph(id: usize, alt: &str, asset: &MediaAsset, out: &mut String) {
     let esc_alt = xml_escape(alt);
+    let cx = asset.cx_emu;
+    let cy = asset.cy_emu;
+    let r_primary = &asset.r_id_primary;
+
+    let blip_xml = if let Some(r_svg) = &asset.r_id_svg {
+        format!(
+            concat!(
+                r#"<a:blip r:embed="{r_primary}"><a:extLst>"#,
+                r#"<a:ext uri="{{96DAC541-7B7A-43D3-8B79-37D633B846F1}}">"#,
+                r#"<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="{r_svg}"/>"#,
+                r#"</a:ext></a:extLst></a:blip>"#
+            ),
+            r_primary = r_primary,
+            r_svg = r_svg
+        )
+    } else {
+        format!(r#"<a:blip r:embed="{r_primary}"/>"#)
+    };
+
+    let media_name = asset
+        .svg_target
+        .as_deref()
+        .unwrap_or(&asset.primary_target)
+        .rsplit('/')
+        .next()
+        .unwrap_or("image.png");
+
     out.push_str(&format!(
         concat!(
-            "<w:p><w:r><w:drawing>",
+            "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:drawing>",
             r#"<wp:inline distT="0" distB="0" distL="0" distR="0">"#,
-            r#"<wp:extent cx="5486400" cy="3429000"/>"#,
+            r#"<wp:extent cx="{cx}" cy="{cy}"/>"#,
             r#"<wp:docPr id="{id}" name="Figure {id}" descr="{esc_alt}"/>"#,
             r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
-            r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="{id}" name="image{id}.svg" descr="{esc_alt}"/><pic:cNvPicPr/></pic:nvPicPr>"#,
-            r#"<pic:blipFill><a:blip r:embed="{r_id_png}"><a:extLst>"#,
-            r#"<a:ext uri="{{96DAC541-7B7A-43D3-8B79-37D633B846F1}}">"#,
-            r#"<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="{r_id_svg}"/>"#,
-            r#"</a:ext></a:extLst></a:blip><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
-            r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="5486400" cy="3429000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>"#,
+            r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="{id}" name="{media_name}" descr="{esc_alt}"/><pic:cNvPicPr/></pic:nvPicPr>"#,
+            r#"<pic:blipFill>{blip}<a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
+            r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>"#,
             r#"</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
             "\n"
         ),
         id = id,
+        cx = cx,
+        cy = cy,
         esc_alt = esc_alt,
-        r_id_png = r_id_png,
-        r_id_svg = r_id_svg
+        media_name = xml_escape(media_name),
+        blip = blip_xml
     ));
 }
 
 fn placeholder_svg(label: &str) -> String {
     format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240" viewBox="0 0 480 240"><rect width="480" height="240" fill="#f8fafc" stroke="#0072b2" stroke-width="2"/><text x="240" y="125" text-anchor="middle" font-family="sans-serif" font-size="16" fill="#1c2430">{}</text></svg>"##,
-        xml_escape(if label.is_empty() { "Vector Figure" } else { label })
+        xml_escape(if label.is_empty() {
+            "Vector Figure"
+        } else {
+            label
+        })
     )
 }
 
-fn build_content_types(has_comments: bool, has_media: bool) -> String {
+fn build_content_types(
+    has_comments: bool,
+    has_png: bool,
+    has_jpg: bool,
+    has_svg: bool,
+) -> String {
     let mut xml = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -693,17 +1391,23 @@ fn build_content_types(has_comments: bool, has_media: bool) -> String {
   <Default Extension="xml" ContentType="application/xml"/>
 "#,
     );
-    if has_media {
-        xml.push_str(
-            r#"  <Default Extension="png" ContentType="image/png"/>
-  <Default Extension="svg" ContentType="image/svg+xml"/>
-"#,
-        );
+    if has_png {
+        xml.push_str(r#"  <Default Extension="png" ContentType="image/png"/>"#);
+        xml.push('\n');
+    }
+    if has_jpg {
+        xml.push_str(r#"  <Default Extension="jpg" ContentType="image/jpeg"/>"#);
+        xml.push('\n');
+    }
+    if has_svg {
+        xml.push_str(r#"  <Default Extension="svg" ContentType="image/svg+xml"/>"#);
+        xml.push('\n');
     }
     xml.push_str(
         r#"  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
   <Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
+  <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
   <Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
   <Override PartName="/word/footer_empty.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
   <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
@@ -730,6 +1434,7 @@ fn build_document_rels(
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
   <Relationship Id="rIdNumbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
+  <Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
   <Relationship Id="rIdFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>
   <Relationship Id="rIdFooterEmpty" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer_empty.xml"/>
 "#,
@@ -743,14 +1448,15 @@ fn build_document_rels(
     for asset in media {
         xml.push_str(&format!(
             r#"  <Relationship Id="{}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="{}"/>"#,
-            asset.r_id_png, asset.png_target
+            asset.r_id_primary, asset.primary_target
         ));
         xml.push('\n');
-        xml.push_str(&format!(
-            r#"  <Relationship Id="{}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="{}"/>"#,
-            asset.r_id_svg, asset.svg_target
-        ));
-        xml.push('\n');
+        if let (Some(r_svg), Some(t_svg)) = (&asset.r_id_svg, &asset.svg_target) {
+            xml.push_str(&format!(
+                r#"  <Relationship Id="{r_svg}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="{t_svg}"/>"#
+            ));
+            xml.push('\n');
+        }
     }
     for (rid, url) in ext_links {
         xml.push_str(&format!(
@@ -778,6 +1484,24 @@ fn sanitize_bookmark_name(raw: &str) -> String {
     }
     out.truncate(40);
     out
+}
+
+fn deduplicate_bookmark(base: &str, seen: &mut HashSet<String>) -> String {
+    if base.is_empty() {
+        return String::new();
+    }
+    if seen.insert(base.to_ascii_lowercase()) {
+        return base.to_string();
+    }
+    for n in 2..=99_999 {
+        let suf = format!("_{n}");
+        let prefix_len = 40usize.saturating_sub(suf.len());
+        let cand = format!("{}{suf}", &base[..base.len().min(prefix_len)]);
+        if seen.insert(cand.to_ascii_lowercase()) {
+            return cand;
+        }
+    }
+    base.to_string()
 }
 
 fn extract_heading_bookmark(inlines: &[Inline]) -> (Vec<Inline>, String) {
@@ -870,6 +1594,12 @@ const APP_PROPS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="
 </Properties>
 "#;
 
+const SETTINGS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:updateFields w:val="true"/>
+</w:settings>
+"#;
+
 const FOOTER_PAGE_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>
@@ -891,8 +1621,9 @@ const STYLES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes
   <w:style w:type="paragraph" w:styleId="Heading4"><w:name w:val="heading 4"/><w:pPr><w:keepNext/></w:pPr><w:rPr><w:b/><w:sz w:val="24"/></w:rPr></w:style>
   <w:style w:type="paragraph" w:styleId="Heading5"><w:name w:val="heading 5"/><w:pPr><w:keepNext/></w:pPr><w:rPr><w:b/><w:sz w:val="22"/></w:rPr></w:style>
   <w:style w:type="paragraph" w:styleId="Heading6"><w:name w:val="heading 6"/><w:pPr><w:keepNext/></w:pPr><w:rPr><w:i/><w:sz w:val="22"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:pPr><w:spacing w:before="80" w:after="120"/></w:pPr><w:rPr><w:i/><w:sz w:val="20"/></w:rPr></w:style>
   <w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:rPr><w:i/></w:rPr></w:style>
-  <w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/><w:sz w:val="18"/></w:rPr></w:style>
+  <w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/><w:sz w:val="20"/></w:rPr></w:style>
 </w:styles>
 "#;
 
@@ -913,7 +1644,7 @@ fn is_element_start(s: &str, prefix: &str) -> bool {
     }
     matches!(
         s.as_bytes().get(prefix.len()),
-        Some(b'>' | b' ' | b'/' | b'\t' | b'\n')
+        Some(b'>' | b' ' | b'/' | b'\t' | b'\n' | b'\r')
     )
 }
 
@@ -964,7 +1695,9 @@ fn parse_sect_pr(sect_xml: &str) -> Option<SectionDirective> {
     if let Some(num_pos) = sect_xml.find("<w:pgNumType") {
         if let Some(end) = sect_xml[num_pos..].find('>') {
             let tag = &sect_xml[num_pos..num_pos + end + 1];
-            if let Some(fmt) = extract_attr(tag, "w:fmt").and_then(|f| PageNumberFormat::from_ooxml_fmt(&f)) {
+            if let Some(fmt) =
+                extract_attr(tag, "w:fmt").and_then(|f| PageNumberFormat::from_ooxml_fmt(&f))
+            {
                 dir.page_number = Some(fmt);
             }
             if let Some(start) = extract_attr(tag, "w:start").and_then(|s| s.parse::<u32>().ok()) {
@@ -989,21 +1722,51 @@ fn parse_sect_pr(sect_xml: &str) -> Option<SectionDirective> {
     }
 }
 
+fn has_ooxml_bool_prop(rpr: &str, tag: &str) -> bool {
+    let open = format!("<{tag}");
+    let mut pos = 0usize;
+    while let Some(rel) = rpr[pos..].find(&open) {
+        let start = pos + rel;
+        if is_element_start(&rpr[start..], &open) {
+            if let Some(gt) = rpr[start..].find('>') {
+                let frag = &rpr[start..=start + gt];
+                if let Some(val) = extract_attr(frag, "w:val") {
+                    let lv = val.trim().to_ascii_lowercase();
+                    return lv != "0" && lv != "false" && lv != "off";
+                }
+                return true;
+            }
+        }
+        pos = start + open.len();
+    }
+    false
+}
+
 fn parse_ooxml_paragraph(
     p_xml: &str,
     comments: &BTreeMap<String, String>,
     link_rels: &BTreeMap<String, String>,
 ) -> Option<Block> {
-    // Check heading style
     let mut heading_level: Option<u8> = None;
+    let mut is_code_para = false;
+    let mut is_quote_para = false;
     if let Some(sp) = p_xml.find("<w:pStyle") {
         if let Some(end) = p_xml[sp..].find('>') {
             let tag = &p_xml[sp..sp + end + 1];
             if let Some(val) = extract_attr(tag, "w:val") {
-                if let Some(lvl_str) = val.strip_prefix("Heading") {
-                    if let Ok(lvl) = lvl_str.parse::<u8>() {
+                if let Some(lvl_str) = val
+                    .strip_prefix("Heading")
+                    .or_else(|| val.strip_prefix("heading"))
+                {
+                    if let Ok(lvl) = lvl_str.trim().parse::<u8>() {
                         heading_level = Some(lvl);
                     }
+                } else if val.eq_ignore_ascii_case("Code")
+                    || val.eq_ignore_ascii_case("Verbatim")
+                {
+                    is_code_para = true;
+                } else if val.eq_ignore_ascii_case("Quote") {
+                    is_quote_para = true;
                 }
             }
         }
@@ -1021,10 +1784,18 @@ fn parse_ooxml_paragraph(
         let next_run_attr = rest.find("<w:r ");
         let next_cmt = rest.find("<w:commentReference");
 
-        let min = [next_hl, next_omath, next_ins, next_del, next_run, next_run_attr, next_cmt]
-            .into_iter()
-            .flatten()
-            .min();
+        let min = [
+            next_hl,
+            next_omath,
+            next_ins,
+            next_del,
+            next_run,
+            next_run_attr,
+            next_cmt,
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         let Some(rel) = min else { break };
         let abs = pos + rel;
 
@@ -1118,11 +1889,17 @@ fn parse_ooxml_paragraph(
                 }
                 let text = collect_tag_texts(chunk, "w:t");
                 if !text.is_empty() {
-                    if chunk.contains("<w:b/>") || chunk.contains("<w:b ") {
+                    let rpr = extract_element(chunk, "<w:rPr", "</w:rPr>").unwrap_or("");
+                    if has_ooxml_bool_prop(rpr, "w:b") {
                         inlines.push(Inline::Bold(text));
-                    } else if chunk.contains("<w:i/>") || chunk.contains("<w:i ") {
+                    } else if has_ooxml_bool_prop(rpr, "w:i") {
                         inlines.push(Inline::Italic(text));
-                    } else if chunk.contains("Courier New") {
+                    } else if has_ooxml_bool_prop(rpr, "w:strike") {
+                        inlines.push(Inline::Strike(text));
+                    } else if rpr.contains("Courier New")
+                        || rpr.contains("Consolas")
+                        || rpr.contains("JetBrains Mono")
+                    {
                         inlines.push(Inline::Code(text));
                     } else {
                         inlines.push(Inline::Text(text));
@@ -1140,6 +1917,14 @@ fn parse_ooxml_paragraph(
     }
     if let Some(level) = heading_level {
         Some(Block::Heading { level, inlines })
+    } else if is_code_para {
+        let code: String = inlines.iter().map(Inline::plain_text).collect();
+        Some(Block::CodeBlock {
+            lang: String::new(),
+            code,
+        })
+    } else if is_quote_para {
+        Some(Block::BlockQuote(inlines))
     } else {
         Some(Block::Paragraph(inlines))
     }
@@ -1147,17 +1932,21 @@ fn parse_ooxml_paragraph(
 
 fn parse_ooxml_table(tbl_xml: &str) -> Option<Table> {
     let mut rows: Vec<Vec<String>> = Vec::new();
-    let mut pos = 0usize;
+    let mut pos = tbl_xml.find('>').map(|g| g + 1).unwrap_or(0);
     while let Some(rel) = tbl_xml[pos..].find("<w:tr") {
         let start = pos + rel;
         if !is_element_start(&tbl_xml[start..], "<w:tr") {
             pos = start + 5;
             continue;
         }
-        let Some(end_rel) = tbl_xml[start..].find("</w:tr>") else {
+        let Some(gt) = tbl_xml[start..].find('>') else {
             break;
         };
-        let row_xml = &tbl_xml[start..start + end_rel + "</w:tr>".len()];
+        let open_end = start + gt + 1;
+        let Some((inner_end, full_end)) = find_matching_xml_close(tbl_xml, "w:tr", open_end) else {
+            break;
+        };
+        let row_xml = &tbl_xml[open_end..inner_end];
         let mut cells = Vec::new();
         let mut cpos = 0usize;
         while let Some(crel) = row_xml[cpos..].find("<w:tc") {
@@ -1166,17 +1955,21 @@ fn parse_ooxml_table(tbl_xml: &str) -> Option<Table> {
                 cpos = cstart + 5;
                 continue;
             }
-            let Some(cend_rel) = row_xml[cstart..].find("</w:tc>") else {
+            let Some(cgt) = row_xml[cstart..].find('>') else {
                 break;
             };
-            let cell_xml = &row_xml[cstart..cstart + cend_rel + "</w:tc>".len()];
+            let copen = cstart + cgt + 1;
+            let Some((cend, cfull)) = find_matching_xml_close(row_xml, "w:tc", copen) else {
+                break;
+            };
+            let cell_xml = &row_xml[copen..cend];
             cells.push(collect_tag_texts(cell_xml, "w:t"));
-            cpos = cstart + cend_rel + "</w:tc>".len();
+            cpos = cfull;
         }
         if !cells.is_empty() {
             rows.push(cells);
         }
-        pos = start + end_rel + "</w:tr>".len();
+        pos = full_end;
     }
     if rows.is_empty() {
         return None;
@@ -1186,6 +1979,7 @@ fn parse_ooxml_table(tbl_xml: &str) -> Option<Table> {
         headers,
         rows,
         caption: None,
+        short_caption: None,
     })
 }
 
@@ -1220,6 +2014,21 @@ fn collect_tag_texts(xml: &str, tag: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique_tmp_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let d = std::env::temp_dir().join(format!(
+            "heyho_docx_{tag}_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
 
     #[test]
     fn docx_roundtrip_booktabs_svg_track_changes_and_page_numbering() {
@@ -1288,7 +2097,9 @@ mod tests {
         assert!(doc_xml.contains(r#"<w:bookmarkStart w:id="1" w:name="sec_methods"/>"#));
         assert!(doc_xml.contains(r#"<w:hyperlink w:anchor="sec_methods" w:history="1">"#));
         assert!(doc_xml.contains(r#"<w:hyperlink r:id="rId10" w:history="1">"#));
-        assert!(rels_xml.contains(r#"Target="https://example.org/docs?a=1&amp;b=2" TargetMode="External""#));
+        assert!(rels_xml.contains(
+            r#"Target="https://example.org/docs?a=1&amp;b=2" TargetMode="External""#
+        ));
         assert!(rels_xml.contains(r#"Target="https://rust-lang.org" TargetMode="External""#));
         assert!(rels_xml.contains(r#"Target="https://doi.org/10.1000/xyz" TargetMode="External""#));
         assert!(!doc_xml.contains("javascript:"));
@@ -1311,5 +2122,90 @@ mod tests {
         assert!(doc_xml.contains(r#"<w:sz w:val="20"/>"#));
         let rt = import_docx_to_markdown(&bytes).unwrap();
         assert!(rt.contains("\\frac{1}{2}"));
+    }
+
+    #[test]
+    fn docx_blocks_svg_lfi_sanitizes_xss_and_embeds_jailed_png_jpeg() {
+        let root = unique_tmp_dir("cb04");
+        let outside = unique_tmp_dir("outside");
+        let secret_file = outside.join("secret.svg");
+        fs::write(&secret_file, "<svg><text>TOP_SECRET_LEAK</text></svg>").unwrap();
+
+        // 1. Without base_dir, even a valid local path MUST NOT be read!
+        let md_no_root = format!("![Leak]({})", secret_file.display());
+        let b1 = markdown_to_docx_bytes(&md_no_root, &DocxOptions::default()).unwrap();
+        let zr1 = ZipReader::from_bytes(&b1).unwrap();
+        let svg1 = zr1.read_text("word/media/image1.svg").unwrap();
+        assert!(!svg1.contains("TOP_SECRET_LEAK"));
+        validate_well_formed_xml(&svg1).unwrap();
+
+        // 2. With base_dir, symlink escaping root & path traversal MUST be blocked!
+        #[cfg(unix)]
+        {
+            let link = root.join("escape.svg");
+            std::os::unix::fs::symlink(&secret_file, &link).unwrap();
+            let opts = DocxOptions::default().with_base_dir(&root);
+            let b2 = markdown_to_docx_bytes(
+                "![Sym](escape.svg)\n\n![Trav](../outside/secret.svg)",
+                &opts,
+            )
+            .unwrap();
+            let zr2 = ZipReader::from_bytes(&b2).unwrap();
+            for entry in zr2.entries() {
+                if entry.name.ends_with(".svg") {
+                    let s = std::str::from_utf8(&entry.data).unwrap();
+                    assert!(!s.contains("TOP_SECRET_LEAK"));
+                    validate_well_formed_xml(s).unwrap();
+                }
+            }
+        }
+
+        // 3. XSS / <script> / <foreignObject> / onload / javascript: stripped, corrupt XML falls back
+        let xss_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>evil()</script><foreignObject><div>bad</div></foreignObject><a href="javascript:alert(2)"><rect width="10" height="10"/></a></svg>"#;
+        let clean = sanitize_and_validate_svg(xss_svg).unwrap();
+        assert!(!clean.contains("<script"));
+        assert!(!clean.contains("foreignObject"));
+        assert!(!clean.contains("onload"));
+        assert!(!clean.contains("javascript:"));
+        validate_well_formed_xml(&clean).unwrap();
+        assert!(sanitize_and_validate_svg("<svg><broken>").is_none());
+
+        // 4. Real local PNG & JPEG inside base_dir embedded natively
+        fs::write(root.join("fig1.png"), FALLBACK_PNG_1X1).unwrap();
+        let minimal_jpg = [
+            0xFFu8, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0xFF, 0xD9,
+        ];
+        fs::write(root.join("fig2.jpg"), minimal_jpg).unwrap();
+        let opts = DocxOptions::default().with_base_dir(&root);
+        let b3 = markdown_to_docx_bytes("![Fig 1](fig1.png)\n\n![Fig 2](fig2.jpg)", &opts).unwrap();
+        let zr3 = ZipReader::from_bytes(&b3).unwrap();
+        assert!(zr3.get("word/media/image1.png").is_some());
+        assert!(zr3.get("word/media/image1.svg").is_none());
+        assert!(zr3.get("word/media/image2.jpg").is_some());
+        let ct = zr3.read_text("[Content_Types].xml").unwrap();
+        assert!(ct.contains(r#"Extension="jpg" ContentType="image/jpeg""#));
+        crate::validate_xml_archive_bytes(&b3).unwrap();
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn docx_import_preserves_paragraph_text_with_inline_sectpr_and_respects_b_val_zero() {
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:body>
+  <w:p><w:pPr><w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:pPr><w:r><w:rPr><w:b w:val="0"/></w:rPr><w:t>Keep this text!</w:t></w:r></w:p>
+  <w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>
+</w:body>
+</w:document>"#;
+        let mut zip = ZipWriter::new();
+        zip.add_deflated("word/document.xml", doc_xml.as_bytes())
+            .unwrap();
+        let bytes = zip.finish().unwrap();
+        let imported = import_docx_bytes(&bytes).unwrap();
+        let md = render_markdown(&imported);
+        assert!(md.contains("Keep this text!"));
+        assert!(!md.contains("**Keep this text!**"));
     }
 }

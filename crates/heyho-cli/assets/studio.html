@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hey-Ho Studio — 100% Pure-Rust Offline Publishing Suite</title>
+<title>Hey-Ho Studio — Pure-Rust Offline Publishing Suite</title>
+<!-- __HEYHO_TOKEN_INJECT__ -->
 <style>
   :root, [data-theme="light"] {
     --bg: #f4f6f9;
@@ -70,8 +71,13 @@
     background: var(--surface-alt); color: var(--ok); border: 1px solid var(--border);
     font-weight: 600;
   }
+  .fmt-badge {
+    font-size: 10px; padding: 1px 5px; border-radius: 4px;
+    background: var(--surface-alt); color: var(--muted); border: 1px solid var(--border);
+    font-family: ui-monospace, monospace; margin-inline-start: 4px;
+  }
   .toolbar, .tabs, .presets { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  button, select, input[type="text"], input[type="number"] {
+  button, select, input[type="text"], input[type="number"], input[type="password"] {
     background: var(--surface-alt); color: var(--text); border: 1px solid var(--border);
     border-radius: 6px; padding: 5px 9px; font-size: 12px; font-family: inherit;
   }
@@ -79,9 +85,11 @@
   button:hover { border-color: var(--accent); }
   button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
   button.primary:hover { background: var(--accent-hover); }
+  button.danger { background: var(--err); color: #fff; border-color: var(--err); font-weight: 600; }
   button.tab.active, button.preset.active {
     background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600;
   }
+  button.tab.active .fmt-badge { background: rgba(255,255,255,0.2); color: #fff; border-color: transparent; }
   button.preset { font-size: 11.5px; padding: 4px 8px; border-radius: 999px; }
   button.hidden-tab { display: none; }
   nav.presetbar {
@@ -102,6 +110,11 @@
   .panel { display: none; flex: 1; min-height: 0; width: 100%; }
   .panel.active { display: flex; }
   .split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px; width: 100%; height: 100%; }
+  .write-layout {
+    display: grid; grid-template-columns: 240px 1fr 1fr; gap: 10px; padding: 10px; width: 100%; height: 100%;
+  }
+  .write-layout.no-sidebar { grid-template-columns: 1fr 1fr; }
+  .write-layout.no-sidebar #atlasSidebar { display: none; }
   .pane {
     display: flex; flex-direction: column; min-height: 0;
     background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
@@ -111,6 +124,14 @@
     padding: 7px 11px; background: var(--surface-alt); border-bottom: 1px solid var(--border);
     font-size: 12px; font-weight: 600; color: var(--muted); flex-wrap: wrap;
   }
+  .tree-list { flex: 1; overflow: auto; padding: 6px; font-size: 12px; }
+  .tree-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    padding: 4px 6px; border-radius: 4px; cursor: pointer;
+  }
+  .tree-item:hover { background: var(--surface-alt); }
+  .tree-item.selected { background: var(--accent); color: #fff; }
+  .tree-dir { font-weight: 600; color: var(--muted); padding: 4px 6px; }
   textarea {
     flex: 1; width: 100%; border: 0; outline: none; resize: none;
     padding: 12px; background: var(--paper); color: var(--text);
@@ -125,7 +146,6 @@
   .preview table { border-collapse: collapse; width: 100%; margin: 10px 0; }
   .preview th, .preview td { border-bottom: 1px solid var(--border); padding: 5px 8px; text-align: start; }
   .preview th { border-top: 2px solid var(--text); border-bottom: 1.5px solid var(--text); }
-  /* Standardized 10pt monospace code blocks with 1.15 line-height & preserved whitespace */
   .preview pre {
     background: var(--code-bg); border: 1px solid var(--border); border-radius: 5px;
     padding: 10px 12px; overflow-x: auto; white-space: pre;
@@ -142,11 +162,6 @@
   .tok-str { color: #009e73; }
   .tok-num { color: #d55e00; }
   .tok-cmt { color: var(--muted); font-style: italic; }
-  .callout-box {
-    border-inline-start: 4px solid var(--accent); background: var(--surface-alt);
-    padding: 10px 12px; border-radius: 4px; margin: 10px 0;
-  }
-  /* Paginated A4 / Letter Print Preview Sheets */
   .paginated-wrap {
     display: flex; flex-direction: column; align-items: center; gap: 18px;
     background: var(--bg); padding: 18px;
@@ -163,20 +178,18 @@
     margin-top: 16px; padding-top: 6px; border-top: 1px dashed var(--border);
     display: flex; justify-content: space-between; font-size: 10pt; color: var(--muted);
   }
-  .toc-line { display: flex; align-items: baseline; gap: 6px; font-size: 10.5pt; margin: 3px 0; }
-  .toc-dots { flex: 1; border-bottom: 1px dotted var(--muted); margin-bottom: 3px; }
   .svg-stage {
     flex: 1; overflow: auto; display: flex; align-items: center; justify-content: center;
     padding: 14px; background: var(--paper);
   }
   .svg-stage svg { max-width: 100%; height: auto; }
   .form-grid {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
     gap: 8px; padding: 10px; border-bottom: 1px solid var(--border); background: var(--surface);
   }
   .field { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--muted); }
   .metric-grid {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
     gap: 8px; margin-bottom: 12px;
   }
   .metric-card {
@@ -208,10 +221,15 @@
     border-top: 4px solid var(--accent); border-radius: 6px; padding: 10px; font-size: 12.5px;
   }
   .modal-backdrop {
-    display: none; position: fixed; inset: 0; background: rgba(10,16,26,0.55);
+    display: none; position: fixed; inset: 0; background: rgba(10,16,26,0.58);
     z-index: 999; align-items: center; justify-content: center; padding: 16px;
   }
   .modal-backdrop.open { display: flex; }
+  .lock-overlay {
+    display: none; position: fixed; inset: 0; background: rgba(12,18,28,0.92);
+    z-index: 2000; align-items: center; justify-content: center; padding: 16px;
+  }
+  .lock-overlay.open { display: flex; }
   .modal {
     background: var(--surface); color: var(--text); border: 1px solid var(--border);
     border-radius: 10px; max-width: 820px; width: 100%; max-height: 85vh;
@@ -238,7 +256,7 @@
     padding: 5px 14px; background: var(--surface); border-top: 1px solid var(--border);
     font-size: 11.5px; color: var(--muted); flex-wrap: wrap;
   }
-  @media (max-width: 960px) { .split { grid-template-columns: 1fr; } }
+  @media (max-width: 960px) { .split, .write-layout { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -261,14 +279,17 @@
       <option value="dark">Dark</option>
       <option value="sepia">Book Sepia</option>
     </select>
+    <button id="btnCipherGate" onclick="openCipherGateModal()" title="CipherGate Password Lock &amp; Vault">CipherGate</button>
+    <button id="btnShieldScan" onclick="openShieldScanModal()" title="ShieldScan Phishing &amp; Privacy Gate">ShieldScan</button>
+    <button id="btnCareKit" onclick="openCareKitModal()" title="CareKit Offline Doctor">CareKit</button>
     <button onclick="openModal('welcomeModal')">Welcome Hub</button>
     <button onclick="openModal('shortcutsModal')" title="Keyboard Shortcuts (?)">?</button>
-    <button class="primary" id="btnExportDocx" onclick="exportBinary('docx','manuscript.docx')">Export .docx</button>
+    <button class="primary" id="btnExportDocx" onclick="exportBinary('docx','manuscript.docx')">Export <span class="fmt-badge">.docx</span></button>
     <button onclick="exportBinary('odt','manuscript.odt')">.odt</button>
     <button onclick="exportBinary('pptx','slides.pptx')">.pptx</button>
     <button onclick="exportBinary('xlsx','data.xlsx')">.xlsx</button>
     <button onclick="exportBinary('epub','book.epub')">.epub</button>
-    <button onclick="exportText('latex','manuscript.tex')">.tex</button>
+    <button onclick="exportText('tex','manuscript.tex')">.tex</button>
     <button onclick="exportText('html','manuscript.html')">.html</button>
   </div>
 </header>
@@ -277,10 +298,10 @@
   <div class="presets">
     <strong style="color:var(--muted);">Workspace Focus:</strong>
     <button class="preset active" data-preset="full" onclick="applyPreset('full', this)">Full Studio</button>
-    <button class="preset" data-preset="academic" onclick="applyPreset('academic', this)">Academic &amp; LaTeX</button>
-    <button class="preset" data-preset="novel" onclick="applyPreset('novel', this)">Novel &amp; Scrivener</button>
-    <button class="preset" data-preset="data" onclick="applyPreset('data', this)">Data, SQL &amp; Notebooks</button>
-    <button class="preset" data-preset="office" onclick="applyPreset('office', this)">Office Suite</button>
+    <button class="preset" data-preset="academic" onclick="applyPreset('academic', this)">Academic &amp; Typeset Studio</button>
+    <button class="preset" data-preset="novel" onclick="applyPreset('novel', this)">QuillBinder &amp; Narrative</button>
+    <button class="preset" data-preset="data" onclick="applyPreset('data', this)">GridCalc · QueryForge · VectorPlot</button>
+    <button class="preset" data-preset="office" onclick="applyPreset('office', this)">Folio Canvas &amp; SlideCraft</button>
   </div>
   <div class="toolbar">
     <span style="color:var(--muted);">Font:</span>
@@ -293,31 +314,58 @@
 
 <nav class="subbar">
   <div class="tabs" id="mainTabs">
-    <button class="tab active" data-panel="write" data-presets="full,academic,novel,office">Write</button>
-    <button class="tab" data-panel="tables" data-presets="full,academic,office">Complex Tables</button>
-    <button class="tab" data-panel="diagrams" data-presets="full,academic,data">Mermaid &amp; SVG Annotator</button>
-    <button class="tab" data-panel="data" data-presets="full,academic,data,office">Data, Calc &amp; Charts</button>
-    <button class="tab" data-panel="planning" data-presets="full,novel">Plottr / Chronology / Corkboard</button>
-    <button class="tab" data-panel="slides" data-presets="full,academic,office">Slides</button>
-    <button class="tab" data-panel="refs" data-presets="full,academic">References (CSL 1.0.2)</button>
-    <button class="tab" data-panel="skills" data-presets="full,academic,novel,data">15 Offline AI Skills</button>
-    <button class="tab" data-panel="quality" data-presets="full,academic,novel,office">Privacy, Quality &amp; Print</button>
+    <button class="tab active" data-panel="write" data-presets="full,academic,novel,office">InkFlow &amp; Folio Canvas <span class="fmt-badge">.md/.docx</span></button>
+    <button class="tab" data-panel="typeset" data-presets="full,academic">Typeset Studio <span class="fmt-badge">.tex/.zip</span></button>
+    <button class="tab" data-panel="tables" data-presets="full,academic,office">TabulaPress</button>
+    <button class="tab" data-panel="diagrams" data-presets="full,academic,data">FlowSketch</button>
+    <button class="tab" data-panel="data" data-presets="full,academic,data,office">GridCalc · QueryForge · VectorPlot <span class="fmt-badge">.xlsx/.sqlite</span></button>
+    <button class="tab" data-panel="planning" data-presets="full,novel">ArcBoard &amp; QuillBinder <span class="fmt-badge">.scriv</span></button>
+    <button class="tab" data-panel="slides" data-presets="full,academic,office">SlideCraft <span class="fmt-badge">.pptx</span></button>
+    <button class="tab" data-panel="refs" data-presets="full,academic">CiteVault <span class="fmt-badge">.bib/.ris</span></button>
+    <button class="tab" data-panel="skills" data-presets="full,academic,novel,data">LocalMuse (15 Skills)</button>
+    <button class="tab" data-panel="quality" data-presets="full,academic,novel,office">StyleGuard · PressForge · CareKit</button>
   </div>
 </nav>
 
 <main>
-  <!-- 1. WRITE PANEL -->
+  <!-- 1. INKFLOW + FOLIO CANVAS + ATLAS EXPLORER -->
   <section id="panel-write" class="panel active">
-    <div class="split">
-      <div class="pane">
+    <div id="writeLayout" class="write-layout">
+      <!-- Atlas Explorer Sidebar -->
+      <aside id="atlasSidebar" class="pane">
         <div class="pane-head">
-          <span>Manuscript Source (Markdown / LaTeX / Short LOF-LOT / CriticMarkup)</span>
-          <span id="wordCount">0 words</span>
+          <span>Atlas Explorer</span>
+          <div class="toolbar">
+            <button onclick="refreshTree()" title="Refresh project tree">↻</button>
+            <button onclick="promptNewFolder()" title="Create folder">+Dir</button>
+            <button onclick="openModal('importModal')" title="PolyMorph Import">Import</button>
+          </div>
         </div>
         <div class="editor-ribbon">
+          <input type="text" id="activeFilePath" value="draft.md" placeholder="relative/path.md" style="flex:1;min-width:0;">
+          <button class="primary" onclick="saveCurrentFile()" title="Save via SafeLedger WAL">Save</button>
+        </div>
+        <div class="editor-ribbon">
+          <button onclick="promptRenameFile()">Rename</button>
+          <button onclick="promptDeleteFile()">Delete</button>
+        </div>
+        <div id="atlasTree" class="tree-list">Loading workspace tree...</div>
+      </aside>
+
+      <!-- InkFlow Source Pane -->
+      <div class="pane">
+        <div class="pane-head">
+          <span>InkFlow Source <span class="fmt-badge">.md/.tex/CriticMarkup</span></span>
+          <div class="toolbar">
+            <button onclick="toggleAtlasSidebar()">Atlas</button>
+            <span id="wordCount">0 words</span>
+          </div>
+        </div>
+        <div class="editor-ribbon">
+          <button id="btnInsertImage" class="primary" onclick="openModal('insertImageModal')" title="Insert local image or figure with LOF short heading">Insert Image / Picture</button>
           <button id="btnInlineCode" onclick="insertInlineCode()" title="Wrap selection in inline monospace code">Inline Code</button>
           <select id="codeLangPicker" title="Code Block Language (40 languages)"></select>
-          <button id="btnCodeBlock" class="primary" onclick="insertCodeBlock()" title="Insert 10pt monospace fenced code block">Code Block (10pt)</button>
+          <button id="btnCodeBlock" onclick="insertCodeBlock()" title="Insert 10pt monospace fenced code block">Code Block (10pt)</button>
           <button onclick="insertSnippet('\n<!-- toc -->\n<!-- lof -->\n<!-- lot -->\n')">+ TOC/LOF/LOT</button>
           <button onclick="insertSnippet('\n<!-- section:page-number roman start=1 -->\n')">+ Roman (i..N)</button>
           <button onclick="insertSnippet('\n<!-- section:page-number arabic start=1 -->\n')">+ Arabic (1..N)</button>
@@ -335,7 +383,7 @@
 
 ## Abstract
 
-This manuscript demonstrates **100% offline**, commercially-safe (`MIT OR Apache-2.0`) publishing with native OOXML equations, dot-leader TOC/LOF/LOT short captions, and 10 pt code blocks [@wolberg2026].
+This manuscript demonstrates **100% offline**, commercially-safe (`MIT OR Apache-2.0`) publishing across **InkFlow**, **Folio Canvas**, **Typeset Studio**, and **SafeLedger** with native OOXML equations, dot-leader TOC/LOF/LOT short captions, and 10 pt code blocks [@wolberg2026].
 
 <!-- section:page-number arabic start=1 -->
 
@@ -351,16 +399,16 @@ def f1_score(tp: int, fp: int, fn: int) -> float:
 ```
 
 <!-- lof: Multi-caller precision vs recall curve -->
-![Multi-caller precision vs recall curve showing consensus ensemble gain across 505 exomes.](data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="420" height="180"><rect width="420" height="180" fill="#f8fafc" stroke="#0072b2" stroke-width="2"/><text x="210" y="95" text-anchor="middle" font-size="14" fill="#1c2430">Vector Consensus Benchmark Figure</text></svg>)
+![Multi-caller precision vs recall curve showing consensus ensemble gain across 505 exomes.](data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="420" height="180"><rect width="420" height="180" fill="#f8fafc" stroke="#0072b2" stroke-width="2"/><text x="210" y="95" text-anchor="middle" font-size="14" fill="#1c2430">VectorPlot Consensus Benchmark Figure</text></svg>)
 
 <!-- section:landscape -->
 
-<!-- lot: Cohort benchmark metrics across CNV callers -->
-<!-- caption: Cohort benchmark metrics across CNV callers evaluated on 505 exomes with 95% confidence intervals. -->
+<!-- lot: Cohort benchmark metrics across callers -->
+<!-- caption: Cohort benchmark metrics across callers evaluated on 505 exomes with 95% confidence intervals. -->
 | \diagbox{Caller}{Metric} | Precision | Recall | F1 Score |
 | --- | --- | --- | --- |
-| ExomeDepth | 0.91 | 0.87 | 0.89 |
-| GATK-gCNV | 0.94 | 0.92 | 0.93 |
+| Caller A | 0.91 | 0.87 | 0.89 |
+| Caller B | 0.94 | 0.92 | 0.93 |
 | Consensus | 0.97 | 0.95 | 0.96 |
 
 <!-- section:portrait -->
@@ -369,9 +417,11 @@ def f1_score(tp: int, fp: int, fn: int) -> float:
 
 Wolberg, Y. A., Lombard, Z., & Hazelhurst, S. (2026). Exome CNV Consensus Workflow. Bioinformatics.</textarea>
       </div>
+
+      <!-- Folio Canvas Live Preview -->
       <div class="pane">
         <div class="pane-head">
-          <span>Preview</span>
+          <span>Folio Canvas Preview</span>
           <div class="toolbar">
             <select id="previewMode" onchange="refreshPreview()">
               <option value="semantic">Semantic Flow</option>
@@ -386,20 +436,59 @@ Wolberg, Y. A., Lombard, Z., & Hazelhurst, S. (2026). Exome CNV Consensus Workfl
     </div>
   </section>
 
-  <!-- 2. COMPLEX TABLE BUILDER -->
+  <!-- 2. TYPESET STUDIO (.tex / .zip dual-engine compiler) -->
+  <section id="panel-typeset" class="panel">
+    <div class="split">
+      <div class="pane">
+        <div class="pane-head">
+          <span>Typeset Studio — Multi-File LaTeX Compiler <span class="fmt-badge">.tex/.zip -> .docx/.pdf</span></span>
+        </div>
+        <div class="form-grid">
+          <label class="field">Project Path (relative to jailed workspace, `.` for root)
+            <input type="text" id="thesisPath" value=".">
+          </label>
+          <label class="field">Output Mode
+            <select id="thesisMode">
+              <option value="inspect">Inspect Parts &amp; Bibliography (Read-Only)</option>
+              <option value="docx">Compile Full .docx</option>
+              <option value="split_docx">Compile Split Chapter .docx Files</option>
+              <option value="pdf">Compile Isolated PDF (pdflatex/biber)</option>
+            </select>
+          </label>
+          <label class="field">Output Subdirectory (optional, jailed inside workspace)
+            <input type="text" id="thesisOutDir" placeholder="e.g. build_out">
+          </label>
+          <div class="field" style="justify-content:flex-end;">
+            <button class="primary" onclick="runTypesetStudio()">Run Typeset Studio</button>
+          </div>
+        </div>
+        <div class="preview">
+          <p><strong>Strictly Read-Only on Source:</strong> Typeset Studio resolves <code>\input</code>/<code>\include</code> trees with cycle &amp; anti-billion-laughs macro caps, builds Harvard Consolidated References, and splits doctoral books into Roman Front Matter, Arabic Chapters, Consolidated References, and Appendices.</p>
+          <p>For external project folders outside the Studio workspace, run the CLI command:</p>
+          <pre>hey-ho thesis &lt;dir_or_zip_or_tex&gt; --out-dir &lt;out&gt; --docx --split-docx --pdf</pre>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="pane-head"><span>Typeset Studio Build Report</span></div>
+        <div id="thesisOutput" class="preview">Configure a workspace project path and click "Run Typeset Studio".</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. TABULAPRESS (COMPLEX TABLE BUILDER) -->
   <section id="panel-tables" class="panel">
     <div class="split">
       <div class="pane">
         <div class="pane-head">
-          <span>Complex Booktabs Table Builder (colspan / rowspan / \diagbox / Panel A-C / footnotes)</span>
-          <button class="primary" onclick="insertComplexTable()">Insert into Manuscript</button>
+          <span>TabulaPress — Booktabs Table Builder <span class="fmt-badge">colspan/rowspan/\diagbox</span></span>
+          <button class="primary" onclick="insertComplexTable()">Insert into InkFlow</button>
         </div>
         <div class="form-grid">
           <label class="field">LOT Short Heading
             <input type="text" id="tblShortCap" value="Cohort caller accuracy summary">
           </label>
           <label class="field">Full Detailed Table Caption
-            <input type="text" id="tblFullCap" value="Cohort caller accuracy summary comparing precision, recall, and F1 across Panel A (UK) and Panel B (Africa).">
+            <input type="text" id="tblFullCap" value="Cohort caller accuracy summary comparing precision, recall, and F1 across Panel A and Panel B.">
           </label>
           <label class="field">Diagonal Top-Left (\diagbox Row|Col)
             <input type="text" id="tblDiag" value="Caller|Metric">
@@ -412,34 +501,34 @@ Wolberg, Y. A., Lombard, Z., & Hazelhurst, S. (2026). Exome CNV Consensus Workfl
           </label>
         </div>
         <textarea id="tblCsvInput" oninput="previewComplexTable()">Header,Precision,Recall,F1
-ExomeDepth,0.91,0.87,0.89
-GATK-gCNV,0.94,0.92,0.93
+Caller A,0.91,0.87,0.89
+Caller B,0.94,0.92,0.93
 Consensus,0.97,0.95,0.96</textarea>
       </div>
       <div class="pane">
-        <div class="pane-head"><span>Generated Markdown + LaTeX Booktabs Preview</span></div>
+        <div class="pane-head"><span>TabulaPress Generated Source</span></div>
         <div id="tblBuilderPreview" class="preview"></div>
       </div>
     </div>
   </section>
 
-  <!-- 3. MERMAID & SVG FIGURE ANNOTATOR -->
+  <!-- 4. FLOWSKETCH (DIAGRAMS & SVG ANNOTATOR) -->
   <section id="panel-diagrams" class="panel">
     <div class="split">
       <div class="pane">
         <div class="pane-head">
-          <span>Mermaid Compiler &amp; Interactive SVG Figure Annotator (7 MIT Stencils)</span>
+          <span>FlowSketch — Diagrams &amp; Vector Figure Annotator <span class="fmt-badge">.svg</span></span>
           <div class="toolbar">
-            <button onclick="renderMermaid()">Render Mermaid</button>
+            <button onclick="renderMermaid()">Render Diagram</button>
             <button class="primary" onclick="renderAnnotatedSvg()">Render Annotated SVG</button>
           </div>
         </div>
         <div class="form-grid">
           <label class="field">LOF Short Heading
-            <input type="text" id="figShortCap" value="Annotated genomic workflow schematic">
+            <input type="text" id="figShortCap" value="Annotated workflow schematic">
           </label>
           <label class="field">Full Detailed Figure Caption
-            <input type="text" id="figFullCap" value="Annotated genomic workflow schematic with panel badges, scale bar, and MIT scientific stencils.">
+            <input type="text" id="figFullCap" value="Annotated workflow schematic with panel badges, scale bar, and MIT scientific stencils.">
           </label>
           <label class="field">Add MIT Scientific Stencil
             <select id="stencilPicker">
@@ -465,23 +554,23 @@ Consensus,0.97,0.95,0.96</textarea>
   "items": [
     {"type": "panel_badge", "id": "pA", "letter": "A", "x": 14, "y": 14},
     {"type": "stencil", "id": "s1", "stencil": "dna_helix", "x": 40, "y": 80, "scale": 1.1},
-    {"type": "arrow", "id": "a1", "x1": 120, "y1": 115, "x2": 220, "y2": 115, "label": "BAM/CRAM"},
+    {"type": "arrow", "id": "a1", "x1": 120, "y1": 115, "x2": 220, "y2": 115, "label": "Input"},
     {"type": "stencil", "id": "s2", "stencil": "pipeline_node", "x": 230, "y": 85, "scale": 1.1},
     {"type": "bezier", "id": "b1", "x0": 310, "y0": 115, "cx1": 360, "cy1": 50, "cx2": 410, "cy2": 180, "x1": 460, "y1": 115, "dashed": true},
     {"type": "stencil", "id": "s3", "stencil": "database", "x": 470, "y": 85, "scale": 1.1},
-    {"type": "text", "id": "t1", "x": 40, "y": 210, "text": "Pure-Rust Zero-Cloud CNV Pipeline", "bold": true},
+    {"type": "text", "id": "t1", "x": 40, "y": 210, "text": "Pure-Rust Zero-Cloud Publishing Pipeline", "bold": true},
     {"type": "scale_bar", "id": "sb1", "x": 460, "y": 290, "length_px": 100, "label": "50 kb"}
   ]
 }</textarea>
-        <div class="pane-head"><span>Mermaid Source</span></div>
+        <div class="pane-head"><span>FlowSketch Graph Source</span></div>
         <textarea id="mmdInput" style="flex:0.45;">flowchart TD
   A[Exome Input] --> B(Consensus Callers)
-  B --> C[CatBoost Filter]
+  B --> C[Classifier Filter]
   C --> D{Clinical Sign-Off}</textarea>
       </div>
       <div class="pane">
         <div class="pane-head">
-          <span>Vector SVG Stage</span>
+          <span>FlowSketch Vector Stage</span>
           <button onclick="downloadSvg('mmdStage','figure.svg')">Download .svg</button>
         </div>
         <div id="mmdStage" class="svg-stage"></div>
@@ -489,12 +578,12 @@ Consensus,0.97,0.95,0.96</textarea>
     </div>
   </section>
 
-  <!-- 4. DATA, CALC, CHARTS & NOTEBOOKS -->
+  <!-- 5. GRIDCALC + QUERYFORGE + VECTORPLOT -->
   <section id="panel-data" class="panel">
     <div class="split">
       <div class="pane">
         <div class="pane-head">
-          <span>CSV / Calc Formula Evaluator / Pivot / Okabe-Ito Charts</span>
+          <span>GridCalc &amp; VectorPlot <span class="fmt-badge">.xlsx/.csv</span></span>
           <div class="toolbar">
             <select id="chartKind">
               <option value="bar">Bar Chart</option>
@@ -502,48 +591,60 @@ Consensus,0.97,0.95,0.96</textarea>
               <option value="scatter">Scatter Plot</option>
               <option value="roc">ROC Curve</option>
             </select>
-            <button class="primary" onclick="renderChart()">Render SVG</button>
+            <button class="primary" onclick="renderChart()">Render VectorPlot</button>
             <button onclick="exportBinary('xlsx','data.xlsx')">Export .xlsx</button>
           </div>
         </div>
         <div class="form-grid">
-          <label class="field">LOF Short Heading (Chart)
+          <label class="field">LOF Short Heading
             <input type="text" id="chartShortCap" value="Caller F1 comparison chart">
           </label>
           <label class="field">Full Detailed Chart Caption
-            <input type="text" id="chartFullCap" value="Empirical F1 comparison across exome CNV callers using the Okabe-Ito colorblind-safe palette.">
+            <input type="text" id="chartFullCap" value="Empirical F1 comparison across callers using the Okabe-Ito colorblind-safe palette.">
           </label>
-          <label class="field">Calc Formula (=XLOOKUP / SUMIFS / FILTER / SORT / UNIQUE)
+          <label class="field">GridCalc Formula
             <input type="text" id="calcFormula" value="=AVERAGE(D2:D5)">
           </label>
           <div class="field" style="justify-content:flex-end;">
-            <button onclick="runCalcFormula()">Evaluate Formula</button>
+            <button onclick="runCalcFormula()">Evaluate GridCalc</button>
             <button onclick="insertChartWithLof()">Insert Chart w/ LOF</button>
           </div>
         </div>
-        <textarea id="csvInput">Caller,Cohort,Precision,F1
-CANOES,UK,0.84,0.81
-ExomeDepth,UK,0.91,0.89
-GATK-gCNV,AFR,0.94,0.93
+        <textarea id="csvInput" style="flex:0.55;">Caller,Cohort,Precision,F1
+Caller A,UK,0.84,0.81
+Caller B,UK,0.91,0.89
+Caller C,AFR,0.94,0.93
 Consensus,AFR,0.97,0.96</textarea>
+        <div class="pane-head"><span>QueryForge — Read-Only SQLite Browser <span class="fmt-badge">.sqlite/.db</span></span></div>
+        <div class="form-grid">
+          <label class="field">Workspace DB Path
+            <input type="text" id="sqlDbPath" placeholder="data/benchmarks.sqlite">
+          </label>
+          <label class="field">Read-Only SELECT Query
+            <input type="text" id="sqlQuery" value="SELECT name FROM sqlite_master WHERE type='table';">
+          </label>
+          <div class="field" style="justify-content:flex-end;">
+            <button onclick="runQueryForge()">Run QueryForge</button>
+          </div>
+        </div>
       </div>
       <div class="pane">
         <div class="pane-head">
-          <span>Chart SVG &amp; Calc Formula Result</span>
+          <span>VectorPlot SVG, GridCalc &amp; QueryForge Output</span>
           <button onclick="downloadSvg('chartStage','chart.svg')">Download .svg</button>
         </div>
-        <div id="calcOutput" style="padding:8px 12px;border-bottom:1px solid var(--border);font-size:12.5px;background:var(--surface-alt);">Formula output will appear here.</div>
+        <div id="calcOutput" style="padding:8px 12px;border-bottom:1px solid var(--border);font-size:12.5px;background:var(--surface-alt);">GridCalc / QueryForge output appears here.</div>
         <div id="chartStage" class="svg-stage"></div>
       </div>
     </div>
   </section>
 
-  <!-- 5. PLANNING: PLOTTR / AEON CHRONOLOGY / WORLD BIBLE / CORKBOARD -->
+  <!-- 6. ARCBOARD, CASTBOOK & QUILLBINDER -->
   <section id="panel-planning" class="panel">
     <div class="split">
       <div class="pane">
         <div class="pane-head">
-          <span>Plottr Timeline, Aeon Chronology &amp; World Bible (JSON)</span>
+          <span>ArcBoard Timeline, CastBook &amp; QuillBinder Corkboard <span class="fmt-badge">.scriv/.json</span></span>
           <button class="primary" onclick="checkChronologyParadoxes()">Detect Ages &amp; Paradoxes</button>
         </div>
         <textarea id="planningJson">{
@@ -570,18 +671,18 @@ Consensus,AFR,0.97,0.96</textarea>
 }</textarea>
       </div>
       <div class="pane">
-        <div class="pane-head"><span>Chronology Paradox Audit &amp; Corkboard View</span></div>
-        <div id="planningOutput" class="preview">Click "Detect Ages &amp; Paradoxes" to run Aeon Chronology checks and render Corkboard cards.</div>
+        <div class="pane-head"><span>ArcBoard Paradox Audit &amp; QuillBinder Corkboard</span></div>
+        <div id="planningOutput" class="preview">Click "Detect Ages &amp; Paradoxes" to run chronology checks and render QuillBinder cards.</div>
       </div>
     </div>
   </section>
 
-  <!-- 6. SLIDES -->
+  <!-- 7. SLIDECRAFT -->
   <section id="panel-slides" class="panel">
     <div class="split">
       <div class="pane">
         <div class="pane-head">
-          <span>Slide Deck Markdown (split on ---, add Note: speaker notes)</span>
+          <span>SlideCraft Deck Source (split on ---, add Note: speaker notes) <span class="fmt-badge">.pptx</span></span>
           <button class="primary" onclick="exportBinary('pptx','slides.pptx')">Export .pptx</button>
         </div>
         <textarea id="slideInput"># Hey-Ho Studio
@@ -591,19 +692,19 @@ Note: Welcome the audience and emphasize zero external dependencies.
 
 ---
 
-## Benchmarks &amp; Architecture
+## Architecture Highlights
 
-| Component | Standard | Status |
+| Module | Standard | Status |
 | --- | --- | --- |
-| Word | ECMA-376 + OMML + TC | Native Rust |
-| ODT | OASIS ODF 1.2 | Native Rust |
-| Vault | PBKDF2-600k + HMAC | Native Rust |
+| Folio Canvas | ECMA-376 + OMML + TC | Native Rust |
+| Typeset Studio | Dual PDF / Split DOCX | Native Rust |
+| CipherGate | PBKDF2-600k + HMAC | Native Rust |
 
-Note: Highlight 10pt monospace code blocks and dot-leader TOC/LOF/LOT.</textarea>
+Note: Highlight SafeLedger WAL crash safety and ShieldScan pre-export protection.</textarea>
       </div>
       <div class="pane">
         <div class="pane-head">
-          <span>Slide Deck Preview</span>
+          <span>SlideCraft Preview</span>
           <span id="slideCounter">0 slides</span>
         </div>
         <div id="slidePreview" class="preview"></div>
@@ -611,12 +712,12 @@ Note: Highlight 10pt monospace code blocks and dot-leader TOC/LOF/LOT.</textarea
     </div>
   </section>
 
-  <!-- 7. REFERENCES (CSL 1.0.2) -->
+  <!-- 8. CITEVAULT -->
   <section id="panel-refs" class="panel">
     <div class="split">
       <div class="pane">
         <div class="pane-head">
-          <span>BibTeX / RIS -> Offline CSL 1.0.2 (6 Styles)</span>
+          <span>CiteVault — Offline CSL 1.0.2 Bibliography <span class="fmt-badge">.bib/.ris</span></span>
           <div class="toolbar">
             <select id="bibStyle">
               <option value="apa7">APA 7</option>
@@ -626,7 +727,7 @@ Note: Highlight 10pt monospace code blocks and dot-leader TOC/LOF/LOT.</textarea
               <option value="chicago">Chicago</option>
               <option value="harvard">Harvard</option>
             </select>
-            <button class="primary" onclick="runCsl()">Format CSL 1.0.2</button>
+            <button class="primary" onclick="runCsl()">Format CiteVault</button>
           </div>
         </div>
         <textarea id="bibInput">@article{wolberg2026,
@@ -637,23 +738,22 @@ Note: Highlight 10pt monospace code blocks and dot-leader TOC/LOF/LOT.</textarea
   volume = {42},
   number = {3},
   pages = {101--114},
-  doi = {https://doi.org/10.1093/bioinformatics/btaf001},
-  mendeley-groups = {PhD}
+  doi = {https://doi.org/10.1093/bioinformatics/btaf001}
 }</textarea>
       </div>
       <div class="pane">
-        <div class="pane-head"><span>Formatted CSL 1.0.2 Bibliography &amp; In-Text Citations</span></div>
+        <div class="pane-head"><span>CiteVault Formatted Bibliography &amp; Duplicate Check</span></div>
         <div id="bibOutput" class="preview"></div>
       </div>
     </div>
   </section>
 
-  <!-- 8. 15 OFFLINE AI SKILLS & NUMBER GUARD -->
+  <!-- 9. LOCALMUSE (15 OFFLINE AI SKILLS) -->
   <section id="panel-skills" class="panel">
     <div class="split">
       <div class="pane">
         <div class="pane-head">
-          <span>15 Built-In Offline AI Skills (16 GB RAM-Safe Loopback Ollama)</span>
+          <span>LocalMuse — 15 Offline AI Skills (16 GB RAM-Safe Loopback Engine)</span>
           <div class="toolbar">
             <select id="skillSelect"></select>
             <select id="modelSelect">
@@ -661,47 +761,48 @@ Note: Highlight 10pt monospace code blocks and dot-leader TOC/LOF/LOT.</textarea
               <option value="phi4-mini" selected>phi4-mini (4 GB)</option>
               <option value="mistral:7b-instruct">mistral:7b-instruct (6 GB)</option>
             </select>
-            <button class="primary" onclick="runSkillPreview()">Build Map-Reduce Plan</button>
+            <button class="primary" onclick="runSkillPreview()">Run LocalMuse</button>
           </div>
         </div>
-        <div id="skillListView" class="preview" style="flex:0.55;border-bottom:1px solid var(--border);">Loading 15 skills...</div>
+        <div id="skillListView" class="preview" style="flex:0.55;border-bottom:1px solid var(--border);">Loading 15 LocalMuse skills...</div>
         <div class="pane-head">
-          <span>Number-Hallucination Guard &amp; CriticMarkup Patch</span>
+          <span>Zero-Fabrication Numeric Guard &amp; Tracked Patch</span>
           <button onclick="runNumberGuard()">Verify Numbers &amp; Diff</button>
         </div>
         <textarea id="candidateProse" style="flex:0.45;">Across 505 exomes, Consensus achieved precision 0.97 and recall 0.95 (F1 0.96).</textarea>
       </div>
       <div class="pane">
-        <div class="pane-head"><span>Skill Execution Plan, Number Guard &amp; Tracked-Change Patch</span></div>
-        <div id="skillOutput" class="preview">Select any of the 15 offline skills or click "Verify Numbers &amp; Diff".</div>
+        <div class="pane-head"><span>LocalMuse Plan, Numeric Guard &amp; CriticMarkup Patch</span></div>
+        <div id="skillOutput" class="preview">Select any of the 15 LocalMuse skills or click "Verify Numbers &amp; Diff".</div>
       </div>
     </div>
   </section>
 
-  <!-- 9. PRIVACY PRE-FLIGHT, QUALITY LINTER, AUDIT & SPINE CALCULATOR -->
+  <!-- 10. STYLEGUARD, PRESSFORGE, SHIELDSCAN & CAREKIT -->
   <section id="panel-quality" class="panel">
     <div class="split">
       <div class="pane">
         <div class="pane-head">
-          <span>Privacy Pre-Flight (100% Redaction) &amp; Quality Linter</span>
+          <span>StyleGuard, ShieldScan &amp; PressForge Pre-Flight</span>
           <div class="toolbar">
             <select id="lintLocale">
               <option value="gb">en-GB</option>
               <option value="us">en-US</option>
             </select>
-            <button class="primary" onclick="runPrivacyScan()">Privacy Scan</button>
-            <button onclick="runLint()">Lint Prose</button>
+            <button class="primary" onclick="runLint()">StyleGuard Lint</button>
+            <button onclick="runShieldCombined()">ShieldScan</button>
             <button onclick="runAudit()">Audit .docx</button>
+            <button onclick="runCareKitPanel()">CareKit Doctor</button>
           </div>
         </div>
         <div class="form-grid">
-          <label class="field">Spine Pages
+          <label class="field">PressForge Pages
             <input type="number" id="spinePages" value="300" min="24" max="828">
           </label>
-          <label class="field">Print Vendor
+          <label class="field">Print Spec Profile
             <select id="spineVendor">
-              <option value="kdp">KDP</option>
-              <option value="ingramspark">IngramSpark</option>
+              <option value="standard_pod">Trade Paperback (0.125" bleed)</option>
+              <option value="library_pod">Distribution Print (0.125" bleed)</option>
             </select>
           </label>
           <label class="field">Paper Stock
@@ -713,18 +814,170 @@ Note: Highlight 10pt monospace code blocks and dot-leader TOC/LOF/LOT.</textarea
             </select>
           </label>
           <div class="field" style="justify-content:flex-end;">
-            <button onclick="runSpineCalc()">Calculate Spine &amp; Bleed</button>
+            <button onclick="runSpineCalc()">PressForge Spine</button>
           </div>
         </div>
-        <div id="lintResults" class="preview">Run Privacy Scan, Prose Lint, or Spine Calculator.</div>
+        <div id="lintResults" class="preview">Run StyleGuard Lint, ShieldScan, PressForge Spine, or CareKit Doctor.</div>
       </div>
       <div class="pane">
-        <div class="pane-head"><span>Redacted Privacy Report / OpenXML Parity Audit / Print Spec</span></div>
+        <div class="pane-head"><span>ShieldScan / OpenXML Parity / CareKit Report</span></div>
         <div id="auditResults" class="preview">Results appear here.</div>
       </div>
     </div>
   </section>
 </main>
+
+<!-- CIPHERGATE LOCK OVERLAY (CANNOT BE DISMISSED WHILE LOCKED) -->
+<div class="lock-overlay" id="cipherGateOverlay">
+  <div class="modal" style="max-width:440px;">
+    <div class="modal-head">
+      <span>CipherGate — Workspace Locked</span>
+    </div>
+    <div class="modal-body">
+      <p>This workspace is protected by <strong>CipherGate</strong> (600,000-iteration PBKDF2-HMAC-SHA256).</p>
+      <div id="gateOverlayHint" class="issue" style="display:none;"></div>
+      <div id="gateOverlayErr" class="issue err" style="display:none;"></div>
+      <label class="field" style="margin-bottom:10px;">Workspace Passphrase
+        <input type="password" id="gateUnlockPass" placeholder="Enter workspace passphrase" autocomplete="current-password">
+      </label>
+      <button class="primary" style="width:100%;" onclick="submitGateUnlock()">Unlock CipherGate</button>
+    </div>
+  </div>
+</div>
+
+<!-- CIPHERGATE MANAGEMENT MODAL -->
+<div class="modal-backdrop" id="cipherGateModal">
+  <div class="modal" style="max-width:560px;">
+    <div class="modal-head">
+      <span>CipherGate — Password Lock &amp; Vault Security</span>
+      <button onclick="closeModal('cipherGateModal')">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <div id="gateModalStatus" class="issue ok">Checking CipherGate status...</div>
+      <div id="gateEnableBox">
+        <h4>Enable CipherGate Protection</h4>
+        <div class="form-grid" style="border:0;padding:0 0 8px 0;">
+          <label class="field">Passphrase (min 8 chars)
+            <input type="password" id="gateNewPass" autocomplete="new-password">
+          </label>
+          <label class="field">Optional Hint (non-sensitive)
+            <input type="text" id="gateNewHint" placeholder="e.g. Lab notebook phrase">
+          </label>
+        </div>
+        <button class="primary" onclick="enableCipherGate()">Enable CipherGate</button>
+      </div>
+      <div id="gateActiveBox" style="display:none;">
+        <div class="toolbar" style="margin-bottom:12px;">
+          <button class="primary" onclick="lockCipherGateNow()">Lock Session Now</button>
+        </div>
+        <h4>Rotate Passphrase</h4>
+        <div class="form-grid" style="border:0;padding:0 0 8px 0;">
+          <label class="field">Current Passphrase
+            <input type="password" id="gateCurPass">
+          </label>
+          <label class="field">New Passphrase
+            <input type="password" id="gateRotPass">
+          </label>
+          <label class="field">New Hint
+            <input type="text" id="gateRotHint">
+          </label>
+        </div>
+        <button onclick="rotateCipherGatePass()">Change Passphrase</button>
+        <hr style="border:0;border-top:1px solid var(--border);margin:14px 0;">
+        <h4>Disable CipherGate</h4>
+        <div class="toolbar">
+          <input type="password" id="gateDisablePass" placeholder="Current passphrase" style="flex:1;">
+          <button class="danger" onclick="disableCipherGate()">Disable Gate</button>
+        </div>
+      </div>
+      <div id="gateModalMsg" style="margin-top:10px;"></div>
+    </div>
+  </div>
+</div>
+
+<!-- SHIELDSCAN PHISHING & PRIVACY MODAL -->
+<div class="modal-backdrop" id="shieldScanModal">
+  <div class="modal">
+    <div class="modal-head">
+      <span>ShieldScan — Anti-Phishing, Deceptive Link &amp; Privacy Gate</span>
+      <button onclick="closeModal('shieldScanModal')">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <p>Scans for mismatched visible/target URLs, Punycode/IDN homographs, credential-stuffed URLs, raw IP literals, dangerous URI schemes, and 100% redacted secrets/PII.</p>
+      <div class="toolbar" style="margin-bottom:10px;">
+        <button class="primary" onclick="runShieldScanModal('manuscript')">Scan Active InkFlow Manuscript</button>
+        <button onclick="runShieldScanModal('custom')">Scan Custom Input Below</button>
+      </div>
+      <textarea id="shieldCustomInput" style="height:90px;border:1px solid var(--border);border-radius:6px;margin-bottom:10px;" placeholder="Paste text or links to audit with ShieldScan..."></textarea>
+      <div id="shieldModalResults">Click a scan button to audit links and secrets.</div>
+    </div>
+  </div>
+</div>
+
+<!-- CAREKIT DOCTOR MODAL -->
+<div class="modal-backdrop" id="careKitModal">
+  <div class="modal">
+    <div class="modal-head">
+      <span>CareKit — Offline Workspace Doctor &amp; SafeLedger Diagnostics</span>
+      <button onclick="closeModal('careKitModal')">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <div class="toolbar" style="margin-bottom:10px;">
+        <button class="primary" onclick="loadCareKitDoctor('careKitResults')">Refresh CareKit Diagnostics</button>
+      </div>
+      <div id="careKitResults">Running CareKit offline checks...</div>
+    </div>
+  </div>
+</div>
+
+<!-- INSERT IMAGE / PICTURE MODAL -->
+<div class="modal-backdrop" id="insertImageModal">
+  <div class="modal" style="max-width:540px;">
+    <div class="modal-head">
+      <span>Insert Image / Picture into InkFlow</span>
+      <button onclick="closeModal('insertImageModal')">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <label class="field" style="margin-bottom:8px;">Upload Local Image (.png, .jpg, .svg — saved safely inside workspace <code>assets/</code>)
+        <input type="file" id="imgFileInput" accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml">
+      </label>
+      <label class="field" style="margin-bottom:8px;">Or Existing Workspace Relative Path
+        <input type="text" id="imgRelPath" placeholder="e.g. figures/fig1.svg">
+      </label>
+      <label class="field" style="margin-bottom:8px;">LOF Short Heading (8–14 words)
+        <input type="text" id="imgShortCap" placeholder="Consensus benchmark figure">
+      </label>
+      <label class="field" style="margin-bottom:12px;">Full Figure Caption / Alt Text
+        <input type="text" id="imgFullCap" placeholder="Detailed figure legend...">
+      </label>
+      <div class="toolbar">
+        <button class="primary" onclick="submitInsertImage()">Insert into InkFlow</button>
+      </div>
+      <div id="insertImageStatus" style="margin-top:8px;font-size:12px;color:var(--muted);"></div>
+    </div>
+  </div>
+</div>
+
+<!-- POLYMORPH IMPORT MODAL -->
+<div class="modal-backdrop" id="importModal">
+  <div class="modal" style="max-width:540px;">
+    <div class="modal-head">
+      <span>PolyMorph — Universal Multi-Format Importer</span>
+      <button onclick="closeModal('importModal')">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <p>Import <code>.docx</code>, <code>.odt</code>, <code>.tex</code>, <code>.zip</code>, <code>.pptx</code>, <code>.xlsx</code>, <code>.csv</code>, <code>.epub</code>, <code>.html</code>, <code>.rtf</code>, <code>.ipynb</code>, <code>.bib</code>, or <code>.ris</code> cleanly into InkFlow.</p>
+      <label class="field" style="margin-bottom:8px;">Workspace Relative Path
+        <input type="text" id="importRelPath" placeholder="e.g. chapters/manuscript.docx">
+      </label>
+      <label class="field" style="margin-bottom:12px;">Or Pick Local File
+        <input type="file" id="importFileInput">
+      </label>
+      <button class="primary" onclick="runPolyMorphImport()">Import into InkFlow</button>
+      <div id="importStatus" style="margin-top:8px;font-size:12px;color:var(--muted);"></div>
+    </div>
+  </div>
+</div>
 
 <!-- WELCOME HUB MODAL -->
 <div class="modal-backdrop" id="welcomeModal">
@@ -734,27 +987,27 @@ Note: Highlight 10pt monospace code blocks and dot-leader TOC/LOF/LOT.</textarea
       <button onclick="closeModal('welcomeModal')">Close (Esc)</button>
     </div>
     <div class="modal-body">
-      <p>Choose a starter workspace template — 100% offline, pure Rust <code>std</code>, zero telemetry, <code>MIT OR Apache-2.0</code>.</p>
+      <p>Choose a starter workspace — 100% offline, pure Rust <code>std</code>, zero telemetry, <code>MIT OR Apache-2.0</code>.</p>
       <div class="card-grid">
         <div class="cork-card">
-          <strong>Academic Thesis &amp; LaTeX</strong>
+          <strong>Typeset Studio &amp; Folio Canvas</strong>
           <p>Roman front matter (i..N), Arabic chapters (1..N), OMML equations, dot-leader TOC/LOF/LOT short captions.</p>
-          <button class="primary" onclick="loadTemplate('academic')">Load Thesis Starter</button>
+          <button class="primary" onclick="loadTemplate('academic')">Open Academic Suite</button>
         </div>
         <div class="cork-card" style="border-top-color:var(--ok);">
-          <strong>Novel &amp; Scrivener</strong>
-          <p>Focus preset with Plottr timeline, Aeon Chronology age/paradox checks, World Bible, and Corkboard.</p>
-          <button class="primary" onclick="loadTemplate('novel')">Load Novel Starter</button>
+          <strong>QuillBinder &amp; ArcBoard</strong>
+          <p>Focus preset with ArcBoard timeline, CastBook chronology checks, and QuillBinder corkboard.</p>
+          <button class="primary" onclick="loadTemplate('novel')">Open Narrative Suite</button>
         </div>
         <div class="cork-card" style="border-top-color:var(--warn);">
-          <strong>Data, Calc &amp; Charts</strong>
-          <p>CSV table, Calc formulas (XLOOKUP/SUMIFS/FILTER), Okabe-Ito SVG charts with LOF short captions.</p>
-          <button class="primary" onclick="loadTemplate('data')">Open Data Studio</button>
+          <strong>GridCalc · QueryForge · VectorPlot</strong>
+          <p>Formula engine, read-only SQLite browser, and Okabe-Ito publication SVG charts.</p>
+          <button class="primary" onclick="loadTemplate('data')">Open Data Suite</button>
         </div>
         <div class="cork-card" style="border-top-color:#cc79a7;">
-          <strong>Slides &amp; Defence Deck</strong>
-          <p>Native PresentationML .pptx with Booktabs tables and presenter speaker notes.</p>
-          <button class="primary" onclick="loadTemplate('slides')">Open Slide Studio</button>
+          <strong>SlideCraft Deck Builder</strong>
+          <p>Native PresentationML <code>.pptx</code> with Booktabs tables and presenter speaker notes.</p>
+          <button class="primary" onclick="loadTemplate('slides')">Open SlideCraft</button>
         </div>
       </div>
     </div>
@@ -773,6 +1026,7 @@ Note: Highlight 10pt monospace code blocks and dot-leader TOC/LOF/LOT.</textarea
         <tr><th>Shortcut</th><th>Action</th></tr>
         <tr><td><code>?</code></td><td>Open Shortcut Cheat-Sheet</td></tr>
         <tr><td><code>Esc</code></td><td>Close active modal</td></tr>
+        <tr><td><code>Ctrl/Cmd + S</code></td><td>Save current file via SafeLedger</td></tr>
         <tr><td><code>Ctrl/Cmd + Shift + P</code></td><td>Toggle Paginated A4 Print Preview</td></tr>
         <tr><td><code>Ctrl/Cmd + `</code></td><td>Insert Inline Code</td></tr>
         <tr><td><code>Ctrl/Cmd + Shift + K</code></td><td>Insert 10 pt Code Block</td></tr>
@@ -805,7 +1059,7 @@ Note: Highlight 10pt monospace code blocks and dot-leader TOC/LOF/LOT.</textarea
 </div>
 
 <footer>
-  <span id="statusLine">Ready — 100% local pure-Rust engine.</span>
+  <span id="statusLine">Ready — 100% local pure-Rust engine (SafeLedger · CipherGate · ShieldScan).</span>
   <span>MIT OR Apache-2.0 · Zero External Dependencies · 10 pt Code Blocks</span>
 </footer>
 
@@ -813,6 +1067,7 @@ Note: Highlight 10pt monospace code blocks and dot-leader TOC/LOF/LOT.</textarea
 const $ = (id) => document.getElementById(id);
 let TYPO_DATA = null;
 let SKILLS_DATA = null;
+let WORKSPACE_LOCKED = false;
 
 function setStatus(msg) { $('statusLine').textContent = msg; }
 function escHtml(s) {
@@ -822,6 +1077,154 @@ function openModal(id) { $(id).classList.add('open'); }
 function closeModal(id) { $(id).classList.remove('open'); }
 function closeAllModals() {
   document.querySelectorAll('.modal-backdrop').forEach((m) => m.classList.remove('open'));
+}
+
+// Unified API fetch wrapper: injects X-HeyHo-Token on all mutating calls & handles 423 Locked
+async function apiFetch(url, opts = {}) {
+  const method = (opts.method || 'GET').toUpperCase();
+  const headers = Object.assign({}, opts.headers || {});
+  if (method === 'POST' || method === 'PUT' || method === 'DELETE') {
+    headers['X-HeyHo-Token'] = window.__HEYHO_TOKEN__ || '';
+  }
+  const res = await fetch(url, Object.assign({}, opts, { method, headers }));
+  if (res.status === 423) {
+    try {
+      const info = await res.clone().json();
+      showGateLockOverlay(info.hint || null);
+    } catch (_) {
+      showGateLockOverlay(null);
+    }
+  }
+  return res;
+}
+
+function showGateLockOverlay(hint) {
+  WORKSPACE_LOCKED = true;
+  if (hint) {
+    $('gateOverlayHint').textContent = 'Hint: ' + hint;
+    $('gateOverlayHint').style.display = 'block';
+  } else {
+    $('gateOverlayHint').style.display = 'none';
+  }
+  $('gateOverlayErr').style.display = 'none';
+  $('cipherGateOverlay').classList.add('open');
+  setTimeout(() => $('gateUnlockPass').focus(), 50);
+}
+
+function hideGateLockOverlay() {
+  WORKSPACE_LOCKED = false;
+  $('cipherGateOverlay').classList.remove('open');
+  $('gateUnlockPass').value = '';
+}
+
+async function submitGateUnlock() {
+  const pw = $('gateUnlockPass').value;
+  if (!pw) return;
+  const res = await apiFetch('/api/gate/unlock', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: pw })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.ok && data.unlocked) {
+    hideGateLockOverlay();
+    setStatus('CipherGate unlocked.');
+    await bootWorkspaceData();
+  } else {
+    $('gateOverlayErr').textContent = data.outcome === 'locked_out'
+      ? 'Locked out for ' + (data.remaining_secs || 0) + 's due to repeated wrong attempts.'
+      : 'Incorrect passphrase (failed attempts: ' + (data.failed_attempts || 1) + ').';
+    $('gateOverlayErr').style.display = 'block';
+  }
+}
+
+async function openCipherGateModal() {
+  openModal('cipherGateModal');
+  $('gateModalMsg').innerHTML = '';
+  const res = await apiFetch('/api/gate/status');
+  if (!res.ok) return;
+  const st = await res.json();
+  if (st.enabled) {
+    $('gateModalStatus').className = 'issue ok';
+    $('gateModalStatus').innerHTML = '<strong>CipherGate ENABLED</strong> · KDF: <code>' + escHtml(st.kdf) + '</code> (' + st.iterations + ' iters)' +
+      (st.hint ? ' · Hint: ' + escHtml(st.hint) : '');
+    $('gateEnableBox').style.display = 'none';
+    $('gateActiveBox').style.display = 'block';
+  } else {
+    $('gateModalStatus').className = 'issue';
+    $('gateModalStatus').textContent = 'CipherGate is currently disabled for this workspace.';
+    $('gateEnableBox').style.display = 'block';
+    $('gateActiveBox').style.display = 'none';
+  }
+}
+
+async function enableCipherGate() {
+  const password = $('gateNewPass').value;
+  const hint = $('gateNewHint').value.trim() || null;
+  const res = await apiFetch('/api/gate/enable', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password, hint })
+  });
+  const data = await res.json().catch(() => ({}));
+  $('gateNewPass').value = '';
+  if (res.ok) {
+    $('gateModalMsg').innerHTML = '<div class="issue ok">CipherGate enabled successfully.</div>';
+    await openCipherGateModal();
+  } else {
+    $('gateModalMsg').innerHTML = '<div class="issue err">' + escHtml(data.error || 'Failed to enable CipherGate') + '</div>';
+  }
+}
+
+async function lockCipherGateNow() {
+  const res = await apiFetch('/api/gate/lock', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}'
+  });
+  if (res.ok) {
+    closeModal('cipherGateModal');
+    const stRes = await apiFetch('/api/gate/status');
+    const st = await stRes.json().catch(() => ({}));
+    showGateLockOverlay(st.hint || null);
+    setStatus('Workspace locked via CipherGate.');
+  }
+}
+
+async function rotateCipherGatePass() {
+  const current_password = $('gateCurPass').value;
+  const new_password = $('gateRotPass').value;
+  const hint = $('gateRotHint').value.trim() || null;
+  const res = await apiFetch('/api/gate/passwd', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ current_password, new_password, hint })
+  });
+  const data = await res.json().catch(() => ({}));
+  $('gateCurPass').value = '';
+  $('gateRotPass').value = '';
+  if (res.ok) {
+    $('gateModalMsg').innerHTML = '<div class="issue ok">CipherGate passphrase rotated cleanly.</div>';
+  } else {
+    $('gateModalMsg').innerHTML = '<div class="issue err">' + escHtml(data.error || 'Rotation failed') + '</div>';
+  }
+}
+
+async function disableCipherGate() {
+  const password = $('gateDisablePass').value;
+  const res = await apiFetch('/api/gate/disable', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password })
+  });
+  const data = await res.json().catch(() => ({}));
+  $('gateDisablePass').value = '';
+  if (res.ok) {
+    $('gateModalMsg').innerHTML = '<div class="issue ok">CipherGate disabled.</div>';
+    await openCipherGateModal();
+  } else {
+    $('gateModalMsg').innerHTML = '<div class="issue err">' + escHtml(data.error || 'Disable failed') + '</div>';
+  }
 }
 
 function toRoman(num) {
@@ -839,7 +1242,7 @@ $('themeSelect').addEventListener('change', (e) => {
 $('localeSelect').addEventListener('change', async (e) => {
   const loc = e.target.value;
   try {
-    const res = await fetch('/api/i18n', {
+    const res = await apiFetch('/api/i18n', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ locale: loc })
@@ -850,7 +1253,6 @@ $('localeSelect').addEventListener('change', async (e) => {
       document.documentElement.setAttribute('dir', data.dir);
       if (data.strings) {
         if (data.strings.app_title) $('appTitle').textContent = data.strings.app_title;
-        if (data.strings.export_docx) $('btnExportDocx').textContent = data.strings.export_docx;
         if (data.strings.welcome_title) $('welcomeTitle').textContent = data.strings.welcome_title;
         if (data.strings.shortcuts_title) $('shortcutsTitle').textContent = data.strings.shortcuts_title;
       }
@@ -892,6 +1294,226 @@ function activateTab(panelName) {
 document.querySelectorAll('#mainTabs button.tab').forEach((btn) => {
   btn.addEventListener('click', () => activateTab(btn.dataset.panel));
 });
+
+// Atlas Explorer
+function toggleAtlasSidebar() {
+  $('writeLayout').classList.toggle('no-sidebar');
+}
+
+function renderTreeNodes(nodes, depth) {
+  let html = '';
+  for (const n of nodes) {
+    const pad = depth * 12;
+    if (n.kind === 'dir') {
+      html += '<div class="tree-dir" style="padding-inline-start:' + (pad + 6) + 'px;">📁 ' + escHtml(n.name) + '</div>';
+      if (n.children && n.children.length) html += renderTreeNodes(n.children, depth + 1);
+    } else {
+      const sel = $('activeFilePath').value === n.path ? ' selected' : '';
+      html += '<div class="tree-item' + sel + '" style="padding-inline-start:' + (pad + 8) + 'px;" onclick="openWorkspaceFile(\'' +
+        escHtml(n.path).replace(/'/g, '&#39;') + '\')"><span>📄 ' + escHtml(n.name) + '</span><small>' + n.bytes + 'B</small></div>';
+    }
+  }
+  return html;
+}
+
+async function refreshTree() {
+  const res = await apiFetch('/api/tree');
+  if (!res.ok) return;
+  const data = await res.json();
+  const entries = data.entries || [];
+  $('atlasTree').innerHTML = entries.length
+    ? renderTreeNodes(entries, 0)
+    : '<div style="padding:8px;color:var(--muted);">Workspace is empty. Save a file to begin.</div>';
+}
+
+async function openWorkspaceFile(relPath) {
+  const res = await apiFetch('/api/file?path=' + encodeURIComponent(relPath));
+  if (!res.ok) { setStatus('Open failed: ' + await res.text()); return; }
+  const data = await res.json();
+  $('activeFilePath').value = data.path;
+  $('mdInput').value = data.content || '';
+  refreshPreview();
+  refreshTree();
+  setStatus('Opened ' + data.path + ' (' + data.bytes + ' bytes).');
+}
+
+async function saveCurrentFile() {
+  const path = $('activeFilePath').value.trim();
+  if (!path) { setStatus('Enter a relative file path first.'); return; }
+  const res = await apiFetch('/api/save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path, content: $('mdInput').value })
+  });
+  if (!res.ok) { setStatus('Save rejected: ' + await res.text()); return; }
+  const data = await res.json();
+  refreshTree();
+  setStatus('SafeLedger WAL committed ' + data.path + ' (' + data.bytes + ' bytes).');
+}
+
+async function promptNewFolder() {
+  const p = prompt('New folder path (relative to workspace):', 'chapters');
+  if (!p) return;
+  const res = await apiFetch('/api/mkdir', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: p.trim() })
+  });
+  if (res.ok) { refreshTree(); setStatus('Created folder ' + p); }
+  else setStatus('Mkdir failed: ' + await res.text());
+}
+
+async function promptRenameFile() {
+  const from = $('activeFilePath').value.trim();
+  if (!from) return;
+  const to = prompt('Rename "' + from + '" to:', from);
+  if (!to || to === from) return;
+  const res = await apiFetch('/api/rename', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from, to: to.trim() })
+  });
+  if (res.ok) {
+    $('activeFilePath').value = to.trim();
+    refreshTree();
+    setStatus('Renamed ' + from + ' -> ' + to);
+  } else {
+    setStatus('Rename failed: ' + await res.text());
+  }
+}
+
+async function promptDeleteFile() {
+  const p = $('activeFilePath').value.trim();
+  if (!p || !confirm('Delete workspace file "' + p + '"?')) return;
+  const res = await apiFetch('/api/delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: p })
+  });
+  if (res.ok) { refreshTree(); setStatus('Deleted ' + p); }
+  else setStatus('Delete failed: ' + await res.text());
+}
+
+// Insert Image / Picture
+async function submitInsertImage() {
+  const shortCap = $('imgShortCap').value.trim();
+  const fullCap = $('imgFullCap').value.trim() || shortCap || 'Figure';
+  const fileEl = $('imgFileInput');
+  const relManual = $('imgRelPath').value.trim();
+
+  if (fileEl.files && fileEl.files.length > 0) {
+    const file = fileEl.files[0];
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    const content_base64 = btoa(bin);
+    const res = await apiFetch('/api/upload-image', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        filename: file.name,
+        content_base64,
+        short_caption: shortCap,
+        caption: fullCap
+      })
+    });
+    if (!res.ok) {
+      $('insertImageStatus').textContent = 'Upload error: ' + await res.text();
+      return;
+    }
+    const data = await res.json();
+    insertSnippet('\n' + data.markdown + '\n');
+    closeModal('insertImageModal');
+    refreshTree();
+    setStatus('Inserted uploaded figure ' + data.path + ' into InkFlow.');
+    return;
+  }
+
+  if (relManual) {
+    const snippet = (shortCap ? '\n<!-- lof: ' + shortCap + ' -->\n' : '\n') + '![' + fullCap + '](' + relManual + ')\n';
+    insertSnippet(snippet);
+    closeModal('insertImageModal');
+    setStatus('Inserted image reference ' + relManual + '.');
+  } else {
+    $('insertImageStatus').textContent = 'Pick a local image file or enter a workspace relative path.';
+  }
+}
+
+// PolyMorph Universal Import
+async function runPolyMorphImport() {
+  const rel = $('importRelPath').value.trim();
+  const fileEl = $('importFileInput');
+  let payload = null;
+  if (fileEl.files && fileEl.files.length > 0) {
+    const file = fileEl.files[0];
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    payload = { filename: file.name, content_base64: btoa(bin) };
+  } else if (rel) {
+    payload = { path: rel };
+  } else {
+    $('importStatus').textContent = 'Supply a workspace path or select a file.';
+    return;
+  }
+  const res = await apiFetch('/api/import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    $('importStatus').textContent = 'Import failed: ' + await res.text();
+    return;
+  }
+  const data = await res.json();
+  $('mdInput').value = data.markdown || '';
+  refreshPreview();
+  closeModal('importModal');
+  setStatus('PolyMorph imported [' + data.format + '] "' + data.title + '" into InkFlow.');
+}
+
+// Typeset Studio
+async function runTypesetStudio() {
+  const path = $('thesisPath').value.trim() || '.';
+  const mode = $('thesisMode').value;
+  const outDir = $('thesisOutDir').value.trim();
+  const payload = { path, mode };
+  if (outDir) payload.out_dir = outDir;
+
+  setStatus('Typeset Studio compiling...');
+  const res = await apiFetch('/api/thesis', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    $('thesisOutput').innerHTML = '<div class="issue err">' + escHtml(await res.text()) + '</div>';
+    return;
+  }
+  const ctype = res.headers.get('content-type') || '';
+  if (ctype.includes('wordprocessingml')) {
+    const blob = await res.blob();
+    triggerDownload(blob, 'typeset_compiled.docx');
+    $('thesisOutput').innerHTML = '<div class="issue ok">Compiled full .docx (' + blob.size + ' bytes) and started download.</div>';
+    setStatus('Typeset Studio exported full .docx.');
+    return;
+  }
+  const d = await res.json();
+  let html = '<div class="issue ok"><strong>' + escHtml(d.title || d.root_name) + '</strong> · Main: <code>' +
+    escHtml(d.main_tex) + '</code> · Files: ' + d.included_files_count + ' · Refs: ' + d.bibliography_count + '</div>';
+  if (d.written_files && d.written_files.length) {
+    html += '<h4>Written Outputs</h4><ul>' + d.written_files.map((f) => '<li><code>' + escHtml(f) + '</code></li>').join('') + '</ul>';
+    refreshTree();
+  }
+  if (d.parts && d.parts.length) {
+    html += '<h4>Logical Parts (' + d.parts.length + ')</h4><ul>' +
+      d.parts.map((p) => '<li><code>' + escHtml(p.slug) + '</code> — ' + escHtml(p.title) + ' (' + escHtml(p.kind) + ')</li>').join('') + '</ul>';
+  }
+  $('thesisOutput').innerHTML = html;
+  setStatus('Typeset Studio complete.');
+}
 
 function insertSnippet(snippet) {
   const ta = $('mdInput');
@@ -973,18 +1595,14 @@ async function refreshPreview() {
   $('wordCount').textContent = words + ' words';
   const mode = $('previewMode').value;
   try {
-    const res = await fetch('/api/export/html', {
+    const res = await apiFetch('/api/export', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ markdown: md, fragment: true })
+      body: JSON.stringify({ format: 'html', markdown: md, fragment: true })
     });
     if (res.ok) {
       const frag = await res.text();
-      if (mode === 'semantic') {
-        $('mdPreview').innerHTML = frag;
-      } else {
-        $('mdPreview').innerHTML = renderPaginatedHtml(md, frag, mode);
-      }
+      $('mdPreview').innerHTML = mode === 'semantic' ? frag : renderPaginatedHtml(md, frag, mode);
       return;
     }
   } catch (_) {}
@@ -1037,7 +1655,7 @@ function previewComplexTable() {
   md += '| ' + hdr.join(' | ') + ' |\n| ' + hdr.map(() => '---').join(' | ') + ' |\n';
   if (panel) md += '| ' + panel + ' |' + hdr.slice(1).map(() => ' ').join('|') + '|\n';
   for (const r of rows.slice(1)) md += '| ' + r.join(' | ') + ' |\n';
-  $('tblBuilderPreview').innerHTML = '<h3>Markdown / Word OOXML Source</h3><pre>' + escHtml(md) + '</pre>';
+  $('tblBuilderPreview').innerHTML = '<h3>TabulaPress Markdown / OOXML / Booktabs Source</h3><pre>' + escHtml(md) + '</pre>';
   return md;
 }
 
@@ -1046,7 +1664,7 @@ function insertComplexTable() {
   if (md) {
     insertSnippet('\n' + md + '\n');
     activateTab('write');
-    setStatus('Inserted complex table with LOT short heading & full caption.');
+    setStatus('Inserted TabulaPress table with LOT short heading.');
   }
 }
 
@@ -1058,11 +1676,11 @@ function addStencilToSpec() {
     spec.items.push({ type: 'stencil', id: 'st_' + (spec.items.length + 1), stencil: st, x: 60 + (spec.items.length * 40) % 450, y: 180, scale: 1.0 });
     $('annotSpecInput').value = JSON.stringify(spec, null, 2);
     renderAnnotatedSvg();
-  } catch (e) { setStatus('Invalid annotator JSON: ' + e.message); }
+  } catch (e) { setStatus('Invalid FlowSketch JSON: ' + e.message); }
 }
 
 async function renderAnnotatedSvg() {
-  const res = await fetch('/api/annotate', {
+  const res = await apiFetch('/api/annotate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: $('annotSpecInput').value
@@ -1070,7 +1688,7 @@ async function renderAnnotatedSvg() {
   if (!res.ok) { $('mmdStage').textContent = 'Error: ' + await res.text(); return; }
   const data = await res.json();
   $('mmdStage').innerHTML = data.svg;
-  setStatus('Annotated vector SVG rendered.');
+  setStatus('FlowSketch annotated SVG rendered.');
 }
 
 function insertAnnotatedFigure() {
@@ -1081,11 +1699,11 @@ function insertAnnotatedFigure() {
   const snippet = '\n<!-- lof: ' + shortCap + ' -->\n![' + fullCap + '](data:image/svg+xml;utf8,' + svg.replace(/\n+/g, '') + ')\n';
   insertSnippet(snippet);
   activateTab('write');
-  setStatus('Inserted annotated SVG figure with LOF short heading.');
+  setStatus('Inserted FlowSketch SVG figure with LOF short heading.');
 }
 
 async function renderMermaid() {
-  const res = await fetch('/api/mermaid', {
+  const res = await apiFetch('/api/mermaid', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ source: $('mmdInput').value, theme: $('themeSelect').value })
@@ -1093,11 +1711,11 @@ async function renderMermaid() {
   if (!res.ok) { $('mmdStage').textContent = 'Error: ' + await res.text(); return; }
   const data = await res.json();
   $('mmdStage').innerHTML = data.svg;
-  setStatus('Mermaid SVG compiled offline.');
+  setStatus('FlowSketch diagram compiled offline.');
 }
 
 async function renderChart() {
-  const res = await fetch('/api/chart', {
+  const res = await apiFetch('/api/chart', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ csv: $('csvInput').value, kind: $('chartKind').value, title: $('chartShortCap').value || 'Chart' })
@@ -1105,40 +1723,55 @@ async function renderChart() {
   if (!res.ok) { $('chartStage').textContent = 'Error: ' + await res.text(); return; }
   const data = await res.json();
   $('chartStage').innerHTML = data.svg;
-  setStatus('Okabe-Ito publication chart rendered.');
+  setStatus('VectorPlot chart rendered.');
 }
 
 function insertChartWithLof() {
   const svg = $('chartStage').innerHTML.trim();
   const shortCap = $('chartShortCap').value.trim();
   const fullCap = $('chartFullCap').value.trim() || shortCap;
-  if (!svg.startsWith('<svg')) { setStatus('Render a chart first.'); return; }
+  if (!svg.startsWith('<svg')) { setStatus('Render a VectorPlot chart first.'); return; }
   insertSnippet('\n<!-- lof: ' + shortCap + ' -->\n![' + fullCap + '](data:image/svg+xml;utf8,' + svg.replace(/\n+/g, '') + ')\n');
   activateTab('write');
-  setStatus('Inserted chart with LOF short heading & full caption.');
+  setStatus('Inserted VectorPlot chart with LOF short heading.');
 }
 
 async function runCalcFormula() {
-  const res = await fetch('/api/calc', {
+  const res = await apiFetch('/api/calc', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ csv: $('csvInput').value, formula: $('calcFormula').value })
   });
   if (!res.ok) { $('calcOutput').textContent = 'Error: ' + await res.text(); return; }
   const data = await res.json();
-  $('calcOutput').innerHTML = '<strong>' + escHtml($('calcFormula').value) + '</strong> = <code>' + escHtml(data.display) + '</code>';
-  setStatus('Calc formula evaluated offline.');
+  $('calcOutput').innerHTML = '<strong>GridCalc ' + escHtml($('calcFormula').value) + '</strong> = <code>' + escHtml(data.display) + '</code>';
+  setStatus('GridCalc formula evaluated offline.');
+}
+
+async function runQueryForge() {
+  const db_path = $('sqlDbPath').value.trim();
+  const sql = $('sqlQuery').value.trim();
+  if (!db_path) { $('calcOutput').textContent = 'Enter a workspace-relative .sqlite path.'; return; }
+  const res = await apiFetch('/api/sql', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ db_path, sql })
+  });
+  if (!res.ok) { $('calcOutput').innerHTML = '<span style="color:var(--err);">QueryForge error: ' + escHtml(await res.text()) + '</span>'; return; }
+  const data = await res.json();
+  $('calcOutput').innerHTML = '<strong>QueryForge:</strong> ' + data.row_count + ' row(s)<pre style="margin:6px 0 0 0;">' + escHtml(data.markdown) + '</pre>';
+  setStatus('QueryForge read-only SQLite query returned ' + data.row_count + ' row(s).');
 }
 
 async function checkChronologyParadoxes() {
-  const res = await fetch('/api/planning/paradoxes', {
+  const res = await apiFetch('/api/planning/paradoxes', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: $('planningJson').value
   });
   if (!res.ok) { $('planningOutput').textContent = 'Error: ' + await res.text(); return; }
   const data = await res.json();
-  let html = '<h3>Aeon Chronology Paradoxes (' + data.paradox_count + ')</h3>';
+  let html = '<h3>ArcBoard Chronology Audit (' + data.paradox_count + ' paradoxes)</h3>';
   if (data.paradox_count === 0) {
     html += '<div class="issue ok">Zero chronological paradoxes detected.</div>';
   } else {
@@ -1149,7 +1782,7 @@ async function checkChronologyParadoxes() {
   try {
     const ws = JSON.parse($('planningJson').value);
     if (ws.corkboard && ws.corkboard.length) {
-      html += '<h3>Corkboard (' + ws.corkboard.length + ' cards)</h3><div class="card-grid">';
+      html += '<h3>QuillBinder Corkboard (' + ws.corkboard.length + ' cards)</h3><div class="card-grid">';
       for (const c of ws.corkboard) {
         html += '<div class="cork-card" style="border-top-color:' + escHtml(c.label_color || '#0072B2') + '"><strong>' +
           escHtml(c.title) + '</strong><p>' + escHtml(c.synopsis || '') + '</p><small>' +
@@ -1159,7 +1792,7 @@ async function checkChronologyParadoxes() {
     }
   } catch (_) {}
   $('planningOutput').innerHTML = html;
-  setStatus('Chronology audit complete.');
+  setStatus('ArcBoard chronology audit complete.');
 }
 
 function renderSlidesPreview() {
@@ -1180,23 +1813,26 @@ function renderSlidesPreview() {
 }
 
 async function runCsl() {
-  const res = await fetch('/api/csl', {
+  const res = await apiFetch('/api/bib', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ source: $('bibInput').value, style: $('bibStyle').value })
   });
   if (!res.ok) { $('bibOutput').textContent = 'Error: ' + await res.text(); return; }
   const data = await res.json();
-  let html = '<h3>CSL 1.0.2 (' + escHtml(data.style) + ')</h3>';
+  let html = '<h3>CiteVault CSL 1.0.2 (' + escHtml(data.style) + ')</h3>';
   html += '<div class="issue ok">In-text sample: <strong>' + escHtml(data.in_text_sample || '') + '</strong></div><ol>';
   for (const item of data.formatted) html += '<li>' + escHtml(item) + '</li>';
   html += '</ol>';
+  if (data.duplicates && data.duplicates.length) {
+    html += '<h4>Potential Duplicates</h4>' + data.duplicates.map((d) => '<div class="issue">' + escHtml(d) + '</div>').join('');
+  }
   $('bibOutput').innerHTML = html;
-  setStatus('CSL 1.0.2 references formatted (' + data.count + ' entries).');
+  setStatus('CiteVault formatted ' + data.count + ' reference(s).');
 }
 
 async function runSkillPreview() {
-  const res = await fetch('/api/skills/prompt', {
+  const res = await apiFetch('/api/skills/prompt', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -1207,52 +1843,114 @@ async function runSkillPreview() {
   });
   if (!res.ok) { $('skillOutput').innerHTML = '<div class="issue err">' + escHtml(await res.text()) + '</div>'; return; }
   const data = await res.json();
-  $('skillOutput').innerHTML = '<div class="issue ok"><strong>Skill #' + data.skill_number + ': ' + escHtml(data.skill_name) + '</strong> · Model: <code>' +
-    escHtml(data.model) + '</code> · Map-Reduce Chunks: ' + data.chunk_count + '</div><pre>' + escHtml(data.system_prompt) + '</pre>';
-  setStatus('Built Map-Reduce plan for skill #' + data.skill_number + '.');
+  $('skillOutput').innerHTML = '<div class="issue ok"><strong>LocalMuse #' + data.skill_number + ': ' + escHtml(data.skill_name) + '</strong> · Model: <code>' +
+    escHtml(data.model) + '</code> · Chunks: ' + data.chunk_count + ' · Mode: ' + escHtml(data.mode) + '</div>' +
+    '<h4>System Prompt</h4><pre>' + escHtml(data.system_prompt) + '</pre>' +
+    '<h4>Output</h4><pre>' + escHtml(data.output) + '</pre>';
+  setStatus('LocalMuse skill #' + data.skill_number + ' complete.');
 }
 
 async function runNumberGuard() {
-  const res = await fetch('/api/skills/guard', {
+  const res = await apiFetch('/api/skills/guard', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       evidence: $('mdInput').value,
       prose: $('candidateProse').value,
-      original: 'Across 505 exomes, ExomeDepth achieved precision 0.91.',
+      original: 'Across 505 exomes, Caller A achieved precision 0.91.',
       revised: $('candidateProse').value
     })
   });
   if (!res.ok) { $('skillOutput').textContent = 'Error: ' + await res.text(); return; }
   const data = await res.json();
   $('skillOutput').innerHTML =
-    '<div class="issue ' + (data.guard.passed ? 'ok' : 'err') + '"><strong>Number-Hallucination Guard: ' +
+    '<div class="issue ' + (data.guard.passed ? 'ok' : 'err') + '"><strong>Zero-Fabrication Numeric Guard: ' +
     (data.guard.passed ? 'PASSED' : 'UNGROUNDED NUMBERS FOUND') + '</strong><br>Verified: ' +
     escHtml(data.guard.verified_numbers.join(', ')) + '<br>Ungrounded: ' +
     escHtml(data.guard.ungrounded_numbers.join(', ') || 'None') + '</div>' +
     '<h3>CriticMarkup Tracked-Change Patch</h3><pre>' + escHtml(data.critic_patch) + '</pre>';
-  setStatus('Number guard & CriticMarkup patch verified.');
+  setStatus('LocalMuse numeric guard verified.');
 }
 
-async function runPrivacyScan() {
-  const res = await fetch('/api/privacy', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: $('mdInput').value })
-  });
-  if (!res.ok) { $('auditResults').textContent = 'Error: ' + await res.text(); return; }
-  const r = await res.json();
-  let html = '<div class="issue ' + (r.passed ? 'ok' : 'err') + '"><strong>Privacy Pre-Flight: ' +
-    (r.passed ? 'CLEAN (0 findings)' : r.finding_count + ' redacted finding(s)') + '</strong></div>';
-  for (const f of r.findings) {
-    html += '<div class="issue err"><strong>[' + escHtml(f.category) + ']</strong> Line ' + f.line + ': <code>' + escHtml(f.redacted_context) + '</code></div>';
+// ShieldScan (Phishing + Privacy)
+function openShieldScanModal() {
+  openModal('shieldScanModal');
+  runShieldScanModal('manuscript');
+}
+
+async function renderShieldInto(text, targetElId) {
+  const [phRes, prRes] = await Promise.all([
+    apiFetch('/api/phishing', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text })
+    }),
+    apiFetch('/api/privacy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text })
+    })
+  ]);
+  let html = '';
+  if (phRes.ok) {
+    const ph = await phRes.json();
+    html += '<div class="issue ' + (ph.passed ? 'ok' : 'err') + '"><strong>ShieldScan Anti-Phishing: ' +
+      (ph.passed ? 'CLEAN (0 deceptive links)' : ph.finding_count + ' threat(s) detected') + '</strong></div>';
+    for (const f of ph.findings || []) {
+      html += '<div class="issue err"><strong>[' + escHtml(f.severity) + ' · ' + escHtml(f.category) + ']</strong> Line ' +
+        f.line + ': <code>' + escHtml(f.matched) + '</code><br>' + escHtml(f.explanation) + '</div>';
+    }
   }
-  $('auditResults').innerHTML = html;
-  setStatus('Privacy pre-flight scan finished.');
+  if (prRes.ok) {
+    const pr = await prRes.json();
+    html += '<div class="issue ' + (pr.passed ? 'ok' : 'err') + '"><strong>ShieldScan Privacy Pre-Flight: ' +
+      (pr.passed ? 'CLEAN (0 secrets/PHI)' : pr.finding_count + ' redacted finding(s)') + '</strong></div>';
+    for (const f of pr.findings || []) {
+      html += '<div class="issue err"><strong>[' + escHtml(f.category) + ']</strong> Line ' + f.line + ': <code>' + escHtml(f.redacted_context) + '</code></div>';
+    }
+  }
+  $(targetElId).innerHTML = html || '<div class="issue err">ShieldScan request failed.</div>';
+}
+
+async function runShieldScanModal(mode) {
+  const text = mode === 'custom' ? $('shieldCustomInput').value : $('mdInput').value;
+  await renderShieldInto(text, 'shieldModalResults');
+  setStatus('ShieldScan phishing & privacy audit finished.');
+}
+
+async function runShieldCombined() {
+  await renderShieldInto($('mdInput').value, 'auditResults');
+  setStatus('ShieldScan audit finished.');
+}
+
+// CareKit Doctor
+function openCareKitModal() {
+  openModal('careKitModal');
+  loadCareKitDoctor('careKitResults');
+}
+
+async function runCareKitPanel() {
+  await loadCareKitDoctor('auditResults');
+}
+
+async function loadCareKitDoctor(targetId) {
+  const res = await apiFetch('/api/doctor');
+  if (!res.ok) { $(targetId).innerHTML = '<div class="issue err">CareKit Doctor failed.</div>'; return; }
+  const d = await res.json();
+  let html = '<div class="issue ' + (d.healthy ? 'ok' : 'err') + '"><strong>CareKit Status: ' +
+    (d.healthy ? 'HEALTHY' : 'ATTENTION REQUIRED') + '</strong> · hey-ho v' + escHtml(d.version) + '</div>';
+  for (const c of d.checks || []) {
+    const cls = c.status === 'ok' || c.status === 'fixed' ? 'ok' : (c.status === 'error' ? 'err' : '');
+    html += '<div class="issue ' + cls + '"><strong>[' + escHtml(c.status.toUpperCase()) + '] ' +
+      escHtml(c.name) + (c.code ? ' (' + escHtml(c.code) + ')' : '') + '</strong>: ' + escHtml(c.detail) +
+      (c.hint ? '<br><small>Hint: ' + escHtml(c.hint) + '</small>' : '') + '</div>';
+  }
+  $(targetId).innerHTML = html;
+  setStatus('CareKit Doctor diagnostics refreshed.');
 }
 
 async function runLint() {
-  const res = await fetch('/api/lint', {
+  const res = await apiFetch('/api/lint', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text: $('mdInput').value, locale: $('lintLocale').value })
@@ -1266,18 +1964,18 @@ async function runLint() {
     '<div class="metric-card"><div class="metric-label">Issues</div><div class="metric-value">' + r.issues.length + '</div></div></div>';
   for (const iss of r.issues) html += '<div class="issue"><strong>[' + escHtml(iss.category) + ']</strong> ' + escHtml(iss.message) + '</div>';
   $('lintResults').innerHTML = html;
-  setStatus('Quality lint complete.');
+  setStatus('StyleGuard lint complete.');
 }
 
 async function runAudit() {
-  const res = await fetch('/api/audit', {
+  const res = await apiFetch('/api/audit', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ markdown: $('mdInput').value })
   });
   if (!res.ok) return;
   const a = await res.json();
-  let html = '<div class="issue ' + (a.passed ? 'ok' : 'err') + '"><strong>OpenXML Audit: ' + (a.passed ? 'PASSED' : 'FAILED') +
+  let html = '<div class="issue ' + (a.passed ? 'ok' : 'err') + '"><strong>Folio Canvas OpenXML Audit: ' + (a.passed ? 'PASSED' : 'FAILED') +
     '</strong> · XML Parts: ' + a.xml_parts_checked + ' · Tables: ' + a.table_count + ' · pgNumTypes: ' + a.page_num_type_count + '</div>';
   for (const iss of a.issues) html += '<div class="issue err"><strong>' + escHtml(iss.code) + '</strong>: ' + escHtml(iss.message) + '</div>';
   $('auditResults').innerHTML = html;
@@ -1285,7 +1983,7 @@ async function runAudit() {
 }
 
 async function runSpineCalc() {
-  const res = await fetch('/api/spine', {
+  const res = await apiFetch('/api/spine', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -1297,19 +1995,19 @@ async function runSpineCalc() {
   });
   if (!res.ok) { $('auditResults').textContent = 'Error: ' + await res.text(); return; }
   const s = await res.json();
-  $('auditResults').innerHTML = '<div class="issue ok"><strong>' + escHtml(s.vendor.toUpperCase()) + ' (' + escHtml(s.paper) + ', ' + s.page_count + ' pp)</strong><br>' +
+  $('auditResults').innerHTML = '<div class="issue ok"><strong>PressForge (' + escHtml(s.paper) + ', ' + s.page_count + ' pp)</strong><br>' +
     'Spine: <strong>' + s.spine_width_in + ' in (' + s.spine_width_mm + ' mm)</strong> · Bleed: ' + s.bleed_in + ' in<br>' +
     'Full Wrap Cover: ' + s.full_cover_width_in + ' × ' + s.full_cover_height_in + ' in (' + s.cover_width_px_300dpi + ' × ' + s.cover_height_px_300dpi + ' px @ 300 DPI)<br>' +
     'Spine Text Allowed: ' + (s.spine_text_allowed ? 'YES' : 'NO') + '</div>';
-  setStatus('Paperback spine & bleed calculated.');
+  setStatus('PressForge spine & bleed calculated.');
 }
 
 async function exportBinary(fmt, filename) {
   setStatus('Exporting ' + filename + '...');
-  const payload = fmt === 'pptx' ? { markdown: $('slideInput').value } :
-                  fmt === 'xlsx' ? { csv: $('csvInput').value } :
-                                   { markdown: $('mdInput').value };
-  const res = await fetch('/api/export/' + fmt, {
+  const payload = fmt === 'pptx' ? { format: fmt, markdown: $('slideInput').value } :
+                  fmt === 'xlsx' ? { format: fmt, csv: $('csvInput').value } :
+                                   { format: fmt, markdown: $('mdInput').value };
+  const res = await apiFetch('/api/export', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
@@ -1321,10 +2019,10 @@ async function exportBinary(fmt, filename) {
 }
 
 async function exportText(fmt, filename) {
-  const res = await fetch('/api/export/' + fmt, {
+  const res = await apiFetch('/api/export', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ markdown: $('mdInput').value })
+    body: JSON.stringify({ format: fmt, markdown: $('mdInput').value })
   });
   if (!res.ok) return;
   const txt = await res.text();
@@ -1352,11 +2050,20 @@ function loadTemplate(kind) {
 }
 
 document.addEventListener('keydown', (e) => {
+  if (WORKSPACE_LOCKED) {
+    if (e.key === 'Enter' && document.activeElement === $('gateUnlockPass')) {
+      e.preventDefault();
+      submitGateUnlock();
+    }
+    return;
+  }
   const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
   const inInput = tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT';
   if (e.key === 'Escape') { closeAllModals(); return; }
   if (e.key === '?' && !inInput) { e.preventDefault(); openModal('shortcutsModal'); return; }
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 's') {
+    e.preventDefault(); saveCurrentFile();
+  } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
     e.preventDefault();
     $('previewMode').value = $('previewMode').value === 'a4' ? 'semantic' : 'a4';
     refreshPreview();
@@ -1372,45 +2079,64 @@ document.addEventListener('keydown', (e) => {
 $('mdInput').addEventListener('input', refreshPreview);
 $('slideInput').addEventListener('input', renderSlidesPreview);
 
+async function bootWorkspaceData() {
+  const [tRes, sRes] = await Promise.all([
+    apiFetch('/api/typography'),
+    apiFetch('/api/skills')
+  ]);
+  if (tRes.ok) {
+    TYPO_DATA = await tRes.json();
+    $('fontPicker').innerHTML = TYPO_DATA.fonts.map((f) =>
+      '<option value="' + escHtml(f.css_stack) + '">' + escHtml(f.name) + (f.is_office_alias ? ' (Alias)' : '') + '</option>'
+    ).join('');
+    $('fontSizePicker').innerHTML = TYPO_DATA.font_sizes_pt.map((pt) =>
+      '<option value="' + pt + '"' + (pt === 11 ? ' selected' : '') + '>' + pt + ' pt</option>'
+    ).join('');
+    $('codeLangPicker').innerHTML = TYPO_DATA.code_languages.map((l) =>
+      '<option value="' + escHtml(l) + '">' + escHtml(l) + '</option>'
+    ).join('');
+    $('symCat').innerHTML = '<option value="all">All 12 Categories (' + TYPO_DATA.symbol_count + ')</option>' +
+      TYPO_DATA.symbol_categories.map((c) => '<option value="' + escHtml(c) + '">' + escHtml(c) + '</option>').join('');
+  }
+  if (sRes.ok) {
+    SKILLS_DATA = await sRes.json();
+    $('skillSelect').innerHTML = SKILLS_DATA.skills.map((s) =>
+      '<option value="' + s.number + '">#' + s.number + ' ' + escHtml(s.name) + '</option>'
+    ).join('');
+    $('skillListView').innerHTML = SKILLS_DATA.skills.map((s) =>
+      '<div class="issue ok"><strong>#' + s.number + ' ' + escHtml(s.name) + '</strong> (' + escHtml(s.category) + ' · ' + escHtml(s.recommended_model) + ')' +
+      (s.enforces_number_guard ? ' · Numeric Guard' : '') + '</div>'
+    ).join('');
+  }
+  await refreshTree();
+  refreshPreview();
+  renderSlidesPreview();
+  previewComplexTable();
+}
+
 (async () => {
   try {
-    const [hRes, tRes, sRes] = await Promise.all([
-      fetch('/api/health'),
-      fetch('/api/typography'),
-      fetch('/api/skills')
+    const [hRes, gRes] = await Promise.all([
+      apiFetch('/api/health'),
+      apiFetch('/api/gate/status')
     ]);
     if (hRes.ok) {
       const h = await hRes.json();
       $('healthBadge').textContent = '127.0.0.1 v' + h.version + ' · Offline';
     }
-    if (tRes.ok) {
-      TYPO_DATA = await tRes.json();
-      $('fontPicker').innerHTML = TYPO_DATA.fonts.map((f) =>
-        '<option value="' + escHtml(f.css_stack) + '">' + escHtml(f.name) + (f.is_office_alias ? ' (Alias)' : '') + '</option>'
-      ).join('');
-      $('fontSizePicker').innerHTML = TYPO_DATA.font_sizes_pt.map((pt) =>
-        '<option value="' + pt + '"' + (pt === 11 ? ' selected' : '') + '>' + pt + ' pt</option>'
-      ).join('');
-      $('codeLangPicker').innerHTML = TYPO_DATA.code_languages.map((l) =>
-        '<option value="' + escHtml(l) + '">' + escHtml(l) + '</option>'
-      ).join('');
-      $('symCat').innerHTML = '<option value="all">All 12 Categories (' + TYPO_DATA.symbol_count + ')</option>' +
-        TYPO_DATA.symbol_categories.map((c) => '<option value="' + escHtml(c) + '">' + escHtml(c) + '</option>').join('');
+    if (gRes.ok) {
+      const g = await gRes.json();
+      if (g.locked) {
+        showGateLockOverlay(g.hint || null);
+        return;
+      }
     }
-    if (sRes.ok) {
-      SKILLS_DATA = await sRes.json();
-      $('skillSelect').innerHTML = SKILLS_DATA.skills.map((s) =>
-        '<option value="' + s.number + '">#' + s.number + ' ' + escHtml(s.name) + '</option>'
-      ).join('');
-      $('skillListView').innerHTML = SKILLS_DATA.skills.map((s) =>
-        '<div class="issue ok"><strong>#' + s.number + ' ' + escHtml(s.name) + '</strong> (' + escHtml(s.category) + ' · ' + escHtml(s.recommended_model) + ')' +
-        (s.enforces_number_guard ? ' · Number-Guard' : '') + '</div>'
-      ).join('');
-    }
-  } catch (_) {}
-  refreshPreview();
-  renderSlidesPreview();
-  previewComplexTable();
+    await bootWorkspaceData();
+  } catch (_) {
+    refreshPreview();
+    renderSlidesPreview();
+    previewComplexTable();
+  }
 })();
 </script>
 </body>

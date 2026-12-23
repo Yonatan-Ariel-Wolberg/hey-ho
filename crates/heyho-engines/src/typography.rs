@@ -96,13 +96,37 @@ pub fn highlight_code_html(code: &str, lang: &str) -> String {
         _ => &["if", "else", "for", "while", "return", "true", "false", "null"],
     };
 
+    let hash_comments = matches!(
+        l.as_str(),
+        "python"
+            | "r"
+            | "bash"
+            | "yaml"
+            | "toml"
+            | "perl"
+            | "ruby"
+            | "snakemake"
+            | "makefile"
+            | "dockerfile"
+            | "powershell"
+            | "awk"
+            | "julia"
+            | "graphql"
+            | "diff"
+    );
+    let dash_comments = matches!(l.as_str(), "sql");
+
     let mut out = String::with_capacity(code.len() + 64);
     for (line_idx, line) in code.split('\n').enumerate() {
         if line_idx > 0 {
             out.push('\n');
         }
         let trimmed = line.trim_start();
-        if trimmed.starts_with('#') || trimmed.starts_with("//") || trimmed.starts_with("--") || (l == "latex" && trimmed.starts_with('%')) {
+        if (hash_comments && trimmed.starts_with('#'))
+            || trimmed.starts_with("//")
+            || (dash_comments && trimmed.starts_with("--"))
+            || (l == "latex" && trimmed.starts_with('%'))
+        {
             out.push_str(r#"<span class="tok-cmt">"#);
             out.push_str(&xml_escape(line));
             out.push_str("</span>");
@@ -112,15 +136,35 @@ pub fn highlight_code_html(code: &str, lang: &str) -> String {
         let bytes = line.as_bytes();
         while i < bytes.len() {
             let b = bytes[i];
-            if b == b'"' || b == b'\'' {
+            let is_single_quote_string = if b == b'\'' {
+                if l == "rust" {
+                    // Only treat single quotes as char literals in Rust (e.g. 'a', '\n'), not lifetimes ('a, 'static)
+                    let rest = &line[i + 1..];
+                    let mut rc = rest.chars();
+                    match rc.next() {
+                        Some('\\') => rc.next().is_some() && rc.next() == Some('\''),
+                        Some(_) => rc.next() == Some('\''),
+                        None => false,
+                    }
+                } else {
+                    // Require a closing quote on the same line so English apostrophes don't swallow the line
+                    line[i + 1..].contains('\'')
+                }
+            } else {
+                false
+            };
+
+            if b == b'"' || is_single_quote_string {
                 let q = b;
                 let start = i;
                 i += 1;
                 while i < bytes.len() && bytes[i] != q {
                     if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                        i += 2;
+                        let next_len = line[i + 1..].chars().next().map_or(0, char::len_utf8);
+                        i += 1 + next_len;
                     } else {
-                        i += 1;
+                        let ch_len = line[i..].chars().next().map_or(1, char::len_utf8);
+                        i += ch_len;
                     }
                 }
                 if i < bytes.len() {
@@ -764,5 +808,11 @@ mod tests {
         assert!(hl.contains("tok-kw"));
         assert!(hl.contains("tok-cmt"));
         assert!(hl.contains("tok-str"));
+
+        // Rust attributes (#[derive]) and lifetimes ('a) must not be mis-highlighted
+        let rust_hl = highlight_code_html("#[derive(Debug)]\nfn f<'a>(x: &'a str) -> char { 'z' }\n", "rust");
+        assert!(!rust_hl.contains("tok-cmt"));
+        assert!(rust_hl.contains("tok-kw"));
+        assert!(rust_hl.contains(r#"<span class="tok-str">&apos;z&apos;</span>"#));
     }
 }

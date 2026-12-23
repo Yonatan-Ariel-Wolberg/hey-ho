@@ -1,9 +1,10 @@
-//! Pure-Rust FIPS 180-4 SHA-256 implementation.
+//! Pure-Rust FIPS 180-4 SHA-256 implementation with volatile state zeroization on drop.
 
-use crate::error::Result;
+use crate::error::{HeyHoError, Result};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::{compiler_fence, Ordering};
 
 const H0: [u32; 8] = [
     0x6a09_e667,
@@ -29,13 +30,29 @@ const K: [u32; 64] = [
     0xc671_78f2,
 ];
 
-/// Streaming SHA-256 hasher.
+/// Streaming SHA-256 hasher (zeroizes internal state and message buffer on drop).
 #[derive(Clone, Debug)]
 pub struct Sha256 {
     state: [u32; 8],
     buffer: [u8; 64],
     buf_len: usize,
     total_bits: u64,
+}
+
+impl Drop for Sha256 {
+    fn drop(&mut self) {
+        for word in &mut self.state {
+            // SAFETY: `word` is a valid mutable reference to an owned u32 field.
+            unsafe { std::ptr::write_volatile(word, 0) };
+        }
+        for byte in &mut self.buffer {
+            // SAFETY: `byte` is a valid mutable reference to an owned u8 field.
+            unsafe { std::ptr::write_volatile(byte, 0) };
+        }
+        self.buf_len = 0;
+        self.total_bits = 0;
+        compiler_fence(Ordering::SeqCst);
+    }
 }
 
 impl Default for Sha256 {
@@ -188,8 +205,16 @@ pub fn sha256_hex(data: &[u8]) -> String {
     bytes_to_hex(&sha256_bytes(data))
 }
 
-/// Computes the SHA-256 hex digest of a file using streaming reads.
+/// Computes the SHA-256 hex digest of a regular file using streaming reads.
+/// Rejects non-regular files (such as FIFOs or device nodes) to prevent indefinite blocking.
 pub fn sha256_file(path: &Path) -> Result<String> {
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "refusing to hash non-regular file: {}",
+            path.display()
+        )));
+    }
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 16 * 1024];

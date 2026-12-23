@@ -45,8 +45,22 @@ impl Bm25Index {
         }
     }
 
-    /// Indexes a single document (combining title with 2x boost + body text).
+    /// Indexes or replaces a single document (combining title with 2x boost + body text).
     pub fn add_document(&mut self, id: &str, title: &str, text: &str) {
+        if let Some(pos) = self.docs.iter().position(|d| d.id == id) {
+            let old = self.docs.remove(pos);
+            let old_tokens: usize = old.term_freqs.values().copied().sum();
+            self.total_tokens = self.total_tokens.saturating_sub(old_tokens);
+            for term in old.term_freqs.keys() {
+                if let Some(df) = self.doc_freqs.get_mut(term) {
+                    *df = df.saturating_sub(1);
+                    if *df == 0 {
+                        self.doc_freqs.remove(term);
+                    }
+                }
+            }
+        }
+
         let mut term_freqs: HashMap<String, usize> = HashMap::new();
         let mut token_count = 0usize;
 
@@ -63,7 +77,7 @@ impl Bm25Index {
             *self.doc_freqs.entry(term.clone()).or_insert(0) += 1;
         }
 
-        self.total_tokens += token_count;
+        self.total_tokens = self.total_tokens.saturating_add(token_count);
         self.docs.push(IndexedDoc {
             id: id.to_string(),
             title: title.to_string(),
@@ -170,23 +184,39 @@ pub fn tokenize(text: &str) -> Vec<String> {
 }
 
 fn build_snippet(text: &str, terms: &[String]) -> String {
-    let lower = text.to_lowercase();
-    let best_pos = terms
+    // Build a lowercase string alongside a byte-offset mapping back to `text` char boundaries
+    // so Unicode characters whose UTF-8 length changes on lowercasing (e.g. 'İ', 'K') never drift.
+    let mut lowered = String::with_capacity(text.len());
+    let mut lower_to_orig: Vec<(usize, usize)> = Vec::new();
+    for (orig_byte, ch) in text.char_indices() {
+        for lc in ch.to_lowercase() {
+            lower_to_orig.push((lowered.len(), orig_byte));
+            lowered.push(lc);
+        }
+    }
+
+    let best_orig = terms
         .iter()
-        .filter_map(|t| lower.find(t.as_str()))
+        .filter_map(|t| lowered.find(t.as_str()))
         .min()
+        .and_then(|lpos| {
+            lower_to_orig
+                .binary_search_by_key(&lpos, |&(lb, _)| lb)
+                .ok()
+                .map(|idx| lower_to_orig[idx].1)
+        })
         .unwrap_or(0);
 
     let start = text
         .char_indices()
         .map(|(i, _)| i)
-        .take_while(|&i| i <= best_pos.saturating_sub(40))
+        .take_while(|&i| i <= best_orig.saturating_sub(40))
         .last()
         .unwrap_or(0);
     let end = text
         .char_indices()
         .map(|(i, _)| i)
-        .find(|&i| i >= (best_pos + 120).min(text.len()))
+        .find(|&i| i >= best_orig.saturating_add(120).min(text.len()))
         .unwrap_or(text.len());
 
     text[start..end]
@@ -200,7 +230,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bm25_ranks_relevant_documents_first() {
+    fn bm25_ranks_relevant_documents_first_and_deduplicates_updates() {
         let mut idx = Bm25Index::new();
         idx.add_document(
             "d1",
@@ -213,6 +243,12 @@ mod tests {
             "Consensus CNV merging improves precision and recall using reciprocal overlap and breakpoint refinement.",
         );
         idx.add_document("d3", "Recipes", "Bake sourdough bread at high temperature.");
+        // Re-adding d2 updates in place without duplicating hits
+        idx.add_document(
+            "d2",
+            "Consensus Merging",
+            "İstanbul \u{212a} Consensus CNV merging improves precision and recall using breakpoint refinement.",
+        );
 
         let hits = idx.search("consensus breakpoint precision", 5);
         assert_eq!(hits.len(), 1);

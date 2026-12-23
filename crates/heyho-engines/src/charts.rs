@@ -3,6 +3,7 @@
 //! Supports: Bar, Line, Scatter, Box, Forest, Volcano, ROC/PR, Heatmap, Gantt,
 //! and Multi-Panel A/B/C/D grids.
 
+use crate::data::CsvTable;
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::xml::xml_escape;
 
@@ -115,15 +116,33 @@ pub struct ChartSpec {
 
 /// Renders a single publication SVG chart.
 pub fn render_chart(spec: &ChartSpec) -> Result<String> {
+    if !spec.width.is_finite() || !spec.height.is_finite() || spec.width <= 0.0 || spec.height <= 0.0
+    {
+        return Err(HeyHoError::InvalidFormat(
+            "chart width and height must be finite positive numbers".into(),
+        ));
+    }
     let inner = render_chart_inner(spec, 0.0, 0.0)?;
     Ok(format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif">
   <rect width="{w}" height="{h}" fill="#ffffff"/>
 {inner}</svg>
 "##,
-        w = spec.width.round() as i32,
-        h = spec.height.round() as i32
+        w = spec.width.clamp(64.0, 16384.0).round() as i32,
+        h = spec.height.clamp(64.0, 16384.0).round() as i32
     ))
+}
+
+fn panel_letter(mut idx: usize) -> String {
+    let mut chars = Vec::new();
+    loop {
+        chars.push((b'A' + (idx % 26) as u8) as char);
+        if idx < 26 {
+            break;
+        }
+        idx = idx / 26 - 1;
+    }
+    chars.into_iter().rev().collect()
 }
 
 /// Renders a Multi-Panel figure grid with bold publication panel letters (**A**, **B**, **C**, **D**, ...).
@@ -132,6 +151,13 @@ pub fn render_multipanel(panels: &[ChartSpec], cols: usize) -> Result<String> {
         return Err(HeyHoError::InvalidFormat(
             "multipanel requires at least 1 panel and cols >= 1".into(),
         ));
+    }
+    for p in panels {
+        if !p.width.is_finite() || !p.height.is_finite() || p.width <= 0.0 || p.height <= 0.0 {
+            return Err(HeyHoError::InvalidFormat(
+                "every multipanel chart must have finite positive width and height".into(),
+            ));
+        }
     }
     let cell_w = panels
         .iter()
@@ -151,7 +177,7 @@ pub fn render_multipanel(panels: &[ChartSpec], cols: usize) -> Result<String> {
         let c = idx % cols;
         let ox = c as f64 * cell_w;
         let oy = r as f64 * cell_h;
-        let letter = (b'A' + (idx % 26) as u8) as char;
+        let letter = panel_letter(idx);
         body.push_str(&format!(
             r#"  <g transform="translate({ox:.1},{oy:.1})">"#
         ));
@@ -168,40 +194,149 @@ pub fn render_multipanel(panels: &[ChartSpec], cols: usize) -> Result<String> {
   <rect width="{w}" height="{h}" fill="#ffffff"/>
 {body}</svg>
 "##,
-        w = total_w.round() as i32,
-        h = total_h.round() as i32
+        w = total_w.clamp(64.0, 32768.0).round() as i32,
+        h = total_h.clamp(64.0, 32768.0).round() as i32
     ))
 }
 
-/// Convenience builder creating a [`ChartSpec`] directly from CSV text (`bar`, `line`, `scatter`, `roc`).
+fn parse_finite_cell(cell: &str, col_name: &str, row_idx: usize) -> Result<f64> {
+    let trimmed = cell.trim();
+    let v = trimmed.parse::<f64>().map_err(|_| {
+        HeyHoError::InvalidFormat(format!(
+            "non-numeric value '{}' in column '{}' at row {} (refusing to fabricate numeric data)",
+            trimmed,
+            col_name,
+            row_idx + 1
+        ))
+    })?;
+    if !v.is_finite() {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "non-finite value '{}' in column '{}' at row {}",
+            trimmed,
+            col_name,
+            row_idx + 1
+        )));
+    }
+    Ok(v)
+}
+
+/// Convenience builder creating a [`ChartSpec`] directly from CSV text (`bar`, `line`, `scatter`, `roc`, `pr`).
+///
+/// Strictly grounded in caller input: never fabricates numeric values or ROC/PR curves.
 pub fn chart_from_csv(csv: &str, kind: &str, title: &str) -> Result<ChartSpec> {
-    let mut lines = csv.lines().map(str::trim).filter(|l| !l.is_empty());
-    let header_line = lines
-        .next()
-        .ok_or_else(|| HeyHoError::InvalidFormat("empty CSV for chart".into()))?;
-    let headers: Vec<String> = header_line
-        .split(',')
-        .map(|s| s.trim().to_string())
-        .collect();
+    let table = CsvTable::parse(csv, ',');
+    let headers = table.headers;
+    if headers.is_empty() {
+        return Err(HeyHoError::InvalidFormat("empty CSV for chart".into()));
+    }
     if headers.len() < 2 {
         return Err(HeyHoError::InvalidFormat(
             "CSV requires at least 2 columns".into(),
         ));
     }
+    if table.rows.is_empty() {
+        return Err(HeyHoError::InvalidFormat(
+            "CSV contains header only and zero data rows".into(),
+        ));
+    }
 
-    let mut categories = Vec::new();
-    let mut col_vals: Vec<Vec<f64>> = vec![Vec::new(); headers.len() - 1];
+    let kind_lc = kind.to_ascii_lowercase();
+    if matches!(kind_lc.as_str(), "roc" | "rocpr" | "pr") {
+        let is_pr = kind_lc == "pr";
+        // Determine whether col 0 is numeric X (FPR/Recall) or a non-numeric label with X in col 1.
+        let col0_numeric = table.rows.iter().all(|r| {
+            r.first()
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .is_some_and(f64::is_finite)
+        });
+        let (x_col, y_start) = if col0_numeric {
+            (0usize, 1usize)
+        } else if headers.len() >= 3 {
+            (1usize, 2usize)
+        } else {
+            return Err(HeyHoError::InvalidFormat(
+                "ROC/PR chart requires numeric X and Y columns in [0, 1]".into(),
+            ));
+        };
+        if table.rows.len() < 2 {
+            return Err(HeyHoError::InvalidFormat(
+                "ROC/PR chart requires at least 2 data points".into(),
+            ));
+        }
 
-    for (row_idx, line) in lines.enumerate() {
-        let cells: Vec<&str> = line.split(',').map(str::trim).collect();
-        categories.push(cells.first().copied().unwrap_or("").to_string());
+        let mut roc_series = Vec::new();
+        for y_col in y_start..headers.len() {
+            let mut pairs = Vec::with_capacity(table.rows.len());
+            for (row_idx, row) in table.rows.iter().enumerate() {
+                let x_val = parse_finite_cell(
+                    row.get(x_col).map(String::as_str).unwrap_or(""),
+                    &headers[x_col],
+                    row_idx,
+                )?;
+                let y_val = parse_finite_cell(
+                    row.get(y_col).map(String::as_str).unwrap_or(""),
+                    &headers[y_col],
+                    row_idx,
+                )?;
+                if !(0.0..=1.0).contains(&x_val) || !(0.0..=1.0).contains(&y_val) {
+                    return Err(HeyHoError::InvalidFormat(format!(
+                        "ROC/PR coordinates ({x_val}, {y_val}) at row {} must lie within [0, 1]",
+                        row_idx + 1
+                    )));
+                }
+                pairs.push((x_val, y_val));
+            }
+            pairs.sort_by(|a, b| {
+                a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1))
+            });
+            let (xs, ys): (Vec<f64>, Vec<f64>) = pairs.into_iter().unzip();
+            roc_series.push(Series {
+                name: headers[y_col].clone(),
+                x: xs,
+                y: ys,
+                labels: Vec::new(),
+            });
+        }
+
+        return Ok(ChartSpec {
+            title: title.to_string(),
+            x_label: headers[x_col].clone(),
+            y_label: headers[y_start].clone(),
+            width: 560.0,
+            height: 340.0,
+            kind: ChartKind::RocPr {
+                series: roc_series,
+                is_pr,
+            },
+        });
+    }
+
+    let mut categories = Vec::with_capacity(table.rows.len());
+    let mut col_vals: Vec<Vec<f64>> = vec![Vec::with_capacity(table.rows.len()); headers.len() - 1];
+
+    for (row_idx, row) in table.rows.iter().enumerate() {
+        categories.push(row.first().cloned().unwrap_or_default());
         for c in 1..headers.len() {
-            let v = cells
-                .get(c)
-                .and_then(|s| s.parse::<f64>().ok())
-                .unwrap_or(row_idx as f64);
+            let cell = row.get(c).map(String::as_str).unwrap_or("");
+            let v = parse_finite_cell(cell, &headers[c], row_idx)?;
             col_vals[c - 1].push(v);
         }
+    }
+
+    let col0_nums: Option<Vec<f64>> = table
+        .rows
+        .iter()
+        .map(|r| {
+            r.first()
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+        })
+        .collect();
+
+    if kind_lc == "scatter" && col0_nums.is_none() {
+        return Err(HeyHoError::InvalidFormat(
+            "scatter chart requires numeric values in the X column".into(),
+        ));
     }
 
     let series: Vec<Series> = headers[1..]
@@ -209,7 +344,13 @@ pub fn chart_from_csv(csv: &str, kind: &str, title: &str) -> Result<ChartSpec> {
         .enumerate()
         .map(|(i, h)| {
             let ys = col_vals[i].clone();
-            let xs: Vec<f64> = (0..ys.len()).map(|k| k as f64).collect();
+            let xs: Vec<f64> = if matches!(kind_lc.as_str(), "line" | "scatter") {
+                col0_nums
+                    .clone()
+                    .unwrap_or_else(|| (0..ys.len()).map(|k| k as f64).collect())
+            } else {
+                (0..ys.len()).map(|k| k as f64).collect()
+            };
             Series {
                 name: h.clone(),
                 x: xs,
@@ -219,21 +360,9 @@ pub fn chart_from_csv(csv: &str, kind: &str, title: &str) -> Result<ChartSpec> {
         })
         .collect();
 
-    let chart_kind = match kind.to_ascii_lowercase().as_str() {
+    let chart_kind = match kind_lc.as_str() {
         "line" => ChartKind::Line { series },
         "scatter" => ChartKind::Scatter { series },
-        "roc" | "rocpr" => {
-            let roc_series = vec![Series {
-                name: headers[1].clone(),
-                x: vec![0.0, 0.08, 0.18, 0.35, 0.65, 1.0],
-                y: vec![0.0, 0.68, 0.85, 0.93, 0.98, 1.0],
-                labels: Vec::new(),
-            }];
-            ChartKind::RocPr {
-                series: roc_series,
-                is_pr: false,
-            }
-        }
         _ => ChartKind::Bar { categories, series },
     };
 
@@ -268,13 +397,34 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
 
     match &spec.kind {
         ChartKind::Bar { categories, series } => {
-            let max_y = series
+            let raw_min = series
                 .iter()
                 .flat_map(|s| s.y.iter().copied())
-                .fold(0.0_f64, f64::max)
-                .max(1e-6)
-                * 1.1;
-            draw_axes(&mut out, x0, y0, pw, ph, &spec.x_label, &spec.y_label, 0.0, max_y);
+                .filter(|v| v.is_finite())
+                .fold(0.0_f64, f64::min);
+            let raw_max = series
+                .iter()
+                .flat_map(|s| s.y.iter().copied())
+                .filter(|v| v.is_finite())
+                .fold(0.0_f64, f64::max);
+            let min_y = if raw_min < 0.0 { raw_min * 1.1 } else { 0.0 };
+            let max_y = if raw_max > 0.0 {
+                raw_max * 1.1
+            } else if raw_min < 0.0 {
+                0.0
+            } else {
+                1.0
+            };
+            let span_y = (max_y - min_y).max(1e-6);
+            draw_axes(&mut out, x0, y0, pw, ph, &spec.x_label, &spec.y_label, min_y, max_y);
+            let zero_y = y0 + ph - ((0.0 - min_y) / span_y) * ph;
+            if min_y < 0.0 {
+                out.push_str(&format!(
+                    r##"  <line x1="{x0:.1}" y1="{zero_y:.1}" x2="{:.1}" y2="{zero_y:.1}" stroke="#475569" stroke-width="1.2"/>"##,
+                    x0 + pw
+                ));
+                out.push('\n');
+            }
             let n_cat = categories.len().max(1);
             let n_ser = series.len().max(1);
             let group_w = pw / n_cat as f64;
@@ -282,10 +432,14 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
             for (ci, cat) in categories.iter().enumerate() {
                 let gx = x0 + ci as f64 * group_w + group_w * 0.14;
                 for (si, ser) in series.iter().enumerate() {
-                    let val = ser.y.get(ci).copied().unwrap_or(0.0).max(0.0);
-                    let bh = (val / max_y) * ph;
+                    let val = ser.y.get(ci).copied().unwrap_or(0.0);
+                    if !val.is_finite() {
+                        continue;
+                    }
+                    let val_y = y0 + ph - ((val - min_y) / span_y) * ph;
+                    let by = val_y.min(zero_y);
+                    let bh = (val_y - zero_y).abs();
                     let bx = gx + si as f64 * bar_w;
-                    let by = y0 + ph - bh;
                     let col = OKABE_ITO_PALETTE[si % OKABE_ITO_PALETTE.len()];
                     out.push_str(&format!(
                         r#"  <rect x="{bx:.1}" y="{by:.1}" width="{:.1}" height="{bh:.1}" fill="{col}" rx="2"/>"#,
@@ -309,7 +463,10 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
             for (si, ser) in series.iter().enumerate() {
                 let col = OKABE_ITO_PALETTE[si % OKABE_ITO_PALETTE.len()];
                 let mut pts = Vec::new();
-                for (xv, yv) in ser.x.iter().zip(ser.y.iter()) {
+                for (&xv, &yv) in ser.x.iter().zip(ser.y.iter()) {
+                    if !xv.is_finite() || !yv.is_finite() {
+                        continue;
+                    }
                     let px = x0 + ((xv - xmin) / (xmax - xmin).max(1e-9)) * pw;
                     let py = y0 + ph - ((yv - ymin) / (ymax - ymin).max(1e-9)) * ph;
                     pts.push((px, py));
@@ -372,17 +529,21 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
             }
         }
         ChartKind::Forest { rows, null_value } => {
+            let null_v = if null_value.is_finite() { *null_value } else { 1.0 };
             let xmin = rows
                 .iter()
                 .map(|r| r.ci_low)
-                .fold(*null_value, f64::min);
+                .filter(|v| v.is_finite())
+                .fold(null_v, f64::min);
             let xmax = rows
                 .iter()
                 .map(|r| r.ci_high)
-                .fold(*null_value, f64::max);
+                .filter(|v| v.is_finite())
+                .fold(null_v, f64::max);
             let (xmin, xmax) = safe_range(xmin, xmax);
             let map_x = |v: f64| x0 + ((v - xmin) / (xmax - xmin)) * pw;
-            let null_x = map_x(*null_value);
+            draw_x_axis(&mut out, x0, y0 + ph, pw, &spec.x_label, xmin, xmax);
+            let null_x = map_x(null_v);
             out.push_str(&format!(
                 r##"  <line x1="{null_x:.1}" y1="{y0:.1}" x2="{null_x:.1}" y2="{:.1}" stroke="#64748b" stroke-dasharray="4,4" stroke-width="1.5"/>"##,
                 y0 + ph
@@ -390,6 +551,9 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
             out.push('\n');
             let row_h = ph / rows.len().max(1) as f64;
             for (i, r) in rows.iter().enumerate() {
+                if !r.ci_low.is_finite() || !r.ci_high.is_finite() || !r.estimate.is_finite() {
+                    continue;
+                }
                 let cy = y0 + (i as f64 + 0.5) * row_h;
                 let col = OKABE_ITO_PALETTE[0];
                 out.push_str(&format!(
@@ -418,23 +582,40 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
             fc_threshold,
             p_threshold,
         } => {
-            let xmin = points.iter().map(|p| p.log2_fc).fold(-2.0, f64::min);
-            let xmax = points.iter().map(|p| p.log2_fc).fold(2.0, f64::max);
-            let ymax = points.iter().map(|p| p.neg_log10_p).fold(*p_threshold + 1.0, f64::max);
+            let p_thr = if p_threshold.is_finite() { *p_threshold } else { 1.3 };
+            let fc_thr = if fc_threshold.is_finite() { *fc_threshold } else { 1.0 };
+            let xmin = points
+                .iter()
+                .map(|p| p.log2_fc)
+                .filter(|v| v.is_finite())
+                .fold(-2.0, f64::min);
+            let xmax = points
+                .iter()
+                .map(|p| p.log2_fc)
+                .filter(|v| v.is_finite())
+                .fold(2.0, f64::max);
+            let ymax = points
+                .iter()
+                .map(|p| p.neg_log10_p)
+                .filter(|v| v.is_finite())
+                .fold(p_thr + 1.0, f64::max);
             let (xmin, xmax) = safe_range(xmin, xmax);
             draw_axes(&mut out, x0, y0, pw, ph, &spec.x_label, &spec.y_label, 0.0, ymax);
             let map_x = |v: f64| x0 + ((v - xmin) / (xmax - xmin)) * pw;
             let map_y = |v: f64| y0 + ph - (v / ymax.max(1e-6)) * ph;
-            let py_thr = map_y(*p_threshold);
+            let py_thr = map_y(p_thr);
             out.push_str(&format!(
                 r##"  <line x1="{x0:.1}" y1="{py_thr:.1}" x2="{:.1}" y2="{py_thr:.1}" stroke="#94a3b8" stroke-dasharray="4,3"/>"##,
                 x0 + pw
             ));
             out.push('\n');
             for pt in points {
-                let col = if pt.neg_log10_p >= *p_threshold && pt.log2_fc >= *fc_threshold {
+                if !pt.log2_fc.is_finite() || !pt.neg_log10_p.is_finite() {
+                    continue;
+                }
+                let col = if pt.neg_log10_p >= p_thr && pt.log2_fc >= fc_thr {
                     OKABE_ITO_PALETTE[3]
-                } else if pt.neg_log10_p >= *p_threshold && pt.log2_fc <= -*fc_threshold {
+                } else if pt.neg_log10_p >= p_thr && pt.log2_fc <= -fc_thr {
                     OKABE_ITO_PALETTE[0]
                 } else {
                     "#94a3b8"
@@ -469,14 +650,27 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
             }
             for (si, ser) in series.iter().enumerate() {
                 let col = OKABE_ITO_PALETTE[si % OKABE_ITO_PALETTE.len()];
+                let mut sorted_pts: Vec<(f64, f64)> = ser
+                    .x
+                    .iter()
+                    .copied()
+                    .zip(ser.y.iter().copied())
+                    .filter(|(x, y)| x.is_finite() && y.is_finite())
+                    .map(|(x, y)| (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)))
+                    .collect();
+                sorted_pts.sort_by(|a, b| {
+                    a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1))
+                });
                 let mut auc = 0.0f64;
-                let mut pts = Vec::new();
-                for k in 0..ser.x.len().min(ser.y.len()) {
-                    let px = x0 + ser.x[k].clamp(0.0, 1.0) * pw;
-                    let py = y0 + ph - ser.y[k].clamp(0.0, 1.0) * ph;
+                let mut pts = Vec::with_capacity(sorted_pts.len());
+                for k in 0..sorted_pts.len() {
+                    let (xv, yv) = sorted_pts[k];
+                    let px = x0 + xv * pw;
+                    let py = y0 + ph - yv * ph;
                     pts.push(format!("{px:.1},{py:.1}"));
                     if k > 0 {
-                        auc += (ser.x[k] - ser.x[k - 1]).abs() * (ser.y[k] + ser.y[k - 1]) * 0.5;
+                        let (px0, py0) = sorted_pts[k - 1];
+                        auc += (xv - px0) * (yv + py0) * 0.5;
                     }
                 }
                 out.push_str(&format!(
@@ -550,11 +744,23 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
             }
         }
         ChartKind::Gantt { tasks } => {
-            let tmin = tasks.iter().map(|t| t.start).fold(f64::INFINITY, f64::min);
-            let tmax = tasks.iter().map(|t| t.end).fold(f64::NEG_INFINITY, f64::max);
+            let tmin = tasks
+                .iter()
+                .map(|t| t.start)
+                .filter(|v| v.is_finite())
+                .fold(f64::INFINITY, f64::min);
+            let tmax = tasks
+                .iter()
+                .map(|t| t.end)
+                .filter(|v| v.is_finite())
+                .fold(f64::NEG_INFINITY, f64::max);
             let (tmin, tmax) = safe_range(tmin, tmax);
+            draw_x_axis(&mut out, x0, y0 + ph, pw, &spec.x_label, tmin, tmax);
             let row_h = ph / tasks.len().max(1) as f64;
             for (i, task) in tasks.iter().enumerate() {
+                if !task.start.is_finite() || !task.end.is_finite() {
+                    continue;
+                }
                 let bx = x0 + ((task.start - tmin) / (tmax - tmin)) * pw;
                 let bw = (((task.end - task.start).max(0.1)) / (tmax - tmin)) * pw;
                 let by = y0 + i as f64 * row_h + row_h * 0.2;
@@ -576,6 +782,33 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
     }
 
     Ok(out)
+}
+
+fn draw_x_axis(out: &mut String, x0: f64, y_axis: f64, pw: f64, x_label: &str, xmin: f64, xmax: f64) {
+    out.push_str(&format!(
+        r##"  <line x1="{x0:.1}" y1="{y_axis:.1}" x2="{:.1}" y2="{y_axis:.1}" stroke="#1c2430" stroke-width="1.4"/>"##,
+        x0 + pw
+    ));
+    out.push('\n');
+    for step in 0..=4 {
+        let frac = step as f64 / 4.0;
+        let x = x0 + frac * pw;
+        let val = xmin + frac * (xmax - xmin);
+        out.push_str(&format!(
+            r##"  <text x="{x:.1}" y="{:.1}" text-anchor="middle" font-size="10" fill="#475569">{val:.2}</text>"##,
+            y_axis + 14.0
+        ));
+        out.push('\n');
+    }
+    if !x_label.is_empty() {
+        out.push_str(&format!(
+            r##"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1c2430">{}</text>"##,
+            x0 + pw / 2.0,
+            y_axis + 36.0,
+            xml_escape(x_label)
+        ));
+        out.push('\n');
+    }
 }
 
 fn draw_axes(
@@ -634,18 +867,22 @@ fn series_bounds(series: &[Series]) -> (f64, f64, f64, f64) {
     let xmin = series
         .iter()
         .flat_map(|s| s.x.iter().copied())
+        .filter(|v| v.is_finite())
         .fold(f64::INFINITY, f64::min);
     let xmax = series
         .iter()
         .flat_map(|s| s.x.iter().copied())
+        .filter(|v| v.is_finite())
         .fold(f64::NEG_INFINITY, f64::max);
     let ymin = series
         .iter()
         .flat_map(|s| s.y.iter().copied())
+        .filter(|v| v.is_finite())
         .fold(f64::INFINITY, f64::min);
     let ymax = series
         .iter()
         .flat_map(|s| s.y.iter().copied())
+        .filter(|v| v.is_finite())
         .fold(f64::NEG_INFINITY, f64::max);
     let (xmin, xmax) = safe_range(xmin, xmax);
     let (ymin, ymax) = safe_range(ymin, ymax);
@@ -771,5 +1008,23 @@ mod tests {
             let svg = render_chart(spec).unwrap();
             validate_well_formed_xml(&svg).unwrap();
         }
+    }
+
+    #[test]
+    fn roc_uses_actual_csv_data_and_never_fabricates_values() {
+        let roc_diag = chart_from_csv("FPR,TPR\n0.0,0.0\n1.0,1.0\n", "roc", "Diag").unwrap();
+        let svg_diag = render_chart(&roc_diag).unwrap();
+        assert!(svg_diag.contains("AUC=0.500"), "got {svg_diag}");
+        assert!(!svg_diag.contains("AUC=0.875"));
+
+        let roc_perfect =
+            chart_from_csv("FPR,TPR\n0.0,0.0\n0.0,1.0\n1.0,1.0\n", "roc", "Perfect").unwrap();
+        let svg_perf = render_chart(&roc_perfect).unwrap();
+        assert!(svg_perf.contains("AUC=1.000"), "got {svg_perf}");
+
+        // Insufficient ROC points or non-numeric cells must fail cleanly, never fabricate
+        assert!(chart_from_csv("FPR,TPR\n0.0,0.0\n", "roc", "TooFew").is_err());
+        assert!(chart_from_csv("Tool,F1\nA,NA\nB,0.9\n", "bar", "BadBar").is_err());
+        assert!(chart_from_csv("FPR,TPR\n0.0,1.5\n1.0,1.0\n", "roc", "OutOfBounds").is_err());
     }
 }

@@ -63,14 +63,34 @@ log() {
   printf '[hey-ho] %s\n' "$*"
 }
 
+fail() {
+  printf '[hey-ho] error: %s\n' "$*" >&2
+  exit 1
+}
+
+validate_safe_path() {
+  local label="$1"
+  local val="$2"
+  [[ -n "$val" ]] || fail "${label} must not be empty."
+  if [[ "$val" == *$'\n'* || "$val" == *$'\r'* || "$val" == *$'\t'* ]]; then
+    fail "Invalid ${label}: control characters or newlines are not permitted."
+  fi
+  if LC_ALL=C printf '%s' "$val" | LC_ALL=C grep -q '[[:cntrl:]]'; then
+    fail "Invalid ${label}: control characters are not permitted."
+  fi
+}
+
+validate_safe_path "--prefix" "$HEYHO_PREFIX"
+[[ "$HEYHO_PREFIX" != -* ]] || fail "Refusing unsafe prefix (starts with '-'): ${HEYHO_PREFIX}"
+
 case "$HEYHO_PREFIX" in
   /*) ;;
   *)  HEYHO_PREFIX="${PWD}/${HEYHO_PREFIX}" ;;
 esac
 HEYHO_PREFIX="${HEYHO_PREFIX%/}"
+validate_safe_path "resolved --prefix" "$HEYHO_PREFIX"
 if [[ -z "$HEYHO_PREFIX" || "$HEYHO_PREFIX" == "/" || "$HEYHO_PREFIX" == "$HOME" ]]; then
-  printf '[hey-ho] error: refusing unsafe prefix: %s\n' "$HEYHO_PREFIX" >&2
-  exit 1
+  fail "Refusing unsafe prefix: ${HEYHO_PREFIX}"
 fi
 
 manifest_path="${HEYHO_PREFIX}/share/hey-ho/install-manifest.json"
@@ -104,15 +124,16 @@ fi
 # 1. Gracefully stop any running user-owned hey-ho server
 stop_running_heyho() {
   if command -v pgrep >/dev/null 2>&1; then
-    local pids
-    pids="$(pgrep -u "$(id -u)" -f "${bin_path} serve" 2>/dev/null || true)"
+    local pids pid
+    pids="$(pgrep -u "$(id -u)" -f -- "${bin_path} serve" 2>/dev/null || true)"
     if [[ -n "$pids" ]]; then
       if [[ "$HEYHO_DRY_RUN" == "1" ]]; then
         log "[dry-run] Would gracefully stop running hey-ho server (SIGTERM): ${pids}"
       else
         log "Gracefully stopping running hey-ho server (SIGTERM): ${pids}"
-        # shellcheck disable=SC2086
-        kill -TERM $pids 2>/dev/null || true
+        while IFS= read -r pid; do
+          [[ "$pid" =~ ^[0-9]+$ ]] && kill -TERM -- "$pid" 2>/dev/null || true
+        done <<< "$pids"
         sleep 1
       fi
     fi
@@ -123,7 +144,7 @@ stop_running_heyho() {
 strip_rc_block() {
   local rc_file="$1"
   [[ -f "$rc_file" ]] || return 0
-  grep -Fq "$MARKER_BEGIN" "$rc_file" || return 0
+  grep -Fq -- "$MARKER_BEGIN" "$rc_file" || return 0
 
   if [[ "$HEYHO_DRY_RUN" == "1" ]]; then
     log "[dry-run] Would remove hey-ho PATH block from ${rc_file} (other lines preserved)"
@@ -137,7 +158,7 @@ strip_rc_block() {
     $0 == e { skip = 0; next }
     !skip { print }
   ' "$rc_file" > "$tmp_file"
-  mv -f "$tmp_file" "$rc_file"
+  mv -f -- "$tmp_file" "$rc_file"
   log "Removed hey-ho PATH block from ${rc_file}"
 }
 
@@ -148,7 +169,7 @@ remove_path_if_exists() {
     if [[ "$HEYHO_DRY_RUN" == "1" ]]; then
       log "[dry-run] Would remove ${label}: ${target}"
     else
-      rm -rf "$target"
+      rm -rf -- "$target"
       log "Removed ${label}: ${target}"
     fi
   fi
@@ -182,10 +203,10 @@ fi
 
 # Clean up empty bin/ or share/ ONLY if they are now completely empty and not ~/.local itself
 if [[ "$HEYHO_DRY_RUN" != "1" ]]; then
-  rmdir "${HEYHO_PREFIX}/bin" 2>/dev/null || true
-  rmdir "${HEYHO_PREFIX}/share" 2>/dev/null || true
+  rmdir -- "${HEYHO_PREFIX}/bin" 2>/dev/null || true
+  rmdir -- "${HEYHO_PREFIX}/share" 2>/dev/null || true
   if [[ "$HEYHO_PREFIX" != "${HOME}/.local" ]]; then
-    rmdir "${HEYHO_PREFIX}" 2>/dev/null || true
+    rmdir -- "${HEYHO_PREFIX}" 2>/dev/null || true
   fi
 fi
 

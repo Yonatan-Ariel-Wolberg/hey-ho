@@ -2,6 +2,7 @@
 
 use crate::ir::{
     Block, Document, Inline, PageNumberFormat, SectionDirective, SectionOrientation, Table,
+    TocFieldKind,
 };
 
 /// Parses Markdown (with YAML frontmatter, GFM tables, CriticMarkup, citations,
@@ -9,11 +10,13 @@ use crate::ir::{
 #[must_use]
 pub fn parse_markdown(input: &str) -> Document {
     let mut doc = Document::default();
-    let normalized = input.replace("\r\n", "\n");
+    let stripped = input.strip_prefix('\u{FEFF}').unwrap_or(input);
+    let normalized = stripped.replace("\r\n", "\n");
     let lines: Vec<&str> = normalized.lines().collect();
     let mut i = 0usize;
 
-    // Optional YAML frontmatter
+    // Optional YAML frontmatter — only consume if the block strictly resembles YAML key:value pairs
+    // (so slide decks starting with `---` horizontal rules are NEVER swallowed!).
     if lines.first().map(|l| l.trim()) == Some("---") {
         let mut end = None;
         for (idx, line) in lines.iter().enumerate().skip(1) {
@@ -23,21 +26,28 @@ pub fn parse_markdown(input: &str) -> Document {
             }
         }
         if let Some(end_idx) = end {
-            for line in &lines[1..end_idx] {
-                if let Some((k, v)) = line.split_once(':') {
-                    let key = k.trim().to_ascii_lowercase();
-                    let val = v.trim().trim_matches('"').trim_matches('\'').to_string();
-                    match key.as_str() {
-                        "title" => doc.title = val,
-                        "author" => doc.author = val,
-                        "date" => doc.date = val,
-                        _ => {
-                            doc.metadata.insert(key, val);
+            let block = &lines[1..end_idx];
+            if is_valid_yaml_frontmatter(block) {
+                for line in block {
+                    let t = line.trim();
+                    if t.is_empty() || t.starts_with('#') {
+                        continue;
+                    }
+                    if let Some((k, v)) = line.split_once(':') {
+                        let key = k.trim().to_ascii_lowercase();
+                        let val = v.trim().trim_matches('"').trim_matches('\'').to_string();
+                        match key.as_str() {
+                            "title" => doc.title = val,
+                            "author" => doc.author = val,
+                            "date" => doc.date = val,
+                            _ => {
+                                doc.metadata.insert(key, val);
+                            }
                         }
                     }
                 }
+                i = end_idx + 1;
             }
-            i = end_idx + 1;
         }
     }
 
@@ -59,12 +69,18 @@ pub fn parse_markdown(input: &str) -> Document {
             continue;
         }
 
-        // Fenced code blocks
-        if trimmed.starts_with("```") {
-            let lang = trimmed[3..].trim().to_string();
+        // Automated index directives (<!-- toc -->, <!-- lof -->, <!-- lot -->)
+        if let Some(kind) = parse_toc_comment(trimmed) {
+            doc.blocks.push(Block::TocField(kind));
+            i += 1;
+            continue;
+        }
+
+        // Fenced code blocks (supports 3+ backticks ``` or tildes ~~~ per CommonMark)
+        if let Some((fence_ch, fence_len, lang)) = parse_code_fence_open(trimmed) {
             i += 1;
             let mut code_lines = Vec::new();
-            while i < lines.len() && !lines[i].trim().starts_with("```") {
+            while i < lines.len() && !is_code_fence_close(lines[i].trim(), fence_ch, fence_len) {
                 code_lines.push(lines[i]);
                 i += 1;
             }
@@ -78,12 +94,16 @@ pub fn parse_markdown(input: &str) -> Document {
             continue;
         }
 
-        // Display math block $$ ... $$
-        if trimmed.starts_with("$$") {
-            let rest = trimmed.trim_start_matches("$$").trim();
-            if rest.ends_with("$$") && rest.len() >= 2 {
-                let expr = rest[..rest.len() - 2].trim().to_string();
-                doc.blocks.push(Block::MathBlock(expr));
+        // Display math block $$ ... $$ (handles empty `$$$$` without swallowing rest of document)
+        if let Some(after_open) = trimmed.strip_prefix("$$") {
+            let rest = after_open.trim();
+            if rest == "$$" {
+                doc.blocks.push(Block::MathBlock(String::new()));
+                i += 1;
+                continue;
+            }
+            if let Some(expr) = rest.strip_suffix("$$") {
+                doc.blocks.push(Block::MathBlock(expr.trim().to_string()));
                 i += 1;
                 continue;
             }
@@ -92,11 +112,20 @@ pub fn parse_markdown(input: &str) -> Document {
             if !rest.is_empty() {
                 math_lines.push(rest);
             }
-            while i < lines.len() && !lines[i].trim().starts_with("$$") {
+            while i < lines.len() {
+                let cur = lines[i].trim();
+                if cur == "$$" {
+                    i += 1;
+                    break;
+                }
+                if let Some(before_close) = cur.strip_suffix("$$") {
+                    if !before_close.trim().is_empty() {
+                        math_lines.push(before_close.trim());
+                    }
+                    i += 1;
+                    break;
+                }
                 math_lines.push(lines[i]);
-                i += 1;
-            }
-            if i < lines.len() {
                 i += 1;
             }
             doc.blocks.push(Block::MathBlock(math_lines.join("\n")));
@@ -130,7 +159,12 @@ pub fn parse_markdown(input: &str) -> Document {
             } else {
                 None
             };
-            doc.blocks.push(Block::Image { alt, src, svg_data });
+            doc.blocks.push(Block::Image {
+                alt,
+                src,
+                svg_data,
+                short_caption: None,
+            });
             i += 1;
             continue;
         }
@@ -153,6 +187,7 @@ pub fn parse_markdown(input: &str) -> Document {
                 headers,
                 rows,
                 caption: None,
+                short_caption: None,
             }));
             continue;
         }
@@ -199,10 +234,12 @@ pub fn parse_markdown(input: &str) -> Document {
             let cur = lines[i].trim();
             if cur.is_empty()
                 || parse_section_comment(cur).is_some()
-                || cur.starts_with("```")
+                || parse_toc_comment(cur).is_some()
+                || parse_code_fence_open(cur).is_some()
                 || cur.starts_with("$$")
                 || is_horizontal_rule(cur)
                 || parse_heading(cur).is_some()
+                || parse_standalone_image(cur).is_some()
                 || cur.starts_with('>')
                 || is_unordered_list_item(cur)
                 || is_ordered_list_item(cur)
@@ -225,6 +262,68 @@ pub fn parse_markdown(input: &str) -> Document {
         doc.title = "Untitled Document".to_string();
     }
     doc
+}
+
+fn is_valid_yaml_frontmatter(lines: &[&str]) -> bool {
+    let mut saw_kv = false;
+    for &line in lines {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if line.starts_with(' ') || line.starts_with('\t') {
+            // Indented YAML value/list continuation requires a prior key
+            if !saw_kv {
+                return false;
+            }
+            continue;
+        }
+        if let Some((key, _val)) = line.split_once(':') {
+            let k = key.trim();
+            let valid_key = !k.is_empty()
+                && k.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+            if !valid_key {
+                return false;
+            }
+            saw_kv = true;
+        } else {
+            return false;
+        }
+    }
+    saw_kv
+}
+
+fn parse_toc_comment(line: &str) -> Option<TocFieldKind> {
+    let inner = line.trim().strip_prefix("<!--")?.strip_suffix("-->")?.trim();
+    match inner.to_ascii_lowercase().as_str() {
+        "toc" | "tableofcontents" | "table-of-contents" => Some(TocFieldKind::TableOfContents),
+        "lof" | "listoffigures" | "list-of-figures" => Some(TocFieldKind::ListOfFigures),
+        "lot" | "listoftables" | "list-of-tables" => Some(TocFieldKind::ListOfTables),
+        _ => None,
+    }
+}
+
+fn parse_code_fence_open(trimmed: &str) -> Option<(char, usize, String)> {
+    let first = trimmed.chars().next()?;
+    if first != '`' && first != '~' {
+        return None;
+    }
+    let count = trimmed.chars().take_while(|&c| c == first).count();
+    if count < 3 {
+        return None;
+    }
+    let info = trimmed[count..].trim();
+    // Backtick fence info strings cannot contain backticks per CommonMark
+    if first == '`' && info.contains('`') {
+        return None;
+    }
+    Some((first, count, info.to_string()))
+}
+
+fn is_code_fence_close(trimmed: &str, fence_ch: char, min_len: usize) -> bool {
+    let count = trimmed.chars().take_while(|&c| c == fence_ch).count();
+    count >= min_len && trimmed[count..].trim().is_empty()
 }
 
 /// Parses `<!-- section:... -->` directives for landscape/portrait and per-section page numbering.
@@ -381,6 +480,25 @@ fn resolve_critic_markup(input: &str, accept: bool) -> String {
 #[must_use]
 pub fn render_markdown(doc: &Document) -> String {
     let mut out = Vec::new();
+    if !doc.metadata.is_empty() {
+        let mut fm = vec!["---".to_string()];
+        if !doc.title.is_empty() && doc.title != "Untitled Document" && doc.title != "Imported Document"
+        {
+            fm.push(format!("title: {}", doc.title));
+        }
+        if !doc.author.is_empty() {
+            fm.push(format!("author: {}", doc.author));
+        }
+        if !doc.date.is_empty() {
+            fm.push(format!("date: {}", doc.date));
+        }
+        for (k, v) in &doc.metadata {
+            fm.push(format!("{k}: {v}"));
+        }
+        fm.push("---".to_string());
+        out.push(fm.join("\n"));
+    }
+
     for block in &doc.blocks {
         match block {
             Block::Heading { level, inlines } => {
@@ -389,7 +507,8 @@ pub fn render_markdown(doc: &Document) -> String {
             }
             Block::Paragraph(inlines) => out.push(render_inlines(inlines)),
             Block::CodeBlock { lang, code } => {
-                out.push(format!("```{lang}\n{code}\n```"));
+                let fence = if code.contains("```") { "````" } else { "```" };
+                out.push(format!("{fence}{lang}\n{code}\n{fence}"));
             }
             Block::BlockQuote(inlines) => {
                 out.push(format!("> {}", render_inlines(inlines)));
@@ -407,11 +526,17 @@ pub fn render_markdown(doc: &Document) -> String {
             }
             Block::Table(t) => {
                 let mut lines = Vec::new();
-                lines.push(format!("| {} |", t.headers.join(" | ")));
+                if let Some(cap) = &t.caption {
+                    lines.push(format!("*{cap}*"));
+                }
+                let esc = |s: &str| s.replace('|', "\\|").replace('\n', " ");
+                let hdr: Vec<String> = t.headers.iter().map(|h| esc(h)).collect();
+                lines.push(format!("| {} |", hdr.join(" | ")));
                 let sep: Vec<&str> = t.headers.iter().map(|_| "---").collect();
                 lines.push(format!("| {} |", sep.join(" | ")));
                 for row in &t.rows {
-                    lines.push(format!("| {} |", row.join(" | ")));
+                    let cells: Vec<String> = row.iter().map(|c| esc(c)).collect();
+                    lines.push(format!("| {} |", cells.join(" | ")));
                 }
                 out.push(lines.join("\n"));
             }
@@ -419,6 +544,14 @@ pub fn render_markdown(doc: &Document) -> String {
             Block::SectionBreak(dir) => out.push(format_section_comment(dir)),
             Block::Image { alt, src, .. } => out.push(format!("![{alt}]({src})")),
             Block::MathBlock(expr) => out.push(format!("$$\n{expr}\n$$")),
+            Block::TocField(kind) => {
+                let tag = match kind {
+                    TocFieldKind::TableOfContents => "<!-- toc -->",
+                    TocFieldKind::ListOfFigures => "<!-- lof -->",
+                    TocFieldKind::ListOfTables => "<!-- lot -->",
+                };
+                out.push(tag.to_string());
+            }
         }
     }
     out.join("\n\n") + "\n"
@@ -482,6 +615,20 @@ pub fn parse_inlines(input: &str) -> Vec<Inline> {
 
     while pos < input.len() {
         let rest = &input[pos..];
+
+        // Backslash escape for ASCII punctuation (`\$`, `\*`, `\\`, `\[`, `\]`, `\_`, `` \` ``, `\|`)
+        if let Some(after_bs) = rest.strip_prefix('\\') {
+            if let Some(esc_ch) = after_bs.chars().next() {
+                if matches!(
+                    esc_ch,
+                    '\\' | '*' | '_' | '$' | '`' | '[' | ']' | '(' | ')' | '{' | '}' | '|' | '~' | '#'
+                ) {
+                    plain.push(esc_ch);
+                    pos += 1 + esc_ch.len_utf8();
+                    continue;
+                }
+            }
+        }
 
         // CriticMarkup
         if let Some(b) = rest.strip_prefix("{++") {
@@ -567,11 +714,11 @@ pub fn parse_inlines(input: &str) -> Vec<Inline> {
             }
         }
 
-        // Inline math $...$
+        // Inline math $...$ (respecting escaped `\$` inside)
         if let Some(b) = rest.strip_prefix('$') {
-            if !b.starts_with('$') {
-                if let Some(end) = b.find('$') {
-                    if end > 0 && !b[..end].contains('\n') {
+            if !b.starts_with('$') && !b.starts_with(' ') {
+                if let Some(end) = find_unescaped_char(b, '$') {
+                    if end > 0 && !b[..end].contains('\n') && !b[..end].ends_with(' ') {
                         flush(&mut plain, &mut out);
                         out.push(Inline::Math(b[..end].to_string()));
                         pos += 1 + end + 1;
@@ -581,13 +728,18 @@ pub fn parse_inlines(input: &str) -> Vec<Inline> {
             }
         }
 
-        // Italic *...*
+        // Italic *...* (CommonMark-style flanking guard prevents `2*3 + 4*5` false italics)
         if let Some(b) = rest.strip_prefix('*') {
-            if !b.starts_with('*') && !b.starts_with(' ') {
-                if let Some(end) = b.find('*') {
-                    if end > 0 {
+            let prev_is_alnum = input[..pos]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric);
+            if !b.starts_with('*') && !b.starts_with(' ') && !prev_is_alnum {
+                if let Some(end) = find_unescaped_char(b, '*') {
+                    let span = &b[..end];
+                    if end > 0 && !span.ends_with(' ') {
                         flush(&mut plain, &mut out);
-                        out.push(Inline::Italic(b[..end].to_string()));
+                        out.push(Inline::Italic(span.to_string()));
                         pos += 1 + end + 1;
                         continue;
                     }
@@ -595,9 +747,9 @@ pub fn parse_inlines(input: &str) -> Vec<Inline> {
             }
         }
 
-        // Citation [@key1; @key2] or Link [text](url)
+        // Citation [@key1; @key2] or Link [text](url) (with balanced parens in URL!)
         if let Some(b) = rest.strip_prefix('[') {
-            if let Some(close_bracket) = b.find(']') {
+            if let Some(close_bracket) = find_unescaped_char(b, ']') {
                 let inside = &b[..close_bracket];
                 let after = &b[close_bracket + 1..];
                 if inside.starts_with('@') {
@@ -613,7 +765,7 @@ pub fn parse_inlines(input: &str) -> Vec<Inline> {
                         continue;
                     }
                 } else if let Some(after_paren) = after.strip_prefix('(') {
-                    if let Some(close_paren) = after_paren.find(')') {
+                    if let Some(close_paren) = find_balanced_paren_end(after_paren) {
                         flush(&mut plain, &mut out);
                         out.push(Inline::Link {
                             text: inside.to_string(),
@@ -686,6 +838,48 @@ pub fn parse_inlines(input: &str) -> Vec<Inline> {
     out
 }
 
+fn find_unescaped_char(s: &str, needle: char) -> Option<usize> {
+    let mut escaped = false;
+    for (idx, ch) in s.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == needle {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+fn find_balanced_paren_end(s: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut escaped = false;
+    for (idx, ch) in s.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' => escaped = true,
+            '(' => depth += 1,
+            ')' => {
+                if depth == 0 {
+                    return Some(idx);
+                }
+                depth -= 1;
+            }
+            '\n' => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
 fn parse_heading(line: &str) -> Option<(u8, &str)> {
     let hashes = line.bytes().take_while(|&b| b == b'#').count();
     if (1..=6).contains(&hashes) {
@@ -727,8 +921,37 @@ fn is_table_separator(line: &str) -> bool {
 }
 
 fn split_table_row(line: &str) -> Vec<String> {
-    let trimmed = line.trim().trim_start_matches('|').trim_end_matches('|');
-    trimmed.split('|').map(|c| c.trim().to_string()).collect()
+    let mut trimmed = line.trim();
+    if let Some(s) = trimmed.strip_prefix('|') {
+        trimmed = s;
+    }
+    // Strip trailing unescaped pipe
+    if trimmed.ends_with('|') && !trimmed.ends_with("\\|") {
+        trimmed = &trimmed[..trimmed.len() - 1];
+    }
+    let mut cells = Vec::new();
+    let mut cur = String::new();
+    let mut in_code = false;
+    let mut chars = trimmed.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' if chars.peek() == Some(&'|') => {
+                cur.push('|');
+                chars.next();
+            }
+            '`' => {
+                in_code = !in_code;
+                cur.push('`');
+            }
+            '|' if !in_code => {
+                cells.push(cur.trim().to_string());
+                cur.clear();
+            }
+            c => cur.push(c),
+        }
+    }
+    cells.push(cur.trim().to_string());
+    cells
 }
 
 fn is_unordered_list_item(line: &str) -> bool {
@@ -776,5 +999,33 @@ mod tests {
         let rendered = render_markdown(&doc);
         assert!(rendered.contains("<!-- section:page-number roman start=1 -->"));
         assert!(rendered.contains("<!-- section:landscape -->"));
+    }
+
+    #[test]
+    fn guards_slide_rules_empty_math_fences_and_escapes() {
+        // Leading `---` in slide deck must NOT swallow Slide 1 as YAML frontmatter
+        let slides_md = "---\n\n# Slide One\n\nFirst body.\n\n---\n\n# Slide Two\n";
+        let doc = parse_markdown(slides_md);
+        assert_eq!(doc.heading_count(), 2);
+
+        // `$$$$` empty math block must NOT consume rest of document
+        let math_md = "$$$$\n\n# After Math\n\nVisible paragraph.\n";
+        let doc2 = parse_markdown(math_md);
+        assert_eq!(doc2.heading_count(), 1);
+        assert!(doc2.plain_text().contains("Visible paragraph."));
+
+        // Nested 4-backtick fence and tilde fence
+        let fence_md = "````md\n```rust\nfn x() {}\n```\n````\n\n~~~sh\necho hi\n~~~\n";
+        let doc3 = parse_markdown(fence_md);
+        assert_eq!(doc3.blocks.len(), 2);
+
+        // Escaped currency `\$100 and \$200`, balanced-paren URLs, and non-italic `2*3 + 4*5`
+        let inl = parse_inlines(r"Cost \$100 and \$200, 2*3 + 4*5, [Wiki](https://en.wikipedia.org/wiki/Rust_(language)).");
+        assert!(!inl.iter().any(|x| matches!(x, Inline::Math(_))));
+        assert!(!inl.iter().any(|x| matches!(x, Inline::Italic(_))));
+        assert!(inl.iter().any(|x| matches!(
+            x,
+            Inline::Link { url, .. } if url == "https://en.wikipedia.org/wiki/Rust_(language)"
+        )));
     }
 }

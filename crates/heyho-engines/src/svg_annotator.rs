@@ -10,8 +10,8 @@
 
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::json::{parse_json, JsonValue};
-use heyho_core::xml::{extract_attr, xml_escape};
-use std::collections::BTreeMap;
+use heyho_core::xml::{extract_attr, validate_well_formed_xml, xml_escape};
+use std::collections::{BTreeMap, HashSet};
 
 /// All 7 built-in MIT-licensed scientific vector stencils.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,7 +188,12 @@ impl AnnotationItem {
                 (x0.min(*x1), y0.min(*y1), x0.max(*x1), y0.max(*y1))
             }
             Self::TextLabel { x, y, text, font_size, .. } => {
-                (*x, *y - *font_size, *x + text.len() as f64 * font_size * 0.6, *y)
+                (
+                    *x,
+                    *y - *font_size,
+                    *x + text.chars().count() as f64 * font_size * 0.6,
+                    *y,
+                )
             }
             Self::PanelBadge { x, y, size, .. } => (*x, *y, *x + *size, *y + *size),
             Self::Rect { x, y, width, height, .. } => (*x, *y, *x + *width, *y + *height),
@@ -258,9 +263,11 @@ impl SvgCanvas {
     /// Creates a clean white vector annotation canvas.
     #[must_use]
     pub fn new(width: f64, height: f64) -> Self {
+        let w = if width.is_finite() { width.max(64.0) } else { 640.0 };
+        let h = if height.is_finite() { height.max(64.0) } else { 400.0 };
         Self {
-            width: width.max(64.0),
-            height: height.max(64.0),
+            width: w,
+            height: h,
             background: "#ffffff".to_string(),
             grid_size: 10.0,
             snap_to_grid: false,
@@ -271,7 +278,17 @@ impl SvgCanvas {
     }
 
     /// Loads an existing base `<svg>` document so annotations overlay cleanly on top of it.
+    ///
+    /// Validates well-formed XML, prevents slice-inversion panics on malformed tags,
+    /// strips active XSS vectors (`<script>`, `<foreignObject>`, `on*`, `javascript:`,
+    /// external `<image>`/`<use>` hrefs), and preserves non-zero `viewBox` origins.
     pub fn from_base_svg(svg_xml: &str) -> Result<Self> {
+        let lower_xml = svg_xml.to_ascii_lowercase();
+        if lower_xml.contains("<!doctype") || lower_xml.contains("<!entity") {
+            return Err(HeyHoError::SecurityViolation(
+                "DOCTYPE/ENTITY declarations are forbidden in base SVG input".into(),
+            ));
+        }
         let Some(svg_start) = svg_xml.find("<svg") else {
             return Err(HeyHoError::InvalidFormat(
                 "base SVG missing <svg> root element".into(),
@@ -280,29 +297,60 @@ impl SvgCanvas {
         let Some(open_gt) = svg_xml[svg_start..].find('>') else {
             return Err(HeyHoError::InvalidFormat("unterminated <svg> open tag".into()));
         };
-        let open_tag = &svg_xml[svg_start..svg_start + open_gt + 1];
+        let content_start = svg_start + open_gt + 1;
+        let open_tag = &svg_xml[svg_start..content_start];
         let close_pos = svg_xml
             .rfind("</svg>")
             .ok_or_else(|| HeyHoError::InvalidFormat("base SVG missing </svg> closing tag".into()))?;
 
+        if close_pos < content_start
+            || !svg_xml.is_char_boundary(content_start)
+            || !svg_xml.is_char_boundary(close_pos)
+        {
+            return Err(HeyHoError::InvalidFormat(
+                "malformed SVG structure: </svg> precedes <svg>".into(),
+            ));
+        }
+
+        validate_well_formed_xml(svg_xml)?;
+
         let mut width = extract_attr(open_tag, "width")
             .and_then(|s| parse_svg_len(&s))
-            .unwrap_or(640.0);
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(640.0)
+            .max(64.0);
         let mut height = extract_attr(open_tag, "height")
             .and_then(|s| parse_svg_len(&s))
-            .unwrap_or(400.0);
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(400.0)
+            .max(64.0);
+        let mut vb_origin = (0.0f64, 0.0f64);
         if let Some(vb) = extract_attr(open_tag, "viewBox") {
             let nums: Vec<f64> = vb
                 .split(|c: char| c.is_whitespace() || c == ',')
                 .filter_map(|p| p.parse::<f64>().ok())
+                .filter(|v| v.is_finite())
                 .collect();
-            if nums.len() == 4 {
+            if nums.len() == 4 && nums[2] > 0.0 && nums[3] > 0.0 {
+                vb_origin = (nums[0], nums[1]);
                 width = nums[2].max(64.0);
                 height = nums[3].max(64.0);
             }
         }
 
-        let inner = svg_xml[svg_start + open_gt + 1..close_pos].trim().to_string();
+        let sanitized = sanitize_svg_fragment(svg_xml[content_start..close_pos].trim());
+        let wrapped_check = format!("<svg>{sanitized}</svg>");
+        validate_well_formed_xml(&wrapped_check)?;
+
+        let inner = if vb_origin.0.abs() > 1e-6 || vb_origin.1.abs() > 1e-6 {
+            format!(
+                r#"<g transform="translate({:.2},{:.2})">{sanitized}</g>"#,
+                -vb_origin.0, -vb_origin.1
+            )
+        } else {
+            sanitized
+        };
+
         Ok(Self {
             width,
             height,
@@ -416,7 +464,12 @@ impl SvgCanvas {
                     .and_then(JsonValue::as_str)
                     .map(ToString::to_string)
                     .unwrap_or_else(|| format!("item_{}", idx + 1));
-                let f = |k: &str, d: f64| it.get(k).and_then(JsonValue::as_f64).unwrap_or(d);
+                let f = |k: &str, d: f64| {
+                    it.get(k)
+                        .and_then(JsonValue::as_f64)
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(d)
+                };
                 let s = |k: &str, d: &str| {
                     it.get(k)
                         .and_then(JsonValue::as_str)
@@ -547,14 +600,15 @@ impl SvgCanvas {
             body.push_str("\n  </g>\n");
         }
 
-        let mut grouped_ids: Vec<String> = Vec::new();
+        let mut rendered_ids: HashSet<String> = HashSet::new();
         for (gid, member_ids) in &self.groups {
             body.push_str(&format!(r#"  <g id="{}">"#, xml_escape(gid)));
             body.push('\n');
             for it in &self.items {
-                if member_ids.iter().any(|m| m == it.id()) {
+                if member_ids.iter().any(|m| m == it.id())
+                    && rendered_ids.insert(it.id().to_string())
+                {
                     render_item_svg(it, &mut body);
-                    grouped_ids.push(it.id().to_string());
                 }
             }
             body.push_str("  </g>\n");
@@ -562,7 +616,7 @@ impl SvgCanvas {
 
         body.push_str("  <g id=\"annotations\">\n");
         for it in &self.items {
-            if !grouped_ids.iter().any(|g| g == it.id()) {
+            if !rendered_ids.contains(it.id()) {
                 render_item_svg(it, &mut body);
             }
         }
@@ -572,13 +626,13 @@ impl SvgCanvas {
             concat!(
                 r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif">"##,
                 "\n",
-                r##"  <defs><marker id="hh-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="context-stroke"/></marker></defs>"##,
+                r##"  <defs><marker id="hh-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#1c2430"/></marker></defs>"##,
                 "\n",
                 r#"  <rect width="{w}" height="{h}" fill="{bg}"/>"#,
                 "\n{body}</svg>\n"
             ),
-            w = self.width.round() as i32,
-            h = self.height.round() as i32,
+            w = self.width.clamp(64.0, 16384.0).round() as i32,
+            h = self.height.clamp(64.0, 16384.0).round() as i32,
             bg = xml_escape(&self.background),
             body = body
         )
@@ -796,6 +850,242 @@ fn parse_svg_len(s: &str) -> Option<f64> {
     trimmed.parse::<f64>().ok()
 }
 
+/// Strips active/dangerous SVG content (`<script>`, `<foreignObject>`, `<!DOCTYPE>`,
+/// `on*` event attributes, `javascript:`/`vbscript:`/`data:text/html` URIs, and
+/// external resource hrefs) from a base SVG body while preserving safe vector geometry.
+fn sanitize_svg_fragment(inner: &str) -> String {
+    let mut out = String::with_capacity(inner.len());
+    let mut pos = 0usize;
+    let bytes = inner.as_bytes();
+    let mut skip_block_tag: Option<&'static str> = None;
+    let mut skip_depth = 0usize;
+
+    while pos < bytes.len() {
+        let Some(lt_rel) = inner[pos..].find('<') else {
+            if skip_block_tag.is_none() {
+                out.push_str(&inner[pos..]);
+            }
+            break;
+        };
+        if skip_block_tag.is_none() {
+            out.push_str(&inner[pos..pos + lt_rel]);
+        }
+        let tag_start = pos + lt_rel;
+
+        // XML comments
+        if inner[tag_start..].starts_with("<!--") {
+            if let Some(end_rel) = inner[tag_start + 4..].find("-->") {
+                pos = tag_start + 4 + end_rel + 3;
+                continue;
+            }
+            break;
+        }
+        // CDATA
+        if inner[tag_start..].starts_with("<![CDATA[") {
+            if let Some(end_rel) = inner[tag_start + 9..].find("]]>") {
+                let cdata_end = tag_start + 9 + end_rel + 3;
+                if skip_block_tag.is_none() {
+                    out.push_str(&inner[tag_start..cdata_end]);
+                }
+                pos = cdata_end;
+                continue;
+            }
+            break;
+        }
+        // Locate quote-aware end '>' of tag
+        let Some(tag_end) = find_tag_gt(inner, tag_start + 1) else {
+            break;
+        };
+        let raw_tag = &inner[tag_start + 1..tag_end];
+        let trimmed_tag = raw_tag.trim();
+        pos = tag_end + 1;
+
+        // Strip <!DOCTYPE ...>, <!ENTITY ...>, <?xml ...?>
+        if trimmed_tag.starts_with('!') || trimmed_tag.starts_with('?') {
+            continue;
+        }
+
+        let is_closing = trimmed_tag.starts_with('/');
+        let is_self_closing = !is_closing && trimmed_tag.ends_with('/');
+        let name_src = trimmed_tag
+            .trim_start_matches('/')
+            .trim_end_matches('/')
+            .trim();
+        let tag_name = name_src
+            .split(|c: char| c.is_ascii_whitespace())
+            .next()
+            .unwrap_or("");
+        let local_lower = tag_name
+            .rsplit(':')
+            .next()
+            .unwrap_or(tag_name)
+            .to_ascii_lowercase();
+
+        if let Some(blocked) = skip_block_tag {
+            if local_lower == blocked {
+                if is_closing {
+                    skip_depth = skip_depth.saturating_sub(1);
+                    if skip_depth == 0 {
+                        skip_block_tag = None;
+                    }
+                } else if !is_self_closing {
+                    skip_depth += 1;
+                }
+            }
+            continue;
+        }
+
+        if matches!(
+            local_lower.as_str(),
+            "script" | "foreignobject" | "iframe" | "object" | "embed" | "style"
+        ) {
+            if !is_closing && !is_self_closing {
+                skip_block_tag = Some(match local_lower.as_str() {
+                    "script" => "script",
+                    "foreignobject" => "foreignobject",
+                    "iframe" => "iframe",
+                    "object" => "object",
+                    "style" => "style",
+                    _ => "embed",
+                });
+                skip_depth = 1;
+            }
+            continue;
+        }
+
+        if is_closing {
+            out.push('<');
+            out.push_str(trimmed_tag);
+            out.push('>');
+            continue;
+        }
+
+        let attrs_raw = name_src[tag_name.len()..].trim();
+        let clean_attrs = sanitize_svg_attrs(&local_lower, attrs_raw);
+        out.push('<');
+        out.push_str(tag_name);
+        if !clean_attrs.is_empty() {
+            out.push(' ');
+            out.push_str(&clean_attrs);
+        }
+        if is_self_closing {
+            out.push_str("/>");
+        } else {
+            out.push('>');
+        }
+    }
+    out
+}
+
+fn find_tag_gt(s: &str, start: usize) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    for (off, ch) in s[start..].char_indices() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some(_) => {}
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch == '>' => return Some(start + off),
+            None => {}
+        }
+    }
+    None
+}
+
+fn sanitize_svg_attrs(tag_local_lower: &str, attrs_raw: &str) -> String {
+    let mut kept = Vec::new();
+    let mut pos = 0usize;
+    let bytes = attrs_raw.as_bytes();
+    while pos < bytes.len() {
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos >= bytes.len() {
+            break;
+        }
+        let name_start = pos;
+        while pos < bytes.len()
+            && !bytes[pos].is_ascii_whitespace()
+            && bytes[pos] != b'='
+            && bytes[pos] != b'/'
+        {
+            pos += 1;
+        }
+        if pos == name_start {
+            pos += 1;
+            continue;
+        }
+        let attr_name = &attrs_raw[name_start..pos];
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos >= bytes.len() || bytes[pos] != b'=' {
+            continue;
+        }
+        pos += 1;
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos >= bytes.len() {
+            break;
+        }
+        let (val, next_pos) = if bytes[pos] == b'"' || bytes[pos] == b'\'' {
+            let q = bytes[pos] as char;
+            let v_start = pos + 1;
+            if let Some(rel) = attrs_raw[v_start..].find(q) {
+                (&attrs_raw[v_start..v_start + rel], v_start + rel + 1)
+            } else {
+                (&attrs_raw[v_start..], bytes.len())
+            }
+        } else {
+            let v_start = pos;
+            while pos < bytes.len() && !bytes[pos].is_ascii_whitespace() {
+                pos += 1;
+            }
+            (&attrs_raw[v_start..pos], pos)
+        };
+        pos = next_pos;
+
+        let local_attr = attr_name
+            .rsplit(':')
+            .next()
+            .unwrap_or(attr_name)
+            .to_ascii_lowercase();
+        // Strip all on* event handlers (onload, onclick, onerror, etc.)
+        if local_attr.starts_with("on") {
+            continue;
+        }
+        // Normalize value ignoring ASCII whitespace and control chars for scheme checks
+        let compact_val: String = val
+            .chars()
+            .filter(|c| !c.is_ascii_whitespace() && !c.is_control())
+            .flat_map(char::to_lowercase)
+            .collect();
+        if compact_val.contains("javascript:")
+            || compact_val.contains("vbscript:")
+            || compact_val.contains("data:text/html")
+            || compact_val.contains("expression(")
+        {
+            continue;
+        }
+        // Block external network/file hrefs on resource-loading elements
+        if matches!(local_attr.as_str(), "href" | "src" | "action" | "formaction")
+            && matches!(
+                tag_local_lower,
+                "image" | "use" | "feimage" | "a" | "animate" | "set"
+            )
+            && (compact_val.starts_with("http:")
+                || compact_val.starts_with("https:")
+                || compact_val.starts_with("//")
+                || compact_val.starts_with("file:")
+                || compact_val.starts_with("ftp:"))
+        {
+            continue;
+        }
+        kept.push(format!(r#"{attr_name}="{}""#, val.replace('"', "&quot;")));
+    }
+    kept.join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -904,5 +1194,23 @@ mod tests {
                 st.as_str()
             );
         }
+    }
+
+    #[test]
+    fn from_base_svg_rejects_malformed_order_and_strips_xss() {
+        assert!(SvgCanvas::from_base_svg("</svg><svg>").is_err());
+        assert!(SvgCanvas::from_base_svg("<svg><rect></svg>").is_err());
+
+        let hostile = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 20 300 200"><script>alert(1)</script><foreignObject width="100" height="50"><div>pwn</div></foreignObject><rect width="100" height="50" onload="alert(2)" fill="#0072B2"/><a href="javascript:alert(3)"><text x="10" y="20">Safe</text></a><image href="https://evil.example/track.png" width="10" height="10"/></svg>"##;
+        let canvas = SvgCanvas::from_base_svg(hostile).unwrap();
+        let rendered = canvas.render_svg();
+        validate_well_formed_xml(&rendered).unwrap();
+        assert!(!rendered.to_ascii_lowercase().contains("<script"));
+        assert!(!rendered.to_ascii_lowercase().contains("foreignobject"));
+        assert!(!rendered.to_ascii_lowercase().contains("onload"));
+        assert!(!rendered.to_ascii_lowercase().contains("javascript:"));
+        assert!(!rendered.contains("https://evil.example"));
+        assert!(rendered.contains("translate(-10.00,-20.00)"));
+        assert!(rendered.contains("Safe"));
     }
 }

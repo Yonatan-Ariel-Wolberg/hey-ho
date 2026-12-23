@@ -9,6 +9,7 @@
 //! Supports `Light`, `Dark`, and `Sepia` themes with strict XML/XSS escaping on every string.
 
 use heyho_core::error::{HeyHoError, Result};
+use heyho_core::sha256::sha256_hex;
 use heyho_core::xml::xml_escape;
 use std::collections::BTreeMap;
 
@@ -111,18 +112,44 @@ pub fn compile_mermaid(source: &str, theme: MermaidTheme) -> Result<String> {
     }
 }
 
-fn svg_header(width: f64, height: f64, pal: ThemePalette) -> String {
+fn marker_id_for(source: &str) -> String {
+    let hex = sha256_hex(source.as_bytes());
+    format!("hh-arrow-{}", &hex[..8])
+}
+
+fn body_lines_after_header<'a>(source: &'a str, prefixes: &[&str]) -> Vec<&'a str> {
+    let mut seen_header = false;
+    let mut out = Vec::new();
+    for line in source.lines() {
+        let t = line.trim();
+        if !seen_header {
+            if t.is_empty() || t.starts_with("%%") {
+                continue;
+            }
+            if prefixes.iter().any(|p| t.starts_with(p)) {
+                seen_header = true;
+                continue;
+            }
+            seen_header = true;
+        }
+        out.push(line);
+    }
+    out
+}
+
+fn svg_header(width: f64, height: f64, pal: ThemePalette, marker_id: &str) -> String {
     format!(
         concat!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif">"#,
             "\n  <defs>\n",
-            r#"    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="{edge}"/></marker>"#,
+            r#"    <marker id="{mid}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="{edge}"/></marker>"#,
             "\n  </defs>\n",
             r#"  <rect width="{w}" height="{h}" fill="{bg}" rx="6"/>"#,
             "\n"
         ),
         w = width.round() as i32,
         h = height.round() as i32,
+        mid = marker_id,
         edge = pal.edge,
         bg = pal.bg
     )
@@ -154,11 +181,13 @@ struct FlowEdge {
 }
 
 fn render_flowchart(source: &str, pal: ThemePalette) -> String {
+    let mid = marker_id_for(source);
     let mut horizontal = false;
+    let mut reversed = false;
     let mut nodes: Vec<FlowNode> = Vec::new();
     let mut node_idx: BTreeMap<String, usize> = BTreeMap::new();
     let mut edges: Vec<FlowEdge> = Vec::new();
-    let mut cur_sub: Option<String> = None;
+    let mut sub_stack: Vec<String> = Vec::new();
 
     let mut ensure_node = |raw: &str, sub: &Option<String>| -> String {
         let (id, label, shape) = parse_node_token(raw);
@@ -192,26 +221,33 @@ fn render_flowchart(source: &str, pal: ThemePalette) -> String {
             if t.contains("LR") || t.contains("RL") {
                 horizontal = true;
             }
+            if t.contains("RL") || t.contains("BT") {
+                reversed = true;
+            }
             continue;
         }
         if let Some(rest) = t.strip_prefix("subgraph ") {
-            cur_sub = Some(rest.trim().trim_matches('"').to_string());
+            sub_stack.push(rest.trim().trim_matches('"').to_string());
             continue;
         }
         if t == "end" {
-            cur_sub = None;
+            sub_stack.pop();
             continue;
         }
 
-        if let Some((lhs, rhs, label, dashed)) = split_flow_edge(t) {
-            let from = ensure_node(lhs, &cur_sub);
-            let to = ensure_node(rhs, &cur_sub);
-            edges.push(FlowEdge {
-                from,
-                to,
-                label,
-                dashed,
-            });
+        let cur_sub = sub_stack.last().cloned();
+        let chain = split_flow_edges(t);
+        if !chain.is_empty() {
+            for (lhs, rhs, label, dashed) in chain {
+                let from = ensure_node(lhs, &cur_sub);
+                let to = ensure_node(rhs, &cur_sub);
+                edges.push(FlowEdge {
+                    from,
+                    to,
+                    label,
+                    dashed,
+                });
+            }
         } else if !t.starts_with("style ") && !t.starts_with("classDef ") {
             let _ = ensure_node(t, &cur_sub);
         }
@@ -253,7 +289,12 @@ fn render_flowchart(source: &str, pal: ThemePalette) -> String {
     let max_in_layer = by_layer.values().map(Vec::len).max().unwrap_or(1);
     let num_layers = by_layer.len().max(1);
 
-    for (l_ord, (_, idxs)) in by_layer.iter().enumerate() {
+    for (l_ord_raw, (_, idxs)) in by_layer.iter().enumerate() {
+        let l_ord = if reversed {
+            num_layers.saturating_sub(1).saturating_sub(l_ord_raw)
+        } else {
+            l_ord_raw
+        };
         for (slot, &n_idx) in idxs.iter().enumerate() {
             let (cx, cy) = if horizontal {
                 let x = pad + (l_ord as f64) * (node_w + gap_x) + node_w / 2.0;
@@ -280,7 +321,7 @@ fn render_flowchart(source: &str, pal: ThemePalette) -> String {
         )
     };
 
-    let mut svg = svg_header(width.max(360.0), height.max(200.0), pal);
+    let mut svg = svg_header(width.max(360.0), height.max(200.0), pal, &mid);
 
     // Draw subgraphs
     let mut sub_bounds: BTreeMap<String, (f64, f64, f64, f64)> = BTreeMap::new();
@@ -326,9 +367,15 @@ fn render_flowchart(source: &str, pal: ThemePalette) -> String {
     for e in &edges {
         if let (Some(&(x1, y1)), Some(&(x2, y2))) = (coords.get(&e.from), coords.get(&e.to)) {
             let (sx, sy, ex, ey) = if horizontal {
-                (x1 + node_w / 2.0, y1, x2 - node_w / 2.0, y2)
-            } else {
+                if x2 >= x1 {
+                    (x1 + node_w / 2.0, y1, x2 - node_w / 2.0, y2)
+                } else {
+                    (x1 - node_w / 2.0, y1, x2 + node_w / 2.0, y2)
+                }
+            } else if y2 >= y1 {
                 (x1, y1 + node_h / 2.0, x2, y2 - node_h / 2.0)
+            } else {
+                (x1, y1 - node_h / 2.0, x2, y2 + node_h / 2.0)
             };
             let dash = if e.dashed {
                 r#" stroke-dasharray="5,4""#
@@ -336,7 +383,7 @@ fn render_flowchart(source: &str, pal: ThemePalette) -> String {
                 ""
             };
             svg.push_str(&format!(
-                r#"  <line x1="{sx:.1}" y1="{sy:.1}" x2="{ex:.1}" y2="{ey:.1}" stroke="{}" stroke-width="1.8"{dash} marker-end="url(#arrow)"/>"#,
+                r#"  <line x1="{sx:.1}" y1="{sy:.1}" x2="{ex:.1}" y2="{ey:.1}" stroke="{}" stroke-width="1.8"{dash} marker-end="url(#{mid})"/>"#,
                 pal.edge
             ));
             svg.push('\n');
@@ -409,67 +456,77 @@ fn render_flowchart(source: &str, pal: ThemePalette) -> String {
 
 fn parse_node_token(raw: &str) -> (String, String, NodeShape) {
     let t = raw.trim();
-    if let Some(pos) = t.find("([") {
+    // Pick the earliest opening shape delimiter immediately following the node ID.
+    let candidates = [
+        ("([", "])", NodeShape::Stadium),
+        ("((", "))", NodeShape::Circle),
+        ("[", "]", NodeShape::Rect),
+        ("(", ")", NodeShape::Rounded),
+        ("{", "}", NodeShape::Diamond),
+    ];
+    let best = candidates
+        .iter()
+        .filter_map(|&(open, close, shape)| t.find(open).map(|pos| (pos, open, close, shape)))
+        .min_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.len().cmp(&a.1.len())));
+
+    if let Some((pos, open, close, shape)) = best {
         let id = t[..pos].trim().to_string();
-        let label = t[pos + 2..].trim_end_matches("])").trim().to_string();
-        return (id, label, NodeShape::Stadium);
-    }
-    if let Some(pos) = t.find("((") {
-        let id = t[..pos].trim().to_string();
-        let label = t[pos + 2..].trim_end_matches("))").trim().to_string();
-        return (id, label, NodeShape::Circle);
-    }
-    if let Some(pos) = t.find('[') {
-        let id = t[..pos].trim().to_string();
-        let label = t[pos + 1..]
-            .trim_end_matches(']')
+        let label = t[pos + open.len()..]
+            .trim_end_matches(close)
+            .trim()
             .trim_matches('"')
             .to_string();
-        return (id, label, NodeShape::Rect);
-    }
-    if let Some(pos) = t.find('(') {
-        let id = t[..pos].trim().to_string();
-        let label = t[pos + 1..]
-            .trim_end_matches(')')
-            .trim_matches('"')
-            .to_string();
-        return (id, label, NodeShape::Rounded);
-    }
-    if let Some(pos) = t.find('{') {
-        let id = t[..pos].trim().to_string();
-        let label = t[pos + 1..]
-            .trim_end_matches('}')
-            .trim_matches('"')
-            .to_string();
-        return (id, label, NodeShape::Diamond);
+        if !id.is_empty() {
+            return (id, label, shape);
+        }
     }
     (t.to_string(), t.to_string(), NodeShape::Rect)
 }
 
-fn split_flow_edge(line: &str) -> Option<(&str, &str, String, bool)> {
-    for (op, dashed) in [
+fn find_first_flow_op(line: &str) -> Option<(usize, &'static str, bool)> {
+    let ops = [
         ("-.->", true),
         ("==>", false),
         ("-->", false),
         ("---", false),
-    ] {
-        if let Some(pos) = line.find(op) {
-            let lhs = line[..pos].trim();
-            let rest = line[pos + op.len()..].trim();
-            if let Some(after_pipe) = rest.strip_prefix('|') {
-                if let Some(close_pipe) = after_pipe.find('|') {
-                    let label = after_pipe[..close_pipe].trim().to_string();
-                    let rhs = after_pipe[close_pipe + 1..].trim();
-                    return Some((lhs, rhs, label, dashed));
-                }
+    ];
+    ops.iter()
+        .filter_map(|&(op, dashed)| line.find(op).map(|pos| (pos, op, dashed)))
+        .min_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.len().cmp(&a.1.len())))
+}
+
+fn split_flow_edges(line: &str) -> Vec<(&str, &str, String, bool)> {
+    let mut out = Vec::new();
+    let mut cur = line.trim();
+    while let Some((pos, op, dashed)) = find_first_flow_op(cur) {
+        let lhs = cur[..pos].trim();
+        let after_op = cur[pos + op.len()..].trim();
+        let (label, rhs_and_rest) = if let Some(after_pipe) = after_op.strip_prefix('|') {
+            if let Some(close_pipe) = after_pipe.find('|') {
+                (
+                    after_pipe[..close_pipe].trim().to_string(),
+                    after_pipe[close_pipe + 1..].trim(),
+                )
+            } else {
+                (String::new(), after_op)
             }
-            return Some((lhs, rest, String::new(), dashed));
+        } else {
+            (String::new(), after_op)
+        };
+        if let Some((next_pos, _, _)) = find_first_flow_op(rhs_and_rest) {
+            let rhs = rhs_and_rest[..next_pos].trim();
+            out.push((lhs, rhs, label, dashed));
+            cur = rhs_and_rest;
+        } else {
+            out.push((lhs, rhs_and_rest.trim(), label, dashed));
+            break;
         }
     }
-    None
+    out
 }
 
 fn render_sequence(source: &str, pal: ThemePalette) -> String {
+    let mid = marker_id_for(source);
     let mut participants: Vec<String> = Vec::new();
     let mut messages: Vec<(String, String, String, bool)> = Vec::new();
 
@@ -480,7 +537,7 @@ fn render_sequence(source: &str, pal: ThemePalette) -> String {
         }
     };
 
-    for line in source.lines().skip(1) {
+    for line in body_lines_after_header(source, &["sequenceDiagram"]) {
         let t = line.trim();
         if t.is_empty() || t.starts_with("%%") {
             continue;
@@ -514,7 +571,7 @@ fn render_sequence(source: &str, pal: ThemePalette) -> String {
     let col_w = 190.0f64;
     let width = (participants.len().max(2) as f64) * col_w + 80.0;
     let height = 110.0 + (messages.len().max(1) as f64) * 52.0 + 40.0;
-    let mut svg = svg_header(width, height, pal);
+    let mut svg = svg_header(width, height, pal, &mid);
 
     let mut x_map: BTreeMap<String, f64> = BTreeMap::new();
     for (idx, p) in participants.iter().enumerate() {
@@ -550,19 +607,40 @@ fn render_sequence(source: &str, pal: ThemePalette) -> String {
         } else {
             ""
         };
-        svg.push_str(&format!(
-            r#"  <line x1="{x1:.1}" y1="{y:.1}" x2="{x2:.1}" y2="{y:.1}" stroke="{}" stroke-width="1.8"{dash} marker-end="url(#arrow)"/>"#,
-            pal.edge
-        ));
-        svg.push('\n');
-        svg.push_str(&format!(
-            r#"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="11.5" fill="{}">{}</text>"#,
-            (x1 + x2) / 2.0,
-            y - 7.0,
-            pal.text,
-            xml_escape(msg)
-        ));
-        svg.push('\n');
+        if (x2 - x1).abs() < 1e-6 {
+            // Self-message loop
+            svg.push_str(&format!(
+                r#"  <path d="M {x1:.1} {y:.1} C {:.1} {y:.1}, {:.1} {:.1}, {x1:.1} {:.1}" fill="none" stroke="{}" stroke-width="1.8"{dash} marker-end="url(#{mid})"/>"#,
+                x1 + 48.0,
+                x1 + 48.0,
+                y + 24.0,
+                y + 24.0,
+                pal.edge
+            ));
+            svg.push('\n');
+            svg.push_str(&format!(
+                r#"  <text x="{:.1}" y="{:.1}" text-anchor="start" font-size="11.5" fill="{}">{}</text>"#,
+                x1 + 52.0,
+                y + 16.0,
+                pal.text,
+                xml_escape(msg)
+            ));
+            svg.push('\n');
+        } else {
+            svg.push_str(&format!(
+                r#"  <line x1="{x1:.1}" y1="{y:.1}" x2="{x2:.1}" y2="{y:.1}" stroke="{}" stroke-width="1.8"{dash} marker-end="url(#{mid})"/>"#,
+                pal.edge
+            ));
+            svg.push('\n');
+            svg.push_str(&format!(
+                r#"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="11.5" fill="{}">{}</text>"#,
+                (x1 + x2) / 2.0,
+                y - 7.0,
+                pal.text,
+                xml_escape(msg)
+            ));
+            svg.push('\n');
+        }
     }
 
     svg.push_str("</svg>\n");
@@ -570,6 +648,7 @@ fn render_sequence(source: &str, pal: ThemePalette) -> String {
 }
 
 fn render_state(source: &str, pal: ThemePalette) -> String {
+    let mid = marker_id_for(source);
     let mut states: Vec<String> = Vec::new();
     let mut transitions: Vec<(String, String, String)> = Vec::new();
 
@@ -580,37 +659,48 @@ fn render_state(source: &str, pal: ThemePalette) -> String {
         }
     };
 
-    for line in source.lines().skip(1) {
+    for line in body_lines_after_header(source, &["stateDiagram"]) {
         let t = line.trim();
         if t.is_empty() || t.starts_with("%%") {
             continue;
         }
         if let Some((lhs, rhs)) = t.split_once("-->") {
-            let (to, label) = rhs.split_once(':').unwrap_or((rhs, ""));
-            add_s(lhs);
+            let (to_raw, label) = rhs.split_once(':').unwrap_or((rhs, ""));
+            let from = if lhs.trim() == "[*]" {
+                "__start__"
+            } else {
+                lhs.trim()
+            };
+            let to = if to_raw.trim() == "[*]" {
+                "__end__"
+            } else {
+                to_raw.trim()
+            };
+            add_s(from);
             add_s(to);
-            transitions.push((
-                lhs.trim().to_string(),
-                to.trim().to_string(),
-                label.trim().to_string(),
-            ));
+            transitions.push((from.to_string(), to.to_string(), label.trim().to_string()));
         }
     }
 
     let step = 180.0f64;
     let width = (states.len().max(2) as f64) * step + 60.0;
     let height = 220.0;
-    let mut svg = svg_header(width, height, pal);
+    let mut svg = svg_header(width, height, pal, &mid);
 
     let mut coords: BTreeMap<String, (f64, f64)> = BTreeMap::new();
     for (idx, st) in states.iter().enumerate() {
         let cx = 70.0 + (idx as f64) * step;
         let cy = 110.0;
         coords.insert(st.clone(), (cx, cy));
-        if st == "[*]" {
+        if st == "__start__" {
             svg.push_str(&format!(
                 r#"  <circle cx="{cx:.1}" cy="{cy:.1}" r="12" fill="{}" stroke="{}" stroke-width="2"/>"#,
                 pal.node_stroke, pal.text
+            ));
+        } else if st == "__end__" {
+            svg.push_str(&format!(
+                r#"  <circle cx="{cx:.1}" cy="{cy:.1}" r="14" fill="none" stroke="{}" stroke-width="2"/><circle cx="{cx:.1}" cy="{cy:.1}" r="8" fill="{}"/>"#,
+                pal.text, pal.node_stroke
             ));
         } else {
             svg.push_str(&format!(
@@ -633,10 +723,12 @@ fn render_state(source: &str, pal: ThemePalette) -> String {
 
     for (from, to, label) in &transitions {
         if let (Some(&(x1, y1)), Some(&(x2, y2))) = (coords.get(from), coords.get(to)) {
-            let sx = x1 + if from == "[*]" { 14.0 } else { 64.0 };
-            let ex = x2 - if to == "[*]" { 14.0 } else { 64.0 };
+            let r_from = if from == "__start__" || from == "__end__" { 14.0 } else { 64.0 };
+            let r_to = if to == "__start__" || to == "__end__" { 14.0 } else { 64.0 };
+            let sx = x1 + r_from;
+            let ex = x2 - r_to;
             svg.push_str(&format!(
-                r#"  <line x1="{sx:.1}" y1="{y1:.1}" x2="{ex:.1}" y2="{y2:.1}" stroke="{}" stroke-width="1.8" marker-end="url(#arrow)"/>"#,
+                r#"  <line x1="{sx:.1}" y1="{y1:.1}" x2="{ex:.1}" y2="{y2:.1}" stroke="{}" stroke-width="1.8" marker-end="url(#{mid})"/>"#,
                 pal.edge
             ));
             svg.push('\n');
@@ -658,11 +750,12 @@ fn render_state(source: &str, pal: ThemePalette) -> String {
 }
 
 fn render_class(source: &str, pal: ThemePalette) -> String {
+    let mid = marker_id_for(source);
     let mut classes: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut rels: Vec<(String, String, String)> = Vec::new();
     let mut current_class: Option<String> = None;
 
-    for line in source.lines().skip(1) {
+    for line in body_lines_after_header(source, &["classDiagram"]) {
         let t = line.trim();
         if t.is_empty() || t.starts_with("%%") {
             continue;
@@ -703,7 +796,7 @@ fn render_class(source: &str, pal: ThemePalette) -> String {
     let box_h = 46.0 + (max_members as f64) * 20.0;
     let height = box_h + 100.0;
 
-    let mut svg = svg_header(width.max(360.0), height, pal);
+    let mut svg = svg_header(width.max(360.0), height, pal, &mid);
     let mut centers: BTreeMap<String, (f64, f64)> = BTreeMap::new();
 
     for (idx, (name, members)) in classes.iter().enumerate() {
@@ -748,7 +841,7 @@ fn render_class(source: &str, pal: ThemePalette) -> String {
             let sx = x1 + box_w / 2.0;
             let ex = x2 - box_w / 2.0;
             svg.push_str(&format!(
-                r#"  <line x1="{sx:.1}" y1="{y1:.1}" x2="{ex:.1}" y2="{y2:.1}" stroke="{}" stroke-width="1.8" marker-end="url(#arrow)"/>"#,
+                r#"  <line x1="{sx:.1}" y1="{y1:.1}" x2="{ex:.1}" y2="{y2:.1}" stroke="{}" stroke-width="1.8" marker-end="url(#{mid})"/>"#,
                 pal.edge
             ));
             svg.push('\n');
@@ -768,11 +861,12 @@ fn render_class(source: &str, pal: ThemePalette) -> String {
 }
 
 fn render_er(source: &str, pal: ThemePalette) -> String {
+    let mid = marker_id_for(source);
     let mut entities: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut rels: Vec<(String, String, String)> = Vec::new();
     let mut current_ent: Option<String> = None;
 
-    for line in source.lines().skip(1) {
+    for line in body_lines_after_header(source, &["erDiagram"]) {
         let t = line.trim();
         if t.is_empty() || t.starts_with("%%") {
             continue;
@@ -812,7 +906,7 @@ fn render_er(source: &str, pal: ThemePalette) -> String {
     let box_h = 46.0 + (max_attrs as f64) * 19.0;
     let height = box_h + 90.0;
 
-    let mut svg = svg_header(width.max(360.0), height, pal);
+    let mut svg = svg_header(width.max(360.0), height, pal, &mid);
     let mut centers: BTreeMap<String, (f64, f64)> = BTreeMap::new();
 
     for (idx, (ent, attrs)) in entities.iter().enumerate() {
@@ -903,12 +997,13 @@ fn render_pie(source: &str, pal: ThemePalette) -> Result<String> {
     }
     let total: f64 = slices.iter().map(|(_, v)| *v).sum();
     let width = 560.0f64;
-    let height = 300.0f64;
+    let height = 300.0_f64.max(92.0 + (slices.len() as f64) * 26.0);
     let cx = 165.0f64;
     let cy = 165.0f64;
     let r = 105.0f64;
+    let mid = marker_id_for(source);
 
-    let mut svg = svg_header(width, height, pal);
+    let mut svg = svg_header(width, height, pal, &mid);
     svg.push_str(&format!(
         r#"  <text x="{:.1}" y="30" text-anchor="middle" font-size="15" font-weight="700" fill="{}">{}</text>"#,
         width / 2.0,
@@ -998,5 +1093,16 @@ mod tests {
             validate_well_formed_xml(&svg).unwrap();
             assert!(!svg.contains("<script>"));
         }
+
+        // Leading comments/blank lines, chained edges, nested brackets, self-message
+        let seq = "\n%% comment\nsequenceDiagram\n  Alice->>Alice: SelfPing\n  Alice->>Bob: Hi\n";
+        let seq_svg = compile_mermaid(seq, MermaidTheme::Light).unwrap();
+        validate_well_formed_xml(&seq_svg).unwrap();
+        assert!(seq_svg.contains("SelfPing"));
+
+        let chain = "flowchart RL\n  A(Step [1]) --> B --> C\n";
+        let chain_svg = compile_mermaid(chain, MermaidTheme::Dark).unwrap();
+        validate_well_formed_xml(&chain_svg).unwrap();
+        assert!(chain_svg.contains("Step [1]"));
     }
 }

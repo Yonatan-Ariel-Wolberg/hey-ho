@@ -1,4 +1,5 @@
-//! Pure-Rust RFC 1951 raw DEFLATE encoder and bounded INFLATE decoder.
+//! Pure-Rust RFC 1951 raw DEFLATE encoder (constant-memory 32 KiB sliding window)
+//! and hardened bounded INFLATE decoder (Kraft-validated Huffman trees + RFC 1951 `hdist` 1..=32).
 
 use crate::error::{HeyHoError, Result};
 
@@ -24,6 +25,8 @@ const DIST_EXTRA: [u8; 30] = [
 const CL_ORDER: [usize; 19] = [
     16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
 ];
+
+const MAX_CONSECUTIVE_EMPTY_BLOCKS: usize = 4_096;
 
 struct BitReader<'a> {
     data: &'a [u8],
@@ -100,7 +103,12 @@ struct HuffmanTree {
 }
 
 impl HuffmanTree {
-    fn from_lengths(lengths: &[u8]) -> Result<Self> {
+    /// Builds a canonical Huffman decoding table and validates Kraft's inequality.
+    ///
+    /// - Always rejects oversubscribed trees (`sum(2^(15-l)) > 32768`).
+    /// - Rejects incomplete trees except for RFC 1951 single-symbol (`counts[1] == 1`)
+    ///   trees and empty distance trees (`allow_empty == true`).
+    fn from_lengths(lengths: &[u8], allow_empty: bool) -> Result<Self> {
         let mut counts = [0u16; 16];
         for &len in lengths {
             if len > 15 {
@@ -120,6 +128,36 @@ impl HuffmanTree {
             total += usize::from(counts[bits]);
         }
 
+        if total == 0 {
+            if allow_empty {
+                return Ok(Self {
+                    counts,
+                    symbols: Vec::new(),
+                });
+            }
+            return Err(HeyHoError::InvalidFormat(
+                "empty Huffman table is invalid in this context".into(),
+            ));
+        }
+
+        // Validate Kraft's inequality: left tracks remaining available leaf slots at each depth.
+        let mut left: i32 = 1;
+        for bits in 1..16 {
+            left <<= 1;
+            left -= i32::from(counts[bits]);
+            if left < 0 {
+                return Err(HeyHoError::InvalidFormat(
+                    "oversubscribed Huffman table (Kraft inequality violated)".into(),
+                ));
+            }
+        }
+        // RFC 1951 §3.2.7 permits an incomplete tree only for a single symbol of bit length 1.
+        if left > 0 && !(total == 1 && counts[1] == 1) {
+            return Err(HeyHoError::InvalidFormat(
+                "incomplete Huffman table (Kraft inequality violated)".into(),
+            ));
+        }
+
         let mut symbols = vec![0u16; total];
         for (sym, &len) in lengths.iter().enumerate() {
             if len > 0 {
@@ -133,6 +171,11 @@ impl HuffmanTree {
     }
 
     fn decode(&self, br: &mut BitReader<'_>) -> Result<u16> {
+        if self.symbols.is_empty() {
+            return Err(HeyHoError::InvalidFormat(
+                "attempted to decode symbol from empty Huffman table".into(),
+            ));
+        }
         let mut code = 0i32;
         let mut first = 0i32;
         let mut index = 0usize;
@@ -173,8 +216,8 @@ fn fixed_trees() -> Result<(HuffmanTree, HuffmanTree)> {
     }
     let dist_lengths = [5u8; 32];
     Ok((
-        HuffmanTree::from_lengths(&lit_lengths)?,
-        HuffmanTree::from_lengths(&dist_lengths)?,
+        HuffmanTree::from_lengths(&lit_lengths, false)?,
+        HuffmanTree::from_lengths(&dist_lengths, false)?,
     ))
 }
 
@@ -183,7 +226,9 @@ fn read_dynamic_trees(br: &mut BitReader<'_>) -> Result<(HuffmanTree, HuffmanTre
     let hdist = usize::from(br.read_bits(5)?) + 1;
     let hclen = usize::from(br.read_bits(4)?) + 4;
 
-    if hlit > 286 || hdist > 30 {
+    // RFC 1951 permits hlit in 257..=286 and hdist in 1..=32 (reserved distance codes 30..=31
+    // may have zero lengths emitted by zlib/libdeflate; actual decoded distance > 29 is rejected).
+    if hlit > 286 || hdist > 32 {
         return Err(HeyHoError::InvalidFormat(
             "invalid dynamic Huffman table sizes".into(),
         ));
@@ -193,7 +238,7 @@ fn read_dynamic_trees(br: &mut BitReader<'_>) -> Result<(HuffmanTree, HuffmanTre
     for &idx in CL_ORDER.iter().take(hclen) {
         cl_lengths[idx] = br.read_bits(3)? as u8;
     }
-    let cl_tree = HuffmanTree::from_lengths(&cl_lengths)?;
+    let cl_tree = HuffmanTree::from_lengths(&cl_lengths, false)?;
 
     let mut all_lengths = Vec::with_capacity(hlit + hdist);
     while all_lengths.len() < hlit + hdist {
@@ -230,8 +275,14 @@ fn read_dynamic_trees(br: &mut BitReader<'_>) -> Result<(HuffmanTree, HuffmanTre
         }
     }
 
-    let lit_tree = HuffmanTree::from_lengths(&all_lengths[..hlit])?;
-    let dist_tree = HuffmanTree::from_lengths(&all_lengths[hlit..])?;
+    if all_lengths[256] == 0 {
+        return Err(HeyHoError::InvalidFormat(
+            "dynamic Huffman literal table missing end-of-block symbol 256".into(),
+        ));
+    }
+
+    let lit_tree = HuffmanTree::from_lengths(&all_lengths[..hlit], false)?;
+    let dist_tree = HuffmanTree::from_lengths(&all_lengths[hlit..], true)?;
     Ok((lit_tree, dist_tree))
 }
 
@@ -239,8 +290,10 @@ fn read_dynamic_trees(br: &mut BitReader<'_>) -> Result<(HuffmanTree, HuffmanTre
 pub fn inflate_raw(input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
     let mut br = BitReader::new(input);
     let mut out = Vec::new();
+    let mut empty_blocks = 0usize;
 
     loop {
+        let before_len = out.len();
         let bfinal = br.read_bits(1)?;
         let btype = br.read_bits(2)?;
 
@@ -319,6 +372,16 @@ pub fn inflate_raw(input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
 
         if bfinal != 0 {
             break;
+        }
+        if out.len() == before_len {
+            empty_blocks += 1;
+            if empty_blocks > MAX_CONSECUTIVE_EMPTY_BLOCKS {
+                return Err(HeyHoError::SecurityViolation(
+                    "DEFLATE stream exceeded consecutive empty-block limit".into(),
+                ));
+            }
+        } else {
+            empty_blocks = 0;
         }
     }
 
@@ -408,16 +471,18 @@ fn hash3(data: &[u8], pos: usize) -> usize {
     v & 0x7fff
 }
 
-/// Compresses bytes into a raw RFC 1951 DEFLATE stream using LZ77 + Fixed Huffman.
+/// Compresses bytes into a raw RFC 1951 DEFLATE stream using LZ77 (32 KiB ring buffer) + Fixed Huffman.
 #[must_use]
 pub fn deflate_raw(input: &[u8]) -> Vec<u8> {
     let mut bw = BitWriter::new();
     bw.write_bits(1, 1);
     bw.write_bits(1, 2);
 
+    const WINDOW: usize = 32_768;
+    const WINDOW_MASK: usize = WINDOW - 1;
     const NIL: usize = usize::MAX;
-    let mut head = vec![NIL; 32768];
-    let mut prev = vec![NIL; input.len()];
+    let mut head = vec![NIL; WINDOW];
+    let mut prev = vec![NIL; WINDOW];
     let mut pos = 0usize;
 
     while pos < input.len() {
@@ -427,14 +492,14 @@ pub fn deflate_raw(input: &[u8]) -> Vec<u8> {
         if pos + 3 <= input.len() {
             let h = hash3(input, pos);
             let mut cand = head[h];
-            prev[pos] = cand;
+            prev[pos & WINDOW_MASK] = cand;
             head[h] = pos;
 
             let max_len = (input.len() - pos).min(258);
             let mut steps = 0usize;
             while cand != NIL && steps < 32 {
-                let dist = pos - cand;
-                if dist > 32768 {
+                let dist = pos.wrapping_sub(cand);
+                if dist == 0 || dist > WINDOW {
                     break;
                 }
                 let mut mlen = 0usize;
@@ -448,7 +513,11 @@ pub fn deflate_raw(input: &[u8]) -> Vec<u8> {
                         break;
                     }
                 }
-                cand = prev[cand];
+                let next_cand = prev[cand & WINDOW_MASK];
+                if next_cand >= cand {
+                    break;
+                }
+                cand = next_cand;
                 steps += 1;
             }
         }
@@ -469,7 +538,7 @@ pub fn deflate_raw(input: &[u8]) -> Vec<u8> {
             while pos < end {
                 if pos + 3 <= input.len() {
                     let h = hash3(input, pos);
-                    prev[pos] = head[h];
+                    prev[pos & WINDOW_MASK] = head[h];
                     head[h] = pos;
                 }
                 pos += 1;
@@ -503,5 +572,64 @@ mod tests {
         let compressed = deflate_raw(&sample);
         let err = inflate_raw(&compressed, 512).unwrap_err();
         assert!(matches!(err, HeyHoError::SecurityViolation(_)));
+    }
+
+    #[test]
+    fn huffman_validates_kraft_inequality() {
+        // Oversubscribed: three symbols of length 1 (3 * 1/2 = 1.5 > 1)
+        assert!(HuffmanTree::from_lengths(&[1, 1, 1], false).is_err());
+        // Incomplete: two symbols of length 2 (2 * 1/4 = 0.5 < 1)
+        assert!(HuffmanTree::from_lengths(&[2, 2], false).is_err());
+        // Complete: two symbols of length 1 (2 * 1/2 = 1.0)
+        assert!(HuffmanTree::from_lengths(&[1, 1], false).is_ok());
+        // Single-symbol RFC 1951 exception: one symbol of length 1
+        assert!(HuffmanTree::from_lengths(&[0, 1, 0], false).is_ok());
+        // Empty allowed for distance tree only
+        assert!(HuffmanTree::from_lengths(&[0, 0, 0], true).is_ok());
+        assert!(HuffmanTree::from_lengths(&[0, 0, 0], false).is_err());
+    }
+
+    #[test]
+    fn inflate_accepts_rfc1951_dynamic_block_with_hdist_32() {
+        // Craft a minimal valid RFC 1951 dynamic block (btype=2) with:
+        // hlit = 257 (0), hdist = 32 (31!), hclen = 19 (15)
+        // cl_tree: sym 0 -> len 1 (code 0), sym 1 -> len 2 (code 10), sym 18 -> len 2 (code 11)
+        // Lit lengths (257): 256 zeros (using two sym 18 repeats: 138 + 118 = 256), then sym 256 has len 1
+        // Dist lengths (32): 32 zeros (using sym 18 repeat of 32)
+        // Body: EOB symbol 256 (bit 0) -> empty valid output!
+        let mut bw = BitWriter::new();
+        bw.write_bits(1, 1); // bfinal = 1
+        bw.write_bits(2, 2); // btype = 2 (dynamic)
+        bw.write_bits(0, 5); // hlit = 257
+        bw.write_bits(31, 5); // hdist = 32 (RFC 1951 legal 31..=32!)
+        bw.write_bits(15, 4); // hclen = 19
+
+        let mut cl_lens = [0u8; 19];
+        cl_lens[0] = 1;
+        cl_lens[1] = 2;
+        cl_lens[18] = 2;
+        for &idx in &CL_ORDER {
+            bw.write_bits(u32::from(cl_lens[idx]), 3);
+        }
+        // Canonical codes for cl_tree:
+        // len 1: sym 0 -> 0 (1 bit)
+        // len 2: sym 1 -> 10 (2 bits), sym 18 -> 11 (2 bits)
+        // Emit 138 zeros via sym 18 (11 + 127 in 7 bits)
+        bw.write_huffman_bits(0b11, 2);
+        bw.write_bits(127, 7);
+        // Emit 118 zeros via sym 18 (11 + 107 in 7 bits) -> total 256 zeros
+        bw.write_huffman_bits(0b11, 2);
+        bw.write_bits(107, 7);
+        // Emit length 1 for symbol 256 via sym 1 (code 10)
+        bw.write_huffman_bits(0b10, 2);
+        // Emit 32 zeros for hdist=32 via sym 18 (11 + 21 in 7 bits)
+        bw.write_huffman_bits(0b11, 2);
+        bw.write_bits(21, 7);
+        // Body: single symbol 256 (code 0, 1 bit)
+        bw.write_huffman_bits(0, 1);
+
+        let stream = bw.finish();
+        let out = inflate_raw(&stream, 1024).unwrap();
+        assert!(out.is_empty());
     }
 }

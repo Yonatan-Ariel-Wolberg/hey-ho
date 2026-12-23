@@ -1,14 +1,22 @@
 //! Pure-Rust PDF/A-2b Ghostscript Pre-Flight, KDP/IngramSpark Spine & Trim Calculator,
-//! Local LibreOffice (`soffice`) 1:1 Print Bridge, and Type-3 Bitmap Font Inspector.
+//! Local LibreOffice (`soffice`) 1:1 Print Bridge, and Type-3 Bitmap Font Inspector
+//! (including `/FlateDecode` object-stream inspection).
 //!
 //! Zero external dependencies — built strictly on `heyho-core` and Rust `std`.
 
+use heyho_core::deflate::inflate_raw;
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::json::JsonValue;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+static LO_PROFILE_SEQ: AtomicU64 = AtomicU64::new(0);
+const DEFAULT_SUBPROCESS_TIMEOUT_SECS: u64 = 120;
 
 /// Supported commercial print-on-demand paper stocks for spine-width calculation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,12 +68,27 @@ impl SpineCoverSpec {
     #[must_use]
     pub fn to_json(&self) -> JsonValue {
         let mut m = BTreeMap::new();
-        m.insert("page_count".into(), JsonValue::Number(f64::from(self.page_count)));
-        m.insert("trim_width_in".into(), JsonValue::Number(self.trim_width_in));
-        m.insert("trim_height_in".into(), JsonValue::Number(self.trim_height_in));
+        m.insert(
+            "page_count".into(),
+            JsonValue::Number(f64::from(self.page_count)),
+        );
+        m.insert(
+            "trim_width_in".into(),
+            JsonValue::Number(self.trim_width_in),
+        );
+        m.insert(
+            "trim_height_in".into(),
+            JsonValue::Number(self.trim_height_in),
+        );
         m.insert("bleed_in".into(), JsonValue::Number(self.bleed_in));
-        m.insert("spine_width_in".into(), JsonValue::Number(self.spine_width_in));
-        m.insert("spine_width_mm".into(), JsonValue::Number(self.spine_width_mm));
+        m.insert(
+            "spine_width_in".into(),
+            JsonValue::Number(self.spine_width_in),
+        );
+        m.insert(
+            "spine_width_mm".into(),
+            JsonValue::Number(self.spine_width_mm),
+        );
         m.insert(
             "total_cover_width_in".into(),
             JsonValue::Number(self.total_cover_width_in),
@@ -93,6 +116,21 @@ pub fn calculate_kdp_spine(
     if !(24..=828).contains(&page_count) {
         return Err(HeyHoError::InvalidFormat(format!(
             "KDP paperback page_count must be 24..=828 (got {page_count})"
+        )));
+    }
+    if !trim_width_in.is_finite() || trim_width_in <= 0.0 || trim_width_in > 24.0 {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "trim_width_in must be finite and in (0, 24] (got {trim_width_in})"
+        )));
+    }
+    if !trim_height_in.is_finite() || trim_height_in <= 0.0 || trim_height_in > 24.0 {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "trim_height_in must be finite and in (0, 24] (got {trim_height_in})"
+        )));
+    }
+    if !bleed_in.is_finite() || bleed_in < 0.0 || bleed_in > 2.0 {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "bleed_in must be finite and in [0, 2] (got {bleed_in})"
         )));
     }
     let spine_in = f64::from(page_count) * stock.inches_per_page();
@@ -127,7 +165,10 @@ impl PdfPreflightReport {
     #[must_use]
     pub fn to_json(&self) -> JsonValue {
         let mut m = BTreeMap::new();
-        m.insert("valid_pdf_header".into(), JsonValue::Bool(self.valid_pdf_header));
+        m.insert(
+            "valid_pdf_header".into(),
+            JsonValue::Bool(self.valid_pdf_header),
+        );
         m.insert(
             "page_count_estimate".into(),
             JsonValue::Number(self.page_count_estimate as f64),
@@ -136,7 +177,10 @@ impl PdfPreflightReport {
             "type3_bitmap_fonts".into(),
             JsonValue::Number(self.type3_bitmap_fonts as f64),
         );
-        m.insert("pdfa_xmp_present".into(), JsonValue::Bool(self.pdfa_xmp_present));
+        m.insert(
+            "pdfa_xmp_present".into(),
+            JsonValue::Bool(self.pdfa_xmp_present),
+        );
         m.insert("passed".into(), JsonValue::Bool(self.passed));
         m.insert(
             "issues".into(),
@@ -146,38 +190,110 @@ impl PdfPreflightReport {
     }
 }
 
-/// Inspects raw PDF bytes for header validity, Type-3 bitmap fonts, page count, and PDF/A XMP.
+/// Inspects raw PDF bytes (including decompressed `/FlateDecode` PDF 1.5+ object streams)
+/// for header validity, Type-3 bitmap fonts, page count, and PDF/A XMP metadata.
 #[must_use]
 pub fn inspect_pdf_bytes(bytes: &[u8]) -> PdfPreflightReport {
     let valid_pdf_header = bytes.starts_with(b"%PDF-");
-    let text = String::from_utf8_lossy(bytes);
-    let page_count_estimate = text.matches("/Type /Page").count().saturating_sub(text.matches("/Type /Pages").count()).max(usize::from(valid_pdf_header));
-    let type3_bitmap_fonts = text.matches("/Subtype /Type3").count() + text.matches("/Subtype/Type3").count();
-    let pdfa_xmp_present = text.contains("pdfaid:part") && text.contains("pdfaid:conformance");
+    let raw_text = String::from_utf8_lossy(bytes);
+
+    let (mut pages, mut type3, mut pdfa_part, mut pdfa_conf) = scan_pdf_text(&raw_text);
+
+    // Also inspect inflated `/FlateDecode` streams (bounded to prevent Zip-Bomb DoS)
+    for inflated in extract_flate_streams(bytes) {
+        let s = String::from_utf8_lossy(&inflated);
+        let (p, t3, pp, pc) = scan_pdf_text(&s);
+        pages += p;
+        type3 += t3;
+        pdfa_part |= pp;
+        pdfa_conf |= pc;
+    }
+
+    let page_count_estimate = pages.max(usize::from(valid_pdf_header));
+    let pdfa_xmp_present = pdfa_part && pdfa_conf;
     let mut issues = Vec::new();
     if !valid_pdf_header {
         issues.push("Missing %PDF- header signature".into());
     }
-    if type3_bitmap_fonts > 0 {
+    if type3 > 0 {
         issues.push(format!(
-            "Detected {type3_bitmap_fonts} Type-3 bitmap font(s); vector TrueType/Type-42 fonts required"
+            "Detected {type3} Type-3 bitmap font(s); vector TrueType/Type-42 fonts required"
         ));
     }
-    let passed = valid_pdf_header && type3_bitmap_fonts == 0;
+    let passed = valid_pdf_header && type3 == 0;
     PdfPreflightReport {
         valid_pdf_header,
         page_count_estimate,
-        type3_bitmap_fonts,
+        type3_bitmap_fonts: type3,
         pdfa_xmp_present,
         passed,
         issues,
     }
 }
 
-/// Locates a local Ghostscript binary (`gs` / `/usr/bin/gs`) without network access.
+fn scan_pdf_text(text: &str) -> (usize, usize, bool, bool) {
+    let raw_pages = text.matches("/Type /Page").count() + text.matches("/Type/Page").count();
+    let pages_nodes = text.matches("/Type /Pages").count() + text.matches("/Type/Pages").count();
+    let pages = raw_pages.saturating_sub(pages_nodes);
+    let type3 =
+        text.matches("/Subtype /Type3").count() + text.matches("/Subtype/Type3").count();
+    let pdfa_part = text.contains("pdfaid:part");
+    let pdfa_conf = text.contains("pdfaid:conformance");
+    (pages, type3, pdfa_part, pdfa_conf)
+}
+
+fn extract_flate_streams(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let mut results = Vec::new();
+    let mut total_budget = 8 * 1024 * 1024usize;
+    let mut pos = 0usize;
+    while pos < bytes.len() && results.len() < 256 && total_budget > 0 {
+        let Some(s_rel) = find_bytes(&bytes[pos..], b"stream") else {
+            break;
+        };
+        let s_pos = pos + s_rel + b"stream".len();
+        let mut data_start = s_pos;
+        if bytes.get(data_start) == Some(&b'\r') {
+            data_start += 1;
+        }
+        if bytes.get(data_start) == Some(&b'\n') {
+            data_start += 1;
+        } else {
+            pos = s_pos;
+            continue;
+        }
+        let Some(e_rel) = find_bytes(&bytes[data_start..], b"endstream") else {
+            break;
+        };
+        let stream_bytes = &bytes[data_start..data_start + e_rel];
+        // Zlib wrapper starts with CMF (0x78) + FLG where (CMF*256 + FLG) % 31 == 0
+        if stream_bytes.len() > 6
+            && stream_bytes[0] == 0x78
+            && ((u16::from(stream_bytes[0]) * 256 + u16::from(stream_bytes[1])) % 31 == 0)
+        {
+            let cap = total_budget.min(1024 * 1024);
+            if let Ok(inflated) = inflate_raw(&stream_bytes[2..], cap) {
+                total_budget = total_budget.saturating_sub(inflated.len());
+                results.push(inflated);
+            }
+        }
+        pos = data_start + e_rel + b"endstream".len();
+    }
+    results
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Locates a local Ghostscript binary (`gs` / `gswin64c.exe` / `gswin32c.exe`) without network access.
 #[must_use]
 pub fn find_ghostscript() -> Option<PathBuf> {
-    for cand in ["/usr/bin/gs", "/usr/local/bin/gs", "gs"] {
+    let candidates: &[&str] = if cfg!(windows) {
+        &["gswin64c.exe", "gswin32c.exe", "gs.exe", "gs"]
+    } else {
+        &["/usr/bin/gs", "/usr/local/bin/gs", "gs"]
+    };
+    for cand in candidates {
         if Command::new(cand).arg("--version").output().is_ok() {
             return Some(PathBuf::from(cand));
         }
@@ -185,39 +301,67 @@ pub fn find_ghostscript() -> Option<PathBuf> {
     None
 }
 
-/// Converts an existing PDF into archival ISO 19005-2 PDF/A-2b via local Ghostscript (`-dPDFA=2`).
+/// Converts an existing PDF into archival ISO 19005-2 PDF/A-2b via local Ghostscript
+/// with `-dSAFER`, `--` argument isolation, and a bounded subprocess timeout.
 pub fn convert_to_pdfa_2b(input_pdf: &Path, output_pdf: &Path) -> Result<PdfPreflightReport> {
     let gs = find_ghostscript().ok_or_else(|| {
-        HeyHoError::Other("Ghostscript (`gs`) is not installed locally for PDF/A-2b conversion".into())
+        HeyHoError::Other(
+            "Ghostscript (`gs`) is not installed locally for PDF/A-2b conversion".into(),
+        )
     })?;
-    let status = Command::new(gs)
-        .args([
-            "-dPDFA=2",
-            "-dBATCH",
-            "-dNOPAUSE",
-            "-dNOOUTERSAVE",
-            "-sProcessColorModel=DeviceRGB",
-            "-sColorConversionStrategy=RGB",
-            "-sDEVICE=pdfwrite",
-            "-dPDFACompatibilityPolicy=1",
-        ])
-        .arg(format!("-sOutputFile={}", output_pdf.display()))
-        .arg(input_pdf)
-        .output()?;
-    if !status.status.success() {
+    let mut cmd = Command::new(gs);
+    cmd.args([
+        "-dSAFER",
+        "-dPDFA=2",
+        "-dBATCH",
+        "-dNOPAUSE",
+        "-dNOOUTERSAVE",
+        "-sProcessColorModel=DeviceRGB",
+        "-sColorConversionStrategy=RGB",
+        "-sDEVICE=pdfwrite",
+        "-dPDFACompatibilityPolicy=1",
+    ])
+    .arg(format!("-sOutputFile={}", output_pdf.display()))
+    .arg("--")
+    .arg(input_pdf);
+
+    let output = run_command_with_timeout(&mut cmd, Duration::from_secs(DEFAULT_SUBPROCESS_TIMEOUT_SECS))?;
+    if !output.status.success() {
         return Err(HeyHoError::Other(format!(
             "Ghostscript PDF/A-2b conversion failed: {}",
-            String::from_utf8_lossy(&status.stderr)
+            String::from_utf8_lossy(&output.stderr)
         )));
     }
     let out_bytes = fs::read(output_pdf)?;
     Ok(inspect_pdf_bytes(&out_bytes))
 }
 
-/// Locates a local headless LibreOffice binary (`soffice` / `libreoffice`) for 1:1 print bridge.
+/// Locates a local headless LibreOffice binary across Linux, macOS, and Windows paths.
 #[must_use]
 pub fn find_libreoffice() -> Option<PathBuf> {
-    for cand in ["soffice", "libreoffice", "/usr/bin/soffice", "/usr/bin/libreoffice"] {
+    let candidates: &[&str] = if cfg!(windows) {
+        &[
+            "soffice.exe",
+            "soffice",
+            r"C:\Program Files\LibreOffice\program\soffice.exe",
+            r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+        ]
+    } else if cfg!(target_os = "macos") {
+        &[
+            "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+            "/usr/local/bin/soffice",
+            "soffice",
+        ]
+    } else {
+        &[
+            "soffice",
+            "libreoffice",
+            "/usr/bin/soffice",
+            "/usr/bin/libreoffice",
+            "/usr/local/bin/soffice",
+        ]
+    };
+    for cand in candidates {
         if Command::new(cand).arg("--version").output().is_ok() {
             return Some(PathBuf::from(cand));
         }
@@ -225,25 +369,47 @@ pub fn find_libreoffice() -> Option<PathBuf> {
     None
 }
 
-/// Converts a `.docx` or `.odt` into a 1:1 print-rendered PDF using an isolated local LibreOffice profile.
+/// Converts a `.docx` or `.odt` into a 1:1 print-rendered PDF using a unique per-invocation
+/// isolated LibreOffice user profile, RFC 8089 `file:///` URI encoding, and bounded timeout.
 pub fn render_via_libreoffice_pdf(input_doc: &Path, out_dir: &Path) -> Result<PathBuf> {
     let lo = find_libreoffice().ok_or_else(|| {
         HeyHoError::Other("LibreOffice (`soffice`) is not installed locally".into())
     })?;
     fs::create_dir_all(out_dir)?;
-    let profile_dir = out_dir.join(".lo_profile_isolated");
+    let seq = LO_PROFILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let profile_dir = std::env::temp_dir().join(format!(
+        "heyho_lo_profile_{}_{}_{}",
+        std::process::id(),
+        seq,
+        nanos
+    ));
     fs::create_dir_all(&profile_dir)?;
-    let status = Command::new(lo)
-        .arg(format!("-env:UserInstallation=file://{}", profile_dir.display()))
-        .args(["--headless", "--norestore", "--nolockcheck", "--convert-to", "pdf", "--outdir"])
+    let profile_uri = path_to_file_uri(&profile_dir);
+
+    let mut cmd = Command::new(lo);
+    cmd.arg(format!("-env:UserInstallation={profile_uri}"))
+        .args([
+            "--headless",
+            "--norestore",
+            "--nolockcheck",
+            "--convert-to",
+            "pdf",
+            "--outdir",
+        ])
         .arg(out_dir)
-        .arg(input_doc)
-        .output()?;
+        .arg(input_doc);
+
+    let res = run_command_with_timeout(&mut cmd, Duration::from_secs(DEFAULT_SUBPROCESS_TIMEOUT_SECS));
     let _ = fs::remove_dir_all(&profile_dir);
-    if !status.status.success() {
+    let output = res?;
+    if !output.status.success() {
         return Err(HeyHoError::Other(format!(
             "LibreOffice conversion failed: {}",
-            String::from_utf8_lossy(&status.stderr)
+            String::from_utf8_lossy(&output.stderr)
         )));
     }
     let stem = input_doc
@@ -251,6 +417,51 @@ pub fn render_via_libreoffice_pdf(input_doc: &Path, out_dir: &Path) -> Result<Pa
         .and_then(|s| s.to_str())
         .unwrap_or("output");
     Ok(out_dir.join(format!("{stem}.pdf")))
+}
+
+/// Formats a filesystem path as a percent-encoded RFC 8089 `file:///` URI (safe on Windows & spaces).
+#[must_use]
+pub(crate) fn path_to_file_uri(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let stripped = raw.strip_prefix("//?/").unwrap_or(&raw);
+    let mut encoded = String::from("file://");
+    if !stripped.starts_with('/') {
+        encoded.push('/');
+    }
+    for b in stripped.as_bytes() {
+        let ch = *b as char;
+        if ch.is_ascii_alphanumeric() || matches!(ch, '/' | '-' | '_' | '.' | '~' | ':') {
+            encoded.push(ch);
+        } else {
+            encoded.push_str(&format!("%{:02X}", b));
+        }
+    }
+    encoded
+}
+
+/// Executes a child command with a strict wall-clock timeout using pure Rust `std`.
+pub(crate) fn run_command_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<Output> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn()?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait()? {
+            Some(_) => return Ok(child.wait_with_output()?),
+            None => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(HeyHoError::Other(format!(
+                        "subprocess timed out after {}s",
+                        timeout.as_secs()
+                    )));
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -265,6 +476,8 @@ mod tests {
         assert!(big.spine_text_allowed);
         assert!((big.spine_width_in - 0.95).abs() < 0.001);
         assert!(calculate_kdp_spine(10, 6.0, 9.0, PaperStock::White, 0.125).is_err());
+        assert!(calculate_kdp_spine(100, f64::NAN, 9.0, PaperStock::White, 0.125).is_err());
+        assert!(calculate_kdp_spine(100, 6.0, 9.0, PaperStock::White, -0.1).is_err());
     }
 
     #[test]
@@ -278,5 +491,11 @@ mod tests {
         let rep_bad = inspect_pdf_bytes(bad);
         assert!(!rep_bad.passed);
         assert_eq!(rep_bad.type3_bitmap_fonts, 1);
+
+        // RFC 8089 file URI encoding with spaces & Windows slashes
+        assert_eq!(
+            path_to_file_uri(Path::new("/tmp/my profile/dir")),
+            "file:///tmp/my%20profile/dir"
+        );
     }
 }

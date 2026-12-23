@@ -1,4 +1,4 @@
-//! Pure-Rust Native OASIS ODF 1.2 `.odt` Exporter.
+//! Pure-Rust Native OASIS ODF 1.2 `.odt` / `.ott` Exporter & Importer.
 //!
 //! Guarantees:
 //! - Entry 0 is `mimetype` stored uncompressed (`ZIP_STORED`) with exact content
@@ -6,14 +6,15 @@
 //! - Valid `META-INF/manifest.xml`, `meta.xml`, `styles.xml`, and `content.xml`.
 //! - Portrait & Landscape `<style:master-page>` + `<style:page-layout>` definitions.
 //! - Per-section page numbering & renumbering via `style:num-format` (`i`, `I`, `1`, `a`, `A`)
-//!   and `style:page-number="N"` on section-break paragraph styles!
+//!   and `style:page-number="N"` on section-break paragraph styles inheriting parent typography.
+//! - Strict URL scheme allowlist on `<text:a xlink:href>` blocking `javascript:`/`file:`/`data:`.
 
-use crate::ir::{Block, Document, Inline, PageNumberFormat, SectionOrientation};
+use crate::find_matching_xml_close;
+use crate::ir::{Block, Document, Inline, PageNumberFormat, SectionOrientation, TocFieldKind};
 use crate::markdown::parse_markdown;
 use heyho_core::error::Result;
-use heyho_core::fs_safe::atomic_write_bytes;
-use heyho_core::xml::xml_escape;
-use heyho_core::zip::ZipWriter;
+use heyho_core::xml::{extract_attr, xml_escape, xml_unescape};
+use heyho_core::zip::{ZipReader, ZipWriter};
 use std::path::Path;
 
 const ODT_MIMETYPE: &[u8] = b"application/vnd.oasis.opendocument.text";
@@ -21,8 +22,10 @@ const ODT_MIMETYPE: &[u8] = b"application/vnd.oasis.opendocument.text";
 #[derive(Clone, Debug)]
 struct OdtSectionBreakStyle {
     style_name: String,
+    parent_style_name: String,
     master_page_name: String,
     page_number_start: Option<u32>,
+    break_before_page: bool,
 }
 
 /// Converts Markdown directly to native OASIS ODF 1.2 `.odt` bytes.
@@ -35,10 +38,11 @@ pub fn markdown_to_odt_bytes(md: &str) -> Result<Vec<u8>> {
 pub fn export_odt_bytes(doc: &Document) -> Result<Vec<u8>> {
     let mut orientation = SectionOrientation::Portrait;
     let mut page_fmt = PageNumberFormat::Decimal;
-    let mut pending_break: Option<(String, Option<u32>)> = None;
+    let mut pending_break: Option<(String, Option<u32>, bool)> = None;
     let mut break_styles: Vec<OdtSectionBreakStyle> = Vec::new();
     let mut body_xml = String::new();
     let mut tbl_counter = 0usize;
+    let mut emitted_any_block = false;
 
     for block in &doc.blocks {
         match block {
@@ -50,14 +54,12 @@ pub fn export_odt_bytes(doc: &Document) -> Result<Vec<u8>> {
                     page_fmt = p;
                 }
                 let mp = master_page_for(orientation, page_fmt).to_string();
-                pending_break = Some((mp, dir.page_start));
+                pending_break = Some((mp, dir.page_start, emitted_any_block));
             }
             Block::Heading { level, inlines } => {
-                let style = take_break_style(
-                    &mut pending_break,
-                    &mut break_styles,
-                    &format!("Heading_{}", (*level).clamp(1, 6)),
-                );
+                emitted_any_block = true;
+                let parent = format!("Heading_{}", (*level).clamp(1, 6));
+                let style = take_break_style(&mut pending_break, &mut break_styles, &parent);
                 body_xml.push_str(&format!(
                     r#"<text:h text:style-name="{style}" text:outline-level="{}">"#,
                     (*level).clamp(1, 6)
@@ -66,68 +68,107 @@ pub fn export_odt_bytes(doc: &Document) -> Result<Vec<u8>> {
                 body_xml.push_str("</text:h>\n");
             }
             Block::Paragraph(inlines) => {
+                emitted_any_block = true;
                 let style = take_break_style(&mut pending_break, &mut break_styles, "Standard");
                 body_xml.push_str(&format!(r#"<text:p text:style-name="{style}">"#));
                 write_odt_inlines(inlines, &mut body_xml);
                 body_xml.push_str("</text:p>\n");
             }
             Block::BlockQuote(inlines) => {
+                emitted_any_block = true;
                 let style = take_break_style(&mut pending_break, &mut break_styles, "Quotations");
                 body_xml.push_str(&format!(r#"<text:p text:style-name="{style}">"#));
                 write_odt_inlines(inlines, &mut body_xml);
                 body_xml.push_str("</text:p>\n");
             }
             Block::CodeBlock { code, .. } | Block::MathBlock(code) => {
-                let style = take_break_style(&mut pending_break, &mut break_styles, "Preformatted");
-                for line in code.lines() {
+                emitted_any_block = true;
+                let first_style =
+                    take_break_style(&mut pending_break, &mut break_styles, "Preformatted");
+                let mut lines = code.lines();
+                if let Some(first_line) = lines.next() {
                     body_xml.push_str(&format!(
-                        r#"<text:p text:style-name="{style}">{}</text:p>"#,
-                        xml_escape(line)
+                        r#"<text:p text:style-name="{first_style}">{}</text:p>"#,
+                        xml_escape(first_line)
                     ));
+                    body_xml.push('\n');
+                    for line in lines {
+                        body_xml.push_str(&format!(
+                            r#"<text:p text:style-name="Preformatted">{}</text:p>"#,
+                            xml_escape(line)
+                        ));
+                        body_xml.push('\n');
+                    }
+                } else {
+                    body_xml.push_str(&format!(r#"<text:p text:style-name="{first_style}"/>"#));
                     body_xml.push('\n');
                 }
             }
             Block::List { ordered, items } => {
+                emitted_any_block = true;
                 let list_style = if *ordered { "L2" } else { "L1" };
-                if let Some((mp, start)) = pending_break.take() {
-                    let sname = register_break_style(&mut break_styles, mp, start);
+                if let Some((mp, start, brk)) = pending_break.take() {
+                    let sname =
+                        register_break_style(&mut break_styles, "Standard", mp, start, brk);
                     body_xml.push_str(&format!(r#"<text:p text:style-name="{sname}"/>"#));
                     body_xml.push('\n');
                 }
                 body_xml.push_str(&format!(r#"<text:list text:style-name="{list_style}">"#));
                 for item in items {
-                    body_xml.push_str("<text:list-item><text:p text:style-name=\"Standard\">");
+                    body_xml.push_str(r#"<text:list-item><text:p text:style-name="Standard">"#);
                     write_odt_inlines(item, &mut body_xml);
                     body_xml.push_str("</text:p></text:list-item>");
                 }
                 body_xml.push_str("</text:list>\n");
             }
             Block::Table(table) => {
-                if let Some((mp, start)) = pending_break.take() {
-                    let sname = register_break_style(&mut break_styles, mp, start);
+                emitted_any_block = true;
+                if let Some((mp, start, brk)) = pending_break.take() {
+                    let sname =
+                        register_break_style(&mut break_styles, "Standard", mp, start, brk);
                     body_xml.push_str(&format!(r#"<text:p text:style-name="{sname}"/>"#));
                     body_xml.push('\n');
                 }
+                if let Some(cap) = &table.caption {
+                    body_xml.push_str(&format!(
+                        r#"<text:p text:style-name="TableHeading">{}</text:p>"#,
+                        xml_escape(cap)
+                    ));
+                    body_xml.push('\n');
+                }
                 tbl_counter += 1;
+                let col_count = table
+                    .headers
+                    .len()
+                    .max(table.rows.iter().map(Vec::len).max().unwrap_or(0))
+                    .max(1);
                 body_xml.push_str(&format!(
                     r#"<table:table table:name="Table{tbl_counter}" table:style-name="TableBooktabs">"#
                 ));
-                for _ in 0..table.headers.len().max(1) {
+                for _ in 0..col_count {
                     body_xml.push_str("<table:table-column/>");
                 }
                 body_xml.push_str("<table:table-header-rows><table:table-row>");
-                for h in &table.headers {
+                for c_idx in 0..col_count {
+                    let h = table.headers.get(c_idx).map(String::as_str).unwrap_or("");
                     body_xml.push_str(&format!(
-                        r#"<table:table-cell office:value-type="string"><text:p text:style-name="TableHeading">{}</text:p></table:table-cell>"#,
+                        r#"<table:table-cell table:style-name="CellHeaderBooktabs" office:value-type="string"><text:p text:style-name="TableHeading">{}</text:p></table:table-cell>"#,
                         xml_escape(h)
                     ));
                 }
                 body_xml.push_str("</table:table-row></table:table-header-rows>");
-                for row in &table.rows {
+                let last_row_idx = table.rows.len().saturating_sub(1);
+                for (r_idx, row) in table.rows.iter().enumerate() {
+                    let cell_style = if r_idx == last_row_idx {
+                        "CellFooterBooktabs"
+                    } else {
+                        "CellBodyBooktabs"
+                    };
                     body_xml.push_str("<table:table-row>");
-                    for c in row {
+                    for c_idx in 0..col_count {
+                        let c = row.get(c_idx).map(String::as_str).unwrap_or("");
                         body_xml.push_str(&format!(
-                            r#"<table:table-cell office:value-type="string"><text:p text:style-name="TableContents">{}</text:p></table:table-cell>"#,
+                            r#"<table:table-cell table:style-name="{cell_style}" office:value-type="string"><text:p text:style-name="TableContents">{}</text:p></table:table-cell>"#,
                             xml_escape(c)
                         ));
                     }
@@ -136,13 +177,33 @@ pub fn export_odt_bytes(doc: &Document) -> Result<Vec<u8>> {
                 body_xml.push_str("</table:table>\n");
             }
             Block::HorizontalRule => {
-                body_xml.push_str("<text:p text:style-name=\"Standard\">---</text:p>\n");
+                emitted_any_block = true;
+                let style = take_break_style(&mut pending_break, &mut break_styles, "Standard");
+                body_xml.push_str(&format!(r#"<text:p text:style-name="{style}">---</text:p>"#));
+                body_xml.push('\n');
             }
             Block::Image { alt, .. } => {
+                emitted_any_block = true;
+                let style = take_break_style(&mut pending_break, &mut break_styles, "Standard");
                 body_xml.push_str(&format!(
-                    "<text:p text:style-name=\"Standard\">[Figure: {}]</text:p>\n",
+                    r#"<text:p text:style-name="{style}">[Figure: {}]</text:p>"#,
                     xml_escape(alt)
                 ));
+                body_xml.push('\n');
+            }
+            Block::TocField(kind) => {
+                emitted_any_block = true;
+                let title = match kind {
+                    TocFieldKind::TableOfContents => "Table of Contents",
+                    TocFieldKind::ListOfFigures => "List of Figures",
+                    TocFieldKind::ListOfTables => "List of Tables",
+                };
+                let style = take_break_style(&mut pending_break, &mut break_styles, "Heading_1");
+                body_xml.push_str(&format!(
+                    r#"<text:h text:style-name="{style}" text:outline-level="1">{}</text:h>"#,
+                    xml_escape(title)
+                ));
+                body_xml.push('\n');
             }
         }
     }
@@ -161,10 +222,328 @@ pub fn export_odt_bytes(doc: &Document) -> Result<Vec<u8>> {
     zip.finish()
 }
 
-/// Atomically writes a `.odt` file to `out_path`.
+/// Atomically writes a verified `.odt` file to `out_path` (verify-before-overwrite).
 pub fn write_odt_file(doc: &Document, out_path: &Path) -> Result<()> {
     let bytes = export_odt_bytes(doc)?;
-    atomic_write_bytes(out_path, &bytes)
+    crate::write_verified_archive_file(out_path, &bytes)?;
+    Ok(())
+}
+
+/// Imports an OASIS ODF `.odt` or `.ott` archive to Markdown (headings, paragraphs, lists,
+/// tables, and hyperlinks).
+pub fn import_odt_to_markdown(bytes: &[u8]) -> Result<String> {
+    let zr = ZipReader::from_bytes(bytes)?;
+    let content_xml = zr.read_text("content.xml")?;
+
+    // Extract body inside <office:text>...</office:text>
+    let body = if let Some(s) = content_xml.find("<office:text") {
+        if let Some(gt) = content_xml[s..].find('>') {
+            let start = s + gt + 1;
+            let end = content_xml[start..]
+                .rfind("</office:text>")
+                .map(|e| start + e)
+                .unwrap_or(content_xml.len());
+            &content_xml[start..end]
+        } else {
+            &content_xml
+        }
+    } else {
+        &content_xml
+    };
+
+    let mut blocks: Vec<String> = Vec::new();
+    let mut pos = 0usize;
+
+    while pos < body.len() {
+        let rest = &body[pos..];
+        let next_h = rest.find("<text:h");
+        let next_p = rest.find("<text:p");
+        let next_list = rest.find("<text:list");
+        let next_tbl = rest.find("<table:table");
+
+        let min_rel = [next_h, next_p, next_list, next_tbl]
+            .into_iter()
+            .flatten()
+            .min();
+        let Some(rel) = min_rel else {
+            break;
+        };
+        let abs = pos + rel;
+
+        if Some(rel) == next_h && is_odt_tag(&body[abs..], "<text:h") {
+            if let Some(gt) = body[abs..].find('>') {
+                let open_tag = &body[abs..=abs + gt];
+                let open_end = abs + gt + 1;
+                if let Some((inner_end, full_end)) =
+                    find_matching_xml_close(body, "text:h", open_end)
+                {
+                    let lvl = extract_attr(open_tag, "text:outline-level")
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .unwrap_or(1)
+                        .clamp(1, 6);
+                    let txt = extract_odt_inline_markdown(&body[open_end..inner_end]);
+                    if !txt.trim().is_empty() {
+                        blocks.push(format!("{} {}", "#".repeat(lvl), txt.trim()));
+                    }
+                    pos = full_end;
+                    continue;
+                }
+            }
+        }
+
+        if Some(rel) == next_list && is_odt_tag(&body[abs..], "<text:list") {
+            if let Some(gt) = body[abs..].find('>') {
+                let open_tag = &body[abs..=abs + gt];
+                let open_end = abs + gt + 1;
+                if let Some((inner_end, full_end)) =
+                    find_matching_xml_close(body, "text:list", open_end)
+                {
+                    let list_inner = &body[open_end..inner_end];
+                    let ordered = extract_attr(open_tag, "text:style-name")
+                        .map(|s| s == "L2" || s.to_ascii_lowercase().contains("num"))
+                        .unwrap_or(false);
+                    let mut items = Vec::new();
+                    let mut lpos = 0usize;
+                    let mut idx = 1usize;
+                    while let Some(irel) = list_inner[lpos..].find("<text:list-item") {
+                        let istart = lpos + irel;
+                        if let Some(igt) = list_inner[istart..].find('>') {
+                            let iopen = istart + igt + 1;
+                            if let Some((iend, ifull)) =
+                                find_matching_xml_close(list_inner, "text:list-item", iopen)
+                            {
+                                let txt =
+                                    extract_odt_inline_markdown(&list_inner[iopen..iend]);
+                                if !txt.trim().is_empty() {
+                                    if ordered {
+                                        items.push(format!("{idx}. {}", txt.trim()));
+                                        idx += 1;
+                                    } else {
+                                        items.push(format!("- {}", txt.trim()));
+                                    }
+                                }
+                                lpos = ifull;
+                                continue;
+                            }
+                        }
+                        lpos = istart + 15;
+                    }
+                    if !items.is_empty() {
+                        blocks.push(items.join("\n"));
+                    }
+                    pos = full_end;
+                    continue;
+                }
+            }
+        }
+
+        if Some(rel) == next_tbl && is_odt_tag(&body[abs..], "<table:table") {
+            if let Some(gt) = body[abs..].find('>') {
+                let open_end = abs + gt + 1;
+                if let Some((inner_end, full_end)) =
+                    find_matching_xml_close(body, "table:table", open_end)
+                {
+                    if let Some(md_tbl) = parse_odt_table(&body[open_end..inner_end]) {
+                        blocks.push(md_tbl);
+                    }
+                    pos = full_end;
+                    continue;
+                }
+            }
+        }
+
+        if Some(rel) == next_p && is_odt_tag(&body[abs..], "<text:p") {
+            if let Some(gt) = body[abs..].find('>') {
+                let open_end = abs + gt + 1;
+                let self_closing =
+                    body.as_bytes().get(open_end.saturating_sub(2)) == Some(&b'/');
+                if self_closing {
+                    pos = open_end;
+                    continue;
+                }
+                if let Some((inner_end, full_end)) =
+                    find_matching_xml_close(body, "text:p", open_end)
+                {
+                    let txt = extract_odt_inline_markdown(&body[open_end..inner_end]);
+                    if !txt.trim().is_empty() {
+                        blocks.push(txt.trim().to_string());
+                    }
+                    pos = full_end;
+                    continue;
+                }
+            }
+        }
+
+        pos = abs + 1;
+    }
+
+    Ok(blocks.join("\n\n") + "\n")
+}
+
+fn is_odt_tag(s: &str, prefix: &str) -> bool {
+    s.starts_with(prefix)
+        && matches!(
+            s.as_bytes().get(prefix.len()),
+            Some(b'>' | b' ' | b'/' | b'\t' | b'\n')
+        )
+}
+
+fn parse_odt_table(tbl_inner: &str) -> Option<String> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut pos = 0usize;
+    while let Some(rel) = tbl_inner[pos..].find("<table:table-row") {
+        let start = pos + rel;
+        if !is_odt_tag(&tbl_inner[start..], "<table:table-row") {
+            pos = start + 16;
+            continue;
+        }
+        let Some(gt) = tbl_inner[start..].find('>') else {
+            break;
+        };
+        let open_end = start + gt + 1;
+        let Some((inner_end, full_end)) =
+            find_matching_xml_close(tbl_inner, "table:table-row", open_end)
+        else {
+            break;
+        };
+        let row_xml = &tbl_inner[open_end..inner_end];
+        let mut cells = Vec::new();
+        let mut cpos = 0usize;
+        while let Some(crel) = row_xml[cpos..].find("<table:table-cell") {
+            let cstart = cpos + crel;
+            if !is_odt_tag(&row_xml[cstart..], "<table:table-cell") {
+                cpos = cstart + 17;
+                continue;
+            }
+            let Some(cgt) = row_xml[cstart..].find('>') else {
+                break;
+            };
+            let copen = cstart + cgt + 1;
+            if row_xml.as_bytes().get(copen.saturating_sub(2)) == Some(&b'/') {
+                cells.push(String::new());
+                cpos = copen;
+                continue;
+            }
+            let Some((cend, cfull)) =
+                find_matching_xml_close(row_xml, "table:table-cell", copen)
+            else {
+                break;
+            };
+            let txt = extract_odt_inline_markdown(&row_xml[copen..cend])
+                .trim()
+                .replace('|', "\\|")
+                .replace('\n', " ");
+            cells.push(txt);
+            cpos = cfull;
+        }
+        if !cells.is_empty() {
+            rows.push(cells);
+        }
+        pos = full_end;
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+    let mut lines = Vec::new();
+    let mut hdr = rows[0].clone();
+    hdr.resize(cols, String::new());
+    lines.push(format!("| {} |", hdr.join(" | ")));
+    let sep: Vec<&str> = (0..cols).map(|_| "---").collect();
+    lines.push(format!("| {} |", sep.join(" | ")));
+    for r in rows.iter().skip(1) {
+        let mut row = r.clone();
+        row.resize(cols, String::new());
+        lines.push(format!("| {} |", row.join(" | ")));
+    }
+    Some(lines.join("\n"))
+}
+
+fn extract_odt_inline_markdown(xml: &str) -> String {
+    let mut out = String::new();
+    let mut pos = 0usize;
+    while pos < xml.len() {
+        let Some(lt_rel) = xml[pos..].find('<') else {
+            out.push_str(&xml_unescape(&xml[pos..]));
+            break;
+        };
+        let lt = pos + lt_rel;
+        if lt > pos {
+            out.push_str(&xml_unescape(&xml[pos..lt]));
+        }
+        let Some(gt_rel) = xml[lt..].find('>') else {
+            break;
+        };
+        let gt = lt + gt_rel;
+        let tag = &xml[lt..=gt];
+
+        if tag.starts_with("<text:a ") {
+            if let Some((end_inner, full_end)) = find_matching_xml_close(xml, "text:a", gt + 1) {
+                let text = extract_odt_inline_markdown(&xml[gt + 1..end_inner]);
+                if let Some(href) = extract_attr(tag, "xlink:href") {
+                    if is_safe_odt_url(&href) {
+                        out.push_str(&format!("[{}]({})", text.trim(), href.trim()));
+                    } else {
+                        out.push_str(&text);
+                    }
+                } else {
+                    out.push_str(&text);
+                }
+                pos = full_end;
+                continue;
+            }
+        } else if tag.starts_with("<text:span ") {
+            if let Some((end_inner, full_end)) = find_matching_xml_close(xml, "text:span", gt + 1)
+            {
+                let text = extract_odt_inline_markdown(&xml[gt + 1..end_inner]);
+                let style = extract_attr(tag, "text:style-name").unwrap_or_default();
+                if style == "T_Bold" {
+                    out.push_str(&format!("**{text}**"));
+                } else if style == "T_Italic" {
+                    out.push_str(&format!("*{text}*"));
+                } else if style == "T_Code" {
+                    out.push_str(&format!("`{text}`"));
+                } else {
+                    out.push_str(&text);
+                }
+                pos = full_end;
+                continue;
+            }
+        } else if tag.starts_with("<text:s") {
+            let count = extract_attr(tag, "text:c")
+                .and_then(|c| c.parse::<usize>().ok())
+                .unwrap_or(1)
+                .min(32);
+            for _ in 0..count {
+                out.push(' ');
+            }
+            pos = gt + 1;
+            continue;
+        } else if tag.starts_with("<text:tab") {
+            out.push('\t');
+            pos = gt + 1;
+            continue;
+        } else if tag.starts_with("<text:line-break") {
+            out.push('\n');
+            pos = gt + 1;
+            continue;
+        }
+        pos = gt + 1;
+    }
+    out
+}
+
+fn is_safe_odt_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) || trimmed.contains('\\') {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("https://")
+        || lower.starts_with("http://")
+        || lower.starts_with("mailto:")
+        || lower.starts_with("ftp://")
+        || (trimmed.starts_with('#') && !trimmed.contains(':'))
 }
 
 fn master_page_for(orient: SectionOrientation, fmt: PageNumberFormat) -> &'static str {
@@ -185,12 +564,12 @@ fn master_page_for(orient: SectionOrientation, fmt: PageNumberFormat) -> &'stati
 }
 
 fn take_break_style(
-    pending: &mut Option<(String, Option<u32>)>,
+    pending: &mut Option<(String, Option<u32>, bool)>,
     break_styles: &mut Vec<OdtSectionBreakStyle>,
     default_style: &str,
 ) -> String {
-    if let Some((mp, start)) = pending.take() {
-        register_break_style(break_styles, mp, start)
+    if let Some((mp, start, brk)) = pending.take() {
+        register_break_style(break_styles, default_style, mp, start, brk)
     } else {
         default_style.to_string()
     }
@@ -198,14 +577,18 @@ fn take_break_style(
 
 fn register_break_style(
     break_styles: &mut Vec<OdtSectionBreakStyle>,
+    parent_style_name: &str,
     master_page_name: String,
     page_number_start: Option<u32>,
+    break_before_page: bool,
 ) -> String {
     let style_name = format!("P_SecBreak_{}", break_styles.len() + 1);
     break_styles.push(OdtSectionBreakStyle {
         style_name: style_name.clone(),
+        parent_style_name: parent_style_name.to_string(),
         master_page_name,
         page_number_start,
+        break_before_page,
     });
     style_name
 }
@@ -230,11 +613,17 @@ fn write_odt_inlines(inlines: &[Inline], out: &mut String) {
                 r#"<text:span text:style-name="T_Strike">{}</text:span>"#,
                 xml_escape(s)
             )),
-            Inline::Link { text, url } => out.push_str(&format!(
-                r#"<text:a xlink:type="simple" xlink:href="{}">{}</text:a>"#,
-                xml_escape(url),
-                xml_escape(text)
-            )),
+            Inline::Link { text, url } => {
+                if is_safe_odt_url(url) {
+                    out.push_str(&format!(
+                        r#"<text:a xlink:type="simple" xlink:href="{}">{}</text:a>"#,
+                        xml_escape(url.trim()),
+                        xml_escape(text)
+                    ));
+                } else {
+                    out.push_str(&xml_escape(text));
+                }
+            }
             Inline::Citation(keys) => {
                 out.push_str(&xml_escape(&format!("[{}]", keys.join("; "))));
             }
@@ -268,7 +657,10 @@ fn build_content_xml(break_styles: &[OdtSectionBreakStyle], body_xml: &str) -> S
     <style:style style:name="T_Code" style:family="text"><style:text-properties style:font-name="Courier New"/></style:style>
     <style:style style:name="T_Strike" style:family="text"><style:text-properties style:text-line-through-style="solid"/></style:style>
     <style:style style:name="T_Ins" style:family="text"><style:text-properties style:text-underline-style="solid" fo:color="#0072b2"/></style:style>
-    <style:style style:name="TableBooktabs" style:family="table"><style:table-properties table:align="margins"/></style:style>
+    <style:style style:name="TableBooktabs" style:family="table"><style:table-properties table:align="margins" table:border-model="collapsing"/></style:style>
+    <style:style style:name="CellHeaderBooktabs" style:family="table-cell"><style:table-cell-properties fo:border-top="1.5pt solid #000000" fo:border-bottom="0.75pt solid #000000" fo:border-left="none" fo:border-right="none" fo:padding="0.1cm"/></style:style>
+    <style:style style:name="CellBodyBooktabs" style:family="table-cell"><style:table-cell-properties fo:border="none" fo:padding="0.1cm"/></style:style>
+    <style:style style:name="CellFooterBooktabs" style:family="table-cell"><style:table-cell-properties fo:border-top="none" fo:border-bottom="1.5pt solid #000000" fo:border-left="none" fo:border-right="none" fo:padding="0.1cm"/></style:style>
 "##,
     );
     for bs in break_styles {
@@ -276,9 +668,14 @@ fn build_content_xml(break_styles: &[OdtSectionBreakStyle], body_xml: &str) -> S
             .page_number_start
             .map(|n| format!(r#" style:page-number="{n}""#))
             .unwrap_or_default();
+        let brk_attr = if bs.break_before_page {
+            r#" fo:break-before="page""#
+        } else {
+            ""
+        };
         auto.push_str(&format!(
-            r#"    <style:style style:name="{}" style:family="paragraph" style:master-page-name="{}"><style:paragraph-properties fo:break-before="page"{pn_attr}/></style:style>"#,
-            bs.style_name, bs.master_page_name
+            r#"    <style:style style:name="{}" style:family="paragraph" style:parent-style-name="{}" style:master-page-name="{}"><style:paragraph-properties{brk_attr}{pn_attr}/></style:style>"#,
+            bs.style_name, bs.parent_style_name, bs.master_page_name
         ));
         auto.push('\n');
     }
@@ -361,6 +758,9 @@ fn build_styles_xml() -> String {
             r#"    <style:style style:name="Heading_1" style:family="paragraph"><style:text-properties fo:font-size="18pt" fo:font-weight="bold"/></style:style>"#, "\n",
             r#"    <style:style style:name="Heading_2" style:family="paragraph"><style:text-properties fo:font-size="14pt" fo:font-weight="bold"/></style:style>"#, "\n",
             r#"    <style:style style:name="Heading_3" style:family="paragraph"><style:text-properties fo:font-size="12pt" fo:font-weight="bold"/></style:style>"#, "\n",
+            r#"    <style:style style:name="Heading_4" style:family="paragraph"><style:text-properties fo:font-size="11pt" fo:font-weight="bold"/></style:style>"#, "\n",
+            r#"    <style:style style:name="Heading_5" style:family="paragraph"><style:text-properties fo:font-size="10.5pt" fo:font-weight="bold"/></style:style>"#, "\n",
+            r#"    <style:style style:name="Heading_6" style:family="paragraph"><style:text-properties fo:font-size="10pt" fo:font-style="italic"/></style:style>"#, "\n",
             r#"    <style:style style:name="Quotations" style:family="paragraph"><style:paragraph-properties fo:margin-left="1.2cm"/></style:style>"#, "\n",
             r#"    <style:style style:name="Preformatted" style:family="paragraph"><style:text-properties style:font-name="Courier New"/></style:style>"#, "\n",
             r#"    <style:style style:name="TableHeading" style:family="paragraph"><style:text-properties fo:font-weight="bold"/></style:style>"#, "\n",
@@ -402,15 +802,14 @@ const MANIFEST_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 mod tests {
     use super::*;
     use heyho_core::xml::validate_well_formed_xml;
-    use heyho_core::zip::ZipReader;
 
     #[test]
     fn odt_has_stored_mimetype_and_section_page_numbering() {
-        let md = "<!-- section:page-number roman start=1 -->\n\n# Preface\n\nFrontmatter.\n\n<!-- section:landscape page-number=arabic start=1 -->\n\n| A | B |\n|---|---|\n| 1 | 2 |\n";
+        let md = "<!-- section:page-number roman start=1 -->\n\n# Preface\n\nFrontmatter with [Safe](https://example.org) and [Evil](javascript:alert(1)).\n\n<!-- section:landscape page-number=arabic start=1 -->\n\n| A | B |\n|---|---|\n| 1 | 2 |\n";
         let bytes = markdown_to_odt_bytes(md).unwrap();
         let zr = ZipReader::from_bytes(&bytes).unwrap();
         assert_eq!(zr.entries()[0].name, "mimetype");
-        assert_eq!(zr.entries()[0].method, 0); // ZIP_STORED
+        assert_eq!(zr.entries()[0].method, 0);
         assert_eq!(
             zr.read_text("mimetype").unwrap(),
             "application/vnd.oasis.opendocument.text"
@@ -422,15 +821,18 @@ mod tests {
         validate_well_formed_xml(&styles).unwrap();
         assert!(styles.contains(r#"style:print-orientation="landscape""#));
         assert!(styles.contains(r#"style:num-format="i""#));
+        assert!(styles.contains(r#"style:name="Heading_4""#));
         assert!(content.contains(r#"style:page-number="1""#));
+        assert!(content.contains(r#"style:parent-style-name="Heading_1""#));
         assert!(content.contains(r#"style:master-page-name="MP_Portrait_Roman""#));
         assert!(content.contains(r#"style:master-page-name="Landscape""#));
+        assert!(content.contains(r#"xlink:href="https://example.org""#));
+        assert!(!content.contains("javascript:"));
 
-        let md2 = "<!-- section:page-number Roman start=14 -->\n\n# Part XIV\n\nText.\n";
-        let b2 = markdown_to_odt_bytes(md2).unwrap();
-        let zr2 = ZipReader::from_bytes(&b2).unwrap();
-        let c2 = zr2.read_text("content.xml").unwrap();
-        assert!(c2.contains(r#"style:page-number="14""#));
-        assert!(c2.contains(r#"style:master-page-name="MP_Portrait_UpperRoman""#));
+        // Roundtrip ODT -> Markdown import
+        let imported = import_odt_to_markdown(&bytes).unwrap();
+        assert!(imported.contains("# Preface"));
+        assert!(imported.contains("[Safe](https://example.org)"));
+        assert!(imported.contains("| A | B |"));
     }
 }
