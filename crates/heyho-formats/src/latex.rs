@@ -57,7 +57,12 @@ pub fn markdown_to_latex(md: &str, standalone: bool) -> String {
                     3 => "subsubsection",
                     _ => "paragraph",
                 };
-                body.push_str(&format!("\\{cmd}{{{}}}\n\n", inlines_to_latex(inlines)));
+                let (rendered, explicit_label) = heading_inlines_to_latex(inlines);
+                body.push_str(&format!("\\{cmd}{{{rendered}}}"));
+                if let Some(lbl) = explicit_label {
+                    body.push_str(&format!("\\label{{{lbl}}}"));
+                }
+                body.push_str("\n\n");
             }
             Block::Paragraph(inlines) => {
                 body.push_str(&inlines_to_latex(inlines));
@@ -401,11 +406,24 @@ fn inlines_to_latex(inlines: &[Inline]) -> String {
             Inline::Italic(s) => out.push_str(&format!("\\textit{{{}}}", latex_escape(s))),
             Inline::Code(s) => out.push_str(&format!("\\texttt{{{}}}", latex_escape(s))),
             Inline::Strike(s) => out.push_str(&format!("\\sout{{{}}}", latex_escape(s))),
-            Inline::Link { text, url } => out.push_str(&format!(
-                "\\href{{{}}}{{{}}}",
-                latex_escape(url),
-                latex_escape(text)
-            )),
+            Inline::Link { text, url } => {
+                let trimmed = url.trim();
+                if let Some(anchor) = trimmed.strip_prefix('#') {
+                    out.push_str(&format!(
+                        "\\hyperref[{}]{{{}}}",
+                        latex_url_escape(anchor),
+                        latex_escape(text)
+                    ));
+                } else if trimmed == text.trim() {
+                    out.push_str(&format!("\\url{{{}}}", latex_url_escape(trimmed)));
+                } else {
+                    out.push_str(&format!(
+                        "\\href{{{}}}{{{}}}",
+                        latex_url_escape(trimmed),
+                        latex_escape(text)
+                    ));
+                }
+            }
             Inline::Citation(keys) => out.push_str(&format!("\\cite{{{}}}", keys.join(","))),
             Inline::Math(m) => out.push_str(&format!("${m}$")),
             Inline::CriticInsert(s) => out.push_str(&format!("\\underline{{{}}}", latex_escape(s))),
@@ -473,6 +491,11 @@ fn extract_setcounter_page(line: &str) -> Option<u32> {
 
 fn convert_inline_latex(input: &str) -> String {
     let mut s = input.to_string();
+    s = replace_href(&s);
+    s = replace_hyperref(&s);
+    s = replace_url_cmd(&s, "\\url");
+    s = replace_url_cmd(&s, "\\nolinkurl");
+    s = replace_ref_cmds(&s);
     s = replace_cmd_with_wrap(&s, "\\textbf", "**", "**");
     s = replace_cmd_with_wrap(&s, "\\textit", "*", "*");
     s = replace_cmd_with_wrap(&s, "\\emph", "*", "*");
@@ -484,6 +507,152 @@ fn convert_inline_latex(input: &str) -> String {
         .replace("\\_", "_")
         .replace("\\#", "#")
         .replace("\\$", "$")
+}
+
+fn latex_url_escape(url: &str) -> String {
+    url.replace('%', "\\%").replace('#', "\\#")
+}
+
+fn heading_inlines_to_latex(inlines: &[Inline]) -> (String, Option<String>) {
+    let raw = inlines_to_latex(inlines);
+    if let Some(start) = raw.rfind("\\{\\#") {
+        if let Some(end_rel) = raw[start + 4..].find("\\}") {
+            let lbl = raw[start + 4..start + 4 + end_rel].trim().to_string();
+            let before = raw[..start].trim_end().to_string();
+            if !lbl.is_empty() {
+                return (before, Some(lbl.replace("\\_", "_")));
+            }
+        }
+    }
+    (raw, None)
+}
+
+fn read_balanced_braces(s: &str, open_pos: usize) -> Option<(String, usize)> {
+    if !s[open_pos..].starts_with('{') {
+        return None;
+    }
+    let start = open_pos + 1;
+    let mut depth = 1usize;
+    for (off, ch) in s[start..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((s[start..start + off].to_string(), start + off + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn replace_href(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    while let Some(rel) = input[pos..].find("\\href{") {
+        let start = pos + rel;
+        out.push_str(&input[pos..start]);
+        if let Some((url_raw, after_url)) = read_balanced_braces(input, start + "\\href".len()) {
+            let ws = input[after_url..].len() - input[after_url..].trim_start().len();
+            if let Some((txt, after_txt)) = read_balanced_braces(input, after_url + ws) {
+                let clean_url = url_raw.replace("\\%", "%").replace("\\#", "#").replace("\\_", "_");
+                out.push_str(&format!("[{}]({})", txt.trim(), clean_url.trim()));
+                pos = after_txt;
+                continue;
+            }
+        }
+        out.push_str("\\href{");
+        pos = start + "\\href{".len();
+    }
+    out.push_str(&input[pos..]);
+    out
+}
+
+fn replace_hyperref(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    while let Some(rel) = input[pos..].find("\\hyperref[") {
+        let start = pos + rel;
+        out.push_str(&input[pos..start]);
+        let lbl_start = start + "\\hyperref[".len();
+        if let Some(close_br) = input[lbl_start..].find(']') {
+            let lbl = input[lbl_start..lbl_start + close_br].trim();
+            let after_br = lbl_start + close_br + 1;
+            let ws = input[after_br..].len() - input[after_br..].trim_start().len();
+            if let Some((txt, after_txt)) = read_balanced_braces(input, after_br + ws) {
+                out.push_str(&format!("[{}](#{})", txt.trim(), lbl));
+                pos = after_txt;
+                continue;
+            }
+        }
+        out.push_str("\\hyperref[");
+        pos = lbl_start;
+    }
+    out.push_str(&input[pos..]);
+    out
+}
+
+fn replace_url_cmd(input: &str, cmd: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    let needle = format!("{cmd}{{");
+    while let Some(rel) = input[pos..].find(&needle) {
+        let start = pos + rel;
+        out.push_str(&input[pos..start]);
+        if let Some((url_raw, after_url)) = read_balanced_braces(input, start + cmd.len()) {
+            let clean_url = url_raw.replace("\\%", "%").replace("\\#", "#").replace("\\_", "_");
+            if cmd == "\\url" {
+                out.push_str(&format!("[{}]({})", clean_url.trim(), clean_url.trim()));
+            } else {
+                out.push_str(&format!("`{}`", clean_url.trim()));
+            }
+            pos = after_url;
+            continue;
+        }
+        out.push_str(&needle);
+        pos = start + needle.len();
+    }
+    out.push_str(&input[pos..]);
+    out
+}
+
+fn replace_ref_cmds(input: &str) -> String {
+    let mut s = input.to_string();
+    for (cmd, prefix) in [
+        ("\\autoref", "Ref. "),
+        ("\\Cref", "Ref. "),
+        ("\\cref", "ref. "),
+        ("\\nameref", ""),
+        ("\\pageref", "p. "),
+        ("\\eqref", "Eq. "),
+        ("\\ref", ""),
+    ] {
+        let mut out = String::with_capacity(s.len());
+        let mut pos = 0usize;
+        let needle = format!("{cmd}{{");
+        while let Some(rel) = s[pos..].find(&needle) {
+            let start = pos + rel;
+            out.push_str(&s[pos..start]);
+            if let Some((lbl, after)) = read_balanced_braces(&s, start + cmd.len()) {
+                let trimmed = lbl.trim();
+                let label_text = if prefix.is_empty() {
+                    trimmed.to_string()
+                } else {
+                    format!("{prefix}{trimmed}")
+                };
+                out.push_str(&format!("[{label_text}](#{trimmed})"));
+                pos = after;
+                continue;
+            }
+            out.push_str(&needle);
+            pos = start + needle.len();
+        }
+        out.push_str(&s[pos..]);
+        s = out;
+    }
+    s
 }
 
 fn replace_cmd_with_wrap(input: &str, cmd: &str, open: &str, close: &str) -> String {
@@ -568,6 +737,27 @@ mod tests {
         assert!(back.contains("<!-- section:portrait -->"));
         assert!(back.contains("[@smith2025]"));
         assert!(back.contains("| Col A | Col B |"));
+    }
+
+    #[test]
+    fn roundtrip_latex_href_url_hyperref_and_refs() {
+        let md = "# Intro {#sec_intro}\n\nSee [Site](https://example.org/~user/a#frag) and [Overview](#sec_intro) or <https://rust-lang.org>.\n";
+        let tex = markdown_to_latex(md, true);
+        assert!(tex.contains("\\usepackage{hyperref}"));
+        assert!(tex.contains("\\section{Intro}\\label{sec_intro}"));
+        assert!(tex.contains("\\href{https://example.org/~user/a\\#frag}{Site}"));
+        assert!(tex.contains("\\hyperref[sec_intro]{Overview}"));
+        assert!(tex.contains("\\url{https://rust-lang.org}"));
+
+        let back = latex_to_markdown(&tex);
+        assert!(back.contains("[Site](https://example.org/~user/a#frag)"));
+        assert!(back.contains("[Overview](#sec_intro)"));
+        assert!(back.contains("[https://rust-lang.org](https://rust-lang.org)"));
+
+        let ref_back = latex_to_markdown("\\begin{document}\nSee \\hyperref[tab_1]{Table 1}, \\autoref{fig_2}, and \\cref{eq_3}.\n\\end{document}");
+        assert!(ref_back.contains("[Table 1](#tab_1)"));
+        assert!(ref_back.contains("[Ref. fig_2](#fig_2)"));
+        assert!(ref_back.contains("[ref. eq_3](#eq_3)"));
     }
 
     #[test]

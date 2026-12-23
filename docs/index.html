@@ -2247,6 +2247,16 @@ window.HH_ENGINES = (function () {
     return { sections, pages, toc, lof, lot, comments };
   }
 
+  function isSafeHref(url) {
+    const u = String(url || '').trim();
+    const l = u.toLowerCase();
+    return l.startsWith('https://') || l.startsWith('http://') || l.startsWith('mailto:') || l.startsWith('ftp://') || u.startsWith('#');
+  }
+
+  function slugifyAnchor(text) {
+    return String(text || '').toLowerCase().replace(/\{#[^}]+\}/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'section';
+  }
+
   function renderInlineMd(text, tcMode) {
     let s = escHtml(text);
     if (tcMode === 'final') {
@@ -2258,10 +2268,26 @@ window.HH_ENGINES = (function () {
       s = s.replace(/\{--([\s\S]*?)--\}/g, '<del class="tc-del">$1</del>');
       s = s.replace(/\{&gt;&gt;([\s\S]*?)&lt;&lt;\}/g, '<span class="tc-cmt" title="$1">[Comment]</span>');
     }
+    const links = [];
+    const stashLink = (label, rawUrl) => {
+      const url = rawUrl.replace(/&amp;/g, '&').trim();
+      const idx = links.length;
+      if (isSafeHref(url)) {
+        const ext = url.startsWith('#') ? '' : ' target="_blank" rel="noopener noreferrer"';
+        links.push('<a href="' + escHtml(url) + '"' + ext + '>' + label + '</a>');
+      } else {
+        links.push(label);
+      }
+      return '\u0000L' + idx + '\u0000';
+    };
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, lbl, u) => stashLink(lbl, u));
+    s = s.replace(/&lt;((?:https?|mailto|ftp):[^\s&]+)&gt;/gi, (_, u) => stashLink(u.replace(/^mailto:/i, ''), u));
+    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+?)([.,;:!?)]*(?=\s|$))/g, (_, pre, u, trail) => pre + stashLink(u, u) + trail);
     s = s.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
     s = s.replace(/\[@([a-zA-Z0-9_:-]+)\]/g, '<span class="cite-chip">($1)</span>');
+    s = s.replace(/\u0000L(\d+)\u0000/g, (_, i) => links[Number(i)] || '');
     return s;
   }
 
@@ -2279,7 +2305,10 @@ window.HH_ENGINES = (function () {
       const b = blocks[i];
       if (b.type === 'heading') {
         const tag = 'h' + Math.min(4, Math.max(1, b.level));
-        out += '<' + tag + '>' + renderInlineMd(b.text, tcMode) + '</' + tag + '>';
+        const anchorM = b.text.match(/\s*\{#([a-zA-Z0-9_:-]+)\}\s*$/);
+        const idAttr = anchorM ? anchorM[1] : slugifyAnchor(b.text);
+        const cleanTxt = anchorM ? b.text.slice(0, anchorM.index) : b.text;
+        out += '<' + tag + ' id="' + escHtml(idAttr) + '">' + renderInlineMd(cleanTxt, tcMode) + '</' + tag + '>';
       } else if (b.type === 'para') {
         out += '<p>' + renderInlineMd(b.text, tcMode) + '</p>';
       } else if (b.type === 'quote') {
@@ -2359,6 +2388,9 @@ window.HH_ENGINES = (function () {
           out.push(cmd + '{' + b.text + '}');
         } else if (b.type === 'para') {
           const t = b.text
+            .replace(/\[([^\]]+)\]\((#[^)\s]+)\)/g, (_, lbl, anc) => '\\hyperref[' + anc.slice(1) + ']{' + lbl + '}')
+            .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, lbl, u) => (lbl === u ? ('\\url{' + u + '}') : ('\\href{' + u + '}{' + lbl + '}')))
+            .replace(/<((?:https?|mailto|ftp):[^\s>]+)>/gi, (_, u) => '\\url{' + u + '}')
             .replace(/`([^`]+)`/g, '\\texttt{$1}')
             .replace(/\*\*([^*]+)\*\*/g, '\\textbf{$1}')
             .replace(/\*([^*]+)\*/g, '\\textit{$1}')
@@ -2405,6 +2437,9 @@ window.HH_ENGINES = (function () {
     s = s.replace(/\\section\{([^}]+)\}/g, '\n## $1\n');
     s = s.replace(/\\subsection\{([^}]+)\}/g, '\n### $1\n');
     s = s.replace(/\\begin\{lstlisting\}(?:\[language=([^,\]]+)[^\]]*\])?\s*\n([\s\S]*?)\\end\{lstlisting\}/g, (_, lang, code) => '\n```' + (lang || 'plaintext') + '\n' + code.trimEnd() + '\n```\n');
+    s = s.replace(/\\href\{([^}]+)\}\{([^}]+)\}/g, '[$2]($1)');
+    s = s.replace(/\\hyperref\[([^\]]+)\]\{([^}]+)\}/g, '[$2](#$1)');
+    s = s.replace(/\\url\{([^}]+)\}/g, '[$1]($1)');
     s = s.replace(/\\textbf\{([^}]+)\}/g, '**$1**');
     s = s.replace(/\\textit\{([^}]+)\}/g, '*$1*');
     s = s.replace(/\\texttt\{([^}]+)\}/g, '`$1`');
@@ -2949,11 +2984,47 @@ window.HH_ENGINES = (function () {
     const model = parseDocumentModel(mdText);
     const bodySz = Math.round((Number(fontSizePt) || 11) * 2);
     const bodyParts = [];
+    const extRels = [];
+    let bmId = 1;
+
+    function buildDocxInlineRuns(text, isHeading) {
+      const fnt = escXml(fontFamily || 'Carlito');
+      const rPrBase = '<w:rPr><w:rFonts w:ascii="' + fnt + '" w:hAnsi="' + fnt + '"/><w:sz w:val="' + bodySz + '"/></w:rPr>';
+      const tokenRe = /\[([^\]]+)\]\(([^)\s]+)\)|<((?:https?|mailto|ftp):[^\s>]+)>/gi;
+      let out = '';
+      let last = 0;
+      let m;
+      while ((m = tokenRe.exec(text)) !== null) {
+        if (m.index > last) {
+          out += '<w:r>' + (isHeading ? '' : rPrBase) + '<w:t xml:space="preserve">' + escXml(text.slice(last, m.index)) + '</w:t></w:r>';
+        }
+        const label = m[1] || m[3];
+        const url = (m[2] || m[3] || '').trim();
+        if (url.startsWith('#') && url.length > 1) {
+          out += '<w:hyperlink w:anchor="' + escXml(url.slice(1)) + '" w:history="1"><w:r><w:rPr><w:color w:val="1E3A8A"/><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">' + escXml(label) + '</w:t></w:r></w:hyperlink>';
+        } else if (isSafeHref(url)) {
+          const rid = 'rIdLink' + (extRels.length + 1);
+          extRels.push({ rid, url });
+          out += '<w:hyperlink r:id="' + rid + '" w:history="1"><w:r><w:rPr><w:color w:val="1D4ED8"/><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">' + escXml(label) + '</w:t></w:r></w:hyperlink>';
+        } else {
+          out += '<w:r>' + (isHeading ? '' : rPrBase) + '<w:t xml:space="preserve">' + escXml(label) + '</w:t></w:r>';
+        }
+        last = tokenRe.lastIndex;
+      }
+      if (last < text.length) {
+        out += '<w:r>' + (isHeading ? '' : rPrBase) + '<w:t xml:space="preserve">' + escXml(text.slice(last)) + '</w:t></w:r>';
+      }
+      return out || '<w:r><w:t xml:space="preserve"></w:t></w:r>';
+    }
 
     model.sections.forEach((sec, idx) => {
       for (const b of sec.blocks) {
         if (b.type === 'heading') {
-          bodyParts.push('<w:p><w:pPr><w:pStyle w:val="Heading' + b.level + '"/></w:pPr><w:r><w:t xml:space="preserve">' + escXml(b.text) + '</w:t></w:r></w:p>');
+          const ancM = b.text.match(/\s*\{#([a-zA-Z0-9_:-]+)\}\s*$/);
+          const bmName = (ancM ? ancM[1] : slugifyAnchor(b.text)).replace(/[^A-Za-z0-9_]/g, '_').slice(0, 40);
+          const cleanH = ancM ? b.text.slice(0, ancM.index) : b.text;
+          const curBm = bmId++;
+          bodyParts.push('<w:p><w:pPr><w:pStyle w:val="Heading' + b.level + '"/></w:pPr><w:bookmarkStart w:id="' + curBm + '" w:name="' + escXml(bmName) + '"/>' + buildDocxInlineRuns(cleanH, true) + '<w:bookmarkEnd w:id="' + curBm + '"/></w:p>');
         } else if (b.type === 'code') {
           b.code.split('\n').forEach(ln => {
             bodyParts.push('<w:p><w:pPr><w:shd w:val="clear" w:fill="F1F5F9"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="JetBrains Mono" w:hAnsi="JetBrains Mono"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t xml:space="preserve">' + escXml(ln) + '</w:t></w:r></w:p>');
@@ -2976,7 +3047,7 @@ window.HH_ENGINES = (function () {
           tbl += '</w:tbl>';
           bodyParts.push(tbl);
         } else if (b.text) {
-          bodyParts.push('<w:p><w:r><w:rPr><w:rFonts w:ascii="' + escXml(fontFamily || 'Carlito') + '" w:hAnsi="' + escXml(fontFamily || 'Carlito') + '"/><w:sz w:val="' + bodySz + '"/></w:rPr><w:t xml:space="preserve">' + escXml(b.text) + '</w:t></w:r></w:p>');
+          bodyParts.push('<w:p>' + buildDocxInlineRuns(b.text, false) + '</w:p>');
         }
       }
       const fmtAttr = sec.numStyle === 'roman' ? 'lowerRoman' : (sec.numStyle === 'ROMAN' ? 'upperRoman' : 'decimal');
@@ -2987,24 +3058,40 @@ window.HH_ENGINES = (function () {
       else bodyParts.push(sectPr);
     });
 
-    const docXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + bodyParts.join('') + '</w:body></w:document>';
+    const docXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>' + bodyParts.join('') + '</w:body></w:document>';
+    const docRelsXml = '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      extRels.map(r => '<Relationship Id="' + r.rid + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="' + escXml(r.url) + '" TargetMode="External"/>').join('') +
+      '</Relationships>';
     return buildZipBytes([
       { name: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>' },
       { name: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>' },
-      { name: 'word/document.xml', data: docXml }
+      { name: 'word/document.xml', data: docXml },
+      { name: 'word/_rels/document.xml.rels', data: docRelsXml }
     ]);
   }
 
   function exportOdtBytes(mdText) {
     const model = parseDocumentModel(mdText);
     const paras = [];
+    function odtInline(text) {
+      const re = /\[([^\]]+)\]\(([^)\s]+)\)|<((?:https?|mailto|ftp):[^\s>]+)>/gi;
+      let out = '', last = 0, m;
+      while ((m = re.exec(text)) !== null) {
+        if (m.index > last) out += escXml(text.slice(last, m.index));
+        const lbl = m[1] || m[3], u = (m[2] || m[3] || '').trim();
+        if (isSafeHref(u)) out += '<text:a xlink:type="simple" xlink:href="' + escXml(u) + '">' + escXml(lbl) + '</text:a>';
+        else out += escXml(lbl);
+        last = re.lastIndex;
+      }
+      return out + escXml(text.slice(last));
+    }
     for (const s of model.sections) {
       for (const b of s.blocks) {
         if (b.type === 'code') paras.push('<text:p text:style-name="Code10pt">' + escXml(b.code) + '</text:p>');
-        else if (b.text) paras.push('<text:p>' + escXml(b.text) + '</text:p>');
+        else if (b.text) paras.push('<text:p>' + odtInline(b.text) + '</text:p>');
       }
     }
-    const contentXml = '<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.2"><office:automatic-styles><style:style style:name="Code10pt" style:family="paragraph"><style:text-properties fo:font-size="10pt" style:font-name="JetBrains Mono"/></style:style></office:automatic-styles><office:body><office:text>' + paras.join('') + '</office:text></office:body></office:document-content>';
+    const contentXml = '<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.2"><office:automatic-styles><style:style style:name="Code10pt" style:family="paragraph"><style:text-properties fo:font-size="10pt" style:font-name="JetBrains Mono"/></style:style></office:automatic-styles><office:body><office:text>' + paras.join('') + '</office:text></office:body></office:document-content>';
     return buildZipBytes([
       { name: 'mimetype', data: 'application/vnd.oasis.opendocument.text' },
       { name: 'META-INF/manifest.xml', data: '<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>' },
@@ -4004,6 +4091,17 @@ window.HH_APP = (function () {
 
     const odt = ENG.exportOdtBytes(state.markdown);
     check('Client-Side .odt (ODF 1.2 + 10pt Code)', odt[0] === 0x50 && odt[1] === 0x4B && new TextDecoder().decode(odt).includes('fo:font-size="10pt"'), odt.length + ' bytes');
+
+    const linkMd = '# Intro {#sec_intro}\n\nVisit [Hey-Ho](https://example.org/docs), [Jump](#sec_intro), <https://rust-lang.org>, and [Blocked](javascript:alert(1)).\n';
+    const linkHtml = ENG.renderFullPreviewHtml(linkMd, 'final');
+    const linkTex = ENG.markdownToLatex(linkMd, state.fontFamily, state.fontSizePt);
+    const linkDocx = new TextDecoder().decode(ENG.exportDocxBytes(linkMd, state.fontFamily, state.fontSizePt));
+    const linkOdt = new TextDecoder().decode(ENG.exportOdtBytes(linkMd));
+    const linksOk = linkHtml.includes('href="https://example.org/docs"') && linkHtml.includes('href="#sec_intro"') && !linkHtml.includes('javascript:') &&
+      linkTex.includes('\\href{https://example.org/docs}{Hey-Ho}') && linkTex.includes('\\hyperref[sec_intro]{Jump}') &&
+      linkDocx.includes('<w:hyperlink r:id="rIdLink1"') && linkDocx.includes('TargetMode="External"') && linkDocx.includes('<w:hyperlink w:anchor="sec_intro"') && linkDocx.includes('<w:bookmarkStart') &&
+      linkOdt.includes('<text:a xlink:type="simple" xlink:href="https://example.org/docs">');
+    check('Clickable Links, URLs, Bookmarks & \\hyperref (XSS-safe)', linksOk, 'HTML + LaTeX + DOCX rels/anchor + ODT');
 
     const prevLoc = state.locale;
     const locStats = {};

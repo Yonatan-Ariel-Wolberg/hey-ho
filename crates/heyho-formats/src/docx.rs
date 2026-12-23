@@ -124,6 +124,8 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
     let mut body_xml = String::new();
     let mut comments: Vec<CommentRecord> = Vec::new();
     let mut media: Vec<MediaAsset> = Vec::new();
+    let mut ext_links: Vec<(String, String)> = Vec::new();
+    let mut bookmark_id = 1usize;
     let mut rev_id = 1usize;
     let mut next_rid = 10usize;
     let author = if !doc.author.is_empty() {
@@ -143,18 +145,32 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
             match block {
                 Block::Heading { level, inlines } => {
                     let style = format!("Heading{}", (*level).clamp(1, 6));
+                    let (clean_inlines, bm_name) = extract_heading_bookmark(inlines);
+                    let cur_bm = bookmark_id;
+                    bookmark_id += 1;
                     body_xml.push_str("<w:p><w:pPr>");
                     body_xml.push_str(&format!(r#"<w:pStyle w:val="{style}"/>"#));
                     body_xml.push_str("<w:keepNext/>");
                     body_xml.push_str("</w:pPr>");
+                    if !bm_name.is_empty() {
+                        body_xml.push_str(&format!(
+                            r#"<w:bookmarkStart w:id="{cur_bm}" w:name="{}"/>"#,
+                            xml_escape(&bm_name)
+                        ));
+                    }
                     write_inlines_ooxml(
-                        inlines,
+                        &clean_inlines,
                         &mut body_xml,
                         &mut comments,
+                        &mut ext_links,
+                        &mut next_rid,
                         &mut rev_id,
                         author,
                         &opts.date_iso,
                     );
+                    if !bm_name.is_empty() {
+                        body_xml.push_str(&format!(r#"<w:bookmarkEnd w:id="{cur_bm}"/>"#));
+                    }
                     body_xml.push_str("</w:p>\n");
                 }
                 Block::Paragraph(inlines) => {
@@ -163,6 +179,8 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
                         inlines,
                         &mut body_xml,
                         &mut comments,
+                        &mut ext_links,
+                        &mut next_rid,
                         &mut rev_id,
                         author,
                         &opts.date_iso,
@@ -177,6 +195,8 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
                         inlines,
                         &mut body_xml,
                         &mut comments,
+                        &mut ext_links,
+                        &mut next_rid,
                         &mut rev_id,
                         author,
                         &opts.date_iso,
@@ -202,6 +222,8 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
                             item,
                             &mut body_xml,
                             &mut comments,
+                            &mut ext_links,
+                            &mut next_rid,
                             &mut rev_id,
                             author,
                             &opts.date_iso,
@@ -279,7 +301,7 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
     zip.add_deflated("word/document.xml", document_xml.as_bytes())?;
     zip.add_deflated(
         "word/_rels/document.xml.rels",
-        build_document_rels(!comments.is_empty(), &media).as_bytes(),
+        build_document_rels(!comments.is_empty(), &media, &ext_links).as_bytes(),
     )?;
     zip.add_deflated("word/styles.xml", STYLES_XML.as_bytes())?;
     zip.add_deflated("word/numbering.xml", NUMBERING_XML.as_bytes())?;
@@ -320,6 +342,11 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<Document> {
     let mut comment_map: BTreeMap<String, String> = BTreeMap::new();
     if let Ok(comments_xml) = reader.read_text("word/comments.xml") {
         parse_comments_xml(&comments_xml, &mut comment_map);
+    }
+
+    let mut link_rels: BTreeMap<String, String> = BTreeMap::new();
+    if let Ok(rels_xml) = reader.read_text("word/_rels/document.xml.rels") {
+        parse_hyperlink_rels(&rels_xml, &mut link_rels);
     }
 
     let mut doc = Document::default();
@@ -367,7 +394,7 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<Document> {
                         doc.blocks.push(Block::SectionBreak(dir));
                     }
                     doc.blocks.append(&mut section_blocks);
-                } else if let Some(block) = parse_ooxml_paragraph(p_xml, &comment_map) {
+                } else if let Some(block) = parse_ooxml_paragraph(p_xml, &comment_map, &link_rels) {
                     section_blocks.push(block);
                 }
                 pos = abs + end_rel + "</w:p>".len();
@@ -450,6 +477,8 @@ fn write_inlines_ooxml(
     inlines: &[Inline],
     out: &mut String,
     comments: &mut Vec<CommentRecord>,
+    ext_links: &mut Vec<(String, String)>,
+    next_rid: &mut usize,
     rev_id: &mut usize,
     author: &str,
     date_iso: &str,
@@ -486,11 +515,32 @@ fn write_inlines_ooxml(
                 out.push_str("</w:t></w:r>");
             }
             Inline::Link { text, url } => {
-                out.push_str(
-                    r#"<w:r><w:rPr><w:color w:val="0072B2"/><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">"#,
-                );
-                out.push_str(&xml_escape(&format!("{text} ({url})")));
-                out.push_str("</w:t></w:r>");
+                let trimmed = url.trim();
+                let lower = trimmed.to_ascii_lowercase();
+                if let Some(anchor) = trimmed.strip_prefix('#') {
+                    let clean_anc = sanitize_bookmark_name(anchor);
+                    out.push_str(&format!(
+                        r#"<w:hyperlink w:anchor="{}" w:history="1"><w:r><w:rPr><w:color w:val="1E3A8A"/><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:hyperlink>"#,
+                        xml_escape(&clean_anc),
+                        xml_escape(text)
+                    ));
+                } else if lower.starts_with("https://")
+                    || lower.starts_with("http://")
+                    || lower.starts_with("mailto:")
+                    || lower.starts_with("ftp://")
+                {
+                    let rid = format!("rId{}", *next_rid);
+                    *next_rid += 1;
+                    ext_links.push((rid.clone(), trimmed.to_string()));
+                    out.push_str(&format!(
+                        r#"<w:hyperlink r:id="{rid}" w:history="1"><w:r><w:rPr><w:color w:val="1D4ED8"/><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:hyperlink>"#,
+                        xml_escape(text)
+                    ));
+                } else {
+                    out.push_str(r#"<w:r><w:t xml:space="preserve">"#);
+                    out.push_str(&xml_escape(text));
+                    out.push_str("</w:t></w:r>");
+                }
             }
             Inline::Citation(keys) => {
                 out.push_str(r#"<w:r><w:t xml:space="preserve">"#);
@@ -667,7 +717,11 @@ fn build_content_types(has_comments: bool, has_media: bool) -> String {
     xml
 }
 
-fn build_document_rels(has_comments: bool, media: &[MediaAsset]) -> String {
+fn build_document_rels(
+    has_comments: bool,
+    media: &[MediaAsset],
+    ext_links: &[(String, String)],
+) -> String {
     let mut xml = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -695,8 +749,73 @@ fn build_document_rels(has_comments: bool, media: &[MediaAsset]) -> String {
         ));
         xml.push('\n');
     }
+    for (rid, url) in ext_links {
+        xml.push_str(&format!(
+            r#"  <Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="{}" TargetMode="External"/>"#,
+            xml_escape(url)
+        ));
+        xml.push('\n');
+    }
     xml.push_str("</Relationships>\n");
     xml
+}
+
+fn sanitize_bookmark_name(raw: &str) -> String {
+    let mut out = String::new();
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            out.push(if ch == '-' { '_' } else { ch });
+        }
+    }
+    if out.is_empty() {
+        return String::new();
+    }
+    if out.as_bytes()[0].is_ascii_digit() {
+        out.insert(0, '_');
+    }
+    out.truncate(40);
+    out
+}
+
+fn extract_heading_bookmark(inlines: &[Inline]) -> (Vec<Inline>, String) {
+    let plain: String = inlines.iter().map(Inline::plain_text).collect();
+    let trimmed = plain.trim_end();
+    if let Some(start) = trimmed.rfind("{#") {
+        if let Some(end_rel) = trimmed[start + 2..].find('}') {
+            let raw_anc = trimmed[start + 2..start + 2 + end_rel].trim();
+            let suffix = &trimmed[start..start + 2 + end_rel + 1];
+            let mut cleaned = inlines.to_vec();
+            if let Some(Inline::Text(last)) = cleaned.last_mut() {
+                if let Some(stripped) = last.trim_end().strip_suffix(suffix) {
+                    *last = stripped.trim_end().to_string();
+                }
+            }
+            let bm = sanitize_bookmark_name(raw_anc);
+            if !bm.is_empty() {
+                return (cleaned, bm);
+            }
+        }
+    }
+    let slug = sanitize_bookmark_name(&plain.to_ascii_lowercase().replace(' ', "_"));
+    (inlines.to_vec(), slug)
+}
+
+fn parse_hyperlink_rels(xml: &str, map: &mut BTreeMap<String, String>) {
+    let mut pos = 0usize;
+    while let Some(rel) = xml[pos..].find("<Relationship ") {
+        let start = pos + rel;
+        let Some(end_rel) = xml[start..].find('>') else {
+            break;
+        };
+        let tag = &xml[start..start + end_rel + 1];
+        if tag.contains("relationships/hyperlink") {
+            if let (Some(id), Some(target)) = (extract_attr(tag, "Id"), extract_attr(tag, "Target"))
+            {
+                map.insert(id, target);
+            }
+        }
+        pos = start + end_rel + 1;
+    }
 }
 
 fn build_comments_xml(comments: &[CommentRecord], author: &str, date_iso: &str) -> String {
@@ -867,7 +986,11 @@ fn parse_sect_pr(sect_xml: &str) -> Option<SectionDirective> {
     }
 }
 
-fn parse_ooxml_paragraph(p_xml: &str, comments: &BTreeMap<String, String>) -> Option<Block> {
+fn parse_ooxml_paragraph(
+    p_xml: &str,
+    comments: &BTreeMap<String, String>,
+    link_rels: &BTreeMap<String, String>,
+) -> Option<Block> {
     // Check heading style
     let mut heading_level: Option<u8> = None;
     if let Some(sp) = p_xml.find("<w:pStyle") {
@@ -887,18 +1010,48 @@ fn parse_ooxml_paragraph(p_xml: &str, comments: &BTreeMap<String, String>) -> Op
     let mut pos = 0usize;
     while pos < p_xml.len() {
         let rest = &p_xml[pos..];
+        let next_hl = rest.find("<w:hyperlink");
         let next_ins = rest.find("<w:ins");
         let next_del = rest.find("<w:del");
         let next_run = rest.find("<w:r>");
         let next_run_attr = rest.find("<w:r ");
         let next_cmt = rest.find("<w:commentReference");
 
-        let min = [next_ins, next_del, next_run, next_run_attr, next_cmt]
+        let min = [next_hl, next_ins, next_del, next_run, next_run_attr, next_cmt]
             .into_iter()
             .flatten()
             .min();
         let Some(rel) = min else { break };
         let abs = pos + rel;
+
+        if Some(rel) == next_hl {
+            if let Some(end) = p_xml[abs..].find("</w:hyperlink>") {
+                let chunk = &p_xml[abs..abs + end + "</w:hyperlink>".len()];
+                let open_tag = chunk.find('>').map(|g| &chunk[..=g]).unwrap_or(chunk);
+                let text = collect_tag_texts(chunk, "w:t");
+                if !text.is_empty() {
+                    if let Some(rid) = extract_attr(open_tag, "r:id") {
+                        if let Some(url) = link_rels.get(&rid) {
+                            inlines.push(Inline::Link {
+                                text,
+                                url: url.clone(),
+                            });
+                        } else {
+                            inlines.push(Inline::Text(text));
+                        }
+                    } else if let Some(anchor) = extract_attr(open_tag, "w:anchor") {
+                        inlines.push(Inline::Link {
+                            text,
+                            url: format!("#{anchor}"),
+                        });
+                    } else {
+                        inlines.push(Inline::Text(text));
+                    }
+                }
+                pos = abs + end + "</w:hyperlink>".len();
+                continue;
+            }
+        }
 
         if Some(rel) == next_ins {
             if let Some(end) = p_xml[abs..].find("</w:ins>") {
@@ -1100,5 +1253,34 @@ mod tests {
         assert!(doc_xml.contains(r#"<w:pgNumType w:fmt="lowerRoman" w:start="14"/>"#));
         assert!(doc_xml.contains(r#"<w:pgNumType w:fmt="upperRoman" w:start="42"/>"#));
         assert!(doc_xml.contains(r#"<w:pgNumType w:fmt="upperLetter" w:start="3"/>"#));
+    }
+
+    #[test]
+    fn docx_emits_clickable_hyperlinks_bookmarks_and_roundtrips_urls() {
+        let md = concat!(
+            "# Methods {#sec_methods}\n\n",
+            "Read [Hey-Ho Docs](https://example.org/docs?a=1&b=2), ",
+            "jump to [Methods](#sec_methods), visit <https://rust-lang.org>, ",
+            "check https://doi.org/10.1000/xyz, ",
+            "and block [Unsafe](javascript:alert(1)).\n"
+        );
+        let bytes = markdown_to_docx_bytes(md, &DocxOptions::default()).unwrap();
+        let zr = ZipReader::from_bytes(&bytes).unwrap();
+        let doc_xml = zr.read_text("word/document.xml").unwrap();
+        let rels_xml = zr.read_text("word/_rels/document.xml.rels").unwrap();
+
+        assert!(doc_xml.contains(r#"<w:bookmarkStart w:id="1" w:name="sec_methods"/>"#));
+        assert!(doc_xml.contains(r#"<w:hyperlink w:anchor="sec_methods" w:history="1">"#));
+        assert!(doc_xml.contains(r#"<w:hyperlink r:id="rId10" w:history="1">"#));
+        assert!(rels_xml.contains(r#"Target="https://example.org/docs?a=1&amp;b=2" TargetMode="External""#));
+        assert!(rels_xml.contains(r#"Target="https://rust-lang.org" TargetMode="External""#));
+        assert!(rels_xml.contains(r#"Target="https://doi.org/10.1000/xyz" TargetMode="External""#));
+        assert!(!doc_xml.contains("javascript:"));
+        assert!(!rels_xml.contains("javascript:"));
+
+        let rt = import_docx_to_markdown(&bytes).unwrap();
+        assert!(rt.contains("[Hey-Ho Docs](https://example.org/docs?a=1&b=2)"));
+        assert!(rt.contains("[Methods](#sec_methods)"));
+        assert!(rt.contains("[https://rust-lang.org](https://rust-lang.org)"));
     }
 }

@@ -55,7 +55,17 @@ pub fn render_blocks_html(blocks: &[Block]) -> String {
         match b {
             Block::Heading { level, inlines } => {
                 let l = (*level).clamp(1, 6);
-                out.push_str(&format!("<h{l}>{}</h{l}>\n", render_inlines_html(inlines)));
+                let plain: String = inlines.iter().map(Inline::plain_text).collect();
+                let (clean_inlines, slug) = extract_heading_anchor_html(inlines, &plain);
+                if slug.is_empty() {
+                    out.push_str(&format!("<h{l}>{}</h{l}>\n", render_inlines_html(&clean_inlines)));
+                } else {
+                    out.push_str(&format!(
+                        "<h{l} id=\"{}\">{}</h{l}>\n",
+                        xml_escape(&slug),
+                        render_inlines_html(&clean_inlines)
+                    ));
+                }
             }
             Block::Paragraph(inlines) => {
                 out.push_str(&format!("<p>{}</p>\n", render_inlines_html(inlines)));
@@ -152,16 +162,29 @@ fn render_inlines_html(inlines: &[Inline]) -> String {
             Inline::Code(s) => out.push_str(&format!("<code>{}</code>", xml_escape(s))),
             Inline::Strike(s) => out.push_str(&format!("<del>{}</del>", xml_escape(s))),
             Inline::Link { text, url } => {
-                let safe_url = if url.trim_start().to_ascii_lowercase().starts_with("javascript:") {
-                    "#"
+                let trimmed = url.trim();
+                let lower = trimmed.to_ascii_lowercase();
+                let is_external = lower.starts_with("https://")
+                    || lower.starts_with("http://")
+                    || lower.starts_with("mailto:")
+                    || lower.starts_with("ftp://");
+                let is_safe_internal = trimmed.starts_with('#')
+                    || (!trimmed.contains(':') && !trimmed.starts_with("//"));
+                if is_external {
+                    out.push_str(&format!(
+                        r#"<a href="{}" target="_blank" rel="noopener noreferrer">{}</a>"#,
+                        xml_escape(trimmed),
+                        xml_escape(text)
+                    ));
+                } else if is_safe_internal {
+                    out.push_str(&format!(
+                        r#"<a href="{}">{}</a>"#,
+                        xml_escape(trimmed),
+                        xml_escape(text)
+                    ));
                 } else {
-                    url.as_str()
-                };
-                out.push_str(&format!(
-                    r#"<a href="{}">{}</a>"#,
-                    xml_escape(safe_url),
-                    xml_escape(text)
-                ));
+                    out.push_str(&xml_escape(text));
+                }
             }
             Inline::Citation(keys) => {
                 out.push_str(&xml_escape(&format!("[{}]", keys.join("; "))));
@@ -183,4 +206,38 @@ fn render_inlines_html(inlines: &[Inline]) -> String {
         }
     }
     out
+}
+
+fn extract_heading_anchor_html(inlines: &[Inline], plain: &str) -> (Vec<Inline>, String) {
+    let trimmed = plain.trim_end();
+    if let Some(start) = trimmed.rfind("{#") {
+        if let Some(end_rel) = trimmed[start + 2..].find('}') {
+            let anchor = trimmed[start + 2..start + 2 + end_rel].trim().to_string();
+            let suffix = &trimmed[start..start + 2 + end_rel + 1];
+            let mut cleaned = inlines.to_vec();
+            if let Some(Inline::Text(last)) = cleaned.last_mut() {
+                if let Some(stripped) = last.trim_end().strip_suffix(suffix) {
+                    *last = stripped.trim_end().to_string();
+                }
+            }
+            if !anchor.is_empty() {
+                return (cleaned, anchor);
+            }
+        }
+    }
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in plain.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    (inlines.to_vec(), slug)
 }

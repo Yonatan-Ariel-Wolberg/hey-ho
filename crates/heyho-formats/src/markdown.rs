@@ -626,6 +626,57 @@ pub fn parse_inlines(input: &str) -> Vec<Inline> {
             }
         }
 
+        // Angle-bracket autolink <https://...>, <http://...>, <mailto:...>
+        if let Some(b) = rest.strip_prefix('<') {
+            if let Some(close_ang) = b.find('>') {
+                let candidate = b[..close_ang].trim();
+                let lower = candidate.to_ascii_lowercase();
+                if (lower.starts_with("https://")
+                    || lower.starts_with("http://")
+                    || lower.starts_with("mailto:")
+                    || lower.starts_with("ftp://"))
+                    && !candidate.chars().any(char::is_whitespace)
+                {
+                    flush(&mut plain, &mut out);
+                    let display = candidate
+                        .strip_prefix("mailto:")
+                        .unwrap_or(candidate)
+                        .to_string();
+                    out.push(Inline::Link {
+                        text: display,
+                        url: candidate.to_string(),
+                    });
+                    pos += 1 + close_ang + 1;
+                    continue;
+                }
+            }
+        }
+
+        // Bare external URL autolink (https://... or http://...)
+        if rest.starts_with("https://") || rest.starts_with("http://") {
+            let mut end = rest
+                .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
+                .unwrap_or(rest.len());
+            while end > 8
+                && matches!(
+                    rest.as_bytes()[end - 1],
+                    b'.' | b',' | b';' | b':' | b'!' | b'?' | b')' | b']'
+                )
+            {
+                end -= 1;
+            }
+            if end > 8 {
+                let url_str = &rest[..end];
+                flush(&mut plain, &mut out);
+                out.push(Inline::Link {
+                    text: url_str.to_string(),
+                    url: url_str.to_string(),
+                });
+                pos += end;
+                continue;
+            }
+        }
+
         let ch = rest.chars().next().unwrap();
         plain.push(ch);
         pos += ch.len_utf8();
