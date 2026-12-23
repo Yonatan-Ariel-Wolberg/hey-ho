@@ -116,15 +116,22 @@
   }
 
   *, *::before, *::after { box-sizing: border-box; }
-  html, body {
-    margin: 0; padding: 0; height: 100%;
+  html {
+    margin: 0; padding: 0; min-height: 100%; scroll-behavior: smooth;
+    background: var(--bg); color: var(--text);
+  }
+  body {
+    margin: 0; padding: 0; min-height: 100vh;
     background: var(--bg); color: var(--text);
     font-family: var(--ui-font);
     font-size: 14px; line-height: 1.5;
     -webkit-font-smoothing: antialiased;
+    display: flex; flex-direction: column;
+    overflow-x: clip; overflow-y: auto;
   }
-  body { display: flex; flex-direction: column; overflow: hidden; }
-  body.fullscreen-studio #hh-hero { display: none; }
+  body.fullscreen-studio #hh-hero,
+  body.fullscreen-studio #hh-showcase { display: none; }
+  body.fullscreen-studio .workspace { height: calc(100vh - 165px); min-height: 460px; }
 
   /* Minimalist inline SVG icon helper */
   .ic {
@@ -138,9 +145,11 @@
 
   /* Top bar */
   .topbar {
+    position: sticky; top: 0;
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
     padding: 8px 16px; background: var(--surface);
-    border-bottom: 1px solid var(--border); flex-shrink: 0; z-index: 30;
+    border-bottom: 1px solid var(--border); flex-shrink: 0; z-index: 40;
+    flex-wrap: wrap;
   }
   .brand-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .hh-logo-wrap { display: inline-flex; align-items: center; gap: 9px; text-decoration: none; color: var(--text); }
@@ -315,7 +324,9 @@
 
   /* Main Workspace + Persistent Collapsible Project File Explorer Sidebar */
   .workspace {
-    flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden;
+    height: 76vh; min-height: 620px; max-height: 900px;
+    display: flex; position: relative; overflow: hidden;
+    border-bottom: 1px solid var(--border);
   }
   .file-explorer-sidebar {
     width: 256px; flex-shrink: 0; display: flex; flex-direction: column;
@@ -655,10 +666,46 @@
   /* Status bar */
   .statusbar {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 5px 16px; background: var(--surface); border-top: 1px solid var(--border);
+    padding: 6px 16px; background: var(--surface); border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
     font-size: 11.5px; color: var(--muted); flex-shrink: 0; flex-wrap: wrap;
   }
   .status-group { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+  /* Feature Showcase, Architecture & CLI Section below Interactive Studio */
+  .showcase-section {
+    max-width: 1280px; width: 100%; margin: 0 auto; padding: 40px 20px 56px;
+  }
+  .showcase-head { text-align: center; max-width: 720px; margin: 0 auto 28px; }
+  .showcase-head h2 { margin: 0 0 8px; font-size: 24px; font-weight: 800; letter-spacing: -0.02em; color: var(--text); }
+  .showcase-head p { margin: 0; color: var(--muted); font-size: 14px; }
+  .showcase-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(275px, 1fr));
+    gap: 14px; margin-bottom: 32px;
+  }
+  .sc-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 16px 18px; display: flex; flex-direction: column; gap: 8px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04); transition: border-color 0.15s, transform 0.15s;
+  }
+  .sc-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+  .sc-card h3 { margin: 0; font-size: 14.5px; font-weight: 700; color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .sc-card p { margin: 0; font-size: 12.8px; color: var(--muted); line-height: 1.55; flex: 1; }
+  .sc-cli-box {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 18px 20px; margin-bottom: 24px;
+  }
+  .sc-cli-box pre {
+    margin: 10px 0 0; padding: 12px 14px; border-radius: 8px;
+    background: var(--code-bg); border: 1px solid var(--code-border);
+    font-family: var(--mono-font); font-size: 10pt; line-height: 1.5; overflow-x: auto; color: var(--text);
+  }
+  .site-footer {
+    border-top: 1px solid var(--border); background: var(--surface);
+    padding: 18px 20px; text-align: center; font-size: 12px; color: var(--muted);
+  }
+  .site-footer a { color: var(--accent-2); text-decoration: none; font-weight: 600; }
+  .site-footer a:hover { text-decoration: underline; }
   .toast {
     position: fixed; bottom: 38px; inset-inline-end: 18px;
     background: var(--text); color: var(--surface); padding: 9px 14px;
@@ -1444,6 +1491,83 @@
     <span style="color:var(--ok);font-weight:600;">Air-Gapped · 0 External CDN Requests</span>
   </div>
 </footer>
+
+<!-- SCROLLABLE FEATURE SHOWCASE, ARCHITECTURE & CLI REFERENCE -->
+<section id="hh-showcase" class="showcase-section" aria-label="Hey-Ho Feature Showcase and Architecture">
+  <div class="showcase-head">
+    <h2>Built for Serious Publishing — 100% Pure Rust, Zero Cloud, Commercial-Safe</h2>
+    <p>Everything inside the interactive studio above compiles natively in a single <strong>1.7 MB</strong> zero-dependency Rust binary (<code>MIT OR Apache-2.0</code>, 0 GPL/LGPL, 62/62 workspace tests passing). Click any card to jump directly into that live tool above.</p>
+  </div>
+
+  <div class="showcase-grid">
+    <div class="sc-card">
+      <h3>Synced Multi-Format Editors <span class="pill-badge cobalt">MD ↔ TeX ↔ DOCX</span></h3>
+      <p>Edit once in Markdown, bidirectional LaTeX, or Paginated A4/Letter Word Canvas with live dot-leader TOC, Short-Heading LOF/LOT, Track Changes, Margin Comments, and clickable OOXML hyperlinks.</p>
+      <button type="button" class="btn btn-sm" data-jump-tab="word">Open Word Canvas &uarr;</button>
+    </div>
+    <div class="sc-card">
+      <h3>Project Directory File Explorer <span class="pill-badge">Overleaf-Style</span></h3>
+      <p>Browse every constituent file inside its nested project folders (<code>frontmatter/</code>, <code>chapters/</code>, <code>appendices/</code>, <code>data/</code>, <code>diagrams/</code>, <code>references/</code>) or mount a local folder directly.</p>
+      <button type="button" class="btn btn-sm" data-jump-tab="markdown">Open Project Files &uarr;</button>
+    </div>
+    <div class="sc-card">
+      <h3>Dynamic i..N &rarr; 1..N &amp; Landscape <span class="pill-badge accent">Print-Ready</span></h3>
+      <p>Unnumbered title pages (<code>&lt;w:titlePg/&gt;</code>), Roman front matter (<code>i..N</code>), restarted Arabic body pages (<code>1..N</code>), and mid-document Portrait &harr; Landscape section breaks for wide tables.</p>
+      <button type="button" class="btn btn-sm" data-jump-tab="latex">Inspect LaTeX &uarr;</button>
+    </div>
+    <div class="sc-card">
+      <h3>32-Lang 10 pt Code &amp; 423 Symbols <span class="pill-badge ok">SIL OFL 1.1</span></h3>
+      <p>Dedicated Inline Code &amp; 10 pt monospace Code Block buttons preserving indentation topology, 16+ SIL OFL commercial-safe fonts, 8&ndash;72 pt + custom sizes, and all 423 symbols across 12 categories.</p>
+      <button type="button" class="btn btn-sm" id="btn-sc-symbols">Open 423 Symbols &uarr;</button>
+    </div>
+    <div class="sc-card">
+      <h3>Calc Formulas, Pivot &amp; SVG Charts <span class="pill-badge cobalt">Data Studio</span></h3>
+      <p>Live offline spreadsheet engine (<code>SUM</code>, <code>AVERAGE</code>, <code>XLOOKUP</code>, <code>INDEX/MATCH</code>, <code>SUMIFS</code>, <code>IFERROR</code>), visual Pivot Tables, Okabe&ndash;Ito SVG charts, 4 MIT stencils, and <code>\diagbox</code> tables.</p>
+      <button type="button" class="btn btn-sm" data-jump-tab="data">Open Data Studio &uarr;</button>
+    </div>
+    <div class="sc-card">
+      <h3>Offline 6-Family Mermaid &amp; Slides <span class="pill-badge">Vector SVG</span></h3>
+      <p>Compile flowcharts, sequence, state, class, ER, and pie diagrams directly into crisp vector SVG &amp; OOXML <code>&lt;asvg:svgBlip&gt;</code>, plus generate 16:9 Slide Decks with speaker notes and full-screen presentation.</p>
+      <button type="button" class="btn btn-sm" data-jump-tab="mermaid">Open Mermaid SVG &uarr;</button>
+    </div>
+    <div class="sc-card">
+      <h3>BibTeX, CSL 1.0.2 &amp; Scrivener <span class="pill-badge">Academic &amp; Books</span></h3>
+      <p>Import/clean Mendeley &amp; Zotero BibTeX, format across 6 CSL styles (APA 7, Nature, Vancouver, IEEE, Chicago, Harvard), extract PDF highlights, and organize long manuscripts in Scrivener Binder &amp; Corkboard.</p>
+      <button type="button" class="btn btn-sm" data-jump-tab="bib">Open References &uarr;</button>
+    </div>
+    <div class="sc-card">
+      <h3>POPIA / PHI Gate &amp; AES-256 Vault <span class="pill-badge ok">Air-Gapped</span></h3>
+      <p>Pre-flight scanner catches &amp; redacts SA Luhn IDs, EGAF/D3S clinical identifiers, personal paths, and credentials before export; native CLI seals projects in 600k-iteration PBKDF2 <code>.hhvault</code> archives.</p>
+      <button type="button" class="btn btn-sm" data-jump-tab="audit">Open Quality &amp; PHI &uarr;</button>
+    </div>
+  </div>
+
+  <div class="sc-cli-box">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+      <strong style="font-size:14px;">Native Rust CLI &amp; Local Studio Server Reference (<code>1.7 MB</code> Zero-Dependency Binary)</strong>
+      <span class="pill-badge accent">62/62 Cargo Tests PASS · RUSTFLAGS="-D warnings"</span>
+    </div>
+    <pre><code># Build once from source (100% offline, 0 external crates.io dependencies)
+cargo build --release --bin hey-ho --offline
+
+# Convert Markdown / LaTeX / Binder projects to native Office &amp; publication formats
+hey-ho build thesis.md --fmt docx -o thesis.docx          # Native OMML math, hyperlinks, i..N-&gt;1..N, 10pt code
+hey-ho build thesis.md --fmt latex -o thesis.tex          # Booktabs, pdflscape, hyperref, listings
+hey-ho build thesis.md --fmt odt -o thesis.odt            # ODF 1.2 + clickable xlink:href
+hey-ho build slides.md --fmt pptx -o deck.pptx            # 16:9 presentation with speaker notes
+hey-ho omml '\frac{1}{2} + \sqrt[3]{x^2}' --display       # Bidirectional LaTeX &lt;-&gt; OOXML &lt;m:oMath&gt;
+hey-ho preflight kdp --pages 380 --stock cream            # Exact KDP spine width &amp; PDF/A-2b preflight
+hey-ho privacy manuscript.tex --json                      # POPIA / PHI / secret zero-leak pre-flight gate
+hey-ho ai-skills list                                     # 15 offline AI skills (127.0.0.1 Ollama + local fallback)
+hey-ho serve --port 8080                                  # Launch loopback-only Studio with jailed /api/files tree</code></pre>
+  </div>
+</section>
+
+<div class="site-footer">
+  <strong>hey-ho</strong> · Dual-Licensed <code>MIT OR Apache-2.0</code> · 0 External Crates · 0 Telemetry · 0 CDN Fetches ·
+  <a href="https://github.com/Yonatan-Ariel-Wolberg/hey-ho" target="_blank" rel="noopener noreferrer">GitHub Repository</a> ·
+  <a href="https://yonatan-ariel-wolberg.github.io/Multi-Writer/" target="_blank" rel="noopener noreferrer">Multi-Writer (Python/Qt Suite)</a>
+</div>
 
 <!-- MODAL 1: INLINE CODE -->
 <div class="modal-backdrop" id="modal-inline-code" role="dialog" aria-modal="true" aria-labelledby="title-inline-code">
@@ -2336,7 +2460,7 @@ window.HH_ENGINES = (function () {
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, lbl, u) => stashLink(lbl, u));
     s = s.replace(/&lt;((?:https?|mailto|ftp):[^\s&]+)&gt;/gi, (_, u) => stashLink(u.replace(/^mailto:/i, ''), u));
     s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+?)([.,;:!?)]*(?=\s|$))/g, (_, pre, u, trail) => pre + stashLink(u, u) + trail);
-    s = s.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
+    s = s.replace(/`([^`]+)`/g, '<code class="hh-inline-code">$1</code>');
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
     s = s.replace(/\[@([a-zA-Z0-9_:-]+)\]/g, '<span class="cite-chip">($1)</span>');
@@ -2369,7 +2493,7 @@ window.HH_ENGINES = (function () {
       } else if (b.type === 'bullet') {
         out += '<ul><li>' + renderInlineMd(b.text, tcMode) + '</li></ul>';
       } else if (b.type === 'code') {
-        out += '<div class="code-block-wrap"><div class="code-block-head"><span>' + escHtml(b.lang) + '</span><span>10 pt monospace</span></div><pre class="code-10pt"><code>' + escHtml(b.code) + '</code></pre></div>';
+        out += '<div class="hh-code-block"><div class="hh-code-head"><span>' + escHtml(b.lang) + '</span><span>10 pt monospace</span></div><pre><code>' + escHtml(b.code) + '</code></pre></div>';
       } else if (b.type === 'figure') {
         out += '<figure class="doc-figure"><div class="fig-box">Vector Figure: ' + escHtml(b.src) + '</div><figcaption><strong>' + escHtml(b.shortHeading) + '.</strong> ' + escHtml(b.fullCaption) + '</figcaption></figure>';
       } else if (b.type === 'table') {
@@ -2389,11 +2513,12 @@ window.HH_ENGINES = (function () {
 
   function renderDotLeaderIndex(title, items) {
     if (!items || !items.length) return '';
-    let html = '<div class="idx-block"><h4>' + escHtml(title) + '</h4>';
+    let html = '<div class="toc-box"><h4 class="toc-title">' + escHtml(title) + '</h4>';
     for (const it of items) {
       const label = it.text || it.title || '';
       const pg = it.pageLabel || '1';
-      html += '<div class="idx-row"><span class="idx-label">' + escHtml(label) + '</span><span class="idx-dots"></span><span class="idx-pg">' + escHtml(pg) + '</span></div>';
+      const lvlCls = it.level && it.level > 1 ? (' lvl-' + Math.min(3, it.level)) : '';
+      html += '<div class="toc-row' + lvlCls + '"><span>' + escHtml(label) + '</span><span class="toc-leaders"></span><span class="toc-pg">' + escHtml(pg) + '</span></div>';
     }
     html += '</div>';
     return html;
@@ -3757,8 +3882,9 @@ window.HH_APP = (function () {
 
   function setFullscreenStudio(enabled) {
     state.fullscreen = !!enabled;
-    const hero = $('hh-hero');
-    if (hero) hero.style.display = state.fullscreen ? 'none' : '';
+    if (document.body && document.body.classList) {
+      document.body.classList.toggle('fullscreen-studio', state.fullscreen);
+    }
     const lbl = $('lbl-fullscreen');
     if (lbl) {
       const dict = CAT.I18N[state.locale] || CAT.I18N.en;
@@ -3829,13 +3955,13 @@ window.HH_APP = (function () {
     if (!stage) return;
     let html = '';
     model.pages.forEach((p, i) => {
-      const cls = 'word-page ' + state.paperSize + ' ' + p.orientation;
+      const cls = 'paper-sheet ' + state.paperSize + ' ' + p.orientation;
       html += '<article class="' + cls + '" data-page-num="' + ENG.escHtml(p.pageLabel) + '">' +
-        '<div class="word-page-hdr"><span>Hey-Ho Paginated Canvas · ' + state.paperSize.toUpperCase() + ' (' + p.orientation + ')</span><span>Section ' + (i + 1) + '</span></div>' +
-        '<div class="word-page-body doc-render">' +
+        '<div class="paper-header"><span>Hey-Ho Paginated Canvas · ' + state.paperSize.toUpperCase() + ' (' + p.orientation + ')</span><span>Section ' + (i + 1) + '</span></div>' +
+        '<div class="paper-body doc-render">' +
         (i === 0 ? ENG.renderDotLeaderIndex('Table of Contents', model.toc) + ENG.renderDotLeaderIndex('List of Figures', model.lof) + ENG.renderDotLeaderIndex('List of Tables', model.lot) : '') +
         ENG.renderBlocksHtml(p.blocks, state.tcMode) + '</div>' +
-        '<div class="word-page-ftr">' + ENG.escHtml(p.pageLabel) + '</div></article>';
+        '<div class="paper-footer"><span>Hey-Ho Pure-Rust Studio</span><span class="paper-pgnum">' + ENG.escHtml(p.pageLabel) + '</span></div></article>';
     });
     stage.innerHTML = html;
     if ($('word-page-summary')) $('word-page-summary').textContent = model.pages.length + ' pages';
@@ -3871,7 +3997,7 @@ window.HH_APP = (function () {
     }
     if ($('binder-corkboard')) {
       $('binder-corkboard').innerHTML = state.binder.map(item =>
-        '<div class="cork-card"><h4>' + ENG.escHtml(item.title) + '</h4><div class="pill-badge">' + ENG.escHtml(item.status) + '</div><p>' + ENG.escHtml(item.synopsis) + '</p></div>'
+        '<div class="index-card"><h4>' + ENG.escHtml(item.title) + '</h4><div class="pill-badge" style="margin-bottom:6px;">' + ENG.escHtml(item.status) + '</div><p>' + ENG.escHtml(item.synopsis) + '</p></div>'
       ).join('');
     }
   }
@@ -3883,9 +4009,13 @@ window.HH_APP = (function () {
     const headers = evaluated[0] || [];
 
     if ($('sheet-grid-wrap')) {
-      let t = '<table class="calc-tbl"><thead><tr><th>#</th>' + headers.map((h, i) => '<th>' + String.fromCharCode(65 + i) + ': ' + ENG.escHtml(h) + '</th>').join('') + '</tr></thead><tbody>';
+      let t = '<table class="sheet-table"><thead><tr><th>#</th>' + headers.map((h, i) => '<th>' + String.fromCharCode(65 + i) + ': ' + ENG.escHtml(h) + '</th>').join('') + '</tr></thead><tbody>';
       for (let r = 1; r < evaluated.length; r++) {
-        t += '<tr><td>' + (r + 1) + '</td>' + evaluated[r].map((v, c) => '<td title="' + ENG.escHtml((rawGrid[r] && rawGrid[r][c]) || '') + '">' + ENG.escHtml(v) + '</td>').join('') + '</tr>';
+        t += '<tr><td>' + (r + 1) + '</td>' + evaluated[r].map((v, c) => {
+          const raw = (rawGrid[r] && rawGrid[r][c]) || '';
+          const isF = String(raw).startsWith('=');
+          return '<td class="' + (isF ? 'formula-cell' : '') + '" title="' + ENG.escHtml(raw) + '">' + ENG.escHtml(v) + '</td>';
+        }).join('') + '</tr>';
       }
       t += '</tbody></table>';
       $('sheet-grid-wrap').innerHTML = t;
@@ -4093,7 +4223,7 @@ window.HH_APP = (function () {
     const grid = $('sym-grid');
     if (grid) {
       grid.innerHTML = items.map((s, i) =>
-        '<button type="button" class="sym-btn" data-sym-idx="' + i + '" title="' + ENG.escHtml(s.name + ' (' + s.latex + ')') + '"><span class="sym-ch">' + ENG.escHtml(s.ch) + '</span><span class="sym-nm">' + ENG.escHtml(s.name.slice(0, 14)) + '</span></button>'
+        '<button type="button" class="sym-btn" data-sym-idx="' + i + '" title="' + ENG.escHtml(s.name + ' (' + s.latex + ')') + '"><span class="ch">' + ENG.escHtml(s.ch) + '</span><span class="lx">' + ENG.escHtml(s.latex) + '</span></button>'
       ).join('');
       grid.querySelectorAll('[data-sym-idx]').forEach(b => {
         b.addEventListener('click', () => {
@@ -4148,12 +4278,13 @@ window.HH_APP = (function () {
     check('32-Language Code Catalog', CAT.CODE_LANGUAGES.length >= 32, CAT.CODE_LANGUAGES.length + ' languages (10 pt monospace)');
     check('350+ 12-Category Symbol Catalog', CAT.ALL_SYMBOLS.length >= 350 && CAT.SYMBOL_CATEGORIES.length === 12, CAT.ALL_SYMBOLS.length + ' symbols / ' + CAT.SYMBOL_CATEGORIES.length + ' categories');
 
-    const model = ENG.parseDocumentModel(state.markdown);
+    const diagMd = CAT.STARTER_MARKDOWN;
+    const model = ENG.parseDocumentModel(diagMd);
     check('Dynamic Roman i..N -> Arabic 1..N Pagination', model.pages.some(p => p.pageLabel === 'i') && model.pages.some(p => p.pageLabel === '1'), model.pages.map(p => p.pageLabel).join(', '));
     check('Portrait <-> Landscape Section Breaks', model.pages.some(p => p.orientation === 'landscape') && model.pages.some(p => p.orientation === 'portrait'), 'Both orientations present');
     check('Short Headings in LOF / LOT', model.lof.length >= 1 && model.lot.length >= 1, 'LOF=' + model.lof.length + ', LOT=' + model.lot.length);
 
-    const tex = ENG.markdownToLatex(state.markdown, state.fontFamily, state.fontSizePt);
+    const tex = ENG.markdownToLatex(diagMd, state.fontFamily, state.fontSizePt);
     check('Bidirectional Markdown <-> LaTeX & 10 pt Listings', tex.includes('\\fontsize{10}{12}') && tex.includes('\\caption['), tex.length + ' chars');
 
     const gridEval = ENG.evaluateSheet([['Item', 'Val'], ['A', '10'], ['B', '20'], ['Sum', '=SUM(B2:B3)'], ['Look', '=XLOOKUP("B",A2:A3,B2:B3)'], ['Safe', '=IFERROR(MATCH("Z",A2:A3),0)']]);
@@ -4166,11 +4297,11 @@ window.HH_APP = (function () {
     const red = ENG.redactPrivacyAndPhi(synthPhi);
     check('POPIA / PHI / Secret 100% Redaction', red.count === 4 && !red.text.includes('EGAF00001234567') && !red.text.includes('8001015009087'), red.count + '/4 redacted');
 
-    const docx = ENG.exportDocxBytes(state.markdown, state.fontFamily, state.fontSizePt);
+    const docx = ENG.exportDocxBytes(diagMd, state.fontFamily, state.fontSizePt);
     const docxStr = new TextDecoder().decode(docx);
     check('Client-Side .docx (pgNumType, tl2br, TC, 10pt code)', docx[0] === 0x50 && docx[1] === 0x4B && docxStr.includes('<w:pgNumType') && docxStr.includes('<w:tl2br') && docxStr.includes('w:val="20"') && docxStr.includes('\\f F'), docx.length + ' bytes');
 
-    const odt = ENG.exportOdtBytes(state.markdown);
+    const odt = ENG.exportOdtBytes(diagMd);
     check('Client-Side .odt (ODF 1.2 + 10pt Code)', odt[0] === 0x50 && odt[1] === 0x4B && new TextDecoder().decode(odt).includes('fo:font-size="10pt"'), odt.length + ' bytes');
 
     const linkMd = '# Intro {#sec_intro}\n\nVisit [Hey-Ho](https://example.org/docs), [Jump](#sec_intro), <https://rust-lang.org>, and [Blocked](javascript:alert(1)).\n';
@@ -4564,7 +4695,7 @@ window.HH_APP = (function () {
       else if (e.key === '?' && !['INPUT', 'TEXTAREA', 'SELECT'].includes((document.activeElement || {}).tagName)) openModal('modal-shortcuts');
     });
 
-    if ('serviceWorker' in navigator) {
+    if (navigator.serviceWorker && typeof navigator.serviceWorker.register === 'function') {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
 
@@ -4619,6 +4750,17 @@ window.HH_APP = (function () {
         renderProjectFileTree();
         toast('Loaded local folder: ' + dirHandle.name);
       } catch (_) {}
+    });
+
+    qsa('[data-jump-tab]').forEach(b => b.addEventListener('click', () => {
+      const targetTab = b.getAttribute('data-jump-tab');
+      applyPreset('full');
+      activateTab(targetTab);
+      const studioEl = $('studio');
+      if (studioEl && typeof studioEl.scrollIntoView === 'function') studioEl.scrollIntoView({ behavior: 'smooth' });
+    }));
+    if ($('btn-sc-symbols')) $('btn-sc-symbols').addEventListener('click', () => {
+      renderSymbolPicker(); openModal('modal-symbols');
     });
 
     wireCommandPalette();

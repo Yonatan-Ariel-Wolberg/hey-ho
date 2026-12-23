@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const CACHE_NAME = 'heyho-studio-v1';
+const CACHE_NAME = 'heyho-studio-v4';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -46,12 +46,44 @@ self.addEventListener('fetch', (event) => {
 
   // Strictly block external/cross-origin fetches to guarantee zero external telemetry/CDN access.
   if (url.origin !== self.location.origin) {
+    // Network-first for HTML/navigation so GitHub Pages updates appear immediately, with offline cache fallback.
+  if (req.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('.html')) {
     event.respondWith(
+      fetch(req)
+        .then((networkRes) => {
+          if (networkRes && networkRes.ok && networkRes.type === 'basic') {
+            const copy = networkRes.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          }
+          return networkRes;
+        })
+        .catch(() => caches.match(req).then((c) => c || caches.match('./index.html')))
+    );
+    return;
+  }
+
+  event.respondWith(
       new Response('Hey-Ho offline policy: external network requests are disabled.', {
         status: 403,
         statusText: 'Forbidden (Air-Gapped Policy)',
         headers: { 'Content-Type': 'text/plain; charset=utf-8' }
       })
+    );
+    return;
+  }
+
+  // Network-first for HTML/navigation so GitHub Pages updates appear immediately, with offline cache fallback.
+  if (req.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('.html')) {
+    event.respondWith(
+      fetch(req)
+        .then((networkRes) => {
+          if (networkRes && networkRes.ok && networkRes.type === 'basic') {
+            const copy = networkRes.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          }
+          return networkRes;
+        })
+        .catch(() => caches.match(req).then((c) => c || caches.match('./index.html')))
     );
     return;
   }
