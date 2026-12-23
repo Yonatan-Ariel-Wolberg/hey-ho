@@ -1,0 +1,580 @@
+//! Pure-Rust lossless Markdown <-> LaTeX converter supporting Booktabs tables,
+//! citations, `pdflscape` landscape sections, CriticMarkup, and per-section
+//! page numbering (`\frontmatter`, `\mainmatter`, `\pagenumbering{...}`, `\setcounter{page}{N}`).
+
+use crate::ir::{
+    Block, Inline, PageNumberFormat, SectionDirective, SectionOrientation,
+};
+use crate::markdown::{format_section_comment, parse_markdown};
+
+/// Converts Markdown into clean publication LaTeX.
+/// When `standalone` is true, wraps with a full preamble including `\usepackage{pdflscape}`
+/// and `\usepackage{booktabs}`.
+#[must_use]
+pub fn markdown_to_latex(md: &str, standalone: bool) -> String {
+    let doc = parse_markdown(md);
+    let mut body = String::new();
+    let mut in_landscape = false;
+
+    for block in &doc.blocks {
+        match block {
+            Block::SectionBreak(dir) => {
+                if let Some(orient) = dir.orientation {
+                    match orient {
+                        SectionOrientation::Landscape if !in_landscape => {
+                            body.push_str("\\begin{landscape}\n\n");
+                            in_landscape = true;
+                        }
+                        SectionOrientation::Portrait if in_landscape => {
+                            body.push_str("\\end{landscape}\n\n");
+                            in_landscape = false;
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(fmt) = dir.page_number {
+                    body.push_str(&format!("\\pagenumbering{{{}}}\n", fmt.to_latex_numbering()));
+                    if fmt == PageNumberFormat::None {
+                        body.push_str("\\thispagestyle{empty}\n");
+                    }
+                } else if dir.different_first_page {
+                    body.push_str("\\thispagestyle{empty}\n");
+                }
+                if let Some(start) = dir.page_start {
+                    body.push_str(&format!("\\setcounter{{page}}{{{start}}}\n"));
+                }
+                if dir.page_number.is_some()
+                    || dir.page_start.is_some()
+                    || dir.different_first_page
+                {
+                    body.push('\n');
+                }
+            }
+            Block::Heading { level, inlines } => {
+                let cmd = match level {
+                    1 => "section",
+                    2 => "subsection",
+                    3 => "subsubsection",
+                    _ => "paragraph",
+                };
+                body.push_str(&format!("\\{cmd}{{{}}}\n\n", inlines_to_latex(inlines)));
+            }
+            Block::Paragraph(inlines) => {
+                body.push_str(&inlines_to_latex(inlines));
+                body.push_str("\n\n");
+            }
+            Block::BlockQuote(inlines) => {
+                body.push_str("\\begin{quote}\n");
+                body.push_str(&inlines_to_latex(inlines));
+                body.push_str("\n\\end{quote}\n\n");
+            }
+            Block::CodeBlock { code, .. } => {
+                body.push_str("\\begin{verbatim}\n");
+                body.push_str(code);
+                body.push_str("\n\\end{verbatim}\n\n");
+            }
+            Block::MathBlock(expr) => {
+                body.push_str("\\[\n");
+                body.push_str(expr);
+                body.push_str("\n\\]\n\n");
+            }
+            Block::List { ordered, items } => {
+                let env = if *ordered { "enumerate" } else { "itemize" };
+                body.push_str(&format!("\\begin{{{env}}}\n"));
+                for item in items {
+                    body.push_str(&format!("  \\item {}\n", inlines_to_latex(item)));
+                }
+                body.push_str(&format!("\\end{{{env}}}\n\n"));
+            }
+            Block::Table(table) => {
+                let cols = "l".repeat(table.headers.len().max(1));
+                body.push_str("\\begin{table}[htbp]\n\\centering\n");
+                if let Some(cap) = &table.caption {
+                    body.push_str(&format!("\\caption{{{}}}\n", latex_escape(cap)));
+                }
+                body.push_str(&format!("\\begin{{tabular}}{{{cols}}}\n\\toprule\n"));
+                let hdr: Vec<String> = table.headers.iter().map(|h| latex_escape(h)).collect();
+                body.push_str(&format!("{} \\\\\n\\midrule\n", hdr.join(" & ")));
+                for row in &table.rows {
+                    let cells: Vec<String> = row.iter().map(|c| latex_escape(c)).collect();
+                    body.push_str(&format!("{} \\\\\n", cells.join(" & ")));
+                }
+                body.push_str("\\bottomrule\n\\end{tabular}\n\\end{table}\n\n");
+            }
+            Block::Image { alt, src, .. } => {
+                body.push_str("\\begin{figure}[htbp]\n\\centering\n");
+                body.push_str(&format!(
+                    "\\includegraphics[width=0.9\\linewidth]{{{}}}\n",
+                    latex_escape(src)
+                ));
+                if !alt.is_empty() {
+                    body.push_str(&format!("\\caption{{{}}}\n", latex_escape(alt)));
+                }
+                body.push_str("\\end{figure}\n\n");
+            }
+            Block::HorizontalRule => {
+                body.push_str("\\noindent\\rule{\\linewidth}{0.4pt}\n\n");
+            }
+        }
+    }
+
+    if in_landscape {
+        body.push_str("\\end{landscape}\n");
+    }
+
+    if !standalone {
+        return body;
+    }
+
+    let mut out = String::new();
+    out.push_str("\\documentclass[11pt,a4paper]{article}\n");
+    out.push_str("\\usepackage[utf8]{inputenc}\n");
+    out.push_str("\\usepackage[T1]{fontenc}\n");
+    out.push_str("\\usepackage{booktabs}\n");
+    out.push_str("\\usepackage{pdflscape}\n");
+    out.push_str("\\usepackage{graphicx}\n");
+    out.push_str("\\usepackage{amsmath}\n");
+    out.push_str("\\usepackage[normalem]{ulem}\n");
+    out.push_str("\\usepackage{hyperref}\n");
+    out.push_str(&format!("\\title{{{}}}\n", latex_escape(&doc.title)));
+    if !doc.author.is_empty() {
+        out.push_str(&format!("\\author{{{}}}\n", latex_escape(&doc.author)));
+    }
+    if !doc.date.is_empty() {
+        out.push_str(&format!("\\date{{{}}}\n", latex_escape(&doc.date)));
+    }
+    out.push_str("\\begin{document}\n");
+    out.push_str(&body);
+    out.push_str("\\end{document}\n");
+    out
+}
+
+/// Converts LaTeX back into Markdown, preserving headings, bold/italic/code, citations,
+/// Booktabs tables, landscape sections, and `\frontmatter`/`\mainmatter`/`\pagenumbering`/`\setcounter{page}`!
+#[must_use]
+pub fn latex_to_markdown(tex: &str) -> String {
+    let body = if let Some(start) = tex.find("\\begin{document}") {
+        let after = &tex[start + "\\begin{document}".len()..];
+        if let Some(end) = after.find("\\end{document}") {
+            &after[..end]
+        } else {
+            after
+        }
+    } else {
+        tex
+    };
+
+    let lines: Vec<&str> = body.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0usize;
+
+    while i < lines.len() {
+        let trimmed = lines[i].trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with('%')
+            || trimmed == "\\maketitle"
+            || trimmed.starts_with("\\begin{table}")
+            || trimmed == "\\end{table}"
+            || trimmed == "\\centering"
+        {
+            i += 1;
+            continue;
+        }
+
+        // \frontmatter / \mainmatter
+        if trimmed == "\\frontmatter" {
+            let dir = SectionDirective {
+                orientation: None,
+                page_number: Some(PageNumberFormat::LowerRoman),
+                page_start: Some(1),
+                different_first_page: false,
+            };
+            out.push(format_section_comment(&dir));
+            i += 1;
+            continue;
+        }
+        if trimmed == "\\mainmatter" {
+            let dir = SectionDirective {
+                orientation: None,
+                page_number: Some(PageNumberFormat::Decimal),
+                page_start: Some(1),
+                different_first_page: false,
+            };
+            out.push(format_section_comment(&dir));
+            i += 1;
+            continue;
+        }
+
+        // \pagenumbering{...} optionally followed by \setcounter{page}{N} or \thispagestyle{empty}
+        if let Some(arg) = extract_braced_cmd(trimmed, "\\pagenumbering") {
+            let fmt = PageNumberFormat::parse_token(&arg).unwrap_or(PageNumberFormat::Decimal);
+            let mut dir = SectionDirective {
+                orientation: None,
+                page_number: Some(fmt),
+                page_start: None,
+                different_first_page: fmt == PageNumberFormat::None,
+            };
+            i += 1;
+            // Merge adjacent \thispagestyle{empty} and \setcounter{page}{N}
+            while i < lines.len() {
+                let nxt = lines[i].trim();
+                if nxt == "\\thispagestyle{empty}" {
+                    dir.different_first_page = true;
+                    i += 1;
+                } else if let Some(n) = extract_setcounter_page(nxt) {
+                    dir.page_start = Some(n);
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            out.push(format_section_comment(&dir));
+            continue;
+        }
+
+        // Standalone \setcounter{page}{N}
+        if let Some(n) = extract_setcounter_page(trimmed) {
+            let dir = SectionDirective {
+                orientation: None,
+                page_number: Some(PageNumberFormat::Decimal),
+                page_start: Some(n),
+                different_first_page: false,
+            };
+            out.push(format_section_comment(&dir));
+            i += 1;
+            continue;
+        }
+
+        if trimmed == "\\thispagestyle{empty}" {
+            let dir = SectionDirective {
+                orientation: None,
+                page_number: None,
+                page_start: None,
+                different_first_page: true,
+            };
+            out.push(format_section_comment(&dir));
+            i += 1;
+            continue;
+        }
+
+        // Landscape environment
+        if trimmed == "\\begin{landscape}" {
+            out.push("<!-- section:landscape -->".to_string());
+            i += 1;
+            continue;
+        }
+        if trimmed == "\\end{landscape}" {
+            out.push("<!-- section:portrait -->".to_string());
+            i += 1;
+            continue;
+        }
+
+        // Verbatim code block
+        if trimmed == "\\begin{verbatim}" {
+            i += 1;
+            let mut code = Vec::new();
+            while i < lines.len() && lines[i].trim() != "\\end{verbatim}" {
+                code.push(lines[i]);
+                i += 1;
+            }
+            if i < lines.len() {
+                i += 1;
+            }
+            out.push(format!("```\n{}\n```", code.join("\n")));
+            continue;
+        }
+
+        // Tabular -> GFM Pipe Table
+        if trimmed.starts_with("\\begin{tabular}") {
+            i += 1;
+            let mut rows: Vec<Vec<String>> = Vec::new();
+            while i < lines.len() && !lines[i].trim().starts_with("\\end{tabular}") {
+                let row_line = lines[i].trim();
+                if matches!(
+                    row_line,
+                    "\\toprule" | "\\midrule" | "\\bottomrule" | "\\hline" | ""
+                ) {
+                    i += 1;
+                    continue;
+                }
+                let cleaned = row_line.trim_end_matches("\\\\").trim();
+                if cleaned.contains('&') {
+                    let cells: Vec<String> = cleaned
+                        .split('&')
+                        .map(|c| convert_inline_latex(c.trim()))
+                        .collect();
+                    rows.push(cells);
+                }
+                i += 1;
+            }
+            if i < lines.len() {
+                i += 1;
+            }
+            if !rows.is_empty() {
+                let header = &rows[0];
+                let mut md_tbl = Vec::new();
+                md_tbl.push(format!("| {} |", header.join(" | ")));
+                let sep: Vec<&str> = header.iter().map(|_| "---").collect();
+                md_tbl.push(format!("| {} |", sep.join(" | ")));
+                for r in rows.iter().skip(1) {
+                    md_tbl.push(format!("| {} |", r.join(" | ")));
+                }
+                out.push(md_tbl.join("\n"));
+            }
+            continue;
+        }
+
+        // Lists
+        if trimmed == "\\begin{itemize}" || trimmed == "\\begin{enumerate}" {
+            let ordered = trimmed.contains("enumerate");
+            let end_tok = if ordered {
+                "\\end{enumerate}"
+            } else {
+                "\\end{itemize}"
+            };
+            i += 1;
+            let mut items = Vec::new();
+            let mut idx = 1usize;
+            while i < lines.len() && lines[i].trim() != end_tok {
+                let l = lines[i].trim();
+                if let Some(rest) = l.strip_prefix("\\item") {
+                    let text = convert_inline_latex(rest.trim());
+                    if ordered {
+                        items.push(format!("{idx}. {text}"));
+                        idx += 1;
+                    } else {
+                        items.push(format!("- {text}"));
+                    }
+                }
+                i += 1;
+            }
+            if i < lines.len() {
+                i += 1;
+            }
+            if !items.is_empty() {
+                out.push(items.join("\n"));
+            }
+            continue;
+        }
+
+        // Headings
+        if let Some(h) = extract_braced_cmd(trimmed, "\\section")
+            .or_else(|| extract_braced_cmd(trimmed, "\\section*"))
+        {
+            out.push(format!("# {}", convert_inline_latex(&h)));
+            i += 1;
+            continue;
+        }
+        if let Some(h) = extract_braced_cmd(trimmed, "\\subsection")
+            .or_else(|| extract_braced_cmd(trimmed, "\\subsection*"))
+        {
+            out.push(format!("## {}", convert_inline_latex(&h)));
+            i += 1;
+            continue;
+        }
+        if let Some(h) = extract_braced_cmd(trimmed, "\\subsubsection")
+            .or_else(|| extract_braced_cmd(trimmed, "\\subsubsection*"))
+        {
+            out.push(format!("### {}", convert_inline_latex(&h)));
+            i += 1;
+            continue;
+        }
+        if let Some(h) = extract_braced_cmd(trimmed, "\\paragraph") {
+            out.push(format!("#### {}", convert_inline_latex(&h)));
+            i += 1;
+            continue;
+        }
+
+        out.push(convert_inline_latex(trimmed));
+        i += 1;
+    }
+
+    out.join("\n\n") + "\n"
+}
+
+fn inlines_to_latex(inlines: &[Inline]) -> String {
+    let mut out = String::new();
+    for inl in inlines {
+        match inl {
+            Inline::Text(s) => out.push_str(&latex_escape(s)),
+            Inline::Bold(s) => out.push_str(&format!("\\textbf{{{}}}", latex_escape(s))),
+            Inline::Italic(s) => out.push_str(&format!("\\textit{{{}}}", latex_escape(s))),
+            Inline::Code(s) => out.push_str(&format!("\\texttt{{{}}}", latex_escape(s))),
+            Inline::Strike(s) => out.push_str(&format!("\\sout{{{}}}", latex_escape(s))),
+            Inline::Link { text, url } => out.push_str(&format!(
+                "\\href{{{}}}{{{}}}",
+                latex_escape(url),
+                latex_escape(text)
+            )),
+            Inline::Citation(keys) => out.push_str(&format!("\\cite{{{}}}", keys.join(","))),
+            Inline::Math(m) => out.push_str(&format!("${m}$")),
+            Inline::CriticInsert(s) => out.push_str(&format!("\\underline{{{}}}", latex_escape(s))),
+            Inline::CriticDelete(s) => out.push_str(&format!("\\sout{{{}}}", latex_escape(s))),
+            Inline::CriticSub { old, new } => out.push_str(&format!(
+                "\\sout{{{}}}\\underline{{{}}}",
+                latex_escape(old),
+                latex_escape(new)
+            )),
+            Inline::CriticComment(s) => {
+                out.push_str(&format!("\\marginpar{{{}}}", latex_escape(s)))
+            }
+            Inline::CriticHighlight(s) => out.push_str(&format!("\\emph{{{}}}", latex_escape(s))),
+        }
+    }
+    out
+}
+
+/// Escapes special LaTeX characters safely.
+#[must_use]
+pub fn latex_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 8);
+    for ch in input.chars() {
+        match ch {
+            '\\' => out.push_str("\\textbackslash{}"),
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
+            '$' => out.push_str("\\$"),
+            '&' => out.push_str("\\&"),
+            '#' => out.push_str("\\#"),
+            '_' => out.push_str("\\_"),
+            '%' => out.push_str("\\%"),
+            '^' => out.push_str("\\textasciicircum{}"),
+            '~' => out.push_str("\\textasciitilde{}"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn extract_braced_cmd(line: &str, cmd: &str) -> Option<String> {
+    let rest = line.strip_prefix(cmd)?;
+    let rest = rest.strip_prefix('{')?;
+    let mut depth = 1usize;
+    for (idx, ch) in rest.char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(rest[..idx].to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn extract_setcounter_page(line: &str) -> Option<u32> {
+    let rest = line.strip_prefix("\\setcounter{page}{")?;
+    let end = rest.find('}')?;
+    rest[..end].trim().parse::<u32>().ok()
+}
+
+fn convert_inline_latex(input: &str) -> String {
+    let mut s = input.to_string();
+    s = replace_cmd_with_wrap(&s, "\\textbf", "**", "**");
+    s = replace_cmd_with_wrap(&s, "\\textit", "*", "*");
+    s = replace_cmd_with_wrap(&s, "\\emph", "*", "*");
+    s = replace_cmd_with_wrap(&s, "\\texttt", "`", "`");
+    s = replace_cmd_with_wrap(&s, "\\sout", "~~", "~~");
+    s = replace_citations(&s);
+    s.replace("\\&", "&")
+        .replace("\\%", "%")
+        .replace("\\_", "_")
+        .replace("\\#", "#")
+        .replace("\\$", "$")
+}
+
+fn replace_cmd_with_wrap(input: &str, cmd: &str, open: &str, close: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    let needle = format!("{cmd}{{");
+    while let Some(rel) = input[pos..].find(&needle) {
+        let start = pos + rel;
+        out.push_str(&input[pos..start]);
+        let arg_start = start + needle.len();
+        let mut depth = 1usize;
+        let mut end = None;
+        for (off, ch) in input[arg_start..].char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(arg_start + off);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(arg_end) = end {
+            out.push_str(open);
+            out.push_str(&input[arg_start..arg_end]);
+            out.push_str(close);
+            pos = arg_end + 1;
+        } else {
+            out.push_str(&input[start..arg_start]);
+            pos = arg_start;
+        }
+    }
+    out.push_str(&input[pos..]);
+    out
+}
+
+fn replace_citations(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    while let Some(rel) = input[pos..].find("\\cite{") {
+        let start = pos + rel;
+        out.push_str(&input[pos..start]);
+        let arg_start = start + "\\cite{".len();
+        if let Some(end_rel) = input[arg_start..].find('}') {
+            let keys: Vec<String> = input[arg_start..arg_start + end_rel]
+                .split(',')
+                .map(|k| format!("@{}", k.trim()))
+                .collect();
+            out.push_str(&format!("[{}]", keys.join("; ")));
+            pos = arg_start + end_rel + 1;
+        } else {
+            out.push_str("\\cite{");
+            pos = arg_start;
+        }
+    }
+    out.push_str(&input[pos..]);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip_markdown_latex_landscape_and_page_numbering() {
+        let md = "<!-- section:page-number roman start=1 -->\n\n# Preface\n\nHello **world** [@smith2025].\n\n<!-- section:landscape -->\n\n| Col A | Col B |\n| --- | --- |\n| 1 | 2 |\n\n<!-- section:portrait page-number=arabic start=1 -->\n\n## Chapter 1\n\nBody text.\n";
+        let tex = markdown_to_latex(md, true);
+        assert!(tex.contains("\\usepackage{pdflscape}"));
+        assert!(tex.contains("\\usepackage{booktabs}"));
+        assert!(tex.contains("\\pagenumbering{roman}"));
+        assert!(tex.contains("\\setcounter{page}{1}"));
+        assert!(tex.contains("\\begin{landscape}"));
+        assert!(tex.contains("\\end{landscape}"));
+        assert!(tex.contains("\\cite{smith2025}"));
+
+        let back = latex_to_markdown(&tex);
+        assert!(back.contains("<!-- section:page-number roman start=1 -->"));
+        assert!(back.contains("<!-- section:landscape -->"));
+        assert!(back.contains("<!-- section:portrait -->"));
+        assert!(back.contains("[@smith2025]"));
+        assert!(back.contains("| Col A | Col B |"));
+    }
+
+    #[test]
+    fn frontmatter_and_mainmatter_translate_to_section_directives() {
+        let tex = "\\begin{document}\n\\frontmatter\n\\section{Abstract}\nIntro.\n\\mainmatter\n\\section{Body}\nMain.\n\\end{document}\n";
+        let md = latex_to_markdown(tex);
+        assert!(md.contains("<!-- section:page-number roman start=1 -->"));
+        assert!(md.contains("<!-- section:page-number arabic start=1 -->"));
+    }
+}

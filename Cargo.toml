@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/heyho-core",
+    "crates/heyho-formats",
+    "crates/heyho-engines",
+    "crates/heyho-cli",
+]
+exclude = [
+    "src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "MIT OR Apache-2.0"
+authors = ["Yonatan Ariel Wolberg"]
+repository = "https://github.com/ywolberg/hey-ho"
+homepage = "https://github.com/ywolberg/hey-ho"
+keywords = ["writing", "markdown", "latex", "docx", "publishing"]
+categories = ["command-line-utilities", "text-processing"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

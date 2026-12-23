@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hey-Ho Studio — Offline Pure-Rust Writing &amp; Publishing Suite</title>
+<style>
+  :root, [data-theme="light"] {
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --surface-alt: #eef1f5;
+    --border: #d5dce4;
+    --text: #1c2430;
+    --muted: #5a6778;
+    --accent: #0072b2;
+    --accent-hover: #005b8f;
+    --ok: #009e73;
+    --warn: #e69f00;
+    --err: #d55e00;
+    --paper: #ffffff;
+    --code-bg: #f1f4f8;
+  }
+  [data-theme="dark"] {
+    --bg: #12161c;
+    --surface: #1b212a;
+    --surface-alt: #242c38;
+    --border: #323d4d;
+    --text: #e6edf5;
+    --muted: #98a6b8;
+    --accent: #56b4e9;
+    --accent-hover: #7cc6f0;
+    --ok: #2bc49a;
+    --warn: #f0b429;
+    --err: #ff7b47;
+    --paper: #181e26;
+    --code-bg: #141920;
+  }
+  [data-theme="sepia"] {
+    --bg: #ede5d4;
+    --surface: #f7f1e3;
+    --surface-alt: #e9dec7;
+    --border: #cfc0a4;
+    --text: #3a2e21;
+    --muted: #705d47;
+    --accent: #8c4a1c;
+    --accent-hover: #6e3711;
+    --ok: #2e7d5b;
+    --warn: #b87300;
+    --err: #b33f18;
+    --paper: #faf4e6;
+    --code-bg: #efe6d2;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Georgia, serif;
+  }
+  body { display: flex; flex-direction: column; }
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+  .badge {
+    font-size: 11px; padding: 2px 8px; border-radius: 999px;
+    background: var(--surface-alt); color: var(--ok); border: 1px solid var(--border);
+    font-weight: 600;
+  }
+  .toolbar, .tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  button, select {
+    background: var(--surface-alt); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 10px; font-size: 12.5px; cursor: pointer;
+    font-family: inherit;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  button.primary:hover { background: var(--accent-hover); }
+  button.tab.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  nav.subbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 16px; background: var(--surface); border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+  .panel { display: none; flex: 1; min-height: 0; width: 100%; }
+  .panel.active { display: flex; }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px; width: 100%; height: 100%; }
+  .pane {
+    display: flex; flex-direction: column; min-height: 0;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+  }
+  .pane-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 12px; background: var(--surface-alt); border-bottom: 1px solid var(--border);
+    font-size: 12px; font-weight: 600; color: var(--muted);
+  }
+  textarea {
+    flex: 1; width: 100%; border: 0; outline: none; resize: none;
+    padding: 14px; background: var(--paper); color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13.5px; line-height: 1.55;
+  }
+  .preview {
+    flex: 1; overflow: auto; padding: 18px 22px; background: var(--paper); color: var(--text);
+    line-height: 1.6; font-size: 14.5px;
+  }
+  .preview h1, .preview h2, .preview h3 { margin-top: 1.1em; margin-bottom: 0.4em; }
+  .preview table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+  .preview th, .preview td { border-bottom: 1px solid var(--border); padding: 6px 8px; text-align: left; }
+  .preview th { border-top: 2px solid var(--text); border-bottom: 1.5px solid var(--text); }
+  .preview pre, .preview code {
+    background: var(--code-bg); border-radius: 4px; font-family: ui-monospace, monospace;
+  }
+  .preview pre { padding: 10px; overflow: auto; }
+  .preview code { padding: 1px 4px; }
+  .svg-stage {
+    flex: 1; overflow: auto; display: flex; align-items: center; justify-content: center;
+    padding: 16px; background: var(--paper);
+  }
+  .svg-stage svg { max-width: 100%; height: auto; }
+  .metric-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px; margin-bottom: 14px;
+  }
+  .metric-card {
+    background: var(--surface-alt); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 12px;
+  }
+  .metric-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .metric-value { font-size: 20px; font-weight: 700; margin-top: 4px; }
+  .issue {
+    padding: 8px 10px; border-left: 3px solid var(--warn); background: var(--surface-alt);
+    margin-bottom: 8px; border-radius: 4px; font-size: 13px;
+  }
+  .issue.err { border-left-color: var(--err); }
+  .issue.ok { border-left-color: var(--ok); }
+  footer {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 16px; background: var(--surface); border-top: 1px solid var(--border);
+    font-size: 12px; color: var(--muted);
+  }
+  .slide-card {
+    border: 1px solid var(--border); border-radius: 10px; padding: 24px 28px;
+    background: var(--paper); box-shadow: 0 4px 16px rgba(0,0,0,0.08);
+    min-height: 240px; margin-bottom: 14px;
+  }
+  .slide-notes {
+    font-size: 12.5px; color: var(--muted); background: var(--surface-alt);
+    padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border);
+  }
+  @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span>Hey-Ho Studio</span>
+    <span class="badge" id="healthBadge">127.0.0.1 Offline Rust</span>
+  </div>
+  <div class="toolbar">
+    <label for="themeSelect" style="font-size:12px;color:var(--muted);">Theme:</label>
+    <select id="themeSelect">
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+      <option value="sepia">Book Sepia</option>
+    </select>
+    <button class="primary" onclick="exportBinary('docx','manuscript.docx')">Export .docx</button>
+    <button onclick="exportBinary('odt','manuscript.odt')">.odt</button>
+    <button onclick="exportBinary('pptx','slides.pptx')">.pptx</button>
+    <button onclick="exportBinary('xlsx','data.xlsx')">.xlsx</button>
+    <button onclick="exportBinary('epub','book.epub')">.epub</button>
+    <button onclick="exportText('latex','manuscript.tex')">.tex</button>
+    <button onclick="exportText('html','manuscript.html')">.html</button>
+  </div>
+</header>
+
+<nav class="subbar">
+  <div class="tabs">
+    <button class="tab active" data-panel="write">Write (MD / LaTeX / Word / Scrivener)</button>
+    <button class="tab" data-panel="diagrams">Mermaid SVG</button>
+    <button class="tab" data-panel="slides">Slides</button>
+    <button class="tab" data-panel="refs">References (BibTeX / RIS)</button>
+    <button class="tab" data-panel="data">Data / Calc / Charts</button>
+    <button class="tab" data-panel="quality">Quality Linter &amp; Audit</button>
+  </div>
+  <div class="toolbar">
+    <button onclick="insertSnippet('\n<!-- section:page-number roman start=1 -->\n')">+ Roman Pages</button>
+    <button onclick="insertSnippet('\n<!-- section:page-number arabic start=1 -->\n')">+ Arabic Pages</button>
+    <button onclick="insertSnippet('\n<!-- section:landscape -->\n')">+ Landscape</button>
+    <button onclick="insertSnippet('{++inserted text++}')">+ Critic Insert</button>
+    <button onclick="insertSnippet('{>>Reviewer comment<<}')">+ Comment</button>
+  </div>
+</nav>
+
+<main>
+  <section id="panel-write" class="panel active">
+    <div class="split">
+      <div class="pane">
+        <div class="pane-head">
+          <span>Manuscript Source (Markdown + CriticMarkup + Section Page Numbering)</span>
+          <span id="wordCount">0 words</span>
+        </div>
+        <textarea id="mdInput"><!-- section:page-number roman start=1 -->
+
+# Hey-Ho Pure-Rust Publishing Suite
+
+This document demonstrates **100% offline**, commercially-safe (`MIT OR Apache-2.0`) multi-format publishing in pure Rust [@wolberg2026].
+
+<!-- section:page-number arabic start=1 -->
+
+## Core Capabilities
+
+- Native OOXML `.docx` with Booktabs tables, per-section Roman/Arabic page numbering, Track Changes {++verified++}, and comments {>>Ready for sign-off<<}.
+- Native OASIS ODF 1.2 `.odt`, PresentationML `.pptx`, SpreadsheetML `.xlsx`, Scrivener 3 `.scriv`, and EPUB 3 `.epub`.
+
+<!-- section:landscape -->
+
+## Wide Cohort Comparison Table
+
+| Caller | Precision | Recall | F1 Score | Runtime (s) |
+| --- | --- | --- | --- | --- |
+| ExomeDepth | 0.91 | 0.87 | 0.89 | 42 |
+| GATK-gCNV | 0.94 | 0.92 | 0.93 | 185 |
+| Consensus | 0.97 | 0.95 | 0.96 | 240 |
+
+<!-- section:portrait -->
+
+## Concluding Summary
+
+All outputs are audited deterministically on `127.0.0.1` with zero external network calls.</textarea>
+      </div>
+      <div class="pane">
+        <div class="pane-head">
+          <span>Live Semantic Preview</span>
+          <button onclick="refreshPreview()">Refresh Preview</button>
+        </div>
+        <div id="mdPreview" class="preview"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="panel-diagrams" class="panel">
+    <div class="split">
+      <div class="pane">
+        <div class="pane-head">
+          <span>Mermaid Source (flowchart, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, pie)</span>
+          <button class="primary" onclick="renderMermaid()">Render SVG</button>
+        </div>
+        <textarea id="mmdInput">flowchart TD
+  subgraph Ingestion
+    A[Markdown / LaTeX / Scrivener] --> B(Pure-Rust IR)
+  end
+  subgraph Export
+    B --> C[OOXML .docx / .pptx / .xlsx]
+    B --> D[ODF 1.2 .odt / EPUB 3]
+    B --> E{Parity Auditor}
+  end
+  C --> E
+  D --> E</textarea>
+      </div>
+      <div class="pane">
+        <div class="pane-head">
+          <span>Offline Vector SVG Output</span>
+          <button onclick="downloadSvg('mmdStage','diagram.svg')">Download .svg</button>
+        </div>
+        <div id="mmdStage" class="svg-stage"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="panel-slides" class="panel">
+    <div class="split">
+      <div class="pane">
+        <div class="pane-head">
+          <span>Slide Deck Markdown (split slides with --- and add Note: speaker notes)</span>
+          <button class="primary" onclick="exportSlides()">Export .pptx</button>
+        </div>
+        <textarea id="slideInput"># Hey-Ho Studio
+Pure-Rust Offline Publishing Suite
+
+Note: Welcome the audience and highlight the zero-dependency Rust architecture.
+
+---
+
+## Multi-Format Output Matrix
+
+| Format | Engine | Standards |
+| --- | --- | --- |
+| Word | Native Rust | ECMA-376 + Booktabs + svgBlip |
+| ODT | Native Rust | OASIS ODF 1.2 |
+| Slides | Native Rust | PresentationML + Notes |
+
+Note: Emphasize deterministic offline builds and commercial MIT/Apache-2.0 safety.
+
+---
+
+## Live Demo Summary
+
+- Zero external crates.io dependencies
+- Strict 127.0.0.1 air-gapped studio server
+- Built-in OpenXML parity auditor</textarea>
+      </div>
+      <div class="pane">
+        <div class="pane-head">
+          <span>Slide Deck Preview</span>
+          <span id="slideCounter">0 slides</span>
+        </div>
+        <div id="slidePreview" class="preview"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="panel-refs" class="panel">
+    <div class="split">
+      <div class="pane">
+        <div class="pane-head">
+          <span>BibTeX / RIS Input</span>
+          <div class="toolbar">
+            <select id="bibStyle">
+              <option value="apa7">APA 7</option>
+              <option value="nature">Nature</option>
+              <option value="vancouver">Vancouver</option>
+              <option value="ieee">IEEE</option>
+              <option value="chicago">Chicago</option>
+            </select>
+            <button class="primary" onclick="runBibtex()">Clean &amp; Format</button>
+          </div>
+        </div>
+        <textarea id="bibInput">@article{wolberg2026,
+  author = {Wolberg, Yonatan Ariel and Lombard, Zane and Hazelhurst, Scott},
+  title = {{A Bioinformatics Workflow to Improve Exome CNV Analysis}},
+  journal = {Bioinformatics},
+  year = {2026},
+  volume = {42},
+  pages = {101-114},
+  doi = {https://doi.org/10.1093/bioinformatics/btaf001},
+  file = {:C\:/Users/mendeley/paper.pdf:pdf},
+  mendeley-groups = {PhD}
+}</textarea>
+      </div>
+      <div class="pane">
+        <div class="pane-head"><span>Formatted Bibliography, Mendeley Cleanup &amp; Duplicate Report</span></div>
+        <div id="bibOutput" class="preview"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="panel-data" class="panel">
+    <div class="split">
+      <div class="pane">
+        <div class="pane-head">
+          <span>CSV / Calc Table Input</span>
+          <div class="toolbar">
+            <select id="chartKind">
+              <option value="bar">Bar Chart</option>
+              <option value="line">Line Chart</option>
+              <option value="scatter">Scatter Plot</option>
+              <option value="roc">ROC Curve</option>
+            </select>
+            <button class="primary" onclick="renderChart()">Render Okabe-Ito SVG</button>
+            <button onclick="exportCsvXlsx()">Export .xlsx</button>
+          </div>
+        </div>
+        <textarea id="csvInput">Caller,Precision,Recall,F1
+CANOES,0.84,0.78,0.81
+ExomeDepth,0.91,0.87,0.89
+GATK-gCNV,0.94,0.92,0.93
+Consensus,0.97,0.95,0.96</textarea>
+      </div>
+      <div class="pane">
+        <div class="pane-head">
+          <span>Publication SVG Chart (Okabe-Ito Palette)</span>
+          <button onclick="downloadSvg('chartStage','chart.svg')">Download .svg</button>
+        </div>
+        <div id="chartStage" class="svg-stage"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="panel-quality" class="panel">
+    <div class="split">
+      <div class="pane">
+        <div class="pane-head">
+          <span>Writing Quality Linter Controls</span>
+          <div class="toolbar">
+            <select id="lintLocale">
+              <option value="gb">British English (en-GB)</option>
+              <option value="us">American English (en-US)</option>
+            </select>
+            <button class="primary" onclick="runLint()">Run Linter</button>
+            <button onclick="runAudit()">Round-Trip Audit .docx</button>
+          </div>
+        </div>
+        <div id="lintResults" class="preview">Click "Run Linter" to analyse the manuscript in the Write tab.</div>
+      </div>
+      <div class="pane">
+        <div class="pane-head"><span>Dual-Engine OpenXML &amp; Parity Audit Report</span></div>
+        <div id="auditResults" class="preview">Click "Round-Trip Audit .docx" to compile and verify OOXML structure, Booktabs tables, and zero LaTeX leaks.</div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span id="statusLine">Ready — 100% local pure-Rust engine.</span>
+  <span>License: MIT OR Apache-2.0 · Zero External Dependencies</span>
+</footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+function setStatus(msg) { $('statusLine').textContent = msg; }
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+$('themeSelect').addEventListener('change', (e) => {
+  document.documentElement.setAttribute('data-theme', e.target.value);
+  renderMermaid();
+});
+
+document.querySelectorAll('button.tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('button.tab').forEach((b) => b.classList.remove('active'));
+    document.querySelectorAll('section.panel').forEach((p) => p.classList.remove('active'));
+    btn.classList.add('active');
+    $('panel-' + btn.dataset.panel).classList.add('active');
+    if (btn.dataset.panel === 'diagrams') renderMermaid();
+    if (btn.dataset.panel === 'slides') renderSlidesPreview();
+    if (btn.dataset.panel === 'data') renderChart();
+  });
+});
+
+function insertSnippet(snippet) {
+  const ta = $('mdInput');
+  const start = ta.selectionStart || 0;
+  const end = ta.selectionEnd || 0;
+  ta.value = ta.value.slice(0, start) + snippet + ta.value.slice(end);
+  ta.focus();
+  refreshPreview();
+}
+
+async function refreshPreview() {
+  const md = $('mdInput').value;
+  const words = md.trim() ? md.trim().split(/\s+/).length : 0;
+  $('wordCount').textContent = words + ' words';
+  try {
+    const res = await fetch('/api/export/html', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ markdown: md, fragment: true })
+    });
+    if (res.ok) {
+      $('mdPreview').innerHTML = await res.text();
+      return;
+    }
+  } catch (_) {}
+  $('mdPreview').innerHTML = '<pre>' + escHtml(md) + '</pre>';
+}
+
+function renderSlidesPreview() {
+  const raw = $('slideInput').value;
+  const parts = raw.split(/\n---\n/);
+  $('slideCounter').textContent = parts.length + ' slides';
+  $('slidePreview').innerHTML = parts.map((chunk, idx) => {
+    const lines = chunk.trim().split('\n');
+    const noteLines = [];
+    const bodyLines = [];
+    for (const line of lines) {
+      if (line.trim().startsWith('Note:')) noteLines.push(line.trim().slice(5).trim());
+      else bodyLines.push(line);
+    }
+    return '<div class="slide-card"><div style="font-size:11px;color:var(--muted);margin-bottom:6px;">Slide ' +
+      (idx + 1) + '</div><div>' + escHtml(bodyLines.join('\n')).replace(/\n/g,'<br>') + '</div>' +
+      (noteLines.length ? '<div class="slide-notes" style="margin-top:12px;"><strong>Notes:</strong> ' + escHtml(noteLines.join(' ')) + '</div>' : '') +
+      '</div>';
+  }).join('');
+}
+
+async function exportBinary(fmt, filename) {
+  setStatus('Exporting ' + filename + ' via native Rust...');
+  const payload = fmt === 'pptx' ? { markdown: $('slideInput').value } :
+                  fmt === 'xlsx' ? { csv: $('csvInput').value } :
+                                   { markdown: $('mdInput').value };
+  const res = await fetch('/api/export/' + fmt, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) { setStatus('Export failed: ' + await res.text()); return; }
+  const blob = await res.blob();
+  triggerDownload(blob, filename);
+  setStatus('Exported ' + filename + ' (' + blob.size + ' bytes).');
+}
+
+async function exportText(fmt, filename) {
+  setStatus('Exporting ' + filename + '...');
+  const res = await fetch('/api/export/' + fmt, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ markdown: $('mdInput').value })
+  });
+  if (!res.ok) { setStatus('Export failed: ' + await res.text()); return; }
+  const txt = await res.text();
+  triggerDownload(new Blob([txt], { type: 'text/plain;charset=utf-8' }), filename);
+  setStatus('Exported ' + filename + ' (' + txt.length + ' chars).');
+}
+
+function exportSlides() { exportBinary('pptx', 'slides.pptx'); }
+function exportCsvXlsx() { exportBinary('xlsx', 'data.xlsx'); }
+
+function triggerDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadSvg(stageId, filename) {
+  const svg = $(stageId).innerHTML;
+  triggerDownload(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), filename);
+}
+
+async function renderMermaid() {
+  const res = await fetch('/api/mermaid', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source: $('mmdInput').value, theme: $('themeSelect').value })
+  });
+  if (!res.ok) { $('mmdStage').textContent = 'Error: ' + await res.text(); return; }
+  const data = await res.json();
+  $('mmdStage').innerHTML = data.svg;
+  setStatus('Mermaid diagram compiled offline.');
+}
+
+async function runBibtex() {
+  const res = await fetch('/api/bibtex', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source: $('bibInput').value, style: $('bibStyle').value, clean: true })
+  });
+  if (!res.ok) { $('bibOutput').textContent = 'Error: ' + await res.text(); return; }
+  const data = await res.json();
+  let html = '<h3>Formatted References (' + escHtml(data.style) + ')</h3><ol>';
+  for (const item of data.formatted) html += '<li>' + escHtml(item) + '</li>';
+  html += '</ol><h3>Cleaned BibTeX</h3><pre>' + escHtml(data.cleaned_bibtex) + '</pre>';
+  html += '<div class="issue ok">Entries parsed: ' + data.count + ' · Duplicate groups: ' + data.duplicates.length + '</div>';
+  $('bibOutput').innerHTML = html;
+  setStatus('BibTeX processed (' + data.count + ' entries).');
+}
+
+async function renderChart() {
+  const res = await fetch('/api/chart', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ csv: $('csvInput').value, kind: $('chartKind').value, title: 'Empirical Benchmark' })
+  });
+  if (!res.ok) { $('chartStage').textContent = 'Error: ' + await res.text(); return; }
+  const data = await res.json();
+  $('chartStage').innerHTML = data.svg;
+  setStatus('Publication SVG chart rendered.');
+}
+
+async function runLint() {
+  const res = await fetch('/api/lint', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: $('mdInput').value, locale: $('lintLocale').value })
+  });
+  if (!res.ok) { $('lintResults').textContent = 'Error: ' + await res.text(); return; }
+  const r = await res.json();
+  let html = '<div class="metric-grid">' +
+    '<div class="metric-card"><div class="metric-label">Words</div><div class="metric-value">' + r.word_count + '</div></div>' +
+    '<div class="metric-card"><div class="metric-label">Flesch Ease</div><div class="metric-value">' + r.flesch_reading_ease.toFixed(1) + '</div></div>' +
+    '<div class="metric-card"><div class="metric-label">FK Grade</div><div class="metric-value">' + r.flesch_kincaid_grade.toFixed(1) + '</div></div>' +
+    '<div class="metric-card"><div class="metric-label">Issues</div><div class="metric-value">' + r.issues.length + '</div></div></div>';
+  if (r.issues.length === 0) {
+    html += '<div class="issue ok">Zero readability, passive-voice, spelling, or terminology issues detected.</div>';
+  } else {
+    for (const iss of r.issues) {
+      html += '<div class="issue"><strong>[' + escHtml(iss.category) + ']</strong> ' + escHtml(iss.message) + '</div>';
+    }
+  }
+  $('lintResults').innerHTML = html;
+  setStatus('Writing quality lint complete.');
+}
+
+async function runAudit() {
+  const res = await fetch('/api/audit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ markdown: $('mdInput').value })
+  });
+  if (!res.ok) { $('auditResults').textContent = 'Error: ' + await res.text(); return; }
+  const a = await res.json();
+  let html = '<div class="issue ' + (a.passed ? 'ok' : 'err') + '"><strong>Status: ' + (a.passed ? 'PASSED' : 'FAILED') + '</strong> · XML Parts: ' + a.xml_parts_checked + ' · Tables: ' + a.table_count + ' · Word Ratio: ' + a.word_ratio.toFixed(2) + '</div>';
+  for (const iss of a.issues) {
+    html += '<div class="issue err"><strong>' + escHtml(iss.code) + '</strong>: ' + escHtml(iss.message) + '</div>';
+  }
+  $('auditResults').innerHTML = html;
+  setStatus('OpenXML parity audit finished.');
+}
+
+$('mdInput').addEventListener('input', refreshPreview);
+$('slideInput').addEventListener('input', renderSlidesPreview);
+
+(async () => {
+  try {
+    const res = await fetch('/api/health');
+    if (res.ok) {
+      const h = await res.json();
+      $('healthBadge').textContent = '127.0.0.1 v' + h.version + ' · Offline';
+    }
+  } catch (_) {}
+  refreshPreview();
+  renderSlidesPreview();
+})();
+</script>
+</body>
+</html>

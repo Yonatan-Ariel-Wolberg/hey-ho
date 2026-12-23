@@ -1,0 +1,12 @@
+[package]
+name = "heyho-formats"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Pure-Rust Markdown, LaTeX, OOXML (.docx/.pptx/.xlsx), ODF 1.2 (.odt), Scrivener 3 (.scriv), EPUB 3, HTML5, and OpenXML Parity Auditor."
+
+[dependencies]
+heyho-core = { path = "../heyho-core" }

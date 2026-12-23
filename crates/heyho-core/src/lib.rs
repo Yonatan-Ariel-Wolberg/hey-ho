@@ -1,0 +1,22 @@
+//! Core crash-safe storage, cryptography, JSON/XML, hardened ZIP,
+//! multi-file Binder projects, and Okapi BM25 search for `hey-ho`.
+//!
+//! Zero external dependencies — built strictly on Rust `std`.
+
+pub mod binder;
+pub mod crc32;
+pub mod deflate;
+pub mod error;
+pub mod fs_safe;
+pub mod json;
+pub mod lock;
+pub mod search;
+pub mod sha256;
+pub mod versioning;
+pub mod xml;
+pub mod zip;
+
+pub use error::{HeyHoError, Result};
+pub use fs_safe::{atomic_write, atomic_write_bytes, safe_join};
+pub use lock::ProjectLock;
+pub use sha256::{sha256_bytes, sha256_file, sha256_hex, Sha256};

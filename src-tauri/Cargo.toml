@@ -1,0 +1,19 @@
+[package]
+name = "heyho-desktop"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "MIT OR Apache-2.0"
+authors = ["Yonatan Ariel Wolberg"]
+description = "Optional Tauri v2 native desktop shell for Hey-Ho Studio (macOS / Windows / Linux)."
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+heyho-core = { path = "../crates/heyho-core" }
+heyho-formats = { path = "../crates/heyho-formats" }
+heyho-engines = { path = "../crates/heyho-engines" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }

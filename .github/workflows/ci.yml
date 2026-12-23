@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  core-test-lint-and-license-gate:
+    name: Core Workspace (Test, Clippy, License Gate, Release Smoke)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable with clippy & rustfmt
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Permissive License & Zero-Copyleft Gate
+        run: |
+          set -euo pipefail
+          # Verify root and every crate manifest declares MIT OR Apache-2.0
+          grep -q 'license = "MIT OR Apache-2.0"' Cargo.toml
+          for f in crates/*/Cargo.toml src-tauri/Cargo.toml; do
+            if ! grep -Eq 'license(\.workspace = true| = "MIT OR Apache-2\.0")' "$f"; then
+              echo "ERROR: Missing permissive license in $f"
+              exit 1
+            fi
+          done
+          # Verify zero external crate dependencies in the 4 core crates
+          for f in crates/*/Cargo.toml; do
+            if awk '/^\[dependencies\]/{flag=1;next}/^\[/{flag=0}flag' "$f" | grep -Ev '^\s*(#|$|heyho-)' ; then
+              echo "ERROR: Unexpected external dependency in $f"
+              exit 1
+            fi
+          done
+          # Verify required license and notice files exist
+          test -f LICENSE-MIT
+          test -f LICENSE-APACHE
+          test -f THIRD_PARTY_NOTICES.md
+          test -f deny.toml
+          echo "Permissive license gate PASSED."
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test workspace
+        run: cargo test --workspace --verbose
+
+      - name: Build release binary
+        run: cargo build --release --bin hey-ho
+
+      - name: Live CLI smoke test
+        run: |
+          set -euo pipefail
+          SMOKE=$(mktemp -d)
+          trap 'rm -rf "$SMOKE"' EXIT
+          ./target/release/hey-ho init "$SMOKE/proj" --title "CI Smoke"
+          printf '# CI Smoke\n\nHello **world**.\n\n| A | B |\n|---|---|\n| 1 | 2 |\n' > "$SMOKE/doc.md"
+          ./target/release/hey-ho build "$SMOKE/doc.md" --fmt docx -o "$SMOKE/out.docx"
+          ./target/release/hey-ho build "$SMOKE/doc.md" --fmt odt -o "$SMOKE/out.odt"
+          ./target/release/hey-ho build "$SMOKE/doc.md" --fmt pptx -o "$SMOKE/out.pptx"
+          ./target/release/hey-ho build "$SMOKE/doc.md" --fmt xlsx -o "$SMOKE/out.xlsx"
+          ./target/release/hey-ho build "$SMOKE/doc.md" --fmt epub -o "$SMOKE/out.epub"
+          ./target/release/hey-ho build "$SMOKE/doc.md" --fmt latex -o "$SMOKE/out.tex"
+          ./target/release/hey-ho audit "$SMOKE/out.docx" --ref "$SMOKE/doc.md"
+          printf 'flowchart TD\n  A[Start] --> B[End]\n' > "$SMOKE/diag.mmd"
+          ./target/release/hey-ho mermaid "$SMOKE/diag.mmd" -o "$SMOKE/diag.svg"
+
+  tauri-desktop:
+    name: Native Desktop Bundle (${{ matrix.platform }})
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: core-test-lint-and-license-gate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-latest
+            args: ""
+          - platform: macos-latest
+            args: ""
+          - platform: windows-latest
+            args: ""
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux WebKitGTK dependencies
+        if: matrix.platform == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check Tauri desktop wrapper
+        working-directory: src-tauri
+        run: cargo check --locked || cargo check

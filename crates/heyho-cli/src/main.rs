@@ -1,0 +1,395 @@
+//! `hey-ho` CLI entry point (100% pure Rust `std`, zero external dependencies).
+
+mod server;
+
+use heyho_core::binder::BinderProject;
+use heyho_core::error::{HeyHoError, Result};
+use heyho_core::fs_safe::{atomic_write, atomic_write_bytes};
+use heyho_core::search::Bm25Index;
+use heyho_core::zip::{create_backup_zip, verify_backup_zip};
+use heyho_engines::bibtex::{
+    clean_mendeley_bibtex, find_duplicates, format_bibliography, parse_bibtex, parse_ris,
+    CitationStyle,
+};
+use heyho_engines::linter::{lint_text, LintConfig, SpellingLocale};
+use heyho_engines::mermaid::{compile_mermaid, MermaidTheme};
+use heyho_formats::audit::audit_docx;
+use heyho_formats::docx::{import_docx_to_markdown, markdown_to_docx_bytes, DocxOptions};
+use heyho_formats::epub::markdown_to_epub_bytes;
+use heyho_formats::html::markdown_to_html;
+use heyho_formats::latex::{latex_to_markdown, markdown_to_latex};
+use heyho_formats::markdown::{accept_critic_markup, parse_markdown, reject_critic_markup};
+use heyho_formats::odt::markdown_to_odt_bytes;
+use heyho_formats::pptx::markdown_to_pptx_bytes;
+use heyho_formats::scrivener::{export_document_to_scriv, import_scriv};
+use heyho_formats::xlsx::{export_xlsx_bytes, spreadsheet_from_markdown_or_csv};
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("hey-ho error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(args: &[String]) -> Result<()> {
+    if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
+        print_usage();
+        return Ok(());
+    }
+    if matches!(args[0].as_str(), "-V" | "--version") {
+        println!("hey-ho {} (MIT OR Apache-2.0, pure Rust std)", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+
+    match args[0].as_str() {
+        "init" => cmd_init(&args[1..]),
+        "build" => cmd_build(&args[1..]),
+        "mermaid" => cmd_mermaid(&args[1..]),
+        "audit" => cmd_audit(&args[1..]),
+        "search" => cmd_search(&args[1..]),
+        "lint" => cmd_lint(&args[1..]),
+        "bibtex" => cmd_bibtex(&args[1..]),
+        "backup" => cmd_backup(&args[1..]),
+        "verify-backup" => cmd_verify_backup(&args[1..]),
+        "serve" => cmd_serve(&args[1..]),
+        other => Err(HeyHoError::InvalidFormat(format!(
+            "unknown subcommand '{other}'. Run `hey-ho --help`."
+        ))),
+    }
+}
+
+fn cmd_init(args: &[String]) -> Result<()> {
+    let dir = args
+        .first()
+        .ok_or_else(|| HeyHoError::InvalidFormat("usage: hey-ho init <dir> [--title TITLE]".into()))?;
+    let title = flag_value(args, "--title").unwrap_or("Untitled Project");
+    let proj = BinderProject::init(Path::new(dir), title)?;
+    println!(
+        "Initialized Hey-Ho Binder project '{}' at {} ({} starter items).",
+        proj.title,
+        proj.root.display(),
+        proj.items.len()
+    );
+    Ok(())
+}
+
+fn cmd_build(args: &[String]) -> Result<()> {
+    let input = args.first().ok_or_else(|| {
+        HeyHoError::InvalidFormat(
+            "usage: hey-ho build <input> --fmt <docx|odt|pptx|xlsx|latex|epub|scriv|html|md> -o <out>".into(),
+        )
+    })?;
+    let fmt = flag_value(args, "--fmt")
+        .or_else(|| flag_value(args, "-f"))
+        .ok_or_else(|| HeyHoError::InvalidFormat("missing --fmt <format>".into()))?
+        .to_ascii_lowercase();
+    let out = flag_value(args, "-o")
+        .or_else(|| flag_value(args, "--output"))
+        .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <output_path>".into()))?;
+    let critic = flag_value(args, "--critic").unwrap_or("track");
+
+    let in_path = Path::new(input);
+    let mut md_source = load_input_as_markdown(in_path)?;
+    match critic {
+        "accept" => md_source = accept_critic_markup(&md_source),
+        "reject" => md_source = reject_critic_markup(&md_source),
+        _ => {}
+    }
+
+    let out_path = PathBuf::from(out);
+    match fmt.as_str() {
+        "docx" => {
+            let bytes = markdown_to_docx_bytes(&md_source, &DocxOptions::default())?;
+            atomic_write_bytes(&out_path, &bytes)?;
+        }
+        "odt" => {
+            let bytes = markdown_to_odt_bytes(&md_source)?;
+            atomic_write_bytes(&out_path, &bytes)?;
+        }
+        "pptx" => {
+            let bytes = markdown_to_pptx_bytes(&md_source)?;
+            atomic_write_bytes(&out_path, &bytes)?;
+        }
+        "xlsx" => {
+            let book = spreadsheet_from_markdown_or_csv(&md_source);
+            let bytes = export_xlsx_bytes(&book)?;
+            atomic_write_bytes(&out_path, &bytes)?;
+        }
+        "latex" | "tex" => {
+            let tex = markdown_to_latex(&md_source, true);
+            atomic_write(&out_path, &tex)?;
+        }
+        "epub" => {
+            let bytes = markdown_to_epub_bytes(&md_source)?;
+            atomic_write_bytes(&out_path, &bytes)?;
+        }
+        "scriv" => {
+            let doc = parse_markdown(&md_source);
+            export_document_to_scriv(&doc, &out_path)?;
+        }
+        "html" => {
+            let html = markdown_to_html(&md_source, true);
+            atomic_write(&out_path, &html)?;
+        }
+        "md" | "markdown" => {
+            atomic_write(&out_path, &md_source)?;
+        }
+        other => {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "unsupported build format '{other}'"
+            )))
+        }
+    }
+
+    println!("Built {fmt} -> {}", out_path.display());
+    Ok(())
+}
+
+fn load_input_as_markdown(in_path: &Path) -> Result<String> {
+    if in_path.is_dir() {
+        if in_path.join("project.json").exists() {
+            let proj = BinderProject::load(in_path)?;
+            let scriv = proj.compile_scrivenings("\n\n")?;
+            return Ok(scriv.combined_markdown);
+        }
+        if in_path.extension().and_then(|e| e.to_str()) == Some("scriv") {
+            let docs = import_scriv(in_path)?;
+            let combined: Vec<String> = docs.into_iter().map(|d| d.markdown).collect();
+            return Ok(combined.join("\n\n"));
+        }
+    }
+
+    match in_path.extension().and_then(|e| e.to_str()) {
+        Some("docx") => {
+            let bytes = fs::read(in_path)?;
+            import_docx_to_markdown(&bytes)
+        }
+        Some("tex") => {
+            let raw = fs::read_to_string(in_path)?;
+            Ok(latex_to_markdown(&raw))
+        }
+        _ => Ok(fs::read_to_string(in_path)?),
+    }
+}
+
+fn cmd_mermaid(args: &[String]) -> Result<()> {
+    let input = args.first().ok_or_else(|| {
+        HeyHoError::InvalidFormat("usage: hey-ho mermaid <in.mmd> -o <out.svg> [--theme light|dark|sepia]".into())
+    })?;
+    let out = flag_value(args, "-o")
+        .or_else(|| flag_value(args, "--output"))
+        .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.svg>".into()))?;
+    let theme = flag_value(args, "--theme")
+        .map(MermaidTheme::parse)
+        .unwrap_or(MermaidTheme::Light);
+    let src = fs::read_to_string(input)?;
+    let svg = compile_mermaid(&src, theme)?;
+    atomic_write(Path::new(out), &svg)?;
+    println!("Compiled Mermaid SVG -> {out}");
+    Ok(())
+}
+
+fn cmd_audit(args: &[String]) -> Result<()> {
+    let docx_path = args.first().ok_or_else(|| {
+        HeyHoError::InvalidFormat("usage: hey-ho audit <file.docx> [--ref <source.md>] [--json]".into())
+    })?;
+    let bytes = fs::read(docx_path)?;
+    let ref_md = match flag_value(args, "--ref") {
+        Some(p) => Some(fs::read_to_string(p)?),
+        None => None,
+    };
+    let report = audit_docx(&bytes, ref_md.as_deref());
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", report.to_json().to_pretty_string());
+    } else {
+        println!(
+            "Audit {}: xml_parts={}, words={}, tables={}, headings={}, svg_blips={}, pgNumTypes={}, ratio={:.2}",
+            if report.passed { "PASSED" } else { "FAILED" },
+            report.xml_parts_checked,
+            report.word_count_docx,
+            report.table_count,
+            report.heading_count,
+            report.svg_blip_count,
+            report.page_num_type_count,
+            report.word_ratio
+        );
+        for iss in &report.issues {
+            println!("  [{}] {}: {}", iss.severity, iss.code, iss.message);
+        }
+    }
+    if report.passed {
+        Ok(())
+    } else {
+        Err(HeyHoError::IntegrityError(format!(
+            "OpenXML audit failed with {} issue(s)",
+            report.issues.len()
+        )))
+    }
+}
+
+fn cmd_search(args: &[String]) -> Result<()> {
+    if args.len() < 2 {
+        return Err(HeyHoError::InvalidFormat(
+            "usage: hey-ho search <project_dir> <query> [--limit N]".into(),
+        ));
+    }
+    let proj_dir = Path::new(&args[0]);
+    let query = &args[1];
+    let limit = flag_value(args, "--limit")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(10);
+
+    let proj = BinderProject::load(proj_dir)?;
+    let mut index = Bm25Index::new();
+    let indexed = index.index_binder(&proj)?;
+    let hits = index.search(query, limit);
+    println!("Searched {indexed} binder document(s) for '{query}': {} hit(s)", hits.len());
+    for (rank, hit) in hits.iter().enumerate() {
+        println!(
+            "  {}. [{}] {} (BM25={:.3}) — {}",
+            rank + 1,
+            hit.doc_id,
+            hit.title,
+            hit.score,
+            hit.snippet
+        );
+    }
+    Ok(())
+}
+
+fn cmd_lint(args: &[String]) -> Result<()> {
+    let input = args.first().ok_or_else(|| {
+        HeyHoError::InvalidFormat("usage: hey-ho lint <file> [--locale gb|us] [--max-words 40] [--json]".into())
+    })?;
+    let locale = flag_value(args, "--locale")
+        .map(SpellingLocale::parse)
+        .unwrap_or(SpellingLocale::EnGb);
+    let max_sentence_words = flag_value(args, "--max-words")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(40);
+    let text = fs::read_to_string(input)?;
+    let report = lint_text(
+        &text,
+        &LintConfig {
+            locale,
+            max_sentence_words,
+            preferred_terms: Vec::new(),
+        },
+    );
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", report.to_json().to_pretty_string());
+    } else {
+        println!(
+            "Lint: words={}, sentences={}, Flesch={:.1}, FK-Grade={:.1}, passive={}, walls={}, spelling={}, terminology={}",
+            report.word_count,
+            report.sentence_count,
+            report.flesch_reading_ease,
+            report.flesch_kincaid_grade,
+            report.passive_count,
+            report.sentence_wall_count,
+            report.spelling_issue_count,
+            report.terminology_issue_count
+        );
+        for iss in &report.issues {
+            println!("  [{}] {}", iss.category, iss.message);
+        }
+    }
+    Ok(())
+}
+
+fn cmd_bibtex(args: &[String]) -> Result<()> {
+    let input = args.first().ok_or_else(|| {
+        HeyHoError::InvalidFormat(
+            "usage: hey-ho bibtex <file.bib|ris> [--style apa7|nature|vancouver|ieee|chicago] [--clean] [--dups]".into(),
+        )
+    })?;
+    let style = flag_value(args, "--style")
+        .map(CitationStyle::parse)
+        .unwrap_or(CitationStyle::Apa7);
+    let raw = fs::read_to_string(input)?;
+    let (cleaned, citations) = if raw.contains("TY  - ") {
+        let c = parse_ris(&raw);
+        (heyho_engines::bibtex::to_bibtex(&c), c)
+    } else {
+        let (cl, _stats) = clean_mendeley_bibtex(&raw);
+        let c = parse_bibtex(&cl);
+        (cl, c)
+    };
+    if args.iter().any(|a| a == "--clean") {
+        print!("{cleaned}");
+    } else {
+        for line in format_bibliography(&citations, style) {
+            println!("{line}");
+        }
+    }
+    if args.iter().any(|a| a == "--dups") {
+        let dups = find_duplicates(&citations);
+        println!("Duplicate groups: {}", dups.len());
+        for d in dups {
+            println!("  - {} ({})", d.keys.join(", "), d.reason);
+        }
+    }
+    Ok(())
+}
+
+fn cmd_backup(args: &[String]) -> Result<()> {
+    let proj_dir = args.first().ok_or_else(|| {
+        HeyHoError::InvalidFormat("usage: hey-ho backup <project_dir> -o <out.hhbackup.zip>".into())
+    })?;
+    let out = flag_value(args, "-o")
+        .or_else(|| flag_value(args, "--output"))
+        .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.hhbackup.zip>".into()))?;
+    let n = create_backup_zip(Path::new(proj_dir), Path::new(out))?;
+    println!("Created tamper-evident backup {out} ({n} files SHA-256 hashed).");
+    Ok(())
+}
+
+fn cmd_verify_backup(args: &[String]) -> Result<()> {
+    let archive = args.first().ok_or_else(|| {
+        HeyHoError::InvalidFormat("usage: hey-ho verify-backup <archive.hhbackup.zip>".into())
+    })?;
+    let n = verify_backup_zip(Path::new(archive))?;
+    println!("Backup VERIFIED: {n} files match SHA-256 manifest.");
+    Ok(())
+}
+
+fn cmd_serve(args: &[String]) -> Result<()> {
+    let port = flag_value(args, "--port")
+        .or_else(|| flag_value(args, "-p"))
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    server::run_server(port)
+}
+
+fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    args.windows(2)
+        .find(|w| w[0] == flag)
+        .map(|w| w[1].as_str())
+}
+
+fn print_usage() {
+    println!(
+        "hey-ho {} — 100% Pure-Rust Offline Publishing Suite (MIT OR Apache-2.0)
+
+USAGE:
+  hey-ho init <dir> [--title TITLE]
+  hey-ho build <input> --fmt <docx|odt|pptx|xlsx|latex|epub|scriv|html|md> -o <out> [--critic accept|reject|track]
+  hey-ho mermaid <in.mmd> -o <out.svg> [--theme light|dark|sepia]
+  hey-ho audit <file.docx> [--ref <source.md>] [--json]
+  hey-ho search <project_dir> <query> [--limit N]
+  hey-ho lint <file> [--locale gb|us] [--max-words 40] [--json]
+  hey-ho bibtex <file.bib|ris> [--style apa7|nature|vancouver|ieee|chicago] [--clean] [--dups]
+  hey-ho backup <project_dir> -o <out.hhbackup.zip>
+  hey-ho verify-backup <archive.hhbackup.zip>
+  hey-ho serve [--port 0]",
+        env!("CARGO_PKG_VERSION")
+    );
+}

@@ -1,0 +1,11 @@
+[package]
+name = "heyho-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Crash-safe atomic I/O, locking, SHA-256, JSON, XML, hardened ZIP, multi-file Binder, and Okapi BM25 search in 100% pure Rust std."
+
+[dependencies]

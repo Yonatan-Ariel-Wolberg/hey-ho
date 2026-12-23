@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Minimal air-gapped desktop capability for Hey-Ho Studio",
+  "windows": ["main"],
+  "permissions": [
+    "core:default"
+  ]
+}

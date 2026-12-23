@@ -1,0 +1,9 @@
+/target
+/src-tauri/target
+**/*.rs.bk
+*.hhbackup.zip
+.heyho.lock
+.DS_Store
+Thumbs.db
+*.swp
+*.swo

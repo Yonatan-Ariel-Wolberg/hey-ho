@@ -1,0 +1,18 @@
+[package]
+name = "heyho-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Pure-Rust `hey-ho` CLI and strictly 127.0.0.1-bound offline Studio web server."
+
+[[bin]]
+name = "hey-ho"
+path = "src/main.rs"
+
+[dependencies]
+heyho-core = { path = "../heyho-core" }
+heyho-formats = { path = "../heyho-formats" }
+heyho-engines = { path = "../heyho-engines" }
