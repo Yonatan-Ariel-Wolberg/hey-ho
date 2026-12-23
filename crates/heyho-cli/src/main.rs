@@ -80,6 +80,8 @@ fn run(args: &[String]) -> Result<()> {
         "csl" => cmd_csl(&args[1..]),
         "i18n" => cmd_i18n(&args[1..]),
         "file-assoc" => cmd_file_assoc(&args[1..]),
+        "install-status" => cmd_install_status(&args[1..]),
+        "uninstall" => cmd_uninstall(&args[1..]),
         "serve" => cmd_serve(&args[1..]),
         other => Err(HeyHoError::InvalidFormat(format!(
             "unknown subcommand '{other}'. Run `hey-ho --help`."
@@ -569,6 +571,228 @@ fn cmd_file_assoc(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+const HEYHO_RC_BEGIN: &str = "# >>> hey-ho initialize >>>";
+const HEYHO_RC_END: &str = "# <<< hey-ho initialize <<<";
+
+fn default_install_prefix() -> PathBuf {
+    if cfg!(windows) {
+        if let Ok(local_app) = env::var("LOCALAPPDATA") {
+            return PathBuf::from(local_app).join("Programs").join("hey-ho");
+        }
+        if let Ok(profile) = env::var("USERPROFILE") {
+            return PathBuf::from(profile)
+                .join("AppData")
+                .join("Local")
+                .join("Programs")
+                .join("hey-ho");
+        }
+        PathBuf::from("hey-ho")
+    } else if let Ok(home) = env::var("HOME") {
+        PathBuf::from(home).join(".local")
+    } else {
+        PathBuf::from(".local")
+    }
+}
+
+fn strip_marked_rc_block(content: &str) -> (String, bool) {
+    let mut out = Vec::new();
+    let mut inside = false;
+    let mut changed = false;
+    for line in content.lines() {
+        if line.trim_end() == HEYHO_RC_BEGIN {
+            inside = true;
+            changed = true;
+            continue;
+        }
+        if line.trim_end() == HEYHO_RC_END {
+            inside = false;
+            continue;
+        }
+        if !inside {
+            out.push(line);
+        }
+    }
+    if !changed {
+        return (content.to_string(), false);
+    }
+    let mut joined = out.join("\n");
+    if content.ends_with('\n') && !joined.is_empty() && !joined.ends_with('\n') {
+        joined.push('\n');
+    }
+    (joined, true)
+}
+
+fn is_unsafe_prefix(prefix: &Path) -> bool {
+    let s = prefix.to_string_lossy();
+    let trimmed = s.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() || trimmed == "/" || trimmed.len() <= 3 {
+        return true;
+    }
+    if let Ok(home) = env::var("HOME") {
+        if trimmed == home.trim_end_matches('/') {
+            return true;
+        }
+    }
+    if let Ok(profile) = env::var("USERPROFILE") {
+        if trimmed.eq_ignore_ascii_case(profile.trim_end_matches('\\')) {
+            return true;
+        }
+    }
+    false
+}
+
+fn cmd_install_status(args: &[String]) -> Result<()> {
+    let prefix = flag_value(args, "--prefix")
+        .map(PathBuf::from)
+        .unwrap_or_else(default_install_prefix);
+    let as_json = args.iter().any(|a| a == "--json");
+    let exe = env::current_exe().ok();
+    let bin_name = if cfg!(windows) { "hey-ho.exe" } else { "hey-ho" };
+    let bin_path = prefix.join("bin").join(bin_name);
+    let manifest_path = if cfg!(windows) {
+        prefix.join("install-manifest.json")
+    } else {
+        prefix.join("share").join("hey-ho").join("install-manifest.json")
+    };
+    let uninstaller_path = if cfg!(windows) {
+        prefix.join("uninstall.ps1")
+    } else {
+        prefix.join("share").join("hey-ho").join("uninstall.sh")
+    };
+
+    if as_json {
+        println!(
+            "{{\n  \"version\": \"{}\",\n  \"prefix\": \"{}\",\n  \"current_exe\": \"{}\",\n  \"installed_binary_exists\": {},\n  \"manifest_exists\": {},\n  \"uninstaller_exists\": {}\n}}",
+            env!("CARGO_PKG_VERSION"),
+            prefix.display().to_string().replace('\\', "\\\\").replace('"', "\\\""),
+            exe.as_ref().map(|p| p.display().to_string()).unwrap_or_default().replace('\\', "\\\\").replace('"', "\\\""),
+            bin_path.exists(),
+            manifest_path.exists(),
+            uninstaller_path.exists()
+        );
+    } else {
+        println!("hey-ho {} — User-Space Install Status", env!("CARGO_PKG_VERSION"));
+        println!("  Prefix:      {}", prefix.display());
+        if let Some(p) = exe {
+            println!("  Running exe: {}", p.display());
+        }
+        println!("  Binary:      {} ({})", bin_path.display(), if bin_path.exists() { "installed" } else { "not found" });
+        println!("  Manifest:    {} ({})", manifest_path.display(), if manifest_path.exists() { "present" } else { "absent" });
+        println!("  Uninstaller: {} ({})", uninstaller_path.display(), if uninstaller_path.exists() { "present" } else { "absent" });
+    }
+    Ok(())
+}
+
+fn uninstall_prefix(prefix: &Path, dry_run: bool, purge_config: bool, rc_files: &[PathBuf]) -> Result<Vec<String>> {
+    if is_unsafe_prefix(prefix) {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "refusing unsafe uninstall prefix: {}",
+            prefix.display()
+        )));
+    }
+    let mut actions = Vec::new();
+    let bin_name = if cfg!(windows) { "hey-ho.exe" } else { "hey-ho" };
+    let candidates = [
+        prefix.join("bin").join(bin_name),
+        prefix.join("bin").join("hey-ho-uninstall"),
+        prefix.join("install-manifest.json"),
+        prefix.join("uninstall.ps1"),
+        prefix.join("share").join("hey-ho"),
+    ];
+
+    for rc in rc_files {
+        if rc.is_file() {
+            if let Ok(raw) = fs::read_to_string(rc) {
+                let (cleaned, changed) = strip_marked_rc_block(&raw);
+                if changed {
+                    if dry_run {
+                        actions.push(format!("[dry-run] strip PATH block from {}", rc.display()));
+                    } else {
+                        atomic_write(rc, &cleaned)?;
+                        actions.push(format!("stripped PATH block from {}", rc.display()));
+                    }
+                }
+            }
+        }
+    }
+
+    for item in &candidates {
+        if item.exists() {
+            if dry_run {
+                actions.push(format!("[dry-run] remove {}", item.display()));
+            } else if item.is_dir() {
+                fs::remove_dir_all(item)?;
+                actions.push(format!("removed {}", item.display()));
+            } else {
+                fs::remove_file(item)?;
+                actions.push(format!("removed {}", item.display()));
+            }
+        }
+    }
+
+    if purge_config {
+        if let Ok(home) = env::var("HOME") {
+            for sub in [".config/hey-ho", ".cache/hey-ho"] {
+                let dir = PathBuf::from(&home).join(sub);
+                if dir.exists() {
+                    if dry_run {
+                        actions.push(format!("[dry-run] remove {}", dir.display()));
+                    } else {
+                        fs::remove_dir_all(&dir)?;
+                        actions.push(format!("removed {}", dir.display()));
+                    }
+                }
+            }
+        }
+    }
+
+    if !dry_run {
+        let _ = fs::remove_dir(prefix.join("bin"));
+        let _ = fs::remove_dir(prefix.join("share"));
+    }
+    Ok(actions)
+}
+
+fn cmd_uninstall(args: &[String]) -> Result<()> {
+    let prefix = flag_value(args, "--prefix")
+        .map(PathBuf::from)
+        .unwrap_or_else(default_install_prefix);
+    let dry_run = args.iter().any(|a| a == "--dry-run");
+    let purge_config = args.iter().any(|a| a == "--purge-config");
+    let assume_yes = args.iter().any(|a| a == "--yes" || a == "-y");
+
+    if !dry_run && !assume_yes {
+        println!(
+            "Dry preview: pass `--dry-run` to inspect, or `--yes` to gracefully uninstall hey-ho from {} (your documents are never touched).",
+            prefix.display()
+        );
+        return Ok(());
+    }
+
+    let mut rc_files = Vec::new();
+    if let Ok(home) = env::var("HOME") {
+        let h = PathBuf::from(home);
+        for name in [".bashrc", ".zshrc", ".bash_profile", ".profile"] {
+            rc_files.push(h.join(name));
+        }
+    }
+
+    let actions = uninstall_prefix(&prefix, dry_run, purge_config, &rc_files)?;
+    if actions.is_empty() {
+        println!("[hey-ho] Nothing to remove under {} (already clean).", prefix.display());
+    } else {
+        for act in &actions {
+            println!("[hey-ho] {act}");
+        }
+    }
+    if dry_run {
+        println!("[hey-ho] Dry-run complete: zero files were removed.");
+    } else {
+        println!("[hey-ho] Graceful uninstall complete. Your user documents were untouched.");
+    }
+    Ok(())
+}
+
 fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.windows(2)
         .find(|w| w[0] == flag)
@@ -598,7 +822,77 @@ USAGE:
   hey-ho csl <file.bib|highlights file.pdf> [--style apa7]
   hey-ho i18n [en|es|fr|de|ar|he]
   hey-ho file-assoc [--bin /usr/local/bin/hey-ho]
+  hey-ho install-status [--prefix <dir>] [--json]
+  hey-ho uninstall [--prefix <dir>] [--dry-run] [--purge-config] [--yes]
   hey-ho serve [--port 0]",
         env!("CARGO_PKG_VERSION")
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_only_marked_heyho_rc_block() {
+        let orig = "export EDITOR=vim\n\n# >>> hey-ho initialize >>>\nexport PATH=\"$HOME/.local/bin:$PATH\"\n# <<< hey-ho initialize <<<\nalias ll='ls -la'\n";
+        let (cleaned, changed) = strip_marked_rc_block(orig);
+        assert!(changed);
+        assert!(cleaned.contains("export EDITOR=vim"));
+        assert!(cleaned.contains("alias ll='ls -la'"));
+        assert!(!cleaned.contains("hey-ho initialize"));
+        assert!(!cleaned.contains(".local/bin"));
+    }
+
+    #[test]
+    fn refuses_unsafe_uninstall_prefixes() {
+        assert!(is_unsafe_prefix(Path::new("/")));
+        assert!(is_unsafe_prefix(Path::new("")));
+        assert!(uninstall_prefix(Path::new("/"), true, false, &[]).is_err());
+    }
+
+    #[test]
+    fn dry_run_and_graceful_uninstall_prefix_preserve_user_docs() {
+        let dir = env::temp_dir().join(format!("heyho_uninst_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let prefix = dir.join("prefix");
+        let bin_dir = prefix.join("bin");
+        let share_dir = prefix.join("share").join("hey-ho");
+        let docs_dir = dir.join("my_thesis");
+        fs::create_dir_all(&bin_dir).unwrap();
+        fs::create_dir_all(&share_dir).unwrap();
+        fs::create_dir_all(&docs_dir).unwrap();
+
+        let bin_name = if cfg!(windows) { "hey-ho.exe" } else { "hey-ho" };
+        let fake_bin = bin_dir.join(bin_name);
+        fs::write(&fake_bin, b"binary").unwrap();
+        fs::write(share_dir.join("install-manifest.json"), b"{}").unwrap();
+        let thesis_doc = docs_dir.join("chapter1.md");
+        fs::write(&thesis_doc, b"# My Thesis").unwrap();
+
+        let rc = dir.join(".bashrc");
+        fs::write(
+            &rc,
+            "export FOO=bar\n# >>> hey-ho initialize >>>\nexport PATH=\"/tmp/x:$PATH\"\n# <<< hey-ho initialize <<<\n",
+        )
+        .unwrap();
+
+        // Dry run touches nothing
+        let preview = uninstall_prefix(&prefix, true, false, std::slice::from_ref(&rc)).unwrap();
+        assert!(!preview.is_empty());
+        assert!(fake_bin.exists());
+        assert!(fs::read_to_string(&rc).unwrap().contains("hey-ho initialize"));
+
+        // Real graceful uninstall removes binary/share/PATH block & leaves thesis intact
+        let done = uninstall_prefix(&prefix, false, false, std::slice::from_ref(&rc)).unwrap();
+        assert!(!done.is_empty());
+        assert!(!fake_bin.exists());
+        assert!(!share_dir.exists());
+        assert!(thesis_doc.exists());
+        let rc_after = fs::read_to_string(&rc).unwrap();
+        assert!(rc_after.contains("export FOO=bar"));
+        assert!(!rc_after.contains("hey-ho initialize"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

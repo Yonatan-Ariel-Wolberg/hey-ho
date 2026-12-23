@@ -16,8 +16,8 @@ edition = "2021"
 rust-version = "1.75"
 license = "MIT OR Apache-2.0"
 authors = ["Yonatan Ariel Wolberg"]
-repository = "https://github.com/ywolberg/hey-ho"
-homepage = "https://github.com/ywolberg/hey-ho"
+repository = "https://github.com/Yonatan-Ariel-Wolberg/hey-ho"
+homepage = "https://yonatan-ariel-wolberg.github.io/hey-ho/"
 keywords = ["writing", "markdown", "latex", "docx", "publishing"]
 categories = ["command-line-utilities", "text-processing"]
 

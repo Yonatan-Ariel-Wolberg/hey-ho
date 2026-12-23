@@ -25,6 +25,46 @@ hey-ho/
 └── src-tauri/                  # Optional MIT/Apache-2.0 Tauri v2 native desktop shell
 ```
 
+## Clean, Graceful Install & Uninstall (Windows / Linux / macOS)
+
+Hey-Ho installs **100% in user-space** — it **never requests `sudo` or Windows UAC Admin privileges**, never modifies OS system folders, records an exact `install-manifest.json`, bundles an offline uninstaller, and **never deletes your documents or projects** on uninstall.
+
+### Linux & macOS
+```bash
+# Preview install without modifying a single file
+curl -fsSL https://yonatan-ariel-wolberg.github.io/hey-ho/install.sh | bash -s -- --dry-run
+
+# Graceful user-space install into ~/.local/bin (reversible PATH block, zero sudo)
+curl -fsSL https://yonatan-ariel-wolberg.github.io/hey-ho/install.sh | bash
+
+# Air-gapped / offline install from a local clone
+./install.sh --local . --desktop-entry
+
+# Graceful uninstall (offline — strips only Hey-Ho's marked PATH block & binary)
+hey-ho-uninstall --dry-run   # preview first
+hey-ho-uninstall             # remove cleanly (add --purge-config to also remove ~/.config/hey-ho)
+# Or directly via the binary or web script:
+hey-ho uninstall --yes
+curl -fsSL https://yonatan-ariel-wolberg.github.io/hey-ho/uninstall.sh | bash
+```
+
+### Windows 10 / 11 (PowerShell — Zero Admin / Per-User HKCU)
+```powershell
+# Preview install without modifying files or registry
+irm https://yonatan-ariel-wolberg.github.io/hey-ho/install.ps1 -OutFile install.ps1; .\install.ps1 -DryRun
+
+# Graceful per-user install into %LOCALAPPDATA%\Programs\hey-ho
+# (automatically registers Settings -> Apps -> Installed Apps -> Hey-Ho -> Uninstall)
+irm https://yonatan-ariel-wolberg.github.io/hey-ho/install.ps1 | iex
+
+# Graceful uninstall (Option A: Windows Settings -> Apps -> Installed Apps -> Hey-Ho -> Uninstall)
+# Graceful uninstall (Option B: PowerShell)
+irm https://yonatan-ariel-wolberg.github.io/hey-ho/uninstall.ps1 | iex
+# Or preview / purge config offline using the bundled local script:
+& "$env:LOCALAPPDATA\Programs\hey-ho\uninstall.ps1" -DryRun
+& "$env:LOCALAPPDATA\Programs\hey-ho\uninstall.ps1" -Yes -PurgeConfig
+```
+
 ## Quick Start (100% Offline)
 
 ```bash
@@ -73,6 +113,8 @@ cargo build --release --bin hey-ho
 | `hey-ho bibtex <file.bib> [--style S]` | Format citations (`apa7`, `nature`, `vancouver`, `ieee`, `chicago`), clean Mendeley exports, detect duplicates |
 | `hey-ho backup <project> -o <out.hhbackup.zip>` | Create a SHA-256 tamper-evident backup archive |
 | `hey-ho verify-backup <archive.hhbackup.zip>` | Verify archive integrity against embedded SHA-256 manifest |
+| `hey-ho install-status [--json]` | Inspect user-space install location, manifest, and offline uninstaller |
+| `hey-ho uninstall [--dry-run] [--yes]` | Gracefully remove Hey-Ho binary, marked PATH block, and metadata (preserves documents) |
 | `hey-ho serve [--port 0]` | Start the strictly `127.0.0.1`-bound embedded Studio UI & native Rust REST API |
 
 ## Security & Air-Gap Guarantees

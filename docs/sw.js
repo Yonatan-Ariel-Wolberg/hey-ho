@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const CACHE_NAME = 'heyho-studio-v4';
+const CACHE_NAME = 'heyho-studio-v5';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -46,23 +46,7 @@ self.addEventListener('fetch', (event) => {
 
   // Strictly block external/cross-origin fetches to guarantee zero external telemetry/CDN access.
   if (url.origin !== self.location.origin) {
-    // Network-first for HTML/navigation so GitHub Pages updates appear immediately, with offline cache fallback.
-  if (req.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('.html')) {
     event.respondWith(
-      fetch(req)
-        .then((networkRes) => {
-          if (networkRes && networkRes.ok && networkRes.type === 'basic') {
-            const copy = networkRes.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
-          return networkRes;
-        })
-        .catch(() => caches.match(req).then((c) => c || caches.match('./index.html')))
-    );
-    return;
-  }
-
-  event.respondWith(
       new Response('Hey-Ho offline policy: external network requests are disabled.', {
         status: 403,
         statusText: 'Forbidden (Air-Gapped Policy)',
@@ -72,7 +56,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML/navigation so GitHub Pages updates appear immediately, with offline cache fallback.
+  // Network-first for same-origin HTML/navigation so GitHub Pages updates appear immediately, with offline fallback.
   if (req.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('.html')) {
     event.respondWith(
       fetch(req)
@@ -91,7 +75,6 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.match(req).then((cached) => {
       if (cached) {
-        // Opportunistic same-origin background refresh when online
         event.waitUntil(
           fetch(req)
             .then((networkRes) => {
@@ -113,16 +96,11 @@ self.addEventListener('fetch', (event) => {
           }
           return networkRes;
         })
-        .catch(() => {
-          if (req.mode === 'navigate') {
-            return caches.match('./index.html');
-          }
-          return new Response('Offline resource not cached.', {
-            status: 503,
-            statusText: 'Offline',
-            headers: { 'Content-Type': 'text/plain; charset=utf-8' }
-          });
-        });
+        .catch(() => new Response('Offline resource not cached.', {
+          status: 503,
+          statusText: 'Offline',
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+        }));
     })
   );
 });

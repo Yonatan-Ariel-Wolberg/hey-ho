@@ -853,8 +853,10 @@
     <div class="quickstart-card">
       <div class="qs-head">
         <div class="qs-tabs" role="tablist">
-          <button class="qs-tab active" data-qs="unix">Linux / macOS</button>
-          <button class="qs-tab" data-qs="win">Windows</button>
+          <button class="qs-tab active" data-qs="unix">Install (Linux/macOS)</button>
+          <button class="qs-tab" data-qs="win">Install (Windows)</button>
+          <button class="qs-tab" data-qs="uninst_unix">Uninstall (Linux/macOS)</button>
+          <button class="qs-tab" data-qs="uninst_win">Uninstall (Windows)</button>
           <button class="qs-tab" data-qs="cargo">Cargo Offline</button>
         </div>
         <button class="btn btn-sm btn-ghost" id="btn-copy-qs" title="Copy command">
@@ -864,8 +866,8 @@
       </div>
       <div class="qs-cmd"><code id="qs-cmd-text">curl -fsSL https://yonatan-ariel-wolberg.github.io/hey-ho/install.sh | bash</code></div>
       <div class="qs-meta">
-        <span>Zero crates.io fetches · Loopback <code>127.0.0.1</code> local UI</span>
-        <span><a href="./install.sh">install.sh</a> · <a href="./install.ps1">install.ps1</a></span>
+        <span>Zero sudo/Admin · Loopback <code>127.0.0.1</code> · Preserves documents on uninstall</span>
+        <span><a href="./install.sh">install.sh</a> · <a href="./uninstall.sh">uninstall.sh</a> · <a href="./install.ps1">install.ps1</a> · <a href="./uninstall.ps1">uninstall.ps1</a></span>
       </div>
     </div>
   </div>
@@ -4521,6 +4523,8 @@ window.HH_APP = (function () {
     const qsCmds = {
       unix: 'curl -fsSL ' + baseUrl + 'install.sh | bash',
       win: 'irm ' + baseUrl + 'install.ps1 | iex',
+      uninst_unix: 'hey-ho-uninstall  # or: curl -fsSL ' + baseUrl + 'uninstall.sh | bash',
+      uninst_win: 'irm ' + baseUrl + 'uninstall.ps1 | iex  # or: Windows Settings -> Installed Apps -> Hey-Ho -> Uninstall',
       cargo: 'git clone https://github.com/Yonatan-Ariel-Wolberg/hey-ho && cd hey-ho && cargo build --release --offline'
     };
     if ($('qs-cmd-text')) $('qs-cmd-text').textContent = qsCmds.unix;
