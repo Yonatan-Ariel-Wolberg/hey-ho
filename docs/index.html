@@ -1539,7 +1539,7 @@
     </div>
     <div class="sc-card">
       <h3>POPIA / PHI Gate &amp; AES-256 Vault <span class="pill-badge ok">Air-Gapped</span></h3>
-      <p>Pre-flight scanner catches &amp; redacts SA Luhn IDs, EGAF/D3S clinical identifiers, personal paths, and credentials before export; native CLI seals projects in 600k-iteration PBKDF2 <code>.hhvault</code> archives.</p>
+      <p>Pre-flight scanner catches &amp; redacts SA Luhn IDs, clinical/participant identifiers (<code>PAT</code>/<code>SUBJ</code>/<code>MRN</code>), personal paths, and credentials before export; native CLI seals projects in 600k-iteration PBKDF2 <code>.hhvault</code> archives.</p>
       <button type="button" class="btn btn-sm" data-jump-tab="audit">Open Quality &amp; PHI &uarr;</button>
     </div>
   </div>
@@ -2191,7 +2191,7 @@ Top_Lookup,CHECK,=XLOOKUP("Consensus",A2:A7,E2:E7,0),=INDEX(F2:F7,MATCH("ExomeDe
     { id: 'front-abstract', folder: 'Front Matter', title: 'Abstract & Declarations', status: 'Final', target: 300, numbering: 'roman', synopsis: 'Roman-numbered abstract and offline integrity statement.', content: '# Abstract\n\n**Hey-Ho** unifies academic LaTeX, paginated Word, Scrivener drafting, spreadsheets, and privacy auditing in a single pure-Rust tool.' },
     { id: 'ch-1', folder: 'Draft', title: 'Chapter 1: Introduction', status: 'Revised', target: 1200, numbering: 'arabic', synopsis: 'Problem statement, pure-Rust zero-dependency philosophy, and multi-format parity.', content: '# Chapter 1: Introduction\n\nModern researchers routinely fracture manuscripts across incompatible tools. Hey-Ho keeps one canonical source synchronized across Markdown, LaTeX, and paginated Word.' },
     { id: 'ch-2', folder: 'Draft', title: 'Chapter 2: Empirical Methods', status: 'First Draft', target: 1500, numbering: 'arabic', synopsis: 'Wide benchmark tables in landscape orientation and verified code listings.', content: '<!-- section:orientation landscape -->\n# Chapter 2: Empirical Methods\n\nLandscape sections expand wide genomic tables cleanly without clipping headers.\n<!-- section:orientation portrait -->' },
-    { id: 'res-notes', folder: 'Research Notes', title: 'POPIA & HREC Checklist', status: 'To Do', target: 400, numbering: 'none', synopsis: 'Pre-submission de-identification reminders (excluded on compile if marked Research).', content: 'Verify zero EGAF/EGAN/D3S identifiers, zero SA Luhn IDs, zero personal /home/ paths, and zero API secrets before submission.' }
+    { id: 'res-notes', folder: 'Research Notes', title: 'Privacy & Ethics Checklist', status: 'To Do', target: 400, numbering: 'none', synopsis: 'Pre-submission de-identification reminders (excluded on compile if marked Research).', content: 'Verify zero patient/participant IDs (PAT/SUBJ/MRN), zero SA Luhn IDs, zero personal /home/ paths, and zero API secrets before submission.' }
   ];
 
   return {
@@ -3051,8 +3051,8 @@ window.HH_ENGINES = (function () {
     const src = String(text || '');
     const findings = [];
     const rules = [
-      { kind: 'EGA Accession', re: /\bEGA[FNSD]\d{8,12}\b/g, redact: '[REDACTED-EGA]' },
-      { kind: 'Clinical Sample ID', re: /\bD3S[-_]?\d{3,6}\b/g, redact: '[REDACTED-SAMPLE]' },
+      { kind: 'Participant / Patient ID', re: /\b(?:PAT|SUBJ|MRN)[-_]?\d{3,10}\b/g, redact: '[REDACTED-PARTICIPANT]' },
+      { kind: 'Clinical Sample ID', re: /\b(?:SAMPLE|CASE)[-_]?\d{3,10}\b/g, redact: '[REDACTED-SAMPLE]' },
       { kind: 'Personal Filesystem Path', re: /(?:\/home\/[A-Za-z0-9._-]+|\/spaces\/[A-Za-z0-9._-]+|C:\\Users\\[A-Za-z0-9._-]+)/g, redact: '[REDACTED-PATH]' },
       { kind: 'API Credential Token', re: new RegExp('\\b(?:' + 'gh' + 'p_|s' + 'k-)[A-Za-z0-9_-]{12,}\\b', 'g'), redact: '[REDACTED-SECRET]' },
       { kind: 'South African ID (Luhn)', re: /\b\d{13}\b/g, redact: '[REDACTED-SA-ID]', validator: luhnValid }
@@ -4295,9 +4295,9 @@ window.HH_APP = (function () {
     const mmdOk = ['flowchart', 'sequence', 'state', 'class', 'er', 'pie'].every(k => ENG.renderMermaidSvg(CAT.MERMAID_PRESETS[k]).svg.includes('<svg'));
     check('Offline 6-Family Mermaid SVG Compiler', mmdOk, '6/6 families valid SVG');
 
-    const synthPhi = 'ID ' + '8001015009087' + ' EGAF00001234567 /home/alice/data.bam ' + ('gh' + 'p_') + 'AbCdEf1234567890';
+    const synthPhi = 'ID ' + '8001015009087' + ' PAT-00012345 /home/alice/data.bam ' + ('gh' + 'p_') + 'AbCdEf1234567890';
     const red = ENG.redactPrivacyAndPhi(synthPhi);
-    check('POPIA / PHI / Secret 100% Redaction', red.count === 4 && !red.text.includes('EGAF00001234567') && !red.text.includes('8001015009087'), red.count + '/4 redacted');
+    check('POPIA / PHI / Secret 100% Redaction', red.count === 4 && !red.text.includes('PAT-00012345') && !red.text.includes('8001015009087'), red.count + '/4 redacted');
 
     const docx = ENG.exportDocxBytes(diagMd, state.fontFamily, state.fontSizePt);
     const docxStr = new TextDecoder().decode(docx);
@@ -4685,7 +4685,7 @@ window.HH_APP = (function () {
 
     if ($('select-spelling-locale')) $('select-spelling-locale').addEventListener('change', renderAudits);
     if ($('btn-insert-phi-test')) $('btn-insert-phi-test').addEventListener('click', () => {
-      state.markdown += '\n\nSynthetic PHI Test: EGAF00001234567 · 8001015009087 · /home/researcher/sample.bam\n';
+      state.markdown += '\n\nSynthetic PHI Test: PAT-00012345 · 8001015009087 · /home/researcher/sample.bam\n';
       if ($('ed-markdown')) $('ed-markdown').value = state.markdown; onMarkdownChanged(); renderAudits();
     });
     if ($('btn-redact-all')) $('btn-redact-all').addEventListener('click', () => {
