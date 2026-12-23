@@ -1,6 +1,7 @@
 //! Zero-cloud, strictly `127.0.0.1`-bound embedded Rust HTTP/1.1 Studio server.
 
 use heyho_core::error::{HeyHoError, Result};
+use heyho_core::fs_safe::{atomic_write, safe_join};
 use heyho_core::json::{parse_json, JsonValue};
 use heyho_core::lan_i18n::I18nCatalog;
 use heyho_core::vault::PrivacyPreflightScanner;
@@ -25,10 +26,12 @@ use heyho_formats::pptx::markdown_to_pptx_bytes;
 use heyho_formats::preflight::{calculate_kdp_spine, PaperStock};
 use heyho_formats::xlsx::{export_xlsx_bytes, spreadsheet_from_markdown_or_csv};
 use std::collections::BTreeMap;
+use std::fs;
 use std::io::{Read, Write};
 #[cfg(test)]
 use std::net::SocketAddr;
 use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
@@ -366,6 +369,68 @@ fn dispatch(method: &str, path: &str, body: &[u8]) -> (u16, &'static str, &'stat
                 JsonValue::Object(m).to_compact_string().into_bytes(),
             )
         }
+        ("GET", "/api/files/tree") => {
+            let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let tree = build_project_tree_json(&root, &root, 0);
+            (
+                200,
+                "OK",
+                "application/json; charset=utf-8",
+                tree.to_compact_string().into_bytes(),
+            )
+        }
+        ("POST", "/api/files/tree") => handle_json_body(body, |v| {
+            let root_str = v.get("root").and_then(JsonValue::as_str).unwrap_or(".");
+            let root = PathBuf::from(root_str);
+            if !root.is_dir() {
+                return Err(HeyHoError::InvalidFormat("project root directory does not exist".into()));
+            }
+            let tree = build_project_tree_json(&root, &root, 0);
+            Ok((
+                "application/json; charset=utf-8",
+                tree.to_compact_string().into_bytes(),
+            ))
+        }),
+        ("POST", "/api/files/read") => handle_json_body(body, |v| {
+            let root = PathBuf::from(v.get("root").and_then(JsonValue::as_str).unwrap_or("."));
+            let rel = v.get("path").and_then(JsonValue::as_str).unwrap_or("");
+            let target = safe_join(&root, rel)?;
+            let content = fs::read_to_string(&target)?;
+            let mut m = BTreeMap::new();
+            m.insert("path".into(), JsonValue::String(rel.to_string()));
+            m.insert("content".into(), JsonValue::String(content));
+            Ok((
+                "application/json; charset=utf-8",
+                JsonValue::Object(m).to_compact_string().into_bytes(),
+            ))
+        }),
+        ("POST", "/api/files/write") => handle_json_body(body, |v| {
+            let root = PathBuf::from(v.get("root").and_then(JsonValue::as_str).unwrap_or("."));
+            let rel = v.get("path").and_then(JsonValue::as_str).unwrap_or("");
+            let content = v.get("content").and_then(JsonValue::as_str).unwrap_or("");
+            let target = safe_join(&root, rel)?;
+            atomic_write(&target, content)?;
+            let mut m = BTreeMap::new();
+            m.insert("saved".into(), JsonValue::Bool(true));
+            m.insert("path".into(), JsonValue::String(rel.to_string()));
+            Ok((
+                "application/json; charset=utf-8",
+                JsonValue::Object(m).to_compact_string().into_bytes(),
+            ))
+        }),
+        ("POST", "/api/files/mkdir") => handle_json_body(body, |v| {
+            let root = PathBuf::from(v.get("root").and_then(JsonValue::as_str).unwrap_or("."));
+            let rel = v.get("path").and_then(JsonValue::as_str).unwrap_or("");
+            let target = safe_join(&root, rel)?;
+            fs::create_dir_all(&target)?;
+            let mut m = BTreeMap::new();
+            m.insert("created".into(), JsonValue::Bool(true));
+            m.insert("path".into(), JsonValue::String(rel.to_string()));
+            Ok((
+                "application/json; charset=utf-8",
+                JsonValue::Object(m).to_compact_string().into_bytes(),
+            ))
+        }),
         _ => (
             404,
             "Not Found",
@@ -373,6 +438,57 @@ fn dispatch(method: &str, path: &str, body: &[u8]) -> (u16, &'static str, &'stat
             br#"{"error":"endpoint not found"}"#.to_vec(),
         ),
     }
+}
+
+/// Recursively lists constituent project files & nested directories as JSON.
+pub fn build_project_tree_json(root: &Path, dir: &Path, depth: usize) -> JsonValue {
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    if depth <= 6 {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for ent in entries.flatten() {
+                let name = ent.file_name().to_string_lossy().to_string();
+                if name.starts_with('.')
+                    || matches!(name.as_str(), "target" | "node_modules" | "__pycache__")
+                {
+                    continue;
+                }
+                let path = ent.path();
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if path.is_dir() {
+                    let mut m = BTreeMap::new();
+                    m.insert("name".into(), JsonValue::String(name.clone()));
+                    m.insert("path".into(), JsonValue::String(rel));
+                    m.insert("kind".into(), JsonValue::String("dir".into()));
+                    m.insert("children".into(), build_project_tree_json(root, &path, depth + 1));
+                    dirs.push((name, JsonValue::Object(m)));
+                } else if path.is_file() {
+                    let ext = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let size = ent.metadata().map(|md| md.len()).unwrap_or(0);
+                    let mut m = BTreeMap::new();
+                    m.insert("name".into(), JsonValue::String(name.clone()));
+                    m.insert("path".into(), JsonValue::String(rel));
+                    m.insert("kind".into(), JsonValue::String("file".into()));
+                    m.insert("ext".into(), JsonValue::String(ext));
+                    m.insert("bytes".into(), JsonValue::Number(size as f64));
+                    files.push((name, JsonValue::Object(m)));
+                }
+            }
+        }
+    }
+    dirs.sort_by(|a, b| a.0.cmp(&b.0));
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut all: Vec<JsonValue> = dirs.into_iter().map(|(_, v)| v).collect();
+    all.extend(files.into_iter().map(|(_, v)| v));
+    JsonValue::Array(all)
 }
 
 fn handle_json_body<F>(body: &[u8], f: F) -> (u16, &'static str, &'static str, Vec<u8>)
@@ -592,5 +708,31 @@ mod tests {
         let (st_audit, _, _, body_audit) = dispatch("POST", "/api/audit", md_json);
         assert_eq!(st_audit, 200);
         assert!(String::from_utf8_lossy(&body_audit).contains(r#""passed":true"#));
+
+        // Project File Explorer REST API + path traversal jail check
+        let tmp = std::env::temp_dir().join("heyho_file_tree_test");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("chapters")).unwrap();
+        let root_str = tmp.to_string_lossy().replace('\\', "/");
+
+        let write_body = format!(r##"{{"root":"{root_str}","path":"chapters/ch1.md","content":"# Chapter 1"}}"##);
+        let (st_w, _, _, _) = dispatch("POST", "/api/files/write", write_body.as_bytes());
+        assert_eq!(st_w, 200);
+
+        let tree_body = format!(r#"{{"root":"{root_str}"}}"#);
+        let (st_t, _, _, body_t) = dispatch("POST", "/api/files/tree", tree_body.as_bytes());
+        assert_eq!(st_t, 200);
+        let tree_str = String::from_utf8_lossy(&body_t);
+        assert!(tree_str.contains("chapters/ch1.md"));
+
+        let read_body = format!(r#"{{"root":"{root_str}","path":"chapters/ch1.md"}}"#);
+        let (st_r, _, _, body_r) = dispatch("POST", "/api/files/read", read_body.as_bytes());
+        assert_eq!(st_r, 200);
+        assert!(String::from_utf8_lossy(&body_r).contains("# Chapter 1"));
+
+        let trav_body = format!(r#"{{"root":"{root_str}","path":"../etc/passwd"}}"#);
+        let (st_bad, _, _, _) = dispatch("POST", "/api/files/read", trav_body.as_bytes());
+        assert_eq!(st_bad, 422);
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

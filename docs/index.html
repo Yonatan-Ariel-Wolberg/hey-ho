@@ -313,10 +313,40 @@
   .ribbon-group:last-child { border-inline-end: 0; padding-inline-end: 0; }
   .ribbon-label { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--subtle); margin-inline-end: 2px; }
 
-  /* Main Workspace */
+  /* Main Workspace + Persistent Collapsible Project File Explorer Sidebar */
   .workspace {
     flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden;
   }
+  .file-explorer-sidebar {
+    width: 256px; flex-shrink: 0; display: flex; flex-direction: column;
+    background: var(--surface); border-inline-end: 1px solid var(--border);
+    min-height: 0; overflow: hidden; transition: width 0.16s ease;
+  }
+  .file-explorer-sidebar.collapsed { width: 0; border-inline-end: 0; }
+  .fe-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 8px 10px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+    font-size: 11.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .fe-tools {
+    display: flex; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--border); background: var(--bg);
+  }
+  .fe-tree { flex: 1; overflow: auto; padding: 6px 6px 12px 6px; font-size: 12.5px; }
+  .fe-dir-btn, .fe-file-btn {
+    width: 100%; border: 0; background: transparent; color: var(--text); text-align: start;
+    display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px;
+    cursor: pointer; font-size: 12.5px; line-height: 1.3;
+  }
+  .fe-dir-btn { font-weight: 700; color: var(--muted); }
+  .fe-dir-btn:hover, .fe-file-btn:hover { background: var(--surface-2); color: var(--text); }
+  .fe-file-btn.active { background: var(--accent-2-soft); color: var(--accent-2); font-weight: 600; }
+  .fe-children { padding-inline-start: 14px; border-inline-start: 1px dashed var(--border); margin-inline-start: 9px; }
+  .fe-children.collapsed { display: none; }
+  .fe-ext {
+    margin-inline-start: auto; font-family: var(--mono-font); font-size: 10px;
+    padding: 1px 5px; border-radius: 4px; background: var(--surface-2); color: var(--muted);
+  }
+  .workspace-panels { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
   .panel { display: none; flex: 1; min-height: 0; width: 100%; overflow: hidden; }
   .panel.active { display: flex; flex-direction: column; }
 
@@ -680,6 +710,10 @@
   </div>
 
   <div class="topbar-actions">
+    <button class="btn btn-sm" id="btn-toggle-files" title="Toggle Project File Explorer Side Panel">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+      <span data-i18n="btn_files">Files</span>
+    </button>
     <button class="btn btn-sm" id="btn-cmd-palette" title="Command Palette (Ctrl+K)">
       <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
       <span data-i18n="cmd_palette">Command</span> <span class="kbd">Ctrl+K</span>
@@ -930,6 +964,24 @@
 
 <!-- MAIN STUDIO WORKSPACE -->
 <main class="workspace" role="main">
+
+  <!-- COLLAPSIBLE PROJECT FILES & DIRECTORY TREE SIDE PANEL (OVERLEAF / VS CODE STYLE) -->
+  <aside class="file-explorer-sidebar" id="project-explorer-sidebar" aria-label="Project Files and Directories">
+    <div class="fe-head">
+      <span data-i18n="fe_title">Project Files</span>
+      <div style="display:flex;gap:3px;">
+        <button class="btn btn-sm btn-ghost" id="btn-fe-new-file" title="New file in project" style="padding:2px 6px;font-size:11px;">+ File</button>
+        <button class="btn btn-sm btn-ghost" id="btn-fe-new-dir" title="New directory in project" style="padding:2px 6px;font-size:11px;">+ Dir</button>
+        <button class="btn btn-sm btn-ghost" id="btn-fe-open-local" title="Open Local Project Folder" style="padding:2px 6px;font-size:11px;">Open</button>
+      </div>
+    </div>
+    <div class="fe-tools">
+      <input type="search" id="fe-filter-input" class="inp" style="width:100%;font-size:11.5px;padding:4px 8px;" placeholder="Filter files &amp; folders..." aria-label="Filter project files">
+    </div>
+    <div class="fe-tree" id="project-file-tree" role="tree" aria-label="Project directory hierarchy"></div>
+  </aside>
+
+  <div class="workspace-panels">
 
   <!-- 1. MARKDOWN SYNCED EDITOR -->
   <section class="panel active" id="panel-markdown" role="tabpanel">
@@ -1377,6 +1429,7 @@
     </div>
   </section>
 
+  </div><!-- /.workspace-panels -->
 </main>
 
 <!-- STATUS BAR -->
@@ -1808,7 +1861,7 @@ window.HeyHoData = (function () {
       preset_academic: 'Academic & LaTeX', preset_novel: 'Novel & Scrivener', preset_data: 'Data & Charts', preset_office: 'Office Suite', preset_full: 'Full Studio',
       tab_markdown: 'Markdown', tab_latex: 'LaTeX', tab_word: 'Word Canvas', tab_binder: 'Scrivener Binder', tab_preview: 'Live Preview',
       tab_data: 'Data & Charts', tab_mermaid: 'Mermaid SVG', tab_slides: 'Slide Deck', tab_bib: 'References', tab_audit: 'Quality & PHI',
-      btn_inline_code: 'Inline Code', btn_code_block: 'Code Block', btn_symbols: 'Symbols (350+)'
+      btn_inline_code: 'Inline Code', btn_code_block: 'Code Block', btn_symbols: 'Symbols (350+)', btn_files: 'Files', fe_title: 'Project Files'
     },
     es: {
       dir: 'ltr', badge_license: 'MIT O Apache-2.0', badge_offline: '100% Sin Conexión',
@@ -1820,7 +1873,7 @@ window.HeyHoData = (function () {
       preset_academic: 'Académico y LaTeX', preset_novel: 'Novela y Scrivener', preset_data: 'Datos y Gráficos', preset_office: 'Suite Ofimática', preset_full: 'Estudio Completo',
       tab_markdown: 'Markdown', tab_latex: 'LaTeX', tab_word: 'Lienzo Word', tab_binder: 'Carpeta Scrivener', tab_preview: 'Vista Previa',
       tab_data: 'Datos y Gráficos', tab_mermaid: 'Mermaid SVG', tab_slides: 'Diapositivas', tab_bib: 'Referencias', tab_audit: 'Calidad y PHI',
-      btn_inline_code: 'Código en Línea', btn_code_block: 'Bloque de Código', btn_symbols: 'Símbolos (350+)'
+      btn_inline_code: 'Código en Línea', btn_code_block: 'Bloque de Código', btn_symbols: 'Símbolos (350+)', btn_files: 'Archivos', fe_title: 'Archivos del Proyecto'
     },
     fr: {
       dir: 'ltr', badge_license: 'MIT OU Apache-2.0', badge_offline: '100% Hors Ligne',
@@ -1832,7 +1885,7 @@ window.HeyHoData = (function () {
       preset_academic: 'Académique & LaTeX', preset_novel: 'Roman & Scrivener', preset_data: 'Données & Graphiques', preset_office: 'Suite Bureautique', preset_full: 'Studio Complet',
       tab_markdown: 'Markdown', tab_latex: 'LaTeX', tab_word: 'Canvas Word', tab_binder: 'Classeur Scrivener', tab_preview: 'Aperçu Direct',
       tab_data: 'Données & Graphiques', tab_mermaid: 'Mermaid SVG', tab_slides: 'Diaporama', tab_bib: 'Références', tab_audit: 'Qualité & PHI',
-      btn_inline_code: 'Code en Ligne', btn_code_block: 'Bloc de Code', btn_symbols: 'Symboles (350+)'
+      btn_inline_code: 'Code en Ligne', btn_code_block: 'Bloc de Code', btn_symbols: 'Symboles (350+)', btn_files: 'Fichiers', fe_title: 'Fichiers du Projet'
     },
     de: {
       dir: 'ltr', badge_license: 'MIT ODER Apache-2.0', badge_offline: '100% Offline',
@@ -1844,7 +1897,7 @@ window.HeyHoData = (function () {
       preset_academic: 'Akademisch & LaTeX', preset_novel: 'Roman & Scrivener', preset_data: 'Daten & Diagramme', preset_office: 'Office-Suite', preset_full: 'Vollstudio',
       tab_markdown: 'Markdown', tab_latex: 'LaTeX', tab_word: 'Word-Seiten', tab_binder: 'Scrivener-Ordner', tab_preview: 'Live-Vorschau',
       tab_data: 'Daten & Diagramme', tab_mermaid: 'Mermaid SVG', tab_slides: 'Folien', tab_bib: 'Literatur', tab_audit: 'Qualität & PHI',
-      btn_inline_code: 'Inline-Code', btn_code_block: 'Codeblock', btn_symbols: 'Symbole (350+)'
+      btn_inline_code: 'Inline-Code', btn_code_block: 'Codeblock', btn_symbols: 'Symbole (350+)', btn_files: 'Dateien', fe_title: 'Projektdateien'
     },
     ar: {
       dir: 'rtl', badge_license: 'MIT أو Apache-2.0', badge_offline: '100% دون اتصال',
@@ -1856,7 +1909,7 @@ window.HeyHoData = (function () {
       preset_academic: 'أكاديمي وLaTeX', preset_novel: 'رواية وScrivener', preset_data: 'بيانات ومخططات', preset_office: 'حزمة مكتبية', preset_full: 'الاستوديو الكامل',
       tab_markdown: 'Markdown', tab_latex: 'LaTeX', tab_word: 'صفحات Word', tab_binder: 'مجلد Scrivener', tab_preview: 'معاينة فورية',
       tab_data: 'بيانات ومخططات', tab_mermaid: 'مخططات Mermaid', tab_slides: 'شرائح العرض', tab_bib: 'المراجع', tab_audit: 'الجودة والخصوصية',
-      btn_inline_code: 'شيفرة مضمّنة', btn_code_block: 'كتلة شيفرة', btn_symbols: 'الرموز (350+)'
+      btn_inline_code: 'شيفرة مضمّنة', btn_code_block: 'كتلة شيفرة', btn_symbols: 'الرموز (350+)', btn_files: 'الملفات', fe_title: 'ملفات المشروع'
     },
     he: {
       dir: 'rtl', badge_license: 'MIT או Apache-2.0', badge_offline: '100% לא מקוון',
@@ -1868,7 +1921,7 @@ window.HeyHoData = (function () {
       preset_academic: 'אקדמי ו-LaTeX', preset_novel: 'ספרות ו-Scrivener', preset_data: 'נתונים ותרשימים', preset_office: 'חבילה משרדית', preset_full: 'סטודיו מלא',
       tab_markdown: 'Markdown', tab_latex: 'LaTeX', tab_word: 'דפי Word', tab_binder: 'קלסר Scrivener', tab_preview: 'תצוגה מקדימה',
       tab_data: 'נתונים ותרשימים', tab_mermaid: 'תרשימי Mermaid', tab_slides: 'מצגת', tab_bib: 'ביבליוגרפיה', tab_audit: 'איכות ופרטיות',
-      btn_inline_code: 'קוד מוטבע', btn_code_block: 'בלוק קוד', btn_symbols: 'סמלים (350+)'
+      btn_inline_code: 'קוד מוטבע', btn_code_block: 'בלוק קוד', btn_symbols: 'סמלים (350+)', btn_files: 'קבצים', fe_title: 'קובצי הפרויקט'
     }
   };
 
@@ -3574,7 +3627,35 @@ window.HH_APP = (function () {
     markdown: CAT.STARTER_MARKDOWN,
     csv: CAT.STARTER_CSV,
     bibtex: CAT.STARTER_BIBTEX,
-    mermaid: CAT.MERMAID_PRESETS.flowchart
+    mermaid: CAT.MERMAID_PRESETS.flowchart,
+    activeFilePath: 'chapters/ch1_introduction.md',
+    collapsedDirs: {},
+    projectTree: [
+      { name: 'main.tex', path: 'main.tex', kind: 'file', ext: 'tex', content: '\\documentclass[11pt,a4paper]{report}\n\\usepackage{booktabs,hyperref,listings}\n\\begin{document}\n\\input{frontmatter/abstract.tex}\n\\input{chapters/ch1_introduction.md}\n\\end{document}\n' },
+      { name: 'preamble.tex', path: 'preamble.tex', kind: 'file', ext: 'tex', content: '% Hey-Ho Publication Preamble (SIL OFL 1.1)\n\\usepackage{amsmath,amssymb,graphicx,pdflscape,diagbox}\n' },
+      { name: 'frontmatter', path: 'frontmatter', kind: 'dir', children: [
+        { name: 'titlepage.tex', path: 'frontmatter/titlepage.tex', kind: 'file', ext: 'tex', content: '\\begin{titlepage}\n\\centering\\LARGE\\textbf{Hey-Ho Pure-Rust Manuscript}\n\\end{titlepage}\n' },
+        { name: 'abstract.tex', path: 'frontmatter/abstract.tex', kind: 'file', ext: 'tex', content: '\\chapter*{Abstract}\nZero-dependency pure-Rust offline publishing suite.\n' }
+      ]},
+      { name: 'chapters', path: 'chapters', kind: 'dir', children: [
+        { name: 'ch1_introduction.md', path: 'chapters/ch1_introduction.md', kind: 'file', ext: 'md', content: CAT.STARTER_MARKDOWN },
+        { name: 'ch2_methods.md', path: 'chapters/ch2_methods.md', kind: 'file', ext: 'md', content: '<!-- section:orientation landscape -->\n# Chapter 2: Empirical Methods\n\nAll tables and figures compile 100% offline.\n' },
+        { name: 'ch3_results.md', path: 'chapters/ch3_results.md', kind: 'file', ext: 'md', content: '# Chapter 3: Verified Results\n\nEnsemble consensus reaches F1 = 0.939 across benchmark cohorts.\n' }
+      ]},
+      { name: 'appendices', path: 'appendices', kind: 'dir', children: [
+        { name: 'appendix_a_ethics.tex', path: 'appendices/appendix_a_ethics.tex', kind: 'file', ext: 'tex', content: '\\chapter{Ethics Clearance}\nProtocol verified with zero PHI exposure.\n' },
+        { name: 'appendix_c_tables.tex', path: 'appendices/appendix_c_tables.tex', kind: 'file', ext: 'tex', content: '\\chapter{Supplementary Benchmark Tables}\n% 100% database-verified Booktabs tables.\n' }
+      ]},
+      { name: 'data', path: 'data', kind: 'dir', children: [
+        { name: 'benchmarks.csv', path: 'data/benchmarks.csv', kind: 'file', ext: 'csv', content: CAT.STARTER_CSV }
+      ]},
+      { name: 'diagrams', path: 'diagrams', kind: 'dir', children: [
+        { name: 'pipeline.mmd', path: 'diagrams/pipeline.mmd', kind: 'file', ext: 'mmd', content: CAT.MERMAID_PRESETS.flowchart }
+      ]},
+      { name: 'references', path: 'references', kind: 'dir', children: [
+        { name: 'library.bib', path: 'references/library.bib', kind: 'file', ext: 'bib', content: CAT.STARTER_BIBTEX }
+      ]}
+    ]
   };
 
   const $ = (id) => document.getElementById(id);
@@ -4115,6 +4196,13 @@ window.HH_APP = (function () {
     applyLocale(prevLoc);
     check('Live 6-Locale i18n/RTL (>= 60 DOM elements)', i18nAllOk, Object.keys(locStats).map(k => k + ':' + locStats[k]).join(', '));
 
+    renderProjectFileTree();
+    const feCount = countTreeFiles(state.projectTree);
+    const feDirs = countTreeDirs(state.projectTree);
+    const feRendered = ($('project-file-tree') && $('project-file-tree').innerHTML.includes('chapters/ch1_introduction.md')) &&
+      ($('project-file-tree') && $('project-file-tree').innerHTML.includes('frontmatter/abstract.tex'));
+    check('Project Files & Nested Directory Tree Side Panel', feDirs >= 5 && feCount >= 10 && feRendered, feDirs + ' dirs, ' + feCount + ' files');
+
     const passed = checks.filter(c => c.pass).length;
     if ($('diag-summary')) {
       $('diag-summary').innerHTML =
@@ -4128,6 +4216,102 @@ window.HH_APP = (function () {
       ).join('');
     }
     return { passed, total: checks.length, checks };
+  }
+
+  function countTreeFiles(nodes) {
+    let n = 0;
+    for (const nd of nodes || []) {
+      if (nd.kind === 'dir') n += countTreeFiles(nd.children);
+      else n += 1;
+    }
+    return n;
+  }
+
+  function countTreeDirs(nodes) {
+    let n = 0;
+    for (const nd of nodes || []) {
+      if (nd.kind === 'dir') n += 1 + countTreeDirs(nd.children);
+    }
+    return n;
+  }
+
+  function findFileInTree(nodes, path) {
+    for (const nd of nodes || []) {
+      if (nd.kind === 'file' && nd.path === path) return nd;
+      if (nd.kind === 'dir') {
+        const hit = findFileInTree(nd.children, path);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+
+  function openProjectFile(path) {
+    const node = findFileInTree(state.projectTree, path);
+    if (!node) return false;
+    state.activeFilePath = node.path;
+    const ext = (node.ext || '').toLowerCase();
+    if (ext === 'tex') {
+      if ($('ed-latex')) $('ed-latex').value = node.content || '';
+      activateTab('latex');
+    } else if (ext === 'csv' || ext === 'tsv') {
+      state.csv = node.content || '';
+      if ($('ed-csv')) $('ed-csv').value = state.csv;
+      activateTab('data');
+    } else if (ext === 'mmd') {
+      state.mermaid = node.content || '';
+      if ($('ed-mermaid')) $('ed-mermaid').value = state.mermaid;
+      activateTab('mermaid');
+    } else if (ext === 'bib') {
+      state.bibtex = node.content || '';
+      if ($('ed-bibtex')) $('ed-bibtex').value = state.bibtex;
+      activateTab('bib');
+    } else {
+      state.markdown = node.content || '';
+      if ($('ed-markdown')) $('ed-markdown').value = state.markdown;
+      onMarkdownChanged();
+      activateTab('markdown');
+    }
+    renderProjectFileTree();
+    toast('Opened ' + node.path);
+    return true;
+  }
+
+  function renderProjectFileTree() {
+    const container = $('project-file-tree');
+    if (!container) return;
+    const q = (($('fe-filter-input') && $('fe-filter-input').value) || '').trim().toLowerCase();
+    function renderNodes(nodes) {
+      let html = '';
+      for (const nd of nodes || []) {
+        if (nd.kind === 'dir') {
+          const childHtml = renderNodes(nd.children);
+          if (q && !childHtml && !nd.name.toLowerCase().includes(q)) continue;
+          const isCol = !!state.collapsedDirs[nd.path] && !q;
+          html += '<div class="fe-dir-wrap" role="treeitem" aria-expanded="' + (!isCol) + '">' +
+            '<button type="button" class="fe-dir-btn" data-fe-dir="' + ENG.escHtml(nd.path) + '">' +
+            '<span>' + (isCol ? '▸' : '▾') + '</span><span>' + ENG.escHtml(nd.name) + '/</span></button>' +
+            '<div class="fe-children' + (isCol ? ' collapsed' : '') + '">' + childHtml + '</div></div>';
+        } else {
+          if (q && !nd.path.toLowerCase().includes(q) && !nd.name.toLowerCase().includes(q)) continue;
+          const act = nd.path === state.activeFilePath ? ' active' : '';
+          html += '<button type="button" class="fe-file-btn' + act + '" role="treeitem" data-fe-file="' + ENG.escHtml(nd.path) + '">' +
+            '<span>' + ENG.escHtml(nd.name) + '</span><span class="fe-ext">.' + ENG.escHtml(nd.ext || 'txt') + '</span></button>';
+        }
+      }
+      return html;
+    }
+    container.innerHTML = renderNodes(state.projectTree) || '<div style="padding:8px;color:var(--muted);font-size:11.5px;">No matching files.</div>';
+    container.querySelectorAll('[data-fe-dir]').forEach(b => {
+      b.addEventListener('click', () => {
+        const dp = b.getAttribute('data-fe-dir');
+        state.collapsedDirs[dp] = !state.collapsedDirs[dp];
+        renderProjectFileTree();
+      });
+    });
+    container.querySelectorAll('[data-fe-file]').forEach(b => {
+      b.addEventListener('click', () => openProjectFile(b.getAttribute('data-fe-file')));
+    });
   }
 
   function wireCommandPalette() {
@@ -4384,18 +4568,72 @@ window.HH_APP = (function () {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
 
+    if ($('btn-toggle-files')) $('btn-toggle-files').addEventListener('click', () => {
+      if ($('project-explorer-sidebar')) $('project-explorer-sidebar').classList.toggle('collapsed');
+    });
+    if ($('fe-filter-input')) $('fe-filter-input').addEventListener('input', renderProjectFileTree);
+    if ($('btn-fe-new-file')) $('btn-fe-new-file').addEventListener('click', () => {
+      const idx = countTreeFiles(state.projectTree) + 1;
+      const fname = 'section_' + idx + '.md';
+      const chDir = state.projectTree.find(n => n.kind === 'dir' && n.name === 'chapters');
+      const node = { name: fname, path: 'chapters/' + fname, kind: 'file', ext: 'md', content: '# Section ' + idx + '\n\nNew project file.\n' };
+      if (chDir) chDir.children.push(node); else state.projectTree.push(node);
+      openProjectFile(node.path);
+    });
+    if ($('btn-fe-new-dir')) $('btn-fe-new-dir').addEventListener('click', () => {
+      const idx = countTreeDirs(state.projectTree) + 1;
+      const dname = 'folder_' + idx;
+      state.projectTree.push({ name: dname, path: dname, kind: 'dir', children: [] });
+      renderProjectFileTree();
+      toast('Created directory ' + dname + '/');
+    });
+    if ($('btn-fe-open-local')) $('btn-fe-open-local').addEventListener('click', async () => {
+      if (typeof window.showDirectoryPicker !== 'function') {
+        toast('Directory picker requires Chromium; virtual project tree active.');
+        return;
+      }
+      try {
+        const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+        async function walk(handle, prefix, depth) {
+          if (depth > 4) return [];
+          const out = [];
+          for await (const [name, entry] of handle.entries()) {
+            if (name.startsWith('.') || name === 'node_modules' || name === 'target') continue;
+            const p = prefix ? (prefix + '/' + name) : name;
+            if (entry.kind === 'directory') {
+              out.push({ name, path: p, kind: 'dir', children: await walk(entry, p, depth + 1) });
+            } else {
+              const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : 'txt';
+              let content = '';
+              if (['md', 'tex', 'txt', 'csv', 'tsv', 'bib', 'mmd', 'json', 'rs', 'py'].includes(ext)) {
+                try { const f = await entry.getFile(); if (f.size < 512 * 1024) content = await f.text(); } catch (_) {}
+              }
+              out.push({ name, path: p, kind: 'file', ext, content });
+            }
+          }
+          out.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : (a.kind === 'dir' ? -1 : 1)));
+          return out;
+        }
+        state.projectTree = await walk(dirHandle, '', 0);
+        state.collapsedDirs = {};
+        renderProjectFileTree();
+        toast('Loaded local folder: ' + dirHandle.name);
+      } catch (_) {}
+    });
+
     wireCommandPalette();
     applyTheme('light');
     applyLocale('en');
     applyFontTypography();
     applyPreset('academic');
+    renderProjectFileTree();
     onMarkdownChanged();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 
-  return { state, applyTheme, applyLocale, applyPreset, activateTab, runSelfDiagnostics, triggerExport };
+  return { state, applyTheme, applyLocale, applyPreset, activateTab, openProjectFile, renderProjectFileTree, runSelfDiagnostics, triggerExport };
 })();
 </script>
 </body>
