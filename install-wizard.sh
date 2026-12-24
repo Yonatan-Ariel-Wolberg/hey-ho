@@ -348,13 +348,13 @@ else
   local_url="https://raw.githubusercontent.com/${WIZ_REPO}/main/docs/install.sh"
   log "Downloading installer from ${local_url}..."
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 2 -- "$local_url" -o "$INSTALLER_SCRIPT"
+    curl -fsSL --retry 2 -o "$INSTALLER_SCRIPT" -- "$local_url"
   elif command -v wget >/dev/null 2>&1; then
     wget -qO "$INSTALLER_SCRIPT" -- "$local_url"
   else
     fail "Neither local install.sh nor curl/wget is available."
   fi
-  chmod 0755 -- "$INSTALLER_SCRIPT"
+  chmod -- 0755 "$INSTALLER_SCRIPT"
 fi
 
 INSTALL_ARGS=(--prefix "$WIZ_PREFIX" --version "$WIZ_VERSION" --repo "$WIZ_REPO" --yes)
@@ -376,7 +376,7 @@ if [[ "$WIZ_PASSWORD_GATE" == "1" ]]; then
     log "[dry-run] Would write CipherGate Password Gate defaults -> ${SECURITY_CFG}"
   else
     mkdir -p -- "$CONFIG_DIR"
-    chmod 0700 -- "$CONFIG_DIR" 2>/dev/null || true
+    chmod -- 0700 "$CONFIG_DIR" 2>/dev/null || true
     cat > "$SECURITY_CFG" <<'EOF'
 {
   "schema_version": 1,
@@ -389,7 +389,7 @@ if [[ "$WIZ_PASSWORD_GATE" == "1" ]]; then
   "shieldscan_preflight": true
 }
 EOF
-    chmod 0600 -- "$SECURITY_CFG" 2>/dev/null || true
+    chmod -- 0600 "$SECURITY_CFG" 2>/dev/null || true
     log "Wrote CipherGate Password Gate policy defaults -> ${SECURITY_CFG}"
   fi
 fi

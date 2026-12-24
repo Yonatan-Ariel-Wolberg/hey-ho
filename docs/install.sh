@@ -123,8 +123,13 @@ validate_safe_path() {
 
 # POSIX-safe single-quote escaping: replaces every ' with '\'' and wraps in '...'
 sh_sq() {
-  local s="$1"
-  printf "'%s'" "${s//\'/\'\\\'\'}"
+  local s="$1" out="" head="" q="'"
+  while [[ "$s" == *"$q"* ]]; do
+    head="${s%%"$q"*}"
+    out="${out}${head}'\\''"
+    s="${s#*"$q"}"
+  done
+  printf "'%s%s'" "$out" "$s"
 }
 
 # FreeDesktop .desktop Exec= double-quoted argument escaping
@@ -221,7 +226,7 @@ download_file() {
   local url="$1"
   local dest="$2"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 2 -- "$url" -o "$dest"
+    curl -fsSL --retry 2 -o "$dest" -- "$url"
   elif command -v wget >/dev/null 2>&1; then
     wget -qO "$dest" -- "$url"
   else
@@ -258,7 +263,7 @@ install_binary() {
   mkdir -p -- "$bin_dir"
   local tmp_dest="${bin_dir}/.hey-ho.tmp.$$"
   cp -- "$src" "$tmp_dest"
-  chmod 0755 -- "$tmp_dest"
+  chmod -- 0755 "$tmp_dest"
   mv -f -- "$tmp_dest" "${bin_dir}/hey-ho"
   log "Installed binary -> ${bin_dir}/hey-ho"
 }
@@ -385,7 +390,7 @@ rm -rf -- "${PREFIX}/share/hey-ho"
 printf '[hey-ho] Removed hey-ho from %s\n' "$PREFIX"
 FALLBACK_EOF
   fi
-  chmod 0755 -- "$uninst_path"
+  chmod -- 0755 "$uninst_path"
 
   local sq_uninst sq_prefix
   sq_uninst="$(sh_sq "$uninst_path")"
@@ -394,7 +399,7 @@ FALLBACK_EOF
 #!/usr/bin/env bash
 exec ${sq_uninst} --prefix ${sq_prefix} "\$@"
 EOF
-  chmod 0755 -- "$bin_link"
+  chmod -- 0755 "$bin_link"
   log "Installed offline uninstaller -> ${bin_link}"
 }
 
@@ -492,7 +497,7 @@ EOF
 #!/usr/bin/env bash
 exec ${sq_bin} serve --port 0
 EOF
-    chmod 0755 -- "$HEYHO_LAUNCHER"
+    chmod -- 0755 "$HEYHO_LAUNCHER"
     log "Installed macOS launcher -> ${HEYHO_LAUNCHER}"
   fi
 }

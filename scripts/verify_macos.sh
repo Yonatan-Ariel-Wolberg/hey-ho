@@ -69,8 +69,13 @@ fail() {
 }
 
 sh_sq() {
-  local s="$1"
-  printf "'%s'" "${s//\'/\'\\\'\'}"
+  local s="$1" out="" head="" q="'"
+  while [[ "$s" == *"$q"* ]]; do
+    head="${s%%"$q"*}"
+    out="${out}${head}'\\''"
+    s="${s#*"$q"}"
+  done
+  printf "'%s%s'" "$out" "$s"
 }
 
 normalize_os() {
@@ -142,7 +147,7 @@ verify_macos_command_launcher() {
 
   grep -Fq 'Hey-Ho.command' "$installer" || fail "install.sh missing macOS Hey-Ho.command launcher branch"
   grep -Fq 'Darwin' "$installer" || fail "install.sh missing Darwin OS detection branch"
-  grep -Fq 'chmod 0755' "$installer" || fail "install.sh missing executable chmod 0755 on launcher"
+  grep -Eq 'chmod (-- )?0755' "$installer" || fail "install.sh missing executable chmod 0755 on launcher"
 
   # Synthesize a macOS .command launcher with tricky spaces & apostrophe in path to prove quoting safety
   local tricky_prefix="${WORKDIR}/User's Apps/Hey Ho"
@@ -154,7 +159,7 @@ verify_macos_command_launcher() {
 #!/usr/bin/env bash
 exec ${sq_bin} serve --port 0
 EOF
-  chmod 0755 -- "$launcher"
+  chmod -- 0755 "$launcher"
 
   [[ -x "$launcher" ]] || fail "Synthesized .command launcher is not executable"
   bash -n "$launcher" || fail "Synthesized .command launcher failed bash -n syntax validation"

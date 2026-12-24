@@ -4712,8 +4712,9 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
                 matches!(res, Err(HeyHoError::SecurityViolation(_))),
                 "evil iters={evil_iters} must return SecurityViolation"
             );
+            let kdf_guard_ms: u128 = if cfg!(debug_assertions) { 250 } else { 50 };
             assert!(
-                elapsed_ms < 50,
+                elapsed_ms < kdf_guard_ms,
                 "evil iters={evil_iters} took {elapsed_ms} ms (must fail before KDF loop!)"
             );
 

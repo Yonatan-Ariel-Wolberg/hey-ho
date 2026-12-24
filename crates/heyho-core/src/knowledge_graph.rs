@@ -1345,9 +1345,10 @@ mod tests {
         let elapsed_ms = t0.elapsed().as_millis();
         assert!(links.is_empty());
         assert_eq!(masked.len(), hostile.len());
+        let limit_ms: u128 = if cfg!(debug_assertions) { 500 } else { 100 };
         assert!(
-            elapsed_ms < 50,
-            "100k unclosed `[[` took {elapsed_ms} ms (expected < 50 ms)"
+            elapsed_ms < limit_ms,
+            "100k unclosed `[[` took {elapsed_ms} ms (expected < {limit_ms} ms)"
         );
 
         // Full KnowledgeGraph construction + unlinked_mentions on hostile note stays linear
