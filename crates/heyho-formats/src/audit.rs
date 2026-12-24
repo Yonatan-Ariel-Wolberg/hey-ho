@@ -260,32 +260,43 @@ pub fn audit_docx(docx_bytes: &[u8], reference_markdown: Option<&str>) -> AuditR
     // Per-table structural DXA & pagination verification
     let table_count = imported.table_count();
     let tables_xml = extract_top_level_tables(&doc_xml);
-    for (idx, tbl_xml) in tables_xml.iter().enumerate() {
-        let t_num = idx + 1;
+    let mut data_table_num = 0usize;
+    for tbl_xml in &tables_xml {
+        // 1-row borderless equation alignment frames (`heyho-equation-layout`) are NOT data
+        // tables and have no repeating column header row; still enforce DXA width/grid/cantSplit.
+        let is_eq_layout = tbl_xml.contains(r#"<w:tblDescription w:val="heyho-equation-layout"/>"#);
+        let label = if is_eq_layout {
+            "Equation layout table".to_string()
+        } else {
+            data_table_num += 1;
+            format!("Table {data_table_num}")
+        };
         if !tbl_xml.contains("<w:tblW ") {
             issues.push(AuditIssue {
                 severity: "ERROR".into(),
                 code: "TBL_MISSING_WIDTH".into(),
-                message: format!("Table {t_num} missing explicit DXA <w:tblW>"),
+                message: format!("{label} missing explicit DXA <w:tblW>"),
             });
         }
         if !tbl_xml.contains("<w:tblGrid>") {
             issues.push(AuditIssue {
                 severity: "ERROR".into(),
                 code: "TBL_MISSING_GRID".into(),
-                message: format!("Table {t_num} missing explicit <w:tblGrid>"),
+                message: format!("{label} missing explicit <w:tblGrid>"),
             });
         }
-        let has_hdr_repeat = tbl_xml.contains("<w:tblHeader/>")
-            || tbl_xml.contains(r#"<w:tblHeader w:val="true"/>"#)
-            || tbl_xml.contains(r#"<w:tblHeader w:val="1"/>"#)
-            || tbl_xml.contains("<w:tblHeader ");
-        if !has_hdr_repeat {
-            issues.push(AuditIssue {
-                severity: "WARN".into(),
-                code: "TBL_MISSING_HEADER_REPEAT".into(),
-                message: format!("Table {t_num} missing <w:tblHeader/> repeat-header flag"),
-            });
+        if !is_eq_layout {
+            let has_hdr_repeat = tbl_xml.contains("<w:tblHeader/>")
+                || tbl_xml.contains(r#"<w:tblHeader w:val="true"/>"#)
+                || tbl_xml.contains(r#"<w:tblHeader w:val="1"/>"#)
+                || tbl_xml.contains("<w:tblHeader ");
+            if !has_hdr_repeat {
+                issues.push(AuditIssue {
+                    severity: "WARN".into(),
+                    code: "TBL_MISSING_HEADER_REPEAT".into(),
+                    message: format!("{label} missing <w:tblHeader/> repeat-header flag"),
+                });
+            }
         }
         let has_cant_split = tbl_xml.contains("<w:cantSplit/>")
             || tbl_xml.contains(r#"<w:cantSplit w:val="true"/>"#)
@@ -295,7 +306,7 @@ pub fn audit_docx(docx_bytes: &[u8], reference_markdown: Option<&str>) -> AuditR
             issues.push(AuditIssue {
                 severity: "WARN".into(),
                 code: "TBL_MISSING_CANT_SPLIT".into(),
-                message: format!("Table {t_num} missing <w:cantSplit/> row pagination guard"),
+                message: format!("{label} missing <w:cantSplit/> row pagination guard"),
             });
         }
     }
@@ -427,5 +438,19 @@ mod tests {
             .issues
             .iter()
             .any(|i| i.code == "WORD_PARITY_DRIFT"));
+    }
+
+    #[test]
+    fn auditor_reports_zero_warnings_on_numbered_equation_layout_and_booktabs_tables() {
+        let md = "# Equations & Tables\n\n$$\n\\begin{equation}\nE = mc^2 \\tag{1.1}\n\\end{equation}\n$$\n\n| Metric | Value |\n|---|---|\n| MCC | 0.88 |\n";
+        let bytes = markdown_to_docx_bytes(md, &DocxOptions::default()).unwrap();
+        let report = audit_docx(&bytes, None);
+        assert!(report.passed, "unexpected issues: {:?}", report.issues);
+        assert!(
+            report.issues.is_empty(),
+            "expected zero errors and zero TBL_MISSING_HEADER_REPEAT warnings, got: {:?}",
+            report.issues
+        );
+        assert_eq!(report.table_count, 1);
     }
 }

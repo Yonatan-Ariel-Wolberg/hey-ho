@@ -746,6 +746,65 @@ fn is_figure_extension(ext: &str) -> bool {
     )
 }
 
+fn is_allowlisted_zip_dot_entry(rel: &str) -> bool {
+    let mut segs = rel.split('/');
+    match segs.next() {
+        Some(".texmf") => {
+            let rest: Vec<&str> = segs.collect();
+            !rest.is_empty() && rest.iter().all(|s| !s.is_empty() && !s.starts_with('.'))
+        }
+        _ => false,
+    }
+}
+
+/// Scans staged `.tex`/`.ltx` files inside `stage_dir` and collects all safe relative
+/// `images/...` paths referenced by `\includegraphics` so `--figures-dir` overlays can mirror
+/// matching figures (e.g. `images/wits-logo.png`) cleanly into `stage_dir/images/`.
+fn collect_referenced_image_paths(stage_dir: &Path, existing_files: &[PathBuf]) -> Vec<String> {
+    let mut refs = Vec::new();
+    for rel in existing_files {
+        let is_tex = rel
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("tex") || e.eq_ignore_ascii_case("ltx"));
+        if !is_tex {
+            continue;
+        }
+        let Ok(path) = safe_join(stage_dir, rel) else {
+            continue;
+        };
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || meta.file_type().is_symlink() {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
+        for line in raw.lines() {
+            let clean = strip_tex_comment(line);
+            let mut pos = 0usize;
+            while let Some(found) = clean[pos..].find("\\includegraphics") {
+                let start = pos + found + "\\includegraphics".len();
+                let after_opt = strip_leading_opt_bracket(&clean[start..]);
+                if let Some((arg, consumed)) = read_balanced_braces(after_opt, 0) {
+                    if let Ok(norm) = normalize_rel_path(arg.trim()) {
+                        if norm.starts_with("images/") && !refs.contains(&norm) {
+                            refs.push(norm);
+                        }
+                    }
+                    let offset_in_clean = clean.len() - after_opt.len() + consumed;
+                    pos = offset_in_clean.min(clean.len());
+                } else {
+                    pos = start;
+                }
+            }
+        }
+    }
+    refs
+}
+
 /// Copies a read-only `.tex` directory, `.tex` file's parent project, or `.zip` bundle into
 /// a disposable temporary staging directory, and optionally overlays matching reproduced
 /// figures (`figures_dir`) and `.tex` tables (`tables_dir`) ONLY into the staging copy.
@@ -754,6 +813,20 @@ pub fn stage_overleaf_readonly_with_overlays(
     source: &Path,
     figures_dir: Option<&Path>,
     tables_dir: Option<&Path>,
+) -> Result<StagedOverleafWorkspace> {
+    stage_overleaf_readonly_with_overlays_and_texmf(source, figures_dir, tables_dir, None)
+}
+
+/// Copies a read-only `.tex` directory, `.tex` file's parent project, or `.zip` bundle into
+/// a disposable temporary staging directory, preserving ONLY the allowlisted `.texmf/`
+/// directory (while still blocking `.git`, `.heyho-gate.json`, `.env`, `.ssh`, and all other
+/// hidden dot-files/dot-dirs for R4-07 security), and optionally overlaying `--figures-dir`,
+/// `--tables-dir`, and `--texmf-dir` strictly inside the staging copy.
+pub fn stage_overleaf_readonly_with_overlays_and_texmf(
+    source: &Path,
+    figures_dir: Option<&Path>,
+    tables_dir: Option<&Path>,
+    texmf_dir: Option<&Path>,
 ) -> Result<StagedOverleafWorkspace> {
     let seq = STAGE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
@@ -790,6 +863,12 @@ pub fn stage_overleaf_readonly_with_overlays(
                 }
                 let stripped = strip_single_zip_prefix(raw_files);
                 for (rel, data) in stripped {
+                    // R4-07 security gate: block ALL hidden dot-entries (`.git`, `.heyho-gate.json`,
+                    // `.env`, `.ssh`, etc.) except the explicitly allowlisted `.texmf/` package tree.
+                    let has_dot = rel.split('/').any(|seg| seg.starts_with('.'));
+                    if has_dot && !is_allowlisted_zip_dot_entry(&rel) {
+                        continue;
+                    }
                     let dst = safe_join(&stage_dir, &rel)?;
                     atomic_write_bytes(&dst, &data)?;
                 }
@@ -815,14 +894,54 @@ pub fn stage_overleaf_readonly_with_overlays(
         )));
     }
 
+    // Optional read-only `--texmf-dir` overlay -> `stage_dir/.texmf/` (strictly blocking symlinks/dotfiles).
+    if let Some(txdir) = texmf_dir {
+        if !txdir.is_dir() {
+            return Err(HeyHoError::NotFound(format!(
+                "--texmf-dir does not exist or is not a directory: {}",
+                txdir.display()
+            )));
+        }
+        let canon_txdir = fs::canonicalize(txdir)?;
+        let mut tx_rels = Vec::new();
+        collect_relative_files_strict_overlays(&canon_txdir, &canon_txdir, &mut tx_rels)?;
+        let tx_stage_dir = stage_dir.join(".texmf");
+        fs::create_dir_all(&tx_stage_dir)?;
+        for rel in tx_rels {
+            let src_file = safe_join(&canon_txdir, &rel)?;
+            let data = fs::read(&src_file)?;
+            let dst = safe_join(&tx_stage_dir, &rel)?;
+            atomic_write_bytes(&dst, &data)?;
+        }
+        // Also support passing a parent directory containing a regular `.texmf/` child directory.
+        let nested_texmf = canon_txdir.join(".texmf");
+        if let Ok(meta) = fs::symlink_metadata(&nested_texmf) {
+            if !meta.file_type().is_symlink() && meta.is_dir() {
+                let mut nested_rels = Vec::new();
+                collect_relative_files_strict_overlays(
+                    &nested_texmf,
+                    &nested_texmf,
+                    &mut nested_rels,
+                )?;
+                for rel in nested_rels {
+                    let src_file = safe_join(&nested_texmf, &rel)?;
+                    let data = fs::read(&src_file)?;
+                    let dst = safe_join(&tx_stage_dir, &rel)?;
+                    atomic_write_bytes(&dst, &data)?;
+                }
+            }
+        }
+    }
+
     let mut existing_files = Vec::new();
     collect_relative_files(&stage_dir, &stage_dir, &mut existing_files)?;
     existing_files.sort();
+    let referenced_image_paths = collect_referenced_image_paths(&stage_dir, &existing_files);
 
     let mut overlaid_figures = Vec::new();
     let mut overlaid_tables = Vec::new();
 
-    // 1. Read-only figures overlay -> stage_dir/figures/ (+ matching stem/filename paths in stage_dir)
+    // 1. Read-only figures overlay -> stage_dir/figures/ (+ matching stem/filename paths & referenced `images/<fname>` in stage_dir)
     if let Some(fdir) = figures_dir {
         if !fdir.is_dir() {
             return Err(HeyHoError::NotFound(format!(
@@ -848,6 +967,10 @@ pub fn stage_overleaf_readonly_with_overlays(
             let Some(fname) = rel.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
+            let fstem = rel
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
             let src_file = safe_join(&canon_fdir, &rel)?;
             let data = fs::read(&src_file)?;
 
@@ -868,6 +991,38 @@ pub fn stage_overleaf_readonly_with_overlays(
                         atomic_write_bytes(&dst, &data)?;
                     }
                     matched_paths.push(existing.to_string_lossy().replace('\\', "/"));
+                }
+            }
+            // Mirror any matching figure referenced via `images/<fname>` in staged `.tex` files
+            // (e.g. `frontmatter/titlepage.tex` referencing `images/wits-logo.png`), or located
+            // under `images/` inside `--figures-dir`, while strictly enforcing `safe_join`.
+            let rel_norm = rel.to_string_lossy().replace('\\', "/");
+            if rel_norm.starts_with("images/") {
+                let img_dst = safe_join(&stage_dir, &format!("images/{fname}"))?;
+                atomic_write_bytes(&img_dst, &data)?;
+                let lbl = format!("images/{fname}");
+                if !matched_paths.contains(&lbl) {
+                    matched_paths.push(lbl);
+                }
+            }
+            for ref_img in &referenced_image_paths {
+                let ref_p = Path::new(ref_img);
+                let ref_fname = ref_p.file_name().and_then(|n| n.to_str());
+                let ref_stem = ref_p.file_stem().and_then(|s| s.to_str());
+                let target_rel = if ref_fname == Some(fname) {
+                    Some(ref_img.clone())
+                } else if ref_p.extension().is_none() && ref_stem == Some(fstem) && !ext.is_empty()
+                {
+                    Some(format!("{ref_img}.{ext}"))
+                } else {
+                    None
+                };
+                if let Some(trel) = target_rel {
+                    let img_dst = safe_join(&stage_dir, &trel)?;
+                    atomic_write_bytes(&img_dst, &data)?;
+                    if !matched_paths.contains(&trel) {
+                        matched_paths.push(trel);
+                    }
                 }
             }
             if matched_paths.is_empty() {
@@ -989,14 +1144,51 @@ pub fn compile_overleaf_to_pdf(project_root: &Path, out_pdf: &Path) -> Result<Pd
     compile_overleaf_to_pdf_with_overlays(project_root, out_pdf, None, None)
 }
 
+/// Builds a kpathsea-compatible `TEXINPUTS`/`INDEXSTYLE` value prepending `.:./.texmf//:`
+/// while preserving any existing search path and a trailing path separator for system defaults.
+fn build_texmf_search_path(existing: Option<&str>) -> String {
+    let sep = if cfg!(windows) { ';' } else { ':' };
+    let prefix = format!(".{sep}./.texmf//{sep}");
+    match existing.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(prev) => {
+            if prev.ends_with(sep) {
+                format!("{prefix}{prev}")
+            } else {
+                format!("{prefix}{prev}{sep}")
+            }
+        }
+        None => prefix,
+    }
+}
+
 /// Compiles an Overleaf project directory, `.tex` file, or `.zip` to PDF strictly READ-ONLY,
 /// optionally overlaying reproduced figures (`figures_dir`) and `.tex` tables (`tables_dir`)
-/// inside the disposable temporary staging directory before running `pdflatex`/`biber`.
+/// inside the disposable temporary staging directory before running `pdflatex`/`biber`/`makeindex`.
 pub fn compile_overleaf_to_pdf_with_overlays(
     project_root: &Path,
     out_pdf: &Path,
     figures_dir: Option<&Path>,
     tables_dir: Option<&Path>,
+) -> Result<PdfCompileReport> {
+    compile_overleaf_to_pdf_with_overlays_and_texmf(
+        project_root,
+        out_pdf,
+        figures_dir,
+        tables_dir,
+        None,
+    )
+}
+
+/// Compiles an Overleaf project directory, `.tex` file, or `.zip` to PDF strictly READ-ONLY,
+/// optionally overlaying `figures_dir`, `tables_dir`, and `texmf_dir`, setting `TEXINPUTS`
+/// and `INDEXSTYLE` whenever `stage_dir/.texmf` is present, and invoking `biber` and
+/// `makeindex` (when `<stem>.nlo` exists) between `pdflatex` passes.
+pub fn compile_overleaf_to_pdf_with_overlays_and_texmf(
+    project_root: &Path,
+    out_pdf: &Path,
+    figures_dir: Option<&Path>,
+    tables_dir: Option<&Path>,
+    texmf_dir: Option<&Path>,
 ) -> Result<PdfCompileReport> {
     let pdflatex = find_tool(&["pdflatex", "/usr/bin/pdflatex", "/usr/local/bin/pdflatex"])
         .ok_or_else(|| {
@@ -1005,8 +1197,38 @@ pub fn compile_overleaf_to_pdf_with_overlays(
             )
         })?;
 
-    let staged = stage_overleaf_readonly_with_overlays(project_root, figures_dir, tables_dir)?;
+    let staged = stage_overleaf_readonly_with_overlays_and_texmf(
+        project_root,
+        figures_dir,
+        tables_dir,
+        texmf_dir,
+    )?;
     let stage_dir = &staged.stage_dir;
+
+    let has_texmf = stage_dir.join(".texmf").is_dir();
+    let texinputs_val = if has_texmf {
+        Some(build_texmf_search_path(
+            std::env::var("TEXINPUTS").ok().as_deref(),
+        ))
+    } else {
+        None
+    };
+    let indexstyle_val = if has_texmf {
+        Some(build_texmf_search_path(
+            std::env::var("INDEXSTYLE").ok().as_deref(),
+        ))
+    } else {
+        None
+    };
+
+    let apply_texmf_env = |cmd: &mut Command| {
+        if let Some(ref ti) = texinputs_val {
+            cmd.env("TEXINPUTS", ti);
+        }
+        if let Some(ref is) = indexstyle_val {
+            cmd.env("INDEXSTYLE", is);
+        }
+    };
 
     let stage_src = ProjectSource::Dir(stage_dir);
     let main_tex = if project_root.is_file()
@@ -1039,6 +1261,7 @@ pub fn compile_overleaf_to_pdf_with_overlays(
         // Always enforce `-no-shell-escape` and wall-clock timeout inside the isolated staging directory.
         cmd.current_dir(stage_dir)
             .args(["-interaction=nonstopmode", "-no-shell-escape", &main_tex]);
+        apply_texmf_env(&mut cmd);
         let out = run_command_with_timeout(&mut cmd, Duration::from_secs(PDF_PASS_TIMEOUT_SECS))?;
         if !out.status.success() {
             warnings.push(format!(
@@ -1059,6 +1282,7 @@ pub fn compile_overleaf_to_pdf_with_overlays(
         if let Some(biber) = find_biber() {
             let mut cmd = Command::new(biber);
             cmd.current_dir(stage_dir).arg(&stem);
+            apply_texmf_env(&mut cmd);
             match run_command_with_timeout(&mut cmd, Duration::from_secs(PDF_PASS_TIMEOUT_SECS)) {
                 Ok(out) => {
                     used_biber = true;
@@ -1076,11 +1300,55 @@ pub fn compile_overleaf_to_pdf_with_overlays(
         }
     }
 
-    // Pass 2 & Pass 3 (cross-references, TOC/LOF/LOT, bibliography convergence)
+    // Optional makeindex nomenclature pass when `<stem>.nlo` exists
+    let nlo_path = stage_dir.join(format!("{stem}.nlo"));
+    if nlo_path.is_file() {
+        if let Some(makeindex) =
+            find_tool(&["makeindex", "/usr/bin/makeindex", "/usr/local/bin/makeindex"])
+        {
+            let ist_style = if stage_dir.join("nomencl.ist").is_file() {
+                "nomencl.ist"
+            } else if stage_dir.join(".texmf/nomencl.ist").is_file() {
+                "./.texmf/nomencl.ist"
+            } else {
+                "nomencl.ist"
+            };
+            let mut cmd = Command::new(makeindex);
+            cmd.current_dir(stage_dir)
+                .arg(format!("{stem}.nlo"))
+                .args(["-s", ist_style, "-o"])
+                .arg(format!("{stem}.nls"));
+            apply_texmf_env(&mut cmd);
+            match run_command_with_timeout(&mut cmd, Duration::from_secs(PDF_PASS_TIMEOUT_SECS)) {
+                Ok(out) => {
+                    if !out.status.success() {
+                        warnings.push(format!(
+                            "makeindex exited with non-zero status: {}",
+                            String::from_utf8_lossy(&out.stderr)
+                        ));
+                    }
+                }
+                Err(e) => warnings.push(format!("makeindex execution error: {e}")),
+            }
+        } else {
+            warnings.push("`.nlo` present but local `makeindex` binary not found".into());
+        }
+    }
+
+    // Pass 2 & Pass 3 (cross-references, TOC/LOF/LOT, nomenclature, bibliography convergence)
     run_pdflatex(2, &mut warnings)?;
     passes_run += 1;
     run_pdflatex(3, &mut warnings)?;
     passes_run += 1;
+
+    // Optional Pass 4 if pdflatex log explicitly requests one more convergence pass
+    let log_path = stage_dir.join(format!("{stem}.log"));
+    if let Ok(log_txt) = fs::read_to_string(&log_path) {
+        if log_txt.contains("Rerun to get ") || log_txt.contains("Please rerun LaTeX") {
+            run_pdflatex(4, &mut warnings)?;
+            passes_run += 1;
+        }
+    }
 
     let produced_pdf = stage_dir.join(format!("{stem}.pdf"));
     if !produced_pdf.is_file() {
@@ -1135,15 +1403,20 @@ fn copy_project_readonly(root: &Path, dir: &Path, stage_root: &Path) -> Result<(
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_string();
-        // Skip ALL hidden dot-entries (`.git`, `.heyho-gate.json`, `.heyho.lock`, `.heyho-wal`, `.env`)
-        // and nested `.zip` archives so protected metadata never enters the pdflatex staging workspace.
-        if name.starts_with('.') || name.ends_with(".zip") {
+        // R4-07 security invariant: skip ALL hidden dot-entries (`.git`, `.heyho-gate.json`,
+        // `.heyho.lock`, `.heyho-wal`, `.env`, `.ssh`) and nested `.zip` archives, EXCEPT the
+        // explicitly allowlisted root `.texmf/` TeX package directory (never symlinked).
+        let is_allowlisted_texmf = dir == root && name == ".texmf";
+        if (name.starts_with('.') && !is_allowlisted_texmf) || name.ends_with(".zip") {
             continue;
         }
         let path = entry.path();
         let meta = fs::symlink_metadata(&path)?;
         if meta.file_type().is_symlink() {
-            // Skip symlinks escaping source root
+            // Never follow symlinked `.texmf` or symlinks escaping source root.
+            if is_allowlisted_texmf {
+                continue;
+            }
             let Ok(resolved) = fs::canonicalize(&path) else {
                 continue;
             };
@@ -1160,6 +1433,9 @@ fn copy_project_readonly(root: &Path, dir: &Path, stage_root: &Path) -> Result<(
                 }
                 fs::copy(&resolved, &dst)?;
             }
+            continue;
+        }
+        if is_allowlisted_texmf && !meta.is_dir() {
             continue;
         }
         let rel = path
@@ -1651,8 +1927,47 @@ enum DocxHeadingClass {
     FrontMatter,
     Chapter(Option<usize>),
     References,
+    AppendicesWrapper,
     Appendix(Option<char>),
     Generic,
+}
+
+/// Recognizes case-insensitive `^Appendix\s+([A-Z])\b` headings (e.g. `Appendix A: Governance`).
+fn parse_appendix_letter_heading(title: &str) -> Option<char> {
+    let t = title.trim();
+    let lower = t.to_ascii_lowercase();
+    let rest = lower.strip_prefix("appendix")?;
+    // Require at least one ASCII whitespace after "appendix" (rejecting "appendices").
+    let first_ch = rest.chars().next()?;
+    if !first_ch.is_whitespace() {
+        return None;
+    }
+    let after_ws = rest.trim_start();
+    let mut chars = after_ws.chars();
+    let letter = chars.next()?;
+    if !letter.is_ascii_alphabetic() {
+        return None;
+    }
+    // Enforce word boundary `\b`: next char (if any) must not be ASCII alphanumeric.
+    if chars.next().is_some_and(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    Some(letter.to_ascii_uppercase())
+}
+
+/// Recognizes top-level wrapper headings such as `Technical Appendices` or `Appendices`.
+fn is_appendices_wrapper_heading(title: &str) -> bool {
+    let lower = title.trim().to_ascii_lowercase();
+    if parse_appendix_letter_heading(title).is_some() {
+        return false;
+    }
+    matches!(
+        lower.as_str(),
+        "appendices"
+            | "technical appendices"
+            | "supplementary appendices"
+            | "supporting appendices"
+    ) || lower.ends_with(" appendices")
 }
 
 fn classify_docx_h1(title: &str) -> DocxHeadingClass {
@@ -1671,8 +1986,19 @@ fn classify_docx_h1(title: &str) -> DocxHeadingClass {
     {
         return DocxHeadingClass::References;
     }
-    if let Some(rest) = lower.strip_prefix("appendix") {
-        let rest_t = rest.trim().trim_start_matches(':').trim();
+    if is_appendices_wrapper_heading(t) {
+        return DocxHeadingClass::AppendicesWrapper;
+    }
+    if let Some(letter) = parse_appendix_letter_heading(t) {
+        return DocxHeadingClass::Appendix(Some(letter));
+    }
+    if lower == "appendix" || lower.starts_with("appendix:") {
+        let rest_t = lower
+            .strip_prefix("appendix")
+            .unwrap_or("")
+            .trim()
+            .trim_start_matches(':')
+            .trim();
         let letter = rest_t
             .chars()
             .next()
@@ -1704,10 +2030,12 @@ fn classify_docx_h1(title: &str) -> DocxHeadingClass {
             | "list of abbreviations"
             | "abbreviations"
             | "nomenclature"
+            | "nomenclature and abbreviations"
             | "preface"
             | "plagiarism declaration"
             | "publications and presentations"
-    ) {
+    ) || lower.starts_with("nomenclature")
+    {
         return DocxHeadingClass::FrontMatter;
     }
     // Check numbered heading like "1. Introduction" or "1 Introduction"
@@ -1725,7 +2053,8 @@ fn classify_docx_h1(title: &str) -> DocxHeadingClass {
 
 /// Partitions imported `.docx` blocks into Front Matter (`00_Front_Matter`),
 /// Chapters (`01_Chapter_1`..), Consolidated References, and Appendices (`Appendix A`..),
-/// falling back cleanly to Heading-1 partitions for any generic `.docx`.
+/// recognizing both H1 `Appendix A` and H2 `Appendix A/B/C` nested under an H1 `# Technical
+/// Appendices` wrapper while retaining clean H1 fallback for arbitrary generic `.docx` files.
 fn partition_docx_blocks(
     blocks: Vec<Block>,
     proj_title: &str,
@@ -1738,16 +2067,25 @@ fn partition_docx_blocks(
         }
         _ => false,
     });
+    let has_h2_appendices = blocks.iter().any(|b| match b {
+        Block::Heading { level: 2, inlines } => {
+            let t: String = inlines.iter().map(Inline::plain_text).collect();
+            parse_appendix_letter_heading(&t).is_some()
+        }
+        _ => false,
+    });
 
     let mut front_blocks: Vec<Block> = Vec::new();
     let mut chapter_groups: Vec<(String, Vec<Block>)> = Vec::new();
     let mut ref_blocks: Option<(String, Vec<Block>)> = None;
     let mut appendix_groups: Vec<(Option<char>, String, Vec<Block>)> = Vec::new();
+    let mut wrapper_intro_blocks: Vec<Block> = Vec::new();
 
     enum CurTarget {
         Front,
         Chapter(usize),
         References,
+        AppendixWrapper,
         Appendix(usize),
     }
     let mut cur = CurTarget::Front;
@@ -1786,6 +2124,18 @@ fn partition_docx_blocks(
                     cur = CurTarget::References;
                     continue;
                 }
+                DocxHeadingClass::AppendicesWrapper => {
+                    saw_main = true;
+                    in_appendix_zone = true;
+                    if has_h2_appendices {
+                        wrapper_intro_blocks.clear();
+                        cur = CurTarget::AppendixWrapper;
+                    } else {
+                        appendix_groups.push((None, h_clean, vec![blk]));
+                        cur = CurTarget::Appendix(appendix_groups.len() - 1);
+                    }
+                    continue;
+                }
                 DocxHeadingClass::Appendix(letter_opt) => {
                     saw_main = true;
                     in_appendix_zone = true;
@@ -1818,6 +2168,30 @@ fn partition_docx_blocks(
             }
         }
 
+        // Recognize H2 `^Appendix\s+[A-Z]\b` (e.g. `## Appendix A: ...` under `# Technical Appendices`).
+        if let Block::Heading {
+            level: 2,
+            ref inlines,
+        } = blk
+        {
+            let h_text: String = inlines.iter().map(Inline::plain_text).collect();
+            let h_clean = h_text.trim().to_string();
+            if let Some(letter) = parse_appendix_letter_heading(&h_clean) {
+                saw_main = true;
+                in_appendix_zone = true;
+                let mut ablocks = vec![Block::Heading {
+                    level: 1,
+                    inlines: inlines.clone(),
+                }];
+                if !wrapper_intro_blocks.is_empty() && appendix_groups.is_empty() {
+                    ablocks.extend(std::mem::take(&mut wrapper_intro_blocks));
+                }
+                appendix_groups.push((Some(letter), h_clean, ablocks));
+                cur = CurTarget::Appendix(appendix_groups.len() - 1);
+                continue;
+            }
+        }
+
         match cur {
             CurTarget::Front => front_blocks.push(blk),
             CurTarget::Chapter(idx) => chapter_groups[idx].1.push(blk),
@@ -1826,8 +2200,13 @@ fn partition_docx_blocks(
                     rbs.push(blk);
                 }
             }
+            CurTarget::AppendixWrapper => wrapper_intro_blocks.push(blk),
             CurTarget::Appendix(idx) => appendix_groups[idx].2.push(blk),
         }
+    }
+
+    if appendix_groups.is_empty() && !wrapper_intro_blocks.is_empty() {
+        appendix_groups.push((None, "Technical Appendices".to_string(), wrapper_intro_blocks));
     }
 
     let mut parts = Vec::new();
@@ -1963,6 +2342,37 @@ fn partition_docx_blocks(
     parts
 }
 
+fn is_latex_chapter_line(trimmed: &str, allow_starred: bool) -> bool {
+    trimmed.starts_with("\\chapter{")
+        || trimmed.starts_with("\\chapter[")
+        || (allow_starred && trimmed.starts_with("\\chapter*{"))
+}
+
+/// Checks whether the included file starting at `lines[begin_idx]` contains a genuine
+/// `\chapter{` / `\chapter[` / `\chapter*{` heading at its own level (so nested table files
+/// like `appendices/table_b5_12_suites_comparison.tex` NEVER open spurious appendix parts).
+fn included_chunk_contains_chapter(lines: &[&str], begin_idx: usize, allow_starred: bool) -> bool {
+    let mut depth = 1usize;
+    for raw in &lines[begin_idx + 1..] {
+        let t = raw.trim();
+        if t.starts_with("%%HEYHO_INCLUDE_BEGIN:") || t.starts_with("%%HEYHO_INPUT_BEGIN:") {
+            depth += 1;
+            continue;
+        }
+        if t.starts_with("%%HEYHO_FILE_END:") {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                break;
+            }
+            continue;
+        }
+        if depth == 1 && is_latex_chapter_line(t, allow_starred) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Partitions the flattened LaTeX body into:
 /// - `00_Front_Matter` (Roman `i..N`, `<w:titlePg/>`)
 /// - `01_Chapter_1` .. `0N_Chapter_N` (Arabic `1..N`)
@@ -1982,60 +2392,70 @@ fn partition_overleaf_parts(
     let mut saw_printbib = false;
 
     // State machine partitions flattened body into Front (Roman + titlePg), Main (Chapters, Arabic),
-    // optional Consolidated References, and Appendices (triggered by `\appendix`), keying off both
-    // synthetic include markers (`chapters/`, `appendices/`) and inline `\chapter`/`\mainmatter` commands.
+    // optional Consolidated References, and Appendices (triggered by `\appendix`), keying off
+    // genuine `\chapter` boundaries and top-level chapter/appendix includes containing `\chapter`
+    // so nested `\input{appendices/table_*.tex}` stays inside its parent appendix.
     enum Zone {
         Front,
         Main,
         Appendix,
     }
     let mut zone = Zone::Front;
-    let mut cur_file = String::new();
+    let mut file_stack: Vec<String> = Vec::new();
+    let lines: Vec<&str> = expanded_body.lines().collect();
 
-    for line in expanded_body.lines() {
+    for (line_idx, &line) in lines.iter().enumerate() {
         let trimmed = line.trim();
         if let Some(rest) = trimmed
             .strip_prefix("%%HEYHO_INCLUDE_BEGIN:")
             .or_else(|| trimmed.strip_prefix("%%HEYHO_INPUT_BEGIN:"))
         {
             if let Some(fname) = rest.strip_suffix("%%") {
-                cur_file = fname.to_string();
+                let is_top_level = file_stack.is_empty();
+                let fname_owned = fname.to_string();
+                let has_chapter = match zone {
+                    Zone::Front => included_chunk_contains_chapter(&lines, line_idx, false),
+                    Zone::Main | Zone::Appendix => {
+                        included_chunk_contains_chapter(&lines, line_idx, true)
+                    }
+                };
+                file_stack.push(fname_owned.clone());
                 match zone {
                     Zone::Front => {
-                        if fname.starts_with("chapters/") {
+                        if fname.starts_with("chapters/") && is_top_level && has_chapter {
                             zone = Zone::Main;
                             chapter_chunks.push((
                                 String::new(),
-                                vec![fname.to_string()],
+                                vec![fname_owned],
                                 String::new(),
                             ));
-                        } else if !front_files.contains(&cur_file) {
-                            front_files.push(cur_file.clone());
+                        } else if !front_files.contains(&fname_owned) {
+                            front_files.push(fname_owned);
                         }
                     }
                     Zone::Main => {
-                        if fname.starts_with("chapters/") {
+                        if fname.starts_with("chapters/") && is_top_level && has_chapter {
                             chapter_chunks.push((
                                 String::new(),
-                                vec![fname.to_string()],
+                                vec![fname_owned],
                                 String::new(),
                             ));
                         } else if let Some(last) = chapter_chunks.last_mut() {
-                            if !last.1.contains(&cur_file) {
-                                last.1.push(cur_file.clone());
+                            if !last.1.contains(&fname_owned) {
+                                last.1.push(fname_owned);
                             }
                         }
                     }
                     Zone::Appendix => {
-                        if fname.starts_with("appendices/") {
+                        if fname.starts_with("appendices/") && is_top_level && has_chapter {
                             appendix_chunks.push((
                                 String::new(),
-                                vec![fname.to_string()],
+                                vec![fname_owned],
                                 String::new(),
                             ));
                         } else if let Some(last) = appendix_chunks.last_mut() {
-                            if !last.1.contains(&cur_file) {
-                                last.1.push(cur_file.clone());
+                            if !last.1.contains(&fname_owned) {
+                                last.1.push(fname_owned);
                             }
                         }
                     }
@@ -2044,7 +2464,7 @@ fn partition_overleaf_parts(
             continue;
         }
         if trimmed.starts_with("%%HEYHO_FILE_END:") {
-            cur_file.clear();
+            file_stack.pop();
             continue;
         }
 
@@ -2063,31 +2483,37 @@ fn partition_overleaf_parts(
             continue;
         }
 
-        // Handle single-file or non-\include `\chapter{...}` or `\chapter[Short]{...}` splits!
-        if trimmed.starts_with("\\chapter{") || trimmed.starts_with("\\chapter[") {
-            let after_opt = strip_leading_opt_bracket(&trimmed["\\chapter".len()..]);
+        // Handle single-file or non-\include `\chapter{...}`, `\chapter[Short]{...}`, and
+        // (outside FrontMatter) `\chapter*{...}` splits!
+        let allow_starred_here = !matches!(zone, Zone::Front);
+        if is_latex_chapter_line(trimmed, allow_starred_here) {
+            let after_cmd = trimmed["\\chapter".len()..]
+                .strip_prefix('*')
+                .unwrap_or(&trimmed["\\chapter".len()..]);
+            let after_opt = strip_leading_opt_bracket(after_cmd);
             let ch_title = read_balanced_braces(after_opt, 0)
                 .map(|(t, _)| clean_latex_plain(&t))
                 .unwrap_or_default();
+            let cur_file_vec = file_stack
+                .last()
+                .map(|f| vec![f.clone()])
+                .unwrap_or_default();
+            let chunk_has_chapter = |body: &str| {
+                body.contains("\\chapter{")
+                    || body.contains("\\chapter[")
+                    || body.contains("\\chapter*{")
+            };
             match zone {
                 Zone::Front => {
                     zone = Zone::Main;
-                    chapter_chunks.push((
-                        ch_title,
-                        if cur_file.is_empty() {
-                            Vec::new()
-                        } else {
-                            vec![cur_file.clone()]
-                        },
-                        format!("{line}\n"),
-                    ));
+                    chapter_chunks.push((ch_title, cur_file_vec, format!("{line}\n")));
                     continue;
                 }
                 Zone::Main => {
                     // Reuse empty chunk created just before by %%HEYHO_INCLUDE_BEGIN:chapters/...
                     let reuse = chapter_chunks
                         .last()
-                        .is_some_and(|(t, _, body)| t.is_empty() && !body.contains("\\chapter{"));
+                        .is_some_and(|(t, _, body)| t.is_empty() && !chunk_has_chapter(body));
                     if reuse {
                         if let Some(last) = chapter_chunks.last_mut() {
                             last.0 = ch_title;
@@ -2095,22 +2521,14 @@ fn partition_overleaf_parts(
                             last.2.push('\n');
                         }
                     } else {
-                        chapter_chunks.push((
-                            ch_title,
-                            if cur_file.is_empty() {
-                                Vec::new()
-                            } else {
-                                vec![cur_file.clone()]
-                            },
-                            format!("{line}\n"),
-                        ));
+                        chapter_chunks.push((ch_title, cur_file_vec, format!("{line}\n")));
                     }
                     continue;
                 }
                 Zone::Appendix => {
                     let reuse = appendix_chunks
                         .last()
-                        .is_some_and(|(t, _, body)| t.is_empty() && !body.contains("\\chapter{"));
+                        .is_some_and(|(t, _, body)| t.is_empty() && !chunk_has_chapter(body));
                     if reuse {
                         if let Some(last) = appendix_chunks.last_mut() {
                             last.0 = ch_title;
@@ -2118,15 +2536,7 @@ fn partition_overleaf_parts(
                             last.2.push('\n');
                         }
                     } else {
-                        appendix_chunks.push((
-                            ch_title,
-                            if cur_file.is_empty() {
-                                Vec::new()
-                            } else {
-                                vec![cur_file.clone()]
-                            },
-                            format!("{line}\n"),
-                        ));
+                        appendix_chunks.push((ch_title, cur_file_vec, format!("{line}\n")));
                     }
                     continue;
                 }
@@ -2332,19 +2742,38 @@ fn latex_chunk_to_document(
             continue;
         }
 
-        // Skip layout/wrapper noise lines
+        // Unwrap `\afterpage{...` prefix cleanly (e.g. `\afterpage{\clearpage` before `\begin{landscape}`)
+        let trimmed = if let Some(rest) = trimmed.strip_prefix("\\afterpage{") {
+            rest.trim().to_string()
+        } else {
+            trimmed
+        };
+        if trimmed.is_empty() || trimmed == "}" {
+            flush_para(&mut para_buf, &mut blocks);
+            i += 1;
+            continue;
+        }
+
+        // Skip layout/wrapper noise lines (including flushright/flushleft/center/minipage wrappers)
         if matches!(
             trimmed.as_str(),
             "\\clearpage"
                 | "\\newpage"
                 | "\\cleardoublepage"
                 | "\\centering"
+                | "\\raggedright"
+                | "\\raggedleft"
                 | "\\vfill"
                 | "\\bigskip"
                 | "\\medskip"
                 | "\\smallskip"
                 | "\\begin{center}"
                 | "\\end{center}"
+                | "\\begin{flushright}"
+                | "\\end{flushright}"
+                | "\\begin{flushleft}"
+                | "\\end{flushleft}"
+                | "\\end{minipage}"
                 | "\\begin{titlepage}"
                 | "\\end{titlepage}"
                 | "\\begin{refsegment}"
@@ -2353,6 +2782,7 @@ fn latex_chunk_to_document(
                 | "\\end{tcolorbox}"
                 | "\\maketitle"
                 | "\\noindent"
+                | "\\par"
         ) || trimmed.starts_with("\\vspace")
             || trimmed.starts_with("\\hspace")
             || trimmed.starts_with("\\hypersetup")
@@ -2363,6 +2793,19 @@ fn latex_chunk_to_document(
             || trimmed.starts_with("\\printbibliography")
         {
             flush_para(&mut para_buf, &mut blocks);
+            i += 1;
+            continue;
+        }
+
+        // Strip standalone or prefixed `\begin{minipage}[pos]{width}` wrappers while preserving any
+        // prose content on the same line (e.g. `\par\noindent\begin{minipage}{\linewidth}...`).
+        if trimmed.contains("\\begin{minipage}") {
+            flush_para(&mut para_buf, &mut blocks);
+            let cleaned = strip_layout_env_wrappers(&trimmed);
+            let ct = cleaned.trim();
+            if !ct.is_empty() {
+                para_buf.push(ct.to_string());
+            }
             i += 1;
             continue;
         }
@@ -2387,7 +2830,7 @@ fn latex_chunk_to_document(
             continue;
         }
 
-        // Landscape / Portrait orientation breaks
+        // Landscape / Portrait orientation breaks (also handles `\end{landscape}}` from `\afterpage{...\end{landscape}}`)
         if trimmed == "\\begin{landscape}" {
             flush_para(&mut para_buf, &mut blocks);
             blocks.push(Block::SectionBreak(SectionDirective {
@@ -2397,7 +2840,11 @@ fn latex_chunk_to_document(
             i += 1;
             continue;
         }
-        if trimmed == "\\end{landscape}" {
+        if trimmed == "\\end{landscape}"
+            || trimmed
+                .strip_prefix("\\end{landscape}")
+                .is_some_and(|r| r.trim().chars().all(|c| c == '}'))
+        {
             flush_para(&mut para_buf, &mut blocks);
             blocks.push(Block::SectionBreak(SectionDirective {
                 orientation: Some(SectionOrientation::Portrait),
@@ -2452,21 +2899,21 @@ fn latex_chunk_to_document(
         }
 
         // Display math environments: equation(*), align(*), alignat(*), gather(*), flalign(*),
-        // multline(*), eqnarray(*), displaymath, subequations, split, aligned, gathered.
-        // Preserves outer environment name, inner nested environments (`split`/`aligned`/`cases`/`bmatrix`),
-        // explicit newlines, alignment `&`, `\\`, `\tag`, `\nonumber`/`\notag`, while stripping stray `\label{...}`.
-        if trimmed.starts_with("\\begin{")
+        // multline(*), eqnarray(*), displaymath, subequations, split, aligned, gathered,
+        // cases(*), and matrix/pmatrix/bmatrix/Bmatrix/vmatrix/Vmatrix/smallmatrix (also captures
+        // mid-line multiline math like `f(x) = \begin{cases}...\end{cases}` so raw `\begin{...}`
+        // never leaks into Word prose).
+        if trimmed.contains("\\begin{")
             && extract_env_name(&trimmed).is_some_and(is_display_math_env)
+            && !(trimmed.starts_with('$') && trimmed.ends_with('$') && !trimmed.starts_with("$$"))
         {
             flush_para(&mut para_buf, &mut blocks);
             let env = extract_env_name(&trimmed).unwrap_or("equation").to_string();
             let begin_tok = format!("\\begin{{{env}}}");
             let end_tok = format!("\\end{{{env}}}");
-            let mut after_open = trimmed
-                .strip_prefix(&begin_tok)
-                .unwrap_or("")
-                .trim()
-                .to_string();
+            let begin_pos = trimmed.find(&begin_tok).unwrap_or(0);
+            let prefix_before = trimmed[..begin_pos].trim().trim_start_matches('$').trim();
+            let mut after_open = trimmed[begin_pos + begin_tok.len()..].trim().to_string();
             let mut header_arg = String::new();
             if matches!(env.as_str(), "alignat" | "alignat*" | "alignedat")
                 && after_open.starts_with('{')
@@ -2525,10 +2972,15 @@ fn latex_chunk_to_document(
             }
 
             if !math_lines.is_empty() {
-                let expr = format!(
+                let env_block = format!(
                     "\\begin{{{env}}}{header_arg}\n{}\n\\end{{{env}}}",
                     math_lines.join("\n")
                 );
+                let expr = if prefix_before.is_empty() {
+                    env_block
+                } else {
+                    format!("{prefix_before} {env_block}")
+                };
                 blocks.push(Block::MathBlock(expr));
             }
             continue;
@@ -2851,7 +3303,149 @@ fn is_display_math_env(env: &str) -> bool {
             | "split"
             | "displaymath"
             | "subequations"
+            | "cases"
+            | "cases*"
+            | "dcases"
+            | "rcases"
+            | "matrix"
+            | "pmatrix"
+            | "bmatrix"
+            | "Bmatrix"
+            | "vmatrix"
+            | "Vmatrix"
+            | "smallmatrix"
     )
+}
+
+/// Strips layout-only wrappers (`\begin{flushright}`, `\begin{flushleft}`, `\begin{center}`,
+/// `\begin{minipage}[pos]{width}`, `\end{...}`, `\afterpage{`, `\fontsize{a}{b}\selectfont`,
+/// `\raggedright`, `\par`, `\vspace{...}`) while leaving prose content intact.
+fn strip_layout_env_wrappers(input: &str) -> String {
+    let mut s = input.to_string();
+    // Strip `\begin{minipage}[opt]{width}`
+    while let Some(pos) = s.find("\\begin{minipage}") {
+        let mut end = pos + "\\begin{minipage}".len();
+        let rest_opt = strip_leading_opt_bracket(&s[end..]);
+        end = s.len() - rest_opt.len();
+        if let Some((_, after_w)) = read_balanced_braces(&s, end) {
+            end = after_w;
+        }
+        s.replace_range(pos..end, " ");
+    }
+    // Strip `\fontsize{a}{b}` and `\vspace*{...}` / `\vspace{...}`
+    for cmd in ["\\fontsize", "\\vspace*", "\\vspace", "\\hspace*", "\\hspace"] {
+        while let Some(pos) = s.find(cmd) {
+            let mut end = pos + cmd.len();
+            let n_args = if cmd == "\\fontsize" { 2 } else { 1 };
+            for _ in 0..n_args {
+                let ws = s[end..].len() - s[end..].trim_start().len();
+                if let Some((_, after)) = read_balanced_braces(&s, end + ws) {
+                    end = after;
+                }
+            }
+            s.replace_range(pos..end, " ");
+        }
+    }
+    // Replace `\rule[lift]{width}{height}` with a clean typographic signature line
+    while let Some(pos) = s.find("\\rule") {
+        let after_cmd = &s[pos + "\\rule".len()..];
+        if !matches!(after_cmd.as_bytes().first(), Some(b'{' | b'[')) {
+            break;
+        }
+        let rest_opt = strip_leading_opt_bracket(after_cmd);
+        let p1 = s.len() - rest_opt.len();
+        if let Some((_, a1)) = read_balanced_braces(&s, p1) {
+            let ws = s[a1..].len() - s[a1..].trim_start().len();
+            if let Some((_, a2)) = read_balanced_braces(&s, a1 + ws) {
+                s.replace_range(pos..a2, "________");
+                continue;
+            }
+        }
+        break;
+    }
+    for wrapper in [
+        "\\begin{titlepage}",
+        "\\end{titlepage}",
+        "\\begin{center}",
+        "\\end{center}",
+        "\\begin{flushright}",
+        "\\end{flushright}",
+        "\\begin{flushleft}",
+        "\\end{flushleft}",
+        "\\end{minipage}",
+        "\\begin{landscape}",
+        "\\end{landscape}}",
+        "\\end{landscape}",
+        "\\afterpage{",
+        "\\centering",
+        "\\raggedright",
+        "\\raggedleft",
+        "\\selectfont",
+        "\\clearpage",
+        "\\newpage",
+        "\\large",
+        "\\Large",
+        "\\normalsize",
+        "\\small",
+        "\\footnotesize",
+        "\\scriptsize",
+        "\\tiny",
+        "\\noindent",
+    ] {
+        s = s.replace(wrapper, "");
+    }
+    s = replace_macro_boundary(&s, "\\par", " ");
+    // Strip `\\[dim]` optional line-break spacing (e.g. `\\[0.6cm]`)
+    let mut out = String::with_capacity(s.len());
+    let mut pos = 0usize;
+    while let Some(rel) = s[pos..].find("\\\\[") {
+        let start = pos + rel;
+        out.push_str(&s[pos..start]);
+        out.push(' ');
+        let rest = strip_leading_opt_bracket(&s[start + 2..]);
+        pos = s.len() - rest.len();
+    }
+    out.push_str(&s[pos..]);
+    out
+}
+
+/// Wraps any bare inline `\begin{<math_env>}...\end{<math_env>}` (outside `$...$`) in `$...$`
+/// so downstream Markdown inline parsing converts it to native OOXML `<m:oMath>` instead of
+/// leaking raw `\begin{...}` / `\end{...}` into Word prose.
+fn wrap_bare_inline_math_envs(input: &str) -> String {
+    if !input.contains("\\begin{") {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len() + 8);
+    let mut pos = 0usize;
+    while let Some(rel) = input[pos..].find("\\begin{") {
+        let start = pos + rel;
+        let Some(env) = extract_env_name(&input[start..]) else {
+            out.push_str(&input[pos..start + 7]);
+            pos = start + 7;
+            continue;
+        };
+        if !is_display_math_env(env) {
+            out.push_str(&input[pos..start + 7]);
+            pos = start + 7;
+            continue;
+        }
+        let end_tok = format!("\\end{{{env}}}");
+        let after_begin = start + "\\begin{".len() + env.len() + 1;
+        if let Some(end_rel) = input[after_begin..].find(&end_tok) {
+            let end_after = after_begin + end_rel + end_tok.len();
+            out.push_str(&input[pos..start]);
+            out.push('$');
+            out.push_str(&input[start..end_after].replace('\n', " "));
+            out.push('$');
+            pos = end_after;
+        } else {
+            out.push_str(&input[pos..after_begin]);
+            pos = after_begin;
+        }
+    }
+    out.push_str(&input[pos..]);
+    out
 }
 
 fn extract_env_name(line: &str) -> Option<&str> {
@@ -3078,7 +3672,11 @@ fn parse_rich_latex_table(
         row_accum.push_str(cleaned_line);
 
         while let Some((row_text, rest)) = split_first_unnested_row_break(&row_accum) {
-            let trimmed_row = row_text.trim();
+            let trimmed_row = strip_leading_table_rules(
+                row_text.trim(),
+                &mut header_row_count,
+                parsed_rows.len(),
+            );
             if !trimmed_row.is_empty()
                 && !trimmed_row.starts_with("\\caption")
                 && !trimmed_row.starts_with("\\label{")
@@ -3803,7 +4401,22 @@ fn restore_inline_math_spans(input: &str, saved: &[String]) -> String {
 fn convert_rich_inline_latex(input: &str, bib_map: &HashMap<String, BibEntry>) -> String {
     let mut s = normalize_latex_symbols(input, false);
     s = convert_paren_inline_math(&s);
-    let (mut s, saved_math) = protect_inline_math_spans(&s);
+    let (mut s, mut saved_math) = protect_inline_math_spans(&s);
+    // Route any bare math environments (`\begin{aligned}`, `\begin{cases}`, `\begin{matrix}`, etc.)
+    // remaining outside `$...$` into protected `$...$` inline math so they become native `<m:oMath>`.
+    if s.contains("\\begin{") {
+        let wrapped = wrap_bare_inline_math_envs(&s);
+        let (s2, extra_math) = protect_inline_math_spans(&wrapped);
+        let offset = saved_math.len();
+        let mut remapped = s2;
+        for (idx, span) in extra_math.into_iter().enumerate() {
+            let old_tok = format!("\u{E000}HHMATH{idx}\u{E001}");
+            let new_tok = format!("\u{E000}HHMATH{}\u{E001}", offset + idx);
+            remapped = remapped.replace(&old_tok, &new_tok);
+            saved_math.push(span);
+        }
+        s = remapped;
+    }
     // \texorpdfstring{A}{B} -> A
     s = replace_two_arg_keep_first(&s, "\\texorpdfstring");
     // \textcolor{color}{text} -> text
@@ -3812,27 +4425,9 @@ fn convert_rich_inline_latex(input: &str, bib_map: &HashMap<String, BibEntry>) -
     s = replace_one_arg_transform(&s, "\\MakeUppercase", |inner| inner.to_uppercase());
     // Resolve Harvard citations using parsed `.bib` map
     s = resolve_harvard_citations(&s, bib_map);
-    // Strip formatting-only wrappers
-    for wrapper in [
-        "\\begin{titlepage}",
-        "\\end{titlepage}",
-        "\\begin{center}",
-        "\\end{center}",
-        "\\centering",
-        "\\clearpage",
-        "\\newpage",
-        "\\large",
-        "\\Large",
-        "\\normalsize",
-        "\\small",
-        "\\footnotesize",
-        "\\scriptsize",
-        "\\tiny",
-        "\\noindent",
-    ] {
-        s = s.replace(wrapper, "");
-    }
-    // Common LaTeX diacritics (e.g., Zan\'e -> Zané)
+    // Strip formatting-only wrappers (`flushright`, `flushleft`, `center`, `minipage`, `landscape`, `\rule`, etc.)
+    s = strip_layout_env_wrappers(&s);
+    // Common LaTeX diacritics (e.g., Zan\'e -> Zané) and control space `\ `
     s = s
         .replace("\\'e", "é")
         .replace("\\'{e}", "é")
@@ -3841,6 +4436,7 @@ fn convert_rich_inline_latex(input: &str, bib_map: &HashMap<String, BibEntry>) -
         .replace("\\\"o", "ö")
         .replace("\\`e", "è")
         .replace("\\\\", " ")
+        .replace("\\ ", " ")
         .replace("---", "—")
         .replace("--", "–");
 
@@ -5056,6 +5652,203 @@ y_2 = \gamma + \delta
         let expanded = expand_macros_bounded(r"\loopm", &rec_macros);
         assert!(expanded.len() <= MAX_EXPANDED_BYTES);
         assert!(t_mac.elapsed().as_millis() < 200);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn waveo_texmf_allowlist_images_mirror_13part_splits_and_zero_audit_leaks() {
+        let base = std::env::temp_dir().join(format!(
+            "heyho_waveo_fix_{}_{}",
+            std::process::id(),
+            STAGE_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let proj = base.join("thesis_proj");
+        fs::create_dir_all(proj.join(".texmf")).unwrap();
+        fs::create_dir_all(proj.join(".git")).unwrap();
+        fs::create_dir_all(proj.join(".ssh")).unwrap();
+        fs::create_dir_all(proj.join("frontmatter")).unwrap();
+        fs::create_dir_all(proj.join("chapters")).unwrap();
+        fs::create_dir_all(proj.join("appendices")).unwrap();
+
+        fs::write(proj.join(".texmf/custom.sty"), "% style\n").unwrap();
+        fs::write(proj.join(".texmf/.hidden"), "blocked\n").unwrap();
+        fs::write(proj.join(".git/config"), "[core]\n").unwrap();
+        fs::write(proj.join(".ssh/config"), "Host none\n").unwrap();
+        fs::write(proj.join(".env"), "TEST_FLAG=0\n").unwrap();
+        fs::write(proj.join(".heyho-gate.json"), "{}\n").unwrap();
+        fs::write(
+            proj.join("frontmatter/titlepage.tex"),
+            "\\begin{titlepage}\\includegraphics[width=0.4\\textwidth]{images/wits-logo.png}\\end{titlepage}\n",
+        )
+        .unwrap();
+        fs::write(
+            proj.join("frontmatter/declaration.tex"),
+            concat!(
+                "\\chapter*{Declaration}\n",
+                "I declare this work original.\n",
+                "\\begin{flushright}\n",
+                "  \\rule{7cm}{0.4pt} \\\\\n",
+                "  \\textbf{Candidate Name} \\\\\n",
+                "  (Signature) \\\\[0.6cm]\n",
+                "  \\rule{2cm}{0.4pt}\\ day of\\ \\rule{3.5cm}{0.4pt}\\ 2027\n",
+                "\\end{flushright}\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            proj.join("chapters/ch1.tex"),
+            concat!(
+                "\\chapter{Introduction}\n",
+                "Inline matrix \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix} and cases:\n",
+                "\\begin{cases} x & x \\ge 0 \\\\ -x & x < 0 \\end{cases}\n",
+                "\\begin{equation}\nF_1 = \\frac{2 \\cdot TP}{2 \\cdot TP + FP + FN}\n\\end{equation}\n",
+                "\\afterpage{\\clearpage\n\\begin{landscape}\n",
+                "\\begin{table}[htbp]\n\\caption[Metrics]{Metrics.}\\begin{tabular}{lc}\\toprule A & B \\\\\\midrule 1 & 2 \\\\\\bottomrule\\end{tabular}\n",
+                "\\par\\noindent\\begin{minipage}{\\linewidth}\\scriptsize Note.\\end{minipage}\n",
+                "\\end{table}\n\\end{landscape}}\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            proj.join("appendices/app_a.tex"),
+            "\\chapter{Governance}\nEthics clearance.\n",
+        )
+        .unwrap();
+        fs::write(
+            proj.join("appendices/app_b.tex"),
+            "\\chapter{Specifications}\nSpecs.\n",
+        )
+        .unwrap();
+        fs::write(
+            proj.join("appendices/app_c.tex"),
+            "\\chapter{Supplementary Benchmarks}\n\\input{appendices/table_b5_extra.tex}\n\\input{appendices/table_b6_extra.tex}\n",
+        )
+        .unwrap();
+        fs::write(
+            proj.join("appendices/table_b5_extra.tex"),
+            "\\begin{table}[htbp]\\begin{tabular}{lc}\\toprule K & V \\\\\\midrule A & 1 \\\\\\bottomrule\\end{tabular}\\end{table}\n",
+        )
+        .unwrap();
+        fs::write(
+            proj.join("appendices/table_b6_extra.tex"),
+            "\\begin{table}[htbp]\\begin{tabular}{lc}\\toprule K & V \\\\\\midrule B & 2 \\\\\\bottomrule\\end{tabular}\\end{table}\n",
+        )
+        .unwrap();
+        fs::write(
+            proj.join("main.tex"),
+            concat!(
+                "\\documentclass{report}\n\\begin{document}\n",
+                "\\input{frontmatter/titlepage}\n",
+                "\\input{frontmatter/declaration}\n",
+                "\\pagenumbering{arabic}\n",
+                "\\include{chapters/ch1}\n",
+                "\\printbibliography\n",
+                "\\appendix\n",
+                "\\input{appendices/app_a}\n",
+                "\\input{appendices/app_b}\n",
+                "\\input{appendices/app_c}\n",
+                "\\end{document}\n",
+            ),
+        )
+        .unwrap();
+
+        let figs = base.join("figs");
+        fs::create_dir_all(&figs).unwrap();
+        fs::write(figs.join("wits-logo.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+
+        // 1. Staging preserves ONLY `.texmf/custom.sty` while blocking `.git`, `.ssh`, `.env`,
+        // `.heyho-gate.json`, `.texmf/.hidden`, AND mirrors `images/wits-logo.png`!
+        let staged =
+            stage_overleaf_readonly_with_overlays_and_texmf(&proj, Some(&figs), None, None)
+                .unwrap();
+        assert!(staged.stage_dir.join(".texmf/custom.sty").is_file());
+        assert!(!staged.stage_dir.join(".texmf/.hidden").exists());
+        assert!(!staged.stage_dir.join(".git").exists());
+        assert!(!staged.stage_dir.join(".ssh").exists());
+        assert!(!staged.stage_dir.join(".env").exists());
+        assert!(!staged.stage_dir.join(".heyho-gate.json").exists());
+        assert!(staged.stage_dir.join("images/wits-logo.png").is_file());
+        drop(staged);
+
+        // Verify TEXINPUTS / INDEXSTYLE search-path builder preserves trailing separator and existing path
+        let ti_none = build_texmf_search_path(None);
+        assert!(ti_none.starts_with(".:./.texmf//:") || ti_none.starts_with(".;./.texmf//;"));
+        let ti_prev = build_texmf_search_path(Some("/custom/tex"));
+        assert!(ti_prev.contains("/custom/tex"));
+        assert!(ti_prev.ends_with(':') || ti_prev.ends_with(';'));
+
+        // 2. Partitioning keeps nested `appendices/table_b5_extra.tex` & `table_b6_extra.tex`
+        // inside Appendix C (NO spurious Appendix D / E)!
+        let loaded = OverleafProject::from_dir(&proj).unwrap();
+        let slugs: Vec<&str> = loaded.parts.iter().map(|p| p.slug.as_str()).collect();
+        assert_eq!(
+            slugs,
+            vec![
+                "00_Front_Matter",
+                "01_Chapter_1",
+                "02_Consolidated_References",
+                "03_Appendix_A",
+                "04_Appendix_B",
+                "05_Appendix_C",
+            ]
+        );
+
+        // 3. Full DOCX passes audit with ZERO LATEX_LEAK errors and ZERO TBL_MISSING_HEADER_REPEAT warnings!
+        let full_docx = compile_overleaf_to_docx(&loaded, &DocxOptions::default()).unwrap();
+        let rep = crate::audit::audit_docx(&full_docx, None);
+        assert!(rep.passed, "audit issues: {:?}", rep.issues);
+        assert!(
+            rep.issues.is_empty(),
+            "expected 0 errors and 0 warnings, got: {:?}",
+            rep.issues
+        );
+
+        // 4. DOCX with H1 `# Technical Appendices` + H2 `Appendix A/B/C` splits into exact 13 parts!
+        let mut md_thesis = String::from(
+            "# Declaration\n\nDecl.\n\n# Abstract\n\nAbs.\n\n# Nomenclature and Abbreviations\n\nNom.\n\n",
+        );
+        for c in 1..=8 {
+            md_thesis.push_str(&format!("# Chapter {c}: Title {c}\n\nBody {c}.\n\n"));
+        }
+        md_thesis.push_str("# Consolidated References\n\nRef 1.\n\n");
+        md_thesis.push_str("# Technical Appendices\n\n");
+        md_thesis.push_str("## Appendix A: Governance\n\nGov.\n\n");
+        md_thesis.push_str("## Appendix B: Specifications\n\nSpec.\n\n");
+        md_thesis.push_str("## Appendix C: Supplementary Benchmarks\n\nBench.\n\n");
+        let thesis_docx =
+            crate::docx::markdown_to_docx_bytes(&md_thesis, &DocxOptions::default()).unwrap();
+        let docx_proj = OverleafProject::from_docx_bytes(&thesis_docx, "Full_Thesis").unwrap();
+        let docx_slugs: Vec<&str> = docx_proj.parts.iter().map(|p| p.slug.as_str()).collect();
+        assert_eq!(
+            docx_slugs,
+            vec![
+                "00_Front_Matter",
+                "01_Chapter_1",
+                "02_Chapter_2",
+                "03_Chapter_3",
+                "04_Chapter_4",
+                "05_Chapter_5",
+                "06_Chapter_6",
+                "07_Chapter_7",
+                "08_Chapter_8",
+                "09_Consolidated_References",
+                "10_Appendix_A",
+                "11_Appendix_B",
+                "12_Appendix_C",
+            ]
+        );
+
+        // Generic DOCX without thesis structure retains clean H1 fallback.
+        let generic_docx = crate::docx::markdown_to_docx_bytes(
+            "# Overview\n\nText A.\n\n# Methods\n\nText B.\n",
+            &DocxOptions::default(),
+        )
+        .unwrap();
+        let gen_proj = OverleafProject::from_docx_bytes(&generic_docx, "Generic").unwrap();
+        let gen_slugs: Vec<&str> = gen_proj.parts.iter().map(|p| p.slug.as_str()).collect();
+        assert_eq!(gen_slugs, vec!["01_Chapter_1", "02_Chapter_2"]);
 
         let _ = fs::remove_dir_all(&base);
     }

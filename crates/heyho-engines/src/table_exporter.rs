@@ -68,6 +68,10 @@ pub struct TableFormatSpec {
     pub row_spans: Vec<RowSpanSpec>,
     pub midrules_after: Vec<usize>,
     pub preserve_latex_refs: bool,
+    /// Emit `\begin{threeparttable}` / `\begin{tablenotes}` wrapper when `tablenotes` is non-empty.
+    /// Defaults to `false` so exported Booktabs `.tex` tables compile inside standard `main.tex`
+    /// templates that do not load `threeparttable`.
+    pub use_threeparttable: bool,
 }
 
 impl Default for TableFormatSpec {
@@ -84,6 +88,7 @@ impl Default for TableFormatSpec {
             row_spans: Vec::new(),
             midrules_after: Vec::new(),
             preserve_latex_refs: true,
+            use_threeparttable: false,
         }
     }
 }
@@ -273,8 +278,54 @@ fn map_unicode_to_latex(ch: char) -> Option<&'static str> {
         'Ω' => Some(r"$\Omega$"),
         '–' => Some("--"),
         '—' => Some("---"),
+        '→' => Some(r"$\rightarrow$"),
+        '←' => Some(r"$\leftarrow$"),
+        '↔' => Some(r"$\leftrightarrow$"),
+        '⇒' => Some(r"$\Rightarrow$"),
+        '⇐' => Some(r"$\Leftarrow$"),
+        '⇔' => Some(r"$\Leftrightarrow$"),
+        '·' => Some(r"$\cdot$"),
+        '…' => Some(r"\ldots{}"),
+        '∼' => Some(r"$\sim$"),
+        '∣' => Some(r"$\mid$"),
+        '−' => Some("-"),
         _ => None,
     }
+}
+
+/// Attempts to match a strictly allowlisted non-executable LaTeX symbol command (arrows or
+/// control space `\ `) starting at `s[0] == '\\'`.
+fn try_parse_safe_latex_symbol(s: &str) -> Option<(&'static str, usize)> {
+    let bytes = s.as_bytes();
+    if bytes.first() != Some(&b'\\') {
+        return None;
+    }
+    if bytes.get(1) == Some(&b' ') {
+        return Some((" ", 2));
+    }
+    const SAFE_SYMBOLS: &[(&str, &str)] = &[
+        ("\\leftrightarrow", r"$\leftrightarrow$"),
+        ("\\Leftrightarrow", r"$\Leftrightarrow$"),
+        ("\\rightarrow", r"$\rightarrow$"),
+        ("\\Rightarrow", r"$\Rightarrow$"),
+        ("\\leftarrow", r"$\leftarrow$"),
+        ("\\Leftarrow", r"$\Leftarrow$"),
+        ("\\to", r"$\rightarrow$"),
+    ];
+    for &(cmd, rep) in SAFE_SYMBOLS {
+        if s.starts_with(cmd) {
+            let end = cmd.len();
+            if bytes.get(end).is_none_or(|b| !b.is_ascii_alphabetic()) {
+                let consumed = if s[end..].starts_with("{}") {
+                    end + 2
+                } else {
+                    end
+                };
+                return Some((rep, consumed));
+            }
+        }
+    }
+    None
 }
 
 /// Escapes text for LaTeX tables with clean Unicode math mapping and optional
@@ -290,6 +341,11 @@ pub fn escape_latex_cell(input: &str, preserve_latex_refs: bool) -> String {
         if preserve_latex_refs && rest.starts_with('\\') {
             if let Some((safe_cmd, consumed)) = try_parse_safe_latex_ref(rest) {
                 out.push_str(safe_cmd);
+                idx += consumed;
+                continue;
+            }
+            if let Some((safe_sym, consumed)) = try_parse_safe_latex_symbol(rest) {
+                out.push_str(safe_sym);
                 idx += consumed;
                 continue;
             }
@@ -719,7 +775,7 @@ pub fn to_latex_booktabs(table: &PublicationTable, spec: &TableFormatSpec) -> Re
     match spec.env {
         TableEnv::Tabular | TableEnv::TabularX => {
             out.push_str("\\begin{table}[htbp]\n\\centering\n");
-            let use_tpt = !spec.tablenotes.is_empty();
+            let use_tpt = spec.use_threeparttable && !spec.tablenotes.is_empty();
             if use_tpt {
                 out.push_str("\\begin{threeparttable}\n");
             }
@@ -783,6 +839,15 @@ pub fn to_latex_booktabs(table: &PublicationTable, spec: &TableFormatSpec) -> Re
                     ));
                 }
                 out.push_str("\\end{tablenotes}\n\\end{threeparttable}\n");
+            } else if !spec.tablenotes.is_empty() {
+                out.push_str("\\par\\vspace{0.35em}\\noindent\\begin{minipage}{\\linewidth}\\footnotesize\\raggedright\n");
+                for note in &spec.tablenotes {
+                    out.push_str(&format!(
+                        "{}\n",
+                        escape_latex_cell(note, spec.preserve_latex_refs)
+                    ));
+                }
+                out.push_str("\\end{minipage}\n");
             }
             out.push_str("\\end{table}\n");
         }
@@ -1322,8 +1387,76 @@ fn unwrap_tex_one_arg(input: &str, cmd: &str) -> String {
     out
 }
 
+fn replace_tex_macro_boundary(input: &str, macro_cmd: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    let bytes = input.as_bytes();
+    while let Some(rel) = input[pos..].find(macro_cmd) {
+        let start = pos + rel;
+        let end = start + macro_cmd.len();
+        if bytes.get(end).is_some_and(u8::is_ascii_alphabetic) {
+            out.push_str(&input[pos..end]);
+            pos = end;
+            continue;
+        }
+        out.push_str(&input[pos..start]);
+        out.push_str(replacement);
+        if input[end..].starts_with("{}") {
+            pos = end + 2;
+        } else {
+            pos = end;
+        }
+    }
+    out.push_str(&input[pos..]);
+    out
+}
+
+fn replace_math_symbol_macros(input: &str) -> String {
+    let mut s = input.to_string();
+    // Boundary-aware math symbol macros (prevents `\to` clipping `\toprule`, `\le` clipping `\left`,
+    // `\mid` clipping `\midrule`, and resolves `\Delta\text{TP}` -> `Δ\text{TP}` before `\text` unwrap).
+    for (cmd, sym) in [
+        ("\\leftrightarrow", "↔"),
+        ("\\Leftrightarrow", "⇔"),
+        ("\\rightarrow", "→"),
+        ("\\Rightarrow", "⇒"),
+        ("\\leftarrow", "←"),
+        ("\\Leftarrow", "⇐"),
+        ("\\to", "→"),
+        ("\\leqslant", "≤"),
+        ("\\leq", "≤"),
+        ("\\le", "≤"),
+        ("\\geqslant", "≥"),
+        ("\\geq", "≥"),
+        ("\\ge", "≥"),
+        ("\\pm", "±"),
+        ("\\times", "×"),
+        ("\\div", "÷"),
+        ("\\approx", "≈"),
+        ("\\neq", "≠"),
+        ("\\ne", "≠"),
+        ("\\infty", "∞"),
+        ("\\cdot", "·"),
+        ("\\ldots", "…"),
+        ("\\dots", "…"),
+        ("\\sim", "∼"),
+        ("\\mid", "|"),
+        ("\\alpha", "α"),
+        ("\\beta", "β"),
+        ("\\gamma", "γ"),
+        ("\\delta", "δ"),
+        ("\\mu", "μ"),
+        ("\\sigma", "σ"),
+        ("\\Delta", "Δ"),
+        ("\\S", "§"),
+    ] {
+        s = replace_tex_macro_boundary(&s, cmd, sym);
+    }
+    s
+}
+
 fn clean_parsed_latex_text(raw: &str) -> String {
-    let mut s = raw.to_string();
+    let mut s = replace_math_symbol_macros(raw);
     for cmd in [
         "\\textbf",
         "\\textit",
@@ -1360,7 +1493,18 @@ fn clean_parsed_latex_text(raw: &str) -> String {
             }
         }
     }
-    // Strip common styling toggles
+    // Strip `\fontsize{a}{b}`
+    while let Some(pos) = s.find("\\fontsize") {
+        let mut end = pos + "\\fontsize".len();
+        for _ in 0..2 {
+            let ws = s[end..].len() - s[end..].trim_start().len();
+            if let Some((_, after)) = read_tex_balanced_braces(&s, end + ws) {
+                end = after;
+            }
+        }
+        s.replace_range(pos..end, " ");
+    }
+    // Strip common styling toggles (boundary-aware so prefixes like `\small` don't clip longer macros)
     for tok in [
         "\\tiny",
         "\\scriptsize",
@@ -1374,8 +1518,15 @@ fn clean_parsed_latex_text(raw: &str) -> String {
         "\\ttfamily",
         "\\sffamily",
         "\\rmfamily",
+        "\\UrlFont",
+        "\\raggedright",
+        "\\raggedleft",
+        "\\centering",
+        "\\selectfont",
+        "\\noindent",
+        "\\par",
     ] {
-        s = s.replace(tok, "");
+        s = replace_tex_macro_boundary(&s, tok, "");
     }
     // Normalize common math/typographic symbols to UTF-8
     for (pat, rep) in [
@@ -1410,19 +1561,16 @@ fn clean_parsed_latex_text(raw: &str) -> String {
         ("$\\mu$", "μ"),
         ("$\\sigma$", "σ"),
         ("$\\Delta$", "Δ"),
+        ("$\\rightarrow$", "→"),
+        ("$\\to$", "→"),
+        ("$\\leftarrow$", "←"),
+        ("$\\leftrightarrow$", "↔"),
+        ("$\\Rightarrow$", "⇒"),
+        ("$\\Leftarrow$", "⇐"),
+        ("$\\Leftrightarrow$", "⇔"),
+        ("$\\mid$", "|"),
         ("\\S{}", "§"),
         ("\\S~", "§ "),
-        ("\\leq", "≤"),
-        ("\\geq", "≥"),
-        ("\\pm", "±"),
-        ("\\times", "×"),
-        ("\\approx", "≈"),
-        ("\\neq", "≠"),
-        ("\\alpha", "α"),
-        ("\\beta", "β"),
-        ("\\mu", "μ"),
-        ("\\sigma", "σ"),
-        ("\\Delta", "Δ"),
         ("\\textasciitilde{}", "~"),
         ("\\textasciicircum{}", "^"),
         ("\\textbackslash{}", "\\"),
@@ -1433,14 +1581,20 @@ fn clean_parsed_latex_text(raw: &str) -> String {
         ("\\$", "$"),
         ("\\{", "{"),
         ("\\}", "}"),
+        ("{,}", ","),
+        ("{:}", ":"),
         ("---", "—"),
         ("--", "–"),
         ("~", " "),
+        ("\\ ", " "),
         ("\\,", " "),
         ("\\;", " "),
+        ("\\:", " "),
+        ("\\!", ""),
     ] {
         s = s.replace(pat, rep);
     }
+    s = replace_math_symbol_macros(&s);
     // Strip remaining bare `$` math delimiters around simple expressions
     s = s.replace('$', "");
     s.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -1548,19 +1702,172 @@ fn parse_tex_multirow(cell: &str) -> Option<(usize, String)> {
     Some((n as usize, inner))
 }
 
-/// Strictly read-only parser extracting a [`PublicationTable`] and [`TableFormatSpec`]
-/// from a LaTeX `.tex` table (`tabular`, `tabularx`, `longtable`, `xltabular`, optional
-/// `landscape`, `threeparttable`/`tablenotes`, `\caption[short]{full}`, `\label`,
-/// `\multicolumn`, and `\multirow`).
-pub fn parse_latex_table_source(tex: &str) -> Result<(PublicationTable, TableFormatSpec)> {
+/// Splits a multi-table LaTeX source into individual `(chunk_tex, inherited_landscape)` blocks,
+/// supporting multiple `\begin{table}...\end{table}`, `\begin{sidewaystable}...\end{sidewaystable}`,
+/// `\begin{longtable}...\end{longtable}`, `\begin{xltabular}...\end{xltabular}`, or standalone
+/// `tabular`/`tabularx` blocks (including blocks wrapped in `\begin{landscape}...\end{landscape}`).
+fn split_latex_table_blocks(stripped: &str) -> Vec<(String, bool)> {
+    const TABLE_ENVS: &[&str] = &[
+        "table*",
+        "table",
+        "sidewaystable*",
+        "sidewaystable",
+        "xltabular",
+        "longtable",
+        "tabularx",
+        "tabular*",
+        "tabular",
+    ];
+    let mut blocks = Vec::new();
+    let mut pos = 0usize;
+    let mut in_landscape = false;
+
+    while pos < stripped.len() {
+        let next_begin_land = stripped[pos..].find("\\begin{landscape}").map(|p| pos + p);
+        let next_end_land = stripped[pos..].find("\\end{landscape}").map(|p| pos + p);
+
+        let mut earliest_tbl: Option<(usize, &str)> = None;
+        for &env in TABLE_ENVS {
+            let needle = format!("\\begin{{{env}}}");
+            if let Some(rel) = stripped[pos..].find(&needle) {
+                let abs = pos + rel;
+                if earliest_tbl.is_none_or(|(best, _)| abs < best) {
+                    earliest_tbl = Some((abs, env));
+                }
+            }
+        }
+
+        let Some((tbl_start, env)) = earliest_tbl else {
+            break;
+        };
+
+        // Advance landscape state across any `\begin{landscape}` / `\end{landscape}` before `tbl_start`.
+        let mut scan = pos;
+        while scan < tbl_start {
+            let bl = stripped[scan..tbl_start]
+                .find("\\begin{landscape}")
+                .map(|p| scan + p);
+            let el = stripped[scan..tbl_start]
+                .find("\\end{landscape}")
+                .map(|p| scan + p);
+            match (bl, el) {
+                (Some(b), Some(e)) => {
+                    if b < e {
+                        in_landscape = true;
+                        scan = b + "\\begin{landscape}".len();
+                    } else {
+                        in_landscape = false;
+                        scan = e + "\\end{landscape}".len();
+                    }
+                }
+                (Some(b), None) => {
+                    in_landscape = true;
+                    scan = b + "\\begin{landscape}".len();
+                }
+                (None, Some(e)) => {
+                    in_landscape = false;
+                    scan = e + "\\end{landscape}".len();
+                }
+                (None, None) => break,
+            }
+        }
+        let _ = (next_begin_land, next_end_land);
+
+        let open_tok = format!("\\begin{{{env}}}");
+        let close_tok = format!("\\end{{{env}}}");
+        let mut search = tbl_start + open_tok.len();
+        let mut depth = 1usize;
+        let mut block_end = stripped.len();
+
+        while search < stripped.len() {
+            let next_o = stripped[search..].find(&open_tok).map(|p| search + p);
+            let next_c = stripped[search..].find(&close_tok).map(|p| search + p);
+            match (next_o, next_c) {
+                (Some(o), Some(c)) if o < c => {
+                    depth += 1;
+                    search = o + open_tok.len();
+                }
+                (_, Some(c)) => {
+                    depth = depth.saturating_sub(1);
+                    search = c + close_tok.len();
+                    if depth == 0 {
+                        block_end = search;
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
+
+        let is_sideways = env.starts_with("sidewaystable");
+        blocks.push((
+            stripped[tbl_start..block_end].to_string(),
+            in_landscape || is_sideways,
+        ));
+        pos = block_end;
+    }
+
+    blocks
+}
+
+/// Strictly read-only parser extracting ALL tables (`(PublicationTable, TableFormatSpec)`)
+/// from a single-table or multi-table LaTeX `.tex` file (e.g. `tab_c7_dragen_matched_stage_sensitivity.tex`).
+pub fn parse_latex_tables_all(tex: &str) -> Result<Vec<(PublicationTable, TableFormatSpec)>> {
     let stripped: String = tex
         .lines()
         .map(strip_tex_line_comment)
         .collect::<Vec<_>>()
         .join("\n");
 
+    let chunks = split_latex_table_blocks(&stripped);
+    if chunks.is_empty() {
+        return Err(HeyHoError::InvalidFormat(
+            "no LaTeX tabular/tabularx/longtable/xltabular environment found in input".into(),
+        ));
+    }
+
+    let mut out = Vec::with_capacity(chunks.len());
+    let mut last_err = None;
+    for (chunk, inherited_landscape) in chunks {
+        match parse_single_latex_table_chunk(&chunk, inherited_landscape) {
+            Ok(parsed) => out.push(parsed),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    if out.is_empty() {
+        return Err(last_err.unwrap_or_else(|| {
+            HeyHoError::InvalidFormat(
+                "no parseable LaTeX table environments found in input".into(),
+            )
+        }));
+    }
+    Ok(out)
+}
+
+/// Strictly read-only parser extracting the first [`PublicationTable`] and [`TableFormatSpec`]
+/// from a LaTeX `.tex` table (`tabular`, `tabularx`, `longtable`, `xltabular`, optional
+/// `landscape`, `threeparttable`/`tablenotes`, `\caption[short]{full}`, `\label`,
+/// `\multicolumn`, and `\multirow`).
+pub fn parse_latex_table_source(tex: &str) -> Result<(PublicationTable, TableFormatSpec)> {
+    parse_latex_tables_all(tex)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            HeyHoError::InvalidFormat(
+                "no LaTeX tabular/tabularx/longtable/xltabular environment found in input".into(),
+            )
+        })
+}
+
+fn parse_single_latex_table_chunk(
+    stripped: &str,
+    inherited_landscape: bool,
+) -> Result<(PublicationTable, TableFormatSpec)> {
     let mut spec = TableFormatSpec::default();
-    if stripped.contains("\\begin{landscape}") || stripped.contains("\\begin{sidewaystable") {
+    if inherited_landscape
+        || stripped.contains("\\begin{landscape}")
+        || stripped.contains("\\begin{sidewaystable")
+    {
         spec.landscape = true;
     }
 
@@ -1602,14 +1909,14 @@ pub fn parse_latex_table_source(tex: &str) -> Result<(PublicationTable, TableFor
 
     // Extract \label{...}
     if let Some(pos) = stripped.find("\\label{") {
-        if let Some((lbl, _)) = read_tex_balanced_braces(&stripped, pos + "\\label".len()) {
+        if let Some((lbl, _)) = read_tex_balanced_braces(stripped, pos + "\\label".len()) {
             if let Ok(clean_lbl) = sanitize_label(&lbl) {
                 spec.label = Some(clean_lbl);
             }
         }
     }
 
-    // Extract tablenotes
+    // Extract tablenotes (or trailing `\begin{minipage}` table footnote)
     if let Some(tn_start) = stripped.find("\\begin{tablenotes}") {
         if let Some(tn_end_rel) = stripped[tn_start..].find("\\end{tablenotes}") {
             let block = &stripped[tn_start + "\\begin{tablenotes}".len()..tn_start + tn_end_rel];
@@ -1625,6 +1932,7 @@ pub fn parse_latex_table_source(tex: &str) -> Result<(PublicationTable, TableFor
 
     // Locate inner tabular environment + column spec
     let mut body_slice: Option<&str> = None;
+    let mut tabular_end_pos: usize = stripped.len();
     for (env_name, env_kind, skip_args) in [
         ("xltabular", TableEnv::XlTabular, 2usize),
         ("tabularx", TableEnv::TabularX, 2usize),
@@ -1641,7 +1949,7 @@ pub fn parse_latex_table_source(tex: &str) -> Result<(PublicationTable, TableFor
             for _ in 0..skip_args {
                 let rest = strip_tex_opt_bracket(&stripped[cur..]);
                 cur = stripped.len() - rest.len();
-                if let Some((arg, after)) = read_tex_balanced_braces(&stripped, cur) {
+                if let Some((arg, after)) = read_tex_balanced_braces(stripped, cur) {
                     last_arg = arg;
                     cur = after;
                 }
@@ -1654,7 +1962,25 @@ pub fn parse_latex_table_source(tex: &str) -> Result<(PublicationTable, TableFor
                 .map(|e| cur + e)
                 .unwrap_or(stripped.len());
             body_slice = Some(&stripped[cur..end]);
+            tabular_end_pos = (end + close.len()).min(stripped.len());
             break;
+        }
+    }
+
+    if spec.tablenotes.is_empty() && tabular_end_pos < stripped.len() {
+        let after_tab = &stripped[tabular_end_pos..];
+        if let Some(mp_start) = after_tab.find("\\begin{minipage}") {
+            let mut cur = mp_start + "\\begin{minipage}".len();
+            let rest_opt = strip_tex_opt_bracket(&after_tab[cur..]);
+            cur = after_tab.len() - rest_opt.len();
+            if let Some((_, after_w)) = read_tex_balanced_braces(after_tab, cur) {
+                if let Some(mp_end_rel) = after_tab[after_w..].find("\\end{minipage}") {
+                    let note = clean_parsed_latex_text(&after_tab[after_w..after_w + mp_end_rel]);
+                    if !note.is_empty() {
+                        spec.tablenotes.push(note);
+                    }
+                }
+            }
         }
     }
 
@@ -1935,6 +2261,7 @@ mod tests {
             }],
             midrules_after: vec![1],
             preserve_latex_refs: true,
+            use_threeparttable: true,
         };
 
         let latex = to_latex_booktabs(&table, &spec).expect("latex");
@@ -2207,5 +2534,62 @@ GATK-gCNV & 0.94 & 0.92 \\
         assert!(md_out.contains("| Caller | Recall | Precision |"));
         let html_out = to_html(&table, &spec).unwrap();
         validate_well_formed_xml(&html_out).unwrap();
+    }
+
+    #[test]
+    fn parses_multi_table_tex_cleans_arrows_and_control_spaces_without_threeparttable_by_default() {
+        let multi_tex = r"\begin{landscape}
+\begin{table}[htbp]
+\caption[Part 1]{Pre-IAF vs.\ Benign shift ($\text{FP} \rightarrow 100$).}
+\label{tab:part_one}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Stage} & \textbf{Shift} & \textbf{Count} \\
+\midrule
+Filtered vs.\ Benign & $10 \to 2$ & 1{,}250 \\
+\bottomrule
+\end{tabular}
+\par\noindent\begin{minipage}{\linewidth}\scriptsize Note: pre-IAF vs.\ post-IAF.\end{minipage}
+\end{table}
+\end{landscape}
+
+\begin{landscape}
+\begin{table}[htbp]
+\caption[Part 2]{Soft QC check ($\text{A} \rightarrow \text{B}$).}
+\label{tab:part_two}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Caller} & \textbf{Delta} & \textbf{FP} \\
+\midrule
+CANOES & $400 \rightarrow 200$ & 200 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\end{landscape}
+";
+        let tables = parse_latex_tables_all(multi_tex).unwrap();
+        assert_eq!(tables.len(), 2);
+        assert_eq!(tables[0].1.label.as_deref(), Some("tab:part_one"));
+        assert_eq!(tables[1].1.label.as_deref(), Some("tab:part_two"));
+        assert!(tables[0].0.rows[0][0].contains("vs. Benign"));
+        assert!(tables[0].0.rows[0][1].contains("10 → 2"));
+        assert!(tables[1].0.rows[0][1].contains("400 → 200"));
+        assert!(!tables[0].1.use_threeparttable);
+
+        let tex0 = to_latex_booktabs(&tables[0].0, &tables[0].1).unwrap();
+        let tex1 = to_latex_booktabs(&tables[1].0, &tables[1].1).unwrap();
+        assert!(!tex0.contains("\\begin{threeparttable}"));
+        assert!(!tex0.contains("\\textbackslash{}"));
+        assert!(tex0.contains("vs. Benign"));
+        assert!(tex0.contains(r"$\rightarrow$"));
+        assert!(!tex1.contains("\\begin{threeparttable}"));
+        assert!(!tex1.contains("\\textbackslash{}"));
+        assert!(tex1.contains(r"$\rightarrow$"));
+
+        // Direct escape_latex_cell also handles `\rightarrow` and `\ ` cleanly without `\textbackslash{}`
+        assert_eq!(
+            escape_latex_cell(r"vs.\ Benign ($a \rightarrow b$)", true),
+            r"vs. Benign (\$a $\rightarrow$ b\$)"
+        );
     }
 }

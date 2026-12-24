@@ -1,0 +1,23 @@
+* text=auto
+
+# Source, web, config, scripts, and documentation: enforce LF
+*.rs text eol=lf
+*.html text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+
+# Windows PowerShell scripts: enforce CRLF
+*.ps1 text eol=crlf
+
+# Binary assets: never perform line-ending conversion
+*.ttf binary
+*.woff binary
+*.woff2 binary
+*.png binary
+*.pdf binary

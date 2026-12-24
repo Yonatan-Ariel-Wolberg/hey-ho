@@ -8,6 +8,7 @@
 //!
 //! Parses and rewrites `.pdf` documents cleanly in memory with collision-free indirect object renumbering, inherited `/Pages` tree attribute resolution, ISO 32000-1 `/Text`/`/Highlight` annotations, watermark/header/footer overlays, blind-review `/Info`+XMP+`/PieceInfo`+`/ID` scrubbing, and exact 20-byte `xref`/`startxref`/`%%EOF` serialization.
 
+use heyho_core::deflate::inflate_raw;
 use heyho_core::error::{HeyHoError, Result};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
@@ -32,6 +33,15 @@ const MAX_MEDIA_BOX_COORD: f64 = 1e6;
 
 /// Maximum number of incremental `/Prev` cross-reference updates followed.
 const MAX_XREF_UPDATES: usize = 64;
+
+/// Maximum decompressed bytes permitted for a single `/XRef` or `/ObjStm` stream (16 MiB).
+const MAX_META_STREAM_BYTES: usize = 16 * 1024 * 1024;
+
+/// Cumulative decompressed byte budget across all `/XRef` and `/ObjStm` streams in one PDF (64 MiB).
+const MAX_TOTAL_META_STREAM_BYTES: usize = 64 * 1024 * 1024;
+
+/// Maximum number of `/ObjStm` compressed object streams decoded per PDF.
+const MAX_OBJSTM_COUNT: usize = 8_192;
 
 /// Default A4 portrait MediaBox fallback in PDF points (`[0 0 595.28 841.89]`).
 const DEFAULT_MEDIA_BOX: [f64; 4] = [0.0, 0.0, 595.28, 841.89];
@@ -356,7 +366,8 @@ impl PdfDocument {
         // also uses PDF 1.5+ cross-reference streams or truncated trailers.
         reject_raw_encrypted_trailer(data)?;
 
-        let (xref_offsets, trailer) = parse_xref_chain(data)?;
+        let (xref_entries, uncompressed_offsets, trailer, mut meta_budget) =
+            parse_xref_chain(data)?;
 
         // Second fail-closed `/Encrypt` gate against the merged parsed trailer dictionary.
         if trailer_has_encrypt(&trailer) {
@@ -365,31 +376,150 @@ impl PdfDocument {
             ));
         }
 
-        if xref_offsets.len() > MAX_OBJECT_COUNT {
+        if xref_entries.len() > MAX_OBJECT_COUNT {
             return Err(HeyHoError::SecurityViolation(format!(
                 "PDF object count {} exceeds safety limit ({MAX_OBJECT_COUNT})",
-                xref_offsets.len()
+                xref_entries.len()
             )));
         }
 
-        // Parse all live indirect objects referenced by the cross-reference table.
+        // Phase 1: Parse all live Type 1 (uncompressed) indirect objects.
         let mut objects: BTreeMap<(u32, u16), PdfObject> = BTreeMap::new();
-        for (&(obj_num, gen_num), &offset) in &xref_offsets {
-            if offset >= data.len() {
+        let mut objstm_members: BTreeMap<u32, Vec<(u32, u32)>> = BTreeMap::new();
+        for (&obj_num, &loc) in &xref_entries {
+            match loc {
+                XRefLoc::Uncompressed { offset, gen_num } => {
+                    if offset >= data.len() {
+                        return Err(HeyHoError::InvalidFormat(format!(
+                            "xref offset {offset} for object {obj_num} {gen_num} exceeds file length {}",
+                            data.len()
+                        )));
+                    }
+                    let mut visiting_len = BTreeSet::new();
+                    let (parsed_id, parsed_gen, obj) = parse_indirect_object_at(
+                        data,
+                        offset,
+                        &uncompressed_offsets,
+                        &mut visiting_len,
+                    )?;
+                    if parsed_id != obj_num || parsed_gen != gen_num {
+                        return Err(HeyHoError::InvalidFormat(format!(
+                            "xref entry ({obj_num} {gen_num}) points to mismatched object ({parsed_id} {parsed_gen})"
+                        )));
+                    }
+                    objects.insert((obj_num, gen_num), obj);
+                }
+                XRefLoc::Compressed { objstm_id, index } => {
+                    objstm_members
+                        .entry(objstm_id)
+                        .or_default()
+                        .push((obj_num, index));
+                }
+            }
+        }
+
+        // Phase 2: Decode PDF 1.5+ `/Type /ObjStm` compressed object streams safely within budget.
+        if objstm_members.len() > MAX_OBJSTM_COUNT {
+            return Err(HeyHoError::SecurityViolation(format!(
+                "PDF /ObjStm count {} exceeds safety limit ({MAX_OBJSTM_COUNT})",
+                objstm_members.len()
+            )));
+        }
+        for (objstm_id, expected_members) in objstm_members {
+            // ISO 32000-1 §7.5.7 forbids storing an `/ObjStm` inside another `/ObjStm` (blocks cycles).
+            if !matches!(
+                xref_entries.get(&objstm_id),
+                Some(XRefLoc::Uncompressed { .. })
+            ) {
                 return Err(HeyHoError::InvalidFormat(format!(
-                    "xref offset {offset} for object {obj_num} {gen_num} exceeds file length {}",
-                    data.len()
+                    "/ObjStm {objstm_id} must be an uncompressed object"
                 )));
             }
-            let mut visiting_len = BTreeSet::new();
-            let (parsed_id, parsed_gen, obj) =
-                parse_indirect_object_at(data, offset, &xref_offsets, &mut visiting_len)?;
-            if parsed_id != obj_num || parsed_gen != gen_num {
+            let Some(PdfObject::Stream { dict, data: stm_raw }) =
+                objects.get(&(objstm_id, 0)).cloned()
+            else {
                 return Err(HeyHoError::InvalidFormat(format!(
-                    "xref entry ({obj_num} {gen_num}) points to mismatched object ({parsed_id} {parsed_gen})"
+                    "missing or non-stream /ObjStm object {objstm_id} 0 R"
+                )));
+            };
+            if dict.get("Type").and_then(PdfObject::as_name) != Some("ObjStm") {
+                return Err(HeyHoError::InvalidFormat(format!(
+                    "object {objstm_id} 0 R referenced as compressed container is not /Type /ObjStm"
                 )));
             }
-            objects.insert((obj_num, gen_num), obj);
+            let n_objs_i64 = dict
+                .get("N")
+                .and_then(|o| resolve_simple_int(o, &objects))
+                .ok_or_else(|| {
+                    HeyHoError::InvalidFormat(format!("/ObjStm {objstm_id} missing integer /N"))
+                })?;
+            let first_i64 = dict
+                .get("First")
+                .and_then(|o| resolve_simple_int(o, &objects))
+                .ok_or_else(|| {
+                    HeyHoError::InvalidFormat(format!("/ObjStm {objstm_id} missing integer /First"))
+                })?;
+            if n_objs_i64 < 0 || first_i64 < 0 || (n_objs_i64 as usize) > MAX_OBJECT_COUNT {
+                return Err(HeyHoError::InvalidFormat(format!(
+                    "/ObjStm {objstm_id} has invalid /N={n_objs_i64} or /First={first_i64}"
+                )));
+            }
+            let n_objs = n_objs_i64 as usize;
+            let first = first_i64 as usize;
+
+            let cap = meta_budget.min(MAX_META_STREAM_BYTES);
+            let decoded = decode_pdf_meta_stream(&dict, &stm_raw, Some(&objects), cap)?;
+            meta_budget = meta_budget.saturating_sub(decoded.len());
+            if first > decoded.len() {
+                return Err(HeyHoError::InvalidFormat(format!(
+                    "/ObjStm {objstm_id} /First ({first}) exceeds decoded stream length ({})",
+                    decoded.len()
+                )));
+            }
+
+            let mut hdr_cur = PdfCursor::new(&decoded[..first], 0);
+            let mut entries: Vec<(u32, usize)> = Vec::with_capacity(n_objs.min(4096));
+            for _ in 0..n_objs {
+                hdr_cur.skip_ws_and_comments();
+                let member_id = hdr_cur.parse_u32().ok_or_else(|| {
+                    HeyHoError::InvalidFormat(format!(
+                        "/ObjStm {objstm_id} truncated object number header"
+                    ))
+                })?;
+                hdr_cur.skip_ws_and_comments();
+                let rel_off = hdr_cur.parse_usize().ok_or_else(|| {
+                    HeyHoError::InvalidFormat(format!(
+                        "/ObjStm {objstm_id} truncated object offset header"
+                    ))
+                })?;
+                entries.push((member_id, rel_off));
+            }
+
+            for (want_id, want_idx) in expected_members {
+                let Some(&(entry_id, rel_off)) = entries.get(want_idx as usize) else {
+                    return Err(HeyHoError::InvalidFormat(format!(
+                        "/ObjStm {objstm_id} index {want_idx} out of bounds (N={n_objs})"
+                    )));
+                };
+                if entry_id != want_id {
+                    return Err(HeyHoError::InvalidFormat(format!(
+                        "/ObjStm {objstm_id} index {want_idx} has object {entry_id}, expected {want_id}"
+                    )));
+                }
+                let abs_off = first.checked_add(rel_off).ok_or_else(|| {
+                    HeyHoError::InvalidFormat(format!("/ObjStm {objstm_id} offset overflow"))
+                })?;
+                if abs_off >= decoded.len() {
+                    return Err(HeyHoError::InvalidFormat(format!(
+                        "/ObjStm {objstm_id} object {want_id} offset {abs_off} exceeds decoded length {}",
+                        decoded.len()
+                    )));
+                }
+                let mut obj_cur = PdfCursor::new(&decoded, abs_off);
+                let parsed_obj = obj_cur.parse_object(0)?;
+                // Per ISO 32000-1 §7.5.8.3 compressed objects always have generation 0.
+                objects.insert((want_id, 0), parsed_obj);
+            }
         }
 
         let mut doc = Self {
@@ -405,6 +535,91 @@ impl PdfDocument {
     #[must_use]
     pub fn page_count(&self) -> usize {
         self.pages.len()
+    }
+
+    /// Reads the root `/Pages` dictionary's declared `/Count` entry directly from
+    /// `/Root` -> `/Pages` -> `/Count`, if present and non-negative.
+    #[must_use]
+    pub fn declared_page_count(&self) -> Option<usize> {
+        let root_val = self.trailer.get("Root")?;
+        let catalog = self.resolve(root_val).ok()?.as_dict()?;
+        let pages_val = catalog.get("Pages")?;
+        let pages_dict = self.resolve(pages_val).ok()?.as_dict()?;
+        let count_val = pages_dict.get("Count")?;
+        let n = self.resolve(count_val).ok()?.as_i64()?;
+        usize::try_from(n).ok()
+    }
+
+    /// Counts all `/Subtype /Type3` bitmap font dictionaries across both uncompressed and
+    /// `/ObjStm`-decompressed PDF objects (depth-guarded against cyclic containers).
+    #[must_use]
+    pub fn type3_bitmap_font_count(&self) -> usize {
+        let mut count = 0usize;
+        for obj in self.objects.values() {
+            count += count_type3_in_object(obj, 0);
+        }
+        count
+    }
+
+    /// Extracts all ISO 32000-1 sticky note (`/Subtype /Text`) and highlight
+    /// (`/Subtype /Highlight`) annotations across all pages in 1-indexed page order.
+    pub fn annotations(&self) -> Result<Vec<PdfAnnotationSpec>> {
+        let mut out = Vec::new();
+        for page_idx in 0..self.pages.len() {
+            let page_dict = self.resolve_dict_ref(self.pages[page_idx].obj_ref)?;
+            let Some(annots_obj) = page_dict.get("Annots") else {
+                continue;
+            };
+            let Some(annot_items) = self.resolve(annots_obj)?.as_array() else {
+                continue;
+            };
+            for item in annot_items {
+                let resolved = self.resolve(item)?;
+                let Some(adict) = resolved.as_dict() else {
+                    continue;
+                };
+                let subtype = adict
+                    .get("Subtype")
+                    .map(|v| self.resolve(v))
+                    .transpose()?
+                    .and_then(PdfObject::as_name);
+                let kind = match subtype {
+                    Some("Text") => PdfAnnotationKind::Text,
+                    Some("Highlight") => PdfAnnotationKind::Highlight,
+                    _ => continue,
+                };
+
+                let rect = extract_rect(self, adict.get("Rect"))?.unwrap_or([0.0, 0.0, 0.0, 0.0]);
+                let contents = match adict.get("Contents") {
+                    Some(v) => match self.resolve(v)? {
+                        PdfObject::String(bytes) => decode_pdf_text_string(bytes),
+                        _ => String::new(),
+                    },
+                    None => String::new(),
+                };
+                let author = match adict.get("T") {
+                    Some(v) => match self.resolve(v)? {
+                        PdfObject::String(bytes) => Some(decode_pdf_text_string(bytes)),
+                        _ => None,
+                    },
+                    None => None,
+                };
+                let color =
+                    extract_rgb_color(self, adict.get("C"))?.unwrap_or([1.0, 0.92, 0.23]);
+                let quad_points = extract_f64_vec(self, adict.get("QuadPoints"))?;
+
+                out.push(PdfAnnotationSpec {
+                    page: page_idx + 1,
+                    kind,
+                    rect,
+                    contents,
+                    author,
+                    color,
+                    quad_points,
+                });
+            }
+        }
+        Ok(out)
     }
 
     /// Resolves an indirect reference chain (with cycle and depth guards) to the underlying object.
@@ -981,67 +1196,16 @@ pub fn add_pdf_annotations(
     builder.serialize()
 }
 
+/// Counts all `/Subtype /Type3` bitmap font dictionaries across both uncompressed and
+/// PDF 1.5+ `/ObjStm`-compressed objects in `pdf_bytes`.
+pub fn count_pdf_type3_fonts(pdf_bytes: &[u8]) -> Result<usize> {
+    Ok(PdfDocument::parse(pdf_bytes)?.type3_bitmap_font_count())
+}
+
 /// Extracts all ISO 32000-1 sticky note (`/Subtype /Text`) and highlight (`/Subtype /Highlight`)
 /// annotations from `pdf_bytes` across all pages in 1-indexed page order.
 pub fn extract_pdf_annotations(pdf_bytes: &[u8]) -> Result<Vec<PdfAnnotationSpec>> {
-    let doc = PdfDocument::parse(pdf_bytes)?;
-    let mut out = Vec::new();
-
-    for page_idx in 0..doc.page_count() {
-        let page_dict = doc.resolve_dict_ref(doc.pages[page_idx].obj_ref)?;
-        let Some(annots_obj) = page_dict.get("Annots") else {
-            continue;
-        };
-        let Some(annot_items) = doc.resolve(annots_obj)?.as_array() else {
-            continue;
-        };
-        for item in annot_items {
-            let resolved = doc.resolve(item)?;
-            let Some(adict) = resolved.as_dict() else {
-                continue;
-            };
-            let subtype = adict
-                .get("Subtype")
-                .map(|v| doc.resolve(v))
-                .transpose()?
-                .and_then(PdfObject::as_name);
-            let kind = match subtype {
-                Some("Text") => PdfAnnotationKind::Text,
-                Some("Highlight") => PdfAnnotationKind::Highlight,
-                _ => continue,
-            };
-
-            let rect = extract_rect(&doc, adict.get("Rect"))?.unwrap_or([0.0, 0.0, 0.0, 0.0]);
-            let contents = match adict.get("Contents") {
-                Some(v) => match doc.resolve(v)? {
-                    PdfObject::String(bytes) => decode_pdf_text_string(bytes),
-                    _ => String::new(),
-                },
-                None => String::new(),
-            };
-            let author = match adict.get("T") {
-                Some(v) => match doc.resolve(v)? {
-                    PdfObject::String(bytes) => Some(decode_pdf_text_string(bytes)),
-                    _ => None,
-                },
-                None => None,
-            };
-            let color = extract_rgb_color(&doc, adict.get("C"))?.unwrap_or([1.0, 0.92, 0.23]);
-            let quad_points = extract_f64_vec(&doc, adict.get("QuadPoints"))?;
-
-            out.push(PdfAnnotationSpec {
-                page: page_idx + 1,
-                kind,
-                rect,
-                contents,
-                author,
-                color,
-                quad_points,
-            });
-        }
-    }
-
-    Ok(out)
+    PdfDocument::parse(pdf_bytes)?.annotations()
 }
 
 /// Stamps diagonal watermark text, custom header/footer text, and/or `"Page X of Y"`
@@ -2213,9 +2377,481 @@ fn reject_raw_encrypted_trailer(data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Parses the cross-reference table chain starting from the last `startxref` and following
-/// any `/Prev` incremental update pointers.
-fn parse_xref_chain(data: &[u8]) -> Result<(BTreeMap<(u32, u16), usize>, BTreeMap<String, PdfObject>)> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum XRefLoc {
+    /// Type 1: uncompressed indirect object at byte `offset` with generation `gen_num`.
+    Uncompressed { offset: usize, gen_num: u16 },
+    /// Type 2: compressed object (generation 0) stored in `/ObjStm` `objstm_id` at `index`.
+    Compressed { objstm_id: u32, index: u32 },
+}
+
+fn count_type3_in_object(obj: &PdfObject, depth: usize) -> usize {
+    if depth > MAX_PARSE_DEPTH {
+        return 0;
+    }
+    match obj {
+        PdfObject::Dict(d) | PdfObject::Stream { dict: d, .. } => {
+            let mut n = usize::from(d.get("Subtype").and_then(PdfObject::as_name) == Some("Type3"));
+            for v in d.values() {
+                n += count_type3_in_object(v, depth + 1);
+            }
+            n
+        }
+        PdfObject::Array(items) => items
+            .iter()
+            .map(|v| count_type3_in_object(v, depth + 1))
+            .sum(),
+        _ => 0,
+    }
+}
+
+fn resolve_simple_int(obj: &PdfObject, objects: &BTreeMap<(u32, u16), PdfObject>) -> Option<i64> {
+    match obj {
+        PdfObject::Int(v) => Some(*v),
+        PdfObject::Ref(id, gen_num) => match objects.get(&(*id, *gen_num)) {
+            Some(PdfObject::Int(v)) => Some(*v),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn paeth_predictor(a: u8, b: u8, c: u8) -> u8 {
+    let ai = i32::from(a);
+    let bi = i32::from(b);
+    let ci = i32::from(c);
+    let p = ai + bi - ci;
+    let pa = (p - ai).abs();
+    let pb = (p - bi).abs();
+    let pc = (p - ci).abs();
+    if pa <= pb && pa <= pc {
+        a
+    } else if pb <= pc {
+        b
+    } else {
+        c
+    }
+}
+
+/// Decodes an `/XRef` or `/ObjStm` stream (uncompressed or `/FlateDecode` with optional
+/// `/DecodeParms` PNG Predictor 10–15 including `/Predictor 12` Up filter and TIFF Predictor 2),
+/// strictly bounded by `max_bytes` to prevent Zip-Bomb DoS.
+fn decode_pdf_meta_stream(
+    dict: &BTreeMap<String, PdfObject>,
+    raw: &[u8],
+    objects: Option<&BTreeMap<(u32, u16), PdfObject>>,
+    max_bytes: usize,
+) -> Result<Vec<u8>> {
+    let filter_name: Option<&str> = match dict.get("Filter") {
+        None | Some(PdfObject::Null) => None,
+        Some(PdfObject::Name(n)) => Some(n.as_str()),
+        Some(PdfObject::Array(arr)) if arr.is_empty() => None,
+        Some(PdfObject::Array(arr)) if arr.len() == 1 => arr[0].as_name(),
+        Some(_) => {
+            return Err(HeyHoError::InvalidFormat(
+                "unsupported multi-stage or non-name /Filter on PDF metadata stream".into(),
+            ))
+        }
+    };
+
+    let inflated = match filter_name {
+        None => {
+            if raw.len() > max_bytes {
+                return Err(HeyHoError::SecurityViolation(format!(
+                    "PDF metadata stream length {} exceeds safety budget ({max_bytes} bytes)",
+                    raw.len()
+                )));
+            }
+            raw.to_vec()
+        }
+        Some("FlateDecode" | "Fl") => inflate_pdf_flate(raw, max_bytes)?,
+        Some(other) => {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "unsupported /Filter /{other} on PDF metadata stream"
+            )))
+        }
+    };
+
+    // Resolve optional `/DecodeParms` (direct dict, 1-element array, or indirect reference).
+    let parms_dict: Option<&BTreeMap<String, PdfObject>> = match dict.get("DecodeParms") {
+        None | Some(PdfObject::Null) => None,
+        Some(PdfObject::Dict(d)) => Some(d),
+        Some(PdfObject::Ref(id, gen_num)) => {
+            objects.and_then(|m| m.get(&(*id, *gen_num))).and_then(PdfObject::as_dict)
+        }
+        Some(PdfObject::Array(arr)) => arr.first().and_then(|first| match first {
+            PdfObject::Dict(d) => Some(d),
+            PdfObject::Ref(id, gen_num) => {
+                objects.and_then(|m| m.get(&(*id, *gen_num))).and_then(PdfObject::as_dict)
+            }
+            _ => None,
+        }),
+        Some(_) => None,
+    };
+
+    let Some(parms) = parms_dict else {
+        return Ok(inflated);
+    };
+    let predictor = parms
+        .get("Predictor")
+        .and_then(PdfObject::as_i64)
+        .unwrap_or(1);
+    if predictor <= 1 {
+        return Ok(inflated);
+    }
+
+    let columns_i64 = parms
+        .get("Columns")
+        .and_then(PdfObject::as_i64)
+        .unwrap_or(1);
+    let colors_i64 = parms
+        .get("Colors")
+        .and_then(PdfObject::as_i64)
+        .unwrap_or(1);
+    let bpc_i64 = parms
+        .get("BitsPerComponent")
+        .and_then(PdfObject::as_i64)
+        .unwrap_or(8);
+
+    if columns_i64 < 1
+        || columns_i64 > 65_536
+        || !(1..=16).contains(&colors_i64)
+        || !matches!(bpc_i64, 1 | 2 | 4 | 8 | 16)
+    {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "invalid /DecodeParms (Predictor={predictor}, Columns={columns_i64}, Colors={colors_i64}, BPC={bpc_i64})"
+        )));
+    }
+    let columns = columns_i64 as usize;
+    let colors = colors_i64 as usize;
+    let bpc = bpc_i64 as usize;
+    let row_bits = columns
+        .checked_mul(colors)
+        .and_then(|v| v.checked_mul(bpc))
+        .ok_or_else(|| HeyHoError::InvalidFormat("/DecodeParms row size overflow".into()))?;
+    let row_bytes = row_bits.div_ceil(8);
+    let bpp = (colors * bpc).div_ceil(8).max(1);
+    if row_bytes == 0 || row_bytes > max_bytes {
+        return Err(HeyHoError::InvalidFormat(
+            "/DecodeParms row_bytes out of bounds".into(),
+        ));
+    }
+
+    if predictor == 2 {
+        if bpc != 8 {
+            return Err(HeyHoError::InvalidFormat(
+                "TIFF Predictor 2 only supported for 8-bit components".into(),
+            ));
+        }
+        if inflated.len() % row_bytes != 0 {
+            return Err(HeyHoError::InvalidFormat(
+                "TIFF Predictor 2 stream length is not a multiple of row_bytes".into(),
+            ));
+        }
+        let mut out = inflated;
+        for row in out.chunks_exact_mut(row_bytes) {
+            for i in bpp..row_bytes {
+                row[i] = row[i].wrapping_add(row[i - bpp]);
+            }
+        }
+        return Ok(out);
+    }
+
+    if (10..=15).contains(&predictor) {
+        let stride = row_bytes.checked_add(1).ok_or_else(|| {
+            HeyHoError::InvalidFormat("PNG predictor stride overflow".into())
+        })?;
+        if inflated.len() % stride != 0 {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "PNG predictor stream length {} is not a multiple of stride {stride}",
+                inflated.len()
+            )));
+        }
+        let n_rows = inflated.len() / stride;
+        let out_len = n_rows.checked_mul(row_bytes).ok_or_else(|| {
+            HeyHoError::InvalidFormat("PNG predictor output length overflow".into())
+        })?;
+        if out_len > max_bytes {
+            return Err(HeyHoError::SecurityViolation(format!(
+                "PNG predictor output {out_len} bytes exceeds safety cap ({max_bytes} bytes)"
+            )));
+        }
+        let mut out = Vec::with_capacity(out_len);
+        let mut prev = vec![0u8; row_bytes];
+        let mut cur = vec![0u8; row_bytes];
+        for chunk in inflated.chunks_exact(stride) {
+            let filter_byte = chunk[0];
+            let src = &chunk[1..];
+            match filter_byte {
+                0 => cur.copy_from_slice(src),
+                1 => {
+                    for i in 0..row_bytes {
+                        let left = if i >= bpp { cur[i - bpp] } else { 0 };
+                        cur[i] = src[i].wrapping_add(left);
+                    }
+                }
+                2 => {
+                    for i in 0..row_bytes {
+                        cur[i] = src[i].wrapping_add(prev[i]);
+                    }
+                }
+                3 => {
+                    for i in 0..row_bytes {
+                        let left = if i >= bpp { cur[i - bpp] } else { 0 };
+                        let up = prev[i];
+                        cur[i] = src[i].wrapping_add(((u16::from(left) + u16::from(up)) / 2) as u8);
+                    }
+                }
+                4 => {
+                    for i in 0..row_bytes {
+                        let a = if i >= bpp { cur[i - bpp] } else { 0 };
+                        let b = prev[i];
+                        let c = if i >= bpp { prev[i - bpp] } else { 0 };
+                        cur[i] = src[i].wrapping_add(paeth_predictor(a, b, c));
+                    }
+                }
+                other => {
+                    return Err(HeyHoError::InvalidFormat(format!(
+                        "invalid PNG predictor row filter byte {other}"
+                    )));
+                }
+            }
+            out.extend_from_slice(&cur);
+            prev.copy_from_slice(&cur);
+        }
+        return Ok(out);
+    }
+
+    Err(HeyHoError::InvalidFormat(format!(
+        "unsupported PDF stream /Predictor {predictor}"
+    )))
+}
+
+fn inflate_pdf_flate(raw: &[u8], max_bytes: usize) -> Result<Vec<u8>> {
+    if raw.len() >= 2
+        && (raw[0] & 0x0F) == 8
+        && ((u16::from(raw[0]) * 256 + u16::from(raw[1])) % 31 == 0)
+    {
+        let hdr_len = if (raw[1] & 0x20) != 0 { 6 } else { 2 };
+        if raw.len() >= hdr_len {
+            if let Ok(decoded) = inflate_raw(&raw[hdr_len..], max_bytes) {
+                return Ok(decoded);
+            }
+        }
+    }
+    inflate_raw(raw, max_bytes)
+}
+
+fn read_be_u64(slice: &[u8]) -> u64 {
+    let mut val = 0u64;
+    for &b in slice {
+        val = (val << 8) | u64::from(b);
+    }
+    val
+}
+
+/// Parses a PDF 1.5+ cross-reference stream object (`N G obj << /Type /XRef ... >> stream ...`)
+/// at `offset`, populating `active_entries` and `uncompressed_offsets` while enforcing `/Encrypt`
+/// fail-closed rejection and strict DoS bounds.
+#[allow(clippy::too_many_arguments)]
+fn parse_xref_stream_section(
+    data: &[u8],
+    offset: usize,
+    active_entries: &mut BTreeMap<u32, XRefLoc>,
+    uncompressed_offsets: &mut BTreeMap<(u32, u16), usize>,
+    seen_ids: &mut BTreeSet<u32>,
+    meta_budget: &mut usize,
+) -> Result<BTreeMap<String, PdfObject>> {
+    let mut visiting_len = BTreeSet::new();
+    let (_, _, obj) = parse_indirect_object_at(data, offset, uncompressed_offsets, &mut visiting_len)?;
+    let PdfObject::Stream { dict, data: raw_stream } = obj else {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "expected classic 'xref' table or /Type /XRef stream at byte offset {offset}"
+        )));
+    };
+    if trailer_has_encrypt(&dict) {
+        return Err(HeyHoError::SecurityViolation(
+            "encrypted PDF (/Encrypt) is rejected (fail-closed)".into(),
+        ));
+    }
+    if dict.get("Type").and_then(PdfObject::as_name) != Some("XRef") {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "indirect stream at byte offset {offset} is not /Type /XRef"
+        )));
+    }
+
+    let size_i64 = dict
+        .get("Size")
+        .and_then(PdfObject::as_i64)
+        .ok_or_else(|| HeyHoError::InvalidFormat("/XRef stream missing integer /Size".into()))?;
+    if size_i64 < 0 || (size_i64 as usize) > MAX_OBJECT_COUNT {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "/XRef /Size {size_i64} out of safe bounds (0..={MAX_OBJECT_COUNT})"
+        )));
+    }
+
+    let w_arr = dict
+        .get("W")
+        .and_then(PdfObject::as_array)
+        .ok_or_else(|| HeyHoError::InvalidFormat("/XRef stream missing /W array".into()))?;
+    if w_arr.len() != 3 {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "/XRef /W array must have 3 elements (got {})",
+            w_arr.len()
+        )));
+    }
+    let mut w = [0usize; 3];
+    for (idx, item) in w_arr.iter().enumerate() {
+        let wi = item.as_i64().ok_or_else(|| {
+            HeyHoError::InvalidFormat("/XRef /W entries must be integers".into())
+        })?;
+        if !(0..=8).contains(&wi) {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "/XRef /W[{idx}] = {wi} out of valid range 0..=8"
+            )));
+        }
+        w[idx] = wi as usize;
+    }
+    let row_len = w[0] + w[1] + w[2];
+    if row_len == 0 {
+        return Err(HeyHoError::InvalidFormat(
+            "/XRef /W widths cannot all be zero".into(),
+        ));
+    }
+
+    let subsections: Vec<(u32, u32)> = match dict.get("Index") {
+        None => vec![(0, size_i64 as u32)],
+        Some(PdfObject::Array(arr)) => {
+            if arr.is_empty() || arr.len() % 2 != 0 {
+                return Err(HeyHoError::InvalidFormat(
+                    "/XRef /Index must be a non-empty even-length integer array".into(),
+                ));
+            }
+            let mut subs = Vec::with_capacity(arr.len() / 2);
+            for pair in arr.chunks_exact(2) {
+                let first_i = pair[0].as_i64().ok_or_else(|| {
+                    HeyHoError::InvalidFormat("/XRef /Index start must be integer".into())
+                })?;
+                let count_i = pair[1].as_i64().ok_or_else(|| {
+                    HeyHoError::InvalidFormat("/XRef /Index count must be integer".into())
+                })?;
+                if first_i < 0 || count_i < 0 {
+                    return Err(HeyHoError::InvalidFormat(
+                        "/XRef /Index contains negative value".into(),
+                    ));
+                }
+                let first_u32 = u32::try_from(first_i).map_err(|_| {
+                    HeyHoError::InvalidFormat("/XRef /Index start overflow".into())
+                })?;
+                let count_u32 = u32::try_from(count_i).map_err(|_| {
+                    HeyHoError::InvalidFormat("/XRef /Index count overflow".into())
+                })?;
+                subs.push((first_u32, count_u32));
+            }
+            subs
+        }
+        Some(_) => {
+            return Err(HeyHoError::InvalidFormat(
+                "/XRef /Index must be an array".into(),
+            ))
+        }
+    };
+
+    let mut total_entries = 0usize;
+    for &(_, cnt) in &subsections {
+        total_entries = total_entries.saturating_add(cnt as usize);
+        if total_entries > MAX_OBJECT_COUNT {
+            return Err(HeyHoError::SecurityViolation(format!(
+                "/XRef total entries {total_entries} exceeds safety limit ({MAX_OBJECT_COUNT})"
+            )));
+        }
+    }
+
+    let cap = (*meta_budget).min(MAX_META_STREAM_BYTES);
+    let decoded = decode_pdf_meta_stream(&dict, &raw_stream, None, cap)?;
+    *meta_budget = meta_budget.saturating_sub(decoded.len());
+
+    let expected_bytes = total_entries.checked_mul(row_len).ok_or_else(|| {
+        HeyHoError::InvalidFormat("/XRef byte size overflow".into())
+    })?;
+    if decoded.len() < expected_bytes {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "/XRef decoded stream length {} is smaller than expected {} bytes",
+            decoded.len(),
+            expected_bytes
+        )));
+    }
+
+    let mut cursor = 0usize;
+    for (first_obj, count) in subsections {
+        for idx in 0..count {
+            let obj_num = first_obj.checked_add(idx).ok_or_else(|| {
+                HeyHoError::InvalidFormat("/XRef object number overflow".into())
+            })?;
+            // Per ISO 32000-1 Table 18: if w[0] == 0, default entry type is 1.
+            let entry_type = if w[0] == 0 {
+                1u64
+            } else {
+                read_be_u64(&decoded[cursor..cursor + w[0]])
+            };
+            cursor += w[0];
+            let f2 = read_be_u64(&decoded[cursor..cursor + w[1]]);
+            cursor += w[1];
+            let f3 = read_be_u64(&decoded[cursor..cursor + w[2]]);
+            cursor += w[2];
+
+            match entry_type {
+                0 => {
+                    seen_ids.insert(obj_num);
+                }
+                1 => {
+                    if obj_num > 0 && seen_ids.insert(obj_num) {
+                        let off = usize::try_from(f2).map_err(|_| {
+                            HeyHoError::InvalidFormat("/XRef offset overflow".into())
+                        })?;
+                        let gen_num = u16::try_from(f3).unwrap_or(0);
+                        active_entries.insert(obj_num, XRefLoc::Uncompressed { offset: off, gen_num });
+                        uncompressed_offsets.insert((obj_num, gen_num), off);
+                    }
+                }
+                2 => {
+                    if obj_num > 0 && seen_ids.insert(obj_num) {
+                        let objstm_id = u32::try_from(f2).map_err(|_| {
+                            HeyHoError::InvalidFormat("/XRef /ObjStm object ID overflow".into())
+                        })?;
+                        let member_index = u32::try_from(f3).map_err(|_| {
+                            HeyHoError::InvalidFormat("/XRef /ObjStm member index overflow".into())
+                        })?;
+                        active_entries.insert(
+                            obj_num,
+                            XRefLoc::Compressed {
+                                objstm_id,
+                                index: member_index,
+                            },
+                        );
+                    }
+                }
+                _ => {
+                    // Per ISO 32000-1 §7.5.8.3, unrecognized xref entry types represent null objects.
+                    seen_ids.insert(obj_num);
+                }
+            }
+        }
+    }
+
+    Ok(dict)
+}
+
+/// Parses the cross-reference table or PDF 1.5+ cross-reference stream chain starting from
+/// the last `startxref` and following any `/Prev` incremental update (or `/XRefStm` hybrid) pointers.
+fn parse_xref_chain(
+    data: &[u8],
+) -> Result<(
+    BTreeMap<u32, XRefLoc>,
+    BTreeMap<(u32, u16), usize>,
+    BTreeMap<String, PdfObject>,
+    usize,
+)> {
     let startxref_pos = rfind_bytes(data, b"startxref").ok_or_else(|| {
         HeyHoError::InvalidFormat("missing startxref marker".into())
     })?;
@@ -2231,10 +2867,12 @@ fn parse_xref_chain(data: &[u8]) -> Result<(BTreeMap<(u32, u16), usize>, BTreeMa
         ));
     }
 
-    let mut active_offsets: BTreeMap<(u32, u16), usize> = BTreeMap::new();
+    let mut active_entries: BTreeMap<u32, XRefLoc> = BTreeMap::new();
+    let mut uncompressed_offsets: BTreeMap<(u32, u16), usize> = BTreeMap::new();
     let mut seen_ids: BTreeSet<u32> = BTreeSet::new();
     let mut merged_trailer: BTreeMap<String, PdfObject> = BTreeMap::new();
     let mut visited_xrefs: BTreeSet<usize> = BTreeSet::new();
+    let mut meta_budget: usize = MAX_TOTAL_META_STREAM_BYTES;
     let mut next_offset = Some(initial_offset_i64 as usize);
     let mut updates = 0usize;
 
@@ -2261,12 +2899,42 @@ fn parse_xref_chain(data: &[u8]) -> Result<(BTreeMap<(u32, u16), usize>, BTreeMa
         xcur.skip_ws_and_comments();
 
         if xcur.consume_keyword(b"xref") {
-            let trailer_dict =
-                parse_classic_xref_section(&mut xcur, &mut active_offsets, &mut seen_ids)?;
+            let trailer_dict = parse_classic_xref_section(
+                &mut xcur,
+                &mut active_entries,
+                &mut uncompressed_offsets,
+                &mut seen_ids,
+            )?;
             if trailer_has_encrypt(&trailer_dict) {
                 return Err(HeyHoError::SecurityViolation(
                     "encrypted PDF (/Encrypt) is rejected (fail-closed)".into(),
                 ));
+            }
+            // Support hybrid-reference PDFs carrying a companion `/XRefStm` stream alongside classic xref.
+            if let Some(xref_stm_off_i64) = trailer_dict.get("XRefStm").and_then(PdfObject::as_i64)
+            {
+                if xref_stm_off_i64 < 0 {
+                    return Err(HeyHoError::InvalidFormat(
+                        "negative /XRefStm byte offset".into(),
+                    ));
+                }
+                let stm_off = xref_stm_off_i64 as usize;
+                if stm_off < data.len() && visited_xrefs.insert(stm_off) {
+                    updates += 1;
+                    if updates > MAX_XREF_UPDATES {
+                        return Err(HeyHoError::InvalidFormat(
+                            "PDF cross-reference chain exceeded maximum update limit".into(),
+                        ));
+                    }
+                    let _ = parse_xref_stream_section(
+                        data,
+                        stm_off,
+                        &mut active_entries,
+                        &mut uncompressed_offsets,
+                        &mut seen_ids,
+                        &mut meta_budget,
+                    )?;
+                }
             }
             let prev = trailer_dict.get("Prev").and_then(PdfObject::as_i64);
             for (k, v) in trailer_dict {
@@ -2282,46 +2950,43 @@ fn parse_xref_chain(data: &[u8]) -> Result<(BTreeMap<(u32, u16), usize>, BTreeMa
                 None => None,
             };
         } else {
-            // Check if this offset points to a PDF 1.5+ cross-reference stream object (`N G obj << /Type /XRef ... >>`).
             let saved = xcur.pos;
-            if let Some(dict) = peek_indirect_dict(data, saved) {
-                if trailer_has_encrypt(&dict) {
-                    return Err(HeyHoError::SecurityViolation(
-                        "encrypted PDF (/Encrypt) is rejected (fail-closed)".into(),
-                    ));
+            let xref_dict = parse_xref_stream_section(
+                data,
+                saved,
+                &mut active_entries,
+                &mut uncompressed_offsets,
+                &mut seen_ids,
+                &mut meta_budget,
+            )?;
+            let prev = xref_dict.get("Prev").and_then(PdfObject::as_i64);
+            for (k, v) in xref_dict {
+                if !matches!(
+                    k.as_str(),
+                    "Type" | "W" | "Index" | "Length" | "Filter" | "DecodeParms"
+                ) {
+                    merged_trailer.entry(k).or_insert(v);
                 }
             }
-            return Err(HeyHoError::InvalidFormat(format!(
-                "expected classic 'xref' table at byte offset {offset}"
-            )));
+            next_offset = match prev {
+                Some(p) if p >= 0 => Some(p as usize),
+                Some(_) => {
+                    return Err(HeyHoError::InvalidFormat(
+                        "negative /Prev xref offset".into(),
+                    ))
+                }
+                None => None,
+            };
         }
     }
 
-    Ok((active_offsets, merged_trailer))
-}
-
-fn peek_indirect_dict(data: &[u8], offset: usize) -> Option<BTreeMap<String, PdfObject>> {
-    if offset >= data.len() {
-        return None;
-    }
-    let mut cur = PdfCursor::new(data, offset);
-    cur.skip_ws_and_comments();
-    let _id = cur.parse_u32()?;
-    cur.skip_ws_and_comments();
-    let _gen = cur.parse_u16()?;
-    cur.skip_ws_and_comments();
-    if !cur.consume_keyword(b"obj") {
-        return None;
-    }
-    match cur.parse_object(0).ok()? {
-        PdfObject::Dict(d) => Some(d),
-        _ => None,
-    }
+    Ok((active_entries, uncompressed_offsets, merged_trailer, meta_budget))
 }
 
 fn parse_classic_xref_section(
     cur: &mut PdfCursor<'_>,
-    active_offsets: &mut BTreeMap<(u32, u16), usize>,
+    active_entries: &mut BTreeMap<u32, XRefLoc>,
+    uncompressed_offsets: &mut BTreeMap<(u32, u16), usize>,
     seen_ids: &mut BTreeSet<u32>,
 ) -> Result<BTreeMap<String, PdfObject>> {
     loop {
@@ -2361,7 +3026,14 @@ fn parse_classic_xref_section(
             match status {
                 b'n' => {
                     if obj_num > 0 && seen_ids.insert(obj_num) {
-                        active_offsets.insert((obj_num, gen_num), obj_offset);
+                        active_entries.insert(
+                            obj_num,
+                            XRefLoc::Uncompressed {
+                                offset: obj_offset,
+                                gen_num,
+                            },
+                        );
+                        uncompressed_offsets.insert((obj_num, gen_num), obj_offset);
                     }
                 }
                 b'f' => {
@@ -4067,5 +4739,129 @@ mod tests {
         assert!(validate_media_box([100.0, 100.0, 100.0, 200.0]).is_err());
         assert!(validate_media_box([0.0, 0.0, f64::INFINITY, 500.0]).is_err());
         assert!(validate_media_box([-2e6, 0.0, 100.0, 100.0]).is_err());
+    }
+
+    #[test]
+    fn parses_pdf_15_xref_stream_png_up_predictor_objstm_and_detects_type3_fonts() {
+        // Build a synthetic PDF 1.5 with:
+        // - Obj 1 (compressed in ObjStm 5, idx 0): /Catalog -> /Pages 2 0 R
+        // - Obj 2 (compressed in ObjStm 5, idx 1): /Pages /Kids [3 0 R 4 0 R] /Count 2
+        // - Obj 3 (compressed in ObjStm 5, idx 2): /Page 1 with /Resources referencing Type3 font 6 0 R
+        // - Obj 4 (compressed in ObjStm 5, idx 3): /Page 2
+        // - Obj 6 (compressed in ObjStm 5, idx 4): /Font /Subtype /Type3
+        // - Obj 5 (uncompressed): /Type /ObjStm (/FlateDecode)
+        // - Obj 7 (uncompressed): /Type /XRef (/FlateDecode + PNG Predictor 12 Up filter, /W [1 3 1])
+        let obj1 = b"<< /Type /Catalog /Pages 2 0 R >>";
+        let obj2 = b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>";
+        let obj3 = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 6 0 R >> >> >>";
+        let obj4 = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>";
+        let obj6 = b"<< /Type /Font /Subtype /Type3 /Name /F1 >>";
+
+        let bodies: [(u32, &[u8]); 5] = [(1, obj1), (2, obj2), (3, obj3), (4, obj4), (6, obj6)];
+        let mut hdr = String::new();
+        let mut body_buf = Vec::new();
+        for (id, bytes) in bodies {
+            let rel = body_buf.len();
+            let _ = write!(hdr, "{id} {rel} ");
+            body_buf.extend_from_slice(bytes);
+            body_buf.push(b'\n');
+        }
+        let first_off = hdr.len();
+        let mut objstm_plain = hdr.into_bytes();
+        objstm_plain.extend_from_slice(&body_buf);
+        let objstm_comp = zlib_compress(&objstm_plain);
+
+        let mut pdf = Vec::new();
+        pdf.extend_from_slice(b"%PDF-1.5\n%\xE2\xE3\xCF\xD3\n");
+
+        let off5 = pdf.len();
+        pdf.extend_from_slice(
+            format!(
+                "5 0 obj\n<< /Type /ObjStm /N 5 /First {first_off} /Filter /FlateDecode /Length {} >>\nstream\n",
+                objstm_comp.len()
+            )
+            .as_bytes(),
+        );
+        pdf.extend_from_slice(&objstm_comp);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+
+        let off7 = pdf.len();
+        // Raw XRef rows for objects 0..8 (each 5 bytes: W = [1 3 1]):
+        let rows: [[u8; 5]; 8] = [
+            [0, 0, 0, 0, 255], // obj 0: free
+            [2, 0, 0, 5, 0],   // obj 1: ObjStm 5 idx 0
+            [2, 0, 0, 5, 1],   // obj 2: ObjStm 5 idx 1
+            [2, 0, 0, 5, 2],   // obj 3: ObjStm 5 idx 2
+            [2, 0, 0, 5, 3],   // obj 4: ObjStm 5 idx 3
+            [1, ((off5 >> 16) & 0xFF) as u8, ((off5 >> 8) & 0xFF) as u8, (off5 & 0xFF) as u8, 0], // obj 5
+            [2, 0, 0, 5, 4],   // obj 6: ObjStm 5 idx 4
+            [1, ((off7 >> 16) & 0xFF) as u8, ((off7 >> 8) & 0xFF) as u8, (off7 & 0xFF) as u8, 0], // obj 7
+        ];
+        // Apply PNG Up (filter=2, /Predictor 12) encoding:
+        let mut pred_encoded = Vec::with_capacity(8 * 6);
+        let mut prev = [0u8; 5];
+        for row in &rows {
+            pred_encoded.push(2u8); // PNG Up filter
+            for c in 0..5 {
+                pred_encoded.push(row[c].wrapping_sub(prev[c]));
+            }
+            prev = *row;
+        }
+        let xref_comp = zlib_compress(&pred_encoded);
+
+        pdf.extend_from_slice(
+            format!(
+                "7 0 obj\n<< /Type /XRef /Size 8 /Index [0 8] /W [1 3 1] /Root 1 0 R /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 5 >> /Length {} >>\nstream\n",
+                xref_comp.len()
+            )
+            .as_bytes(),
+        );
+        pdf.extend_from_slice(&xref_comp);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+        pdf.extend_from_slice(format!("startxref\n{off7}\n%%EOF\n").as_bytes());
+
+        let doc = PdfDocument::parse(&pdf).expect("PDF 1.5 XRef + Predictor 12 + ObjStm must parse");
+        assert_eq!(doc.page_count(), 2);
+        assert_eq!(doc.declared_page_count(), Some(2));
+        assert_eq!(doc.type3_bitmap_font_count(), 1);
+        assert_eq!(count_pdf_type3_fonts(&pdf).unwrap(), 1);
+
+        // Preflight must also report exact 2 pages and 1 Type-3 bitmap font via PdfDocument!
+        let pre = inspect_pdf_bytes(&pdf);
+        assert_eq!(pre.page_count_estimate, 2);
+        assert_eq!(pre.type3_bitmap_fonts, 1);
+        assert!(!pre.passed);
+    }
+
+    #[test]
+    fn pdf_15_rejects_nested_objstm_cycle_and_oversized_xref_size() {
+        // Object 1 claims to be inside ObjStm 2, and ObjStm 2 claims to be inside ObjStm 1 (cycle/nesting forbidden!).
+        let mut pdf = Vec::new();
+        pdf.extend_from_slice(b"%PDF-1.5\n");
+        let off3 = pdf.len();
+        let raw_rows: Vec<u8> = vec![
+            0, 0, 0, // obj 0: free
+            2, 2, 0, // obj 1: in ObjStm 2
+            2, 1, 0, // obj 2: in ObjStm 1 (forbidden!)
+            1, (off3 as u8), 0, // obj 3: xref stream
+        ];
+        pdf.extend_from_slice(
+            format!(
+                "3 0 obj\n<< /Type /XRef /Size 4 /W [1 1 1] /Root 1 0 R /Length {} >>\nstream\n",
+                raw_rows.len()
+            )
+            .as_bytes(),
+        );
+        pdf.extend_from_slice(&raw_rows);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+        pdf.extend_from_slice(format!("startxref\n{off3}\n%%EOF\n").as_bytes());
+        assert!(PdfDocument::parse(&pdf).is_err());
+
+        // Oversized /Size > MAX_OBJECT_COUNT rejected fail-closed with SecurityViolation.
+        let bomb_xref = b"%PDF-1.5\n1 0 obj\n<< /Type /XRef /Size 99999999 /W [1 3 1] /Root 2 0 R /Length 0 >>\nstream\n\nendstream\nendobj\nstartxref\n9\n%%EOF\n";
+        assert!(matches!(
+            PdfDocument::parse(bomb_xref),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
     }
 }

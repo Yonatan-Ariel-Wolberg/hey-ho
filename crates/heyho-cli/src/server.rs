@@ -101,9 +101,7 @@ use heyho_formats::overleaf::{
     write_overleaf_docx, write_overleaf_split_docx, OverleafPartKind, OverleafProject,
 };
 use heyho_formats::pdf_native::markdown_to_native_pdf_bytes;
-use heyho_formats::pdf_toolkit::{
-    extract_pdf_annotations, inspect_pdf_pages, read_pdf_metadata,
-};
+use heyho_formats::pdf_toolkit::PdfDocument;
 use heyho_formats::pptx::markdown_to_pptx_bytes;
 use heyho_formats::preflight::{calculate_kdp_spine, inspect_pdf_bytes, PaperStock};
 use heyho_formats::templates::{get_template, templates_catalog_json};
@@ -1870,9 +1868,16 @@ fn dispatch(
                     "supply 'path', 'content_base64', or 'markdown' for PageLens PDF info".into(),
                 ));
             };
-            let pages = inspect_pdf_pages(&bytes)?;
-            let meta = read_pdf_metadata(&bytes)?;
-            let annots = extract_pdf_annotations(&bytes).unwrap_or_default();
+            let doc = PdfDocument::parse(&bytes)?;
+            let pages = doc.page_infos()?;
+            let page_count = doc
+                .declared_page_count()
+                .filter(|&c| c > 0)
+                .unwrap_or(pages.len())
+                .max(pages.len());
+            let meta = doc.metadata()?;
+            let annots = doc.annotations().unwrap_or_default();
+            let type3_bitmap_fonts = doc.type3_bitmap_font_count();
             let mut meta_map = BTreeMap::new();
             if let Some(t) = meta.title {
                 meta_map.insert("title".into(), JsonValue::String(t));
@@ -1894,7 +1899,11 @@ fn dispatch(
             }
             let mut m = BTreeMap::new();
             m.insert("module".into(), JsonValue::String("PageLens".into()));
-            m.insert("page_count".into(), JsonValue::Number(pages.len() as f64));
+            m.insert("page_count".into(), JsonValue::Number(page_count as f64));
+            m.insert(
+                "type3_bitmap_fonts".into(),
+                JsonValue::Number(type3_bitmap_fonts as f64),
+            );
             m.insert("bytes".into(), JsonValue::Number(bytes.len() as f64));
             m.insert("metadata".into(), JsonValue::Object(meta_map));
             m.insert("annotations_count".into(), JsonValue::Number(annots.len() as f64));

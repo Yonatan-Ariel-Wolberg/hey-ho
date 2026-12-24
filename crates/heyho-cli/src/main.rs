@@ -97,7 +97,7 @@ use heyho_engines::stats::{
     welch_t_test,
 };
 use heyho_engines::table_exporter::{
-    parse_latex_table_source, to_csv as table_to_csv, to_html as table_to_html, to_latex_booktabs,
+    parse_latex_tables_all, to_csv as table_to_csv, to_html as table_to_html, to_latex_booktabs,
     to_markdown as table_to_markdown, to_ooxml_table_xml, PublicationTable, TableEnv,
     TableFormatSpec,
 };
@@ -124,17 +124,17 @@ use heyho_formats::markdown::{accept_critic_markup, parse_markdown, reject_criti
 use heyho_formats::odt::markdown_to_odt_bytes;
 use heyho_formats::omml::{latex_to_omml, omml_to_latex};
 use heyho_formats::overleaf::{
-    compile_overleaf_to_native_pdf, compile_overleaf_to_pdf_with_overlays,
-    stage_overleaf_readonly_with_overlays, write_overleaf_docx, write_overleaf_split_docx,
-    OverleafPartKind, OverleafProject,
+    compile_overleaf_to_native_pdf, compile_overleaf_to_pdf_with_overlays_and_texmf,
+    stage_overleaf_readonly_with_overlays_and_texmf, write_overleaf_docx,
+    write_overleaf_split_docx, OverleafPartKind, OverleafProject,
 };
 use heyho_formats::pdf_native::{
     markdown_to_native_pdf_bytes, svg_to_png_bytes, svg_to_vector_pdf_bytes,
 };
 use heyho_formats::pdf_toolkit::{
-    add_pdf_annotations, edit_pdf_metadata, extract_pdf_annotations, inspect_pdf_pages, merge_pdfs,
-    parse_page_spec, read_pdf_metadata, reorder_delete_rotate_pages, scrub_pdf_metadata, split_pdf,
-    stamp_pdf, PageTransform, PdfAnnotationKind, PdfAnnotationSpec, PdfMetadata, PdfStampOptions,
+    add_pdf_annotations, edit_pdf_metadata, inspect_pdf_pages, merge_pdfs, parse_page_spec,
+    read_pdf_metadata, reorder_delete_rotate_pages, scrub_pdf_metadata, split_pdf, stamp_pdf,
+    PageTransform, PdfAnnotationKind, PdfAnnotationSpec, PdfDocument, PdfMetadata, PdfStampOptions,
 };
 use heyho_formats::pptx::markdown_to_pptx_bytes;
 use heyho_formats::preflight::{
@@ -594,7 +594,7 @@ fn input_format_name(fmt: InputFormat) -> &'static str {
 fn cmd_thesis(args: &[String]) -> Result<()> {
     let input = args.first().ok_or_else(|| {
         HeyHoError::InvalidFormat(
-            "usage: hey-ho thesis <input-dir-or-zip-or-tex-or-docx> --out-dir <dir> [--pdf] [--native-pdf] [--docx] [--split|--split-docx] [--figures-dir <dir>] [--tables-dir <dir>] [--json]".into(),
+            "usage: hey-ho thesis <input-dir-or-zip-or-tex-or-docx> --out-dir <dir> [--pdf] [--native-pdf] [--docx] [--split|--split-docx] [--figures-dir <dir>] [--tables-dir <dir>] [--texmf-dir <dir>] [--json]".into(),
         )
     })?;
     let out_dir_str = flag_value(args, "--out-dir")
@@ -606,6 +606,7 @@ fn cmd_thesis(args: &[String]) -> Result<()> {
     let want_split_flag = args.iter().any(|a| a == "--split-docx" || a == "--split");
     let figures_dir = flag_value(args, "--figures-dir").map(Path::new);
     let tables_dir = flag_value(args, "--tables-dir").map(Path::new);
+    let texmf_dir = flag_value(args, "--texmf-dir").map(Path::new);
     let as_json = args.iter().any(|a| a == "--json");
 
     // Default when no target flag is specified: emit both full .docx and split per-chapter .docx.
@@ -625,6 +626,7 @@ fn cmd_thesis(args: &[String]) -> Result<()> {
         force_native_pdf,
         figures_dir,
         tables_dir,
+        texmf_dir,
     )?;
 
     if as_json {
@@ -680,6 +682,7 @@ fn run_thesis_build(
     force_native_pdf: bool,
     figures_dir: Option<&Path>,
     tables_dir: Option<&Path>,
+    texmf_dir: Option<&Path>,
 ) -> Result<JsonValue> {
     if !in_path.exists() {
         return Err(HeyHoError::NotFound(format!(
@@ -735,8 +738,13 @@ fn run_thesis_build(
 
     let project = if is_docx_input {
         OverleafProject::from_docx_file(in_path)?
-    } else if figures_dir.is_some() || tables_dir.is_some() {
-        let staged = stage_overleaf_readonly_with_overlays(in_path, figures_dir, tables_dir)?;
+    } else if figures_dir.is_some() || tables_dir.is_some() || texmf_dir.is_some() {
+        let staged = stage_overleaf_readonly_with_overlays_and_texmf(
+            in_path,
+            figures_dir,
+            tables_dir,
+            texmf_dir,
+        )?;
         overlaid_figures = staged.overlaid_figures.clone();
         overlaid_tables = staged.overlaid_tables.clone();
         let mut proj = if input_kind == "tex" {
@@ -819,12 +827,14 @@ fn run_thesis_build(
             } else {
                 in_path
             };
-            let (ov_f, ov_t) = if staged_guard.is_some() {
-                (None, None)
+            let (ov_f, ov_t, ov_tx) = if staged_guard.is_some() {
+                (None, None, None)
             } else {
-                (figures_dir, tables_dir)
+                (figures_dir, tables_dir, texmf_dir)
             };
-            match compile_overleaf_to_pdf_with_overlays(pdf_src, &pdf_path, ov_f, ov_t) {
+            match compile_overleaf_to_pdf_with_overlays_and_texmf(
+                pdf_src, &pdf_path, ov_f, ov_t, ov_tx,
+            ) {
                 Ok(r) => (r, "pdflatex_readonly_stage"),
                 Err(e) if e.to_string().contains("pdflatex") => {
                     let mut nr = compile_overleaf_to_native_pdf(&project, &pdf_path)?;
@@ -2045,21 +2055,94 @@ fn cmd_wizard(args: &[String]) -> Result<()> {
 // ---------------------------------------------------------------------------
 
 fn cmd_mermaid(args: &[String]) -> Result<()> {
+    let as_json = args.iter().any(|a| a == "--json");
     let input = args.first().ok_or_else(|| {
         HeyHoError::InvalidFormat(
-            "usage: hey-ho mermaid <in.mmd> -o <out.svg> [--theme light|dark|sepia]".into(),
+            "usage: hey-ho mermaid <in.mmd> [-o <out.svg>] [--pdf <out.pdf>] [--png <out.png> --dpi 600] [--theme light|dark|sepia] [--medium a4_thesis] [--bleed] [--json]".into(),
         )
     })?;
-    let out = flag_value(args, "-o")
-        .or_else(|| flag_value(args, "--output"))
-        .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.svg>".into()))?;
+    let svg_out = flag_value(args, "-o").or_else(|| flag_value(args, "--output"));
+    let pdf_out = flag_value(args, "--pdf");
+    let png_out = flag_value(args, "--png");
+    if svg_out.is_none() && pdf_out.is_none() && png_out.is_none() {
+        return Err(HeyHoError::InvalidFormat(
+            "missing output flag: supply -o <out.svg>, --pdf <out.pdf>, and/or --png <out.png>"
+                .into(),
+        ));
+    }
     let theme = flag_value(args, "--theme")
         .map(MermaidTheme::parse)
         .unwrap_or(MermaidTheme::Light);
     let src = fs::read_to_string(input)?;
-    let svg = compile_mermaid(&src, theme)?;
-    atomic_write(Path::new(out), &svg)?;
-    println!("[FlowSketch] Compiled diagram SVG -> {out}");
+    let raw_svg = compile_mermaid(&src, theme)?;
+    let include_bleed = args.iter().any(|a| a == "--bleed");
+    let (final_svg, audit_json) = if let Some(med_str) = flag_value(args, "--medium") {
+        let med = parse_physical_medium(med_str)?;
+        let scaled = scale_svg_for_medium(&raw_svg, med, include_bleed)?;
+        let audit = audit_svg_optical_legibility(&scaled, med);
+        (scaled, Some(audit.to_json()))
+    } else {
+        (raw_svg, None)
+    };
+
+    let mut root = BTreeMap::new();
+    root.insert("module".into(), JsonValue::String("FlowSketch".into()));
+    root.insert("svg_bytes".into(), JsonValue::Number(final_svg.len() as f64));
+    if let Some(aj) = audit_json {
+        root.insert("optical_audit".into(), aj);
+    }
+    let mut written_outputs: Vec<String> = Vec::new();
+    if let Some(out) = svg_out {
+        atomic_write(Path::new(out), &final_svg)?;
+        written_outputs.push(out.to_string());
+        root.insert("svg_path".into(), JsonValue::String(out.to_string()));
+    }
+    if let Some(pdf_path) = pdf_out {
+        let pdf_bytes = svg_to_vector_pdf_bytes(&final_svg)?;
+        let rep = inspect_pdf_bytes(&pdf_bytes);
+        if !rep.valid_pdf_header || rep.type3_bitmap_fonts > 0 {
+            return Err(HeyHoError::IntegrityError(format!(
+                "mermaid vector PDF preflight failed (valid={}, type3={})",
+                rep.valid_pdf_header, rep.type3_bitmap_fonts
+            )));
+        }
+        atomic_write_bytes(Path::new(pdf_path), &pdf_bytes)?;
+        written_outputs.push(pdf_path.to_string());
+        root.insert("pdf_path".into(), JsonValue::String(pdf_path.to_string()));
+        root.insert("pdf_bytes".into(), JsonValue::Number(pdf_bytes.len() as f64));
+        root.insert(
+            "pdf_type3_bitmap_fonts".into(),
+            JsonValue::Number(rep.type3_bitmap_fonts as f64),
+        );
+    }
+    if let Some(png_path) = png_out {
+        let dpi: u32 = flag_value(args, "--dpi")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(600);
+        let png_bytes = svg_to_png_bytes(&final_svg, dpi)?;
+        let (pw, ph, _) = inspect_raster_dimensions(&png_bytes).unwrap_or((0, 0, "PNG"));
+        atomic_write_bytes(Path::new(png_path), &png_bytes)?;
+        written_outputs.push(png_path.to_string());
+        root.insert("png_path".into(), JsonValue::String(png_path.to_string()));
+        root.insert("png_bytes".into(), JsonValue::Number(png_bytes.len() as f64));
+        root.insert("png_dpi".into(), JsonValue::Number(f64::from(dpi)));
+        root.insert("png_width_px".into(), JsonValue::Number(f64::from(pw)));
+        root.insert("png_height_px".into(), JsonValue::Number(f64::from(ph)));
+    }
+    root.insert(
+        "outputs".into(),
+        JsonValue::Array(written_outputs.iter().cloned().map(JsonValue::String).collect()),
+    );
+    if as_json {
+        println!("{}", JsonValue::Object(root).to_pretty_string());
+    } else if written_outputs.len() == 1 && svg_out.is_some() {
+        println!("[FlowSketch] Compiled diagram SVG -> {}", written_outputs[0]);
+    } else {
+        println!(
+            "[FlowSketch] Compiled diagram artifact(s): {}",
+            written_outputs.join(", ")
+        );
+    }
     Ok(())
 }
 
@@ -2658,12 +2741,18 @@ fn cmd_smartart(args: &[String]) -> Result<()> {
     let layout_arg = args[0].as_str();
     let outline_path = args.get(1).ok_or_else(|| {
         HeyHoError::InvalidFormat(
-            "usage: hey-ho smartart <layout|list> <outline.md> -o <out.svg> [--palette okabe_ito] [--medium a4_thesis] [--bleed]".into(),
+            "usage: hey-ho smartart <layout|list> <outline.md> [-o <out.svg>] [--pdf <out.pdf>] [--png <out.png> --dpi 600] [--palette okabe_ito] [--medium a4_thesis] [--bleed] [--json]".into(),
         )
     })?;
-    let out_path = flag_value(args, "-o")
-        .or_else(|| flag_value(args, "--output"))
-        .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.svg>".into()))?;
+    let out_path = flag_value(args, "-o").or_else(|| flag_value(args, "--output"));
+    let pdf_out = flag_value(args, "--pdf");
+    let png_out = flag_value(args, "--png");
+    if out_path.is_none() && pdf_out.is_none() && png_out.is_none() {
+        return Err(HeyHoError::InvalidFormat(
+            "missing output flag: supply -o <out.svg>, --pdf <out.pdf>, and/or --png <out.png>"
+                .into(),
+        ));
+    }
     let md = fs::read_to_string(outline_path)?;
     let mut spec = parse_smartart_outline(&md)?;
     if !layout_arg.eq_ignore_ascii_case("auto") {
@@ -2682,23 +2771,66 @@ fn cmd_smartart(args: &[String]) -> Result<()> {
     } else {
         (rendered.svg.clone(), None)
     };
-    atomic_write(Path::new(out_path), &final_svg)?;
+
+    let mut written_outputs: Vec<String> = Vec::new();
+    let mut obj = match rendered.to_json() {
+        JsonValue::Object(m) => m,
+        _ => BTreeMap::new(),
+    };
+    if let Some(svg_path) = out_path {
+        atomic_write(Path::new(svg_path), &final_svg)?;
+        written_outputs.push(svg_path.to_string());
+        obj.insert("output_path".into(), JsonValue::String(svg_path.to_string()));
+        obj.insert("svg_path".into(), JsonValue::String(svg_path.to_string()));
+    }
+    if let Some(pdf_path) = pdf_out {
+        let pdf_bytes = svg_to_vector_pdf_bytes(&final_svg)?;
+        let rep = inspect_pdf_bytes(&pdf_bytes);
+        if !rep.valid_pdf_header || rep.type3_bitmap_fonts > 0 {
+            return Err(HeyHoError::IntegrityError(format!(
+                "smartart vector PDF preflight failed (valid={}, type3={})",
+                rep.valid_pdf_header, rep.type3_bitmap_fonts
+            )));
+        }
+        atomic_write_bytes(Path::new(pdf_path), &pdf_bytes)?;
+        written_outputs.push(pdf_path.to_string());
+        obj.insert("pdf_path".into(), JsonValue::String(pdf_path.to_string()));
+        obj.insert("pdf_bytes".into(), JsonValue::Number(pdf_bytes.len() as f64));
+        obj.insert(
+            "pdf_type3_bitmap_fonts".into(),
+            JsonValue::Number(rep.type3_bitmap_fonts as f64),
+        );
+    }
+    if let Some(png_path) = png_out {
+        let dpi: u32 = flag_value(args, "--dpi")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(600);
+        let png_bytes = svg_to_png_bytes(&final_svg, dpi)?;
+        let (pw, ph, _) = inspect_raster_dimensions(&png_bytes).unwrap_or((0, 0, "PNG"));
+        atomic_write_bytes(Path::new(png_path), &png_bytes)?;
+        written_outputs.push(png_path.to_string());
+        obj.insert("png_path".into(), JsonValue::String(png_path.to_string()));
+        obj.insert("png_bytes".into(), JsonValue::Number(png_bytes.len() as f64));
+        obj.insert("png_dpi".into(), JsonValue::Number(f64::from(dpi)));
+        obj.insert("png_width_px".into(), JsonValue::Number(f64::from(pw)));
+        obj.insert("png_height_px".into(), JsonValue::Number(f64::from(ph)));
+    }
+    obj.insert(
+        "outputs".into(),
+        JsonValue::Array(written_outputs.iter().cloned().map(JsonValue::String).collect()),
+    );
+    if let Some(aj) = audit_json {
+        obj.insert("optical_audit".into(), aj);
+    }
 
     if as_json {
-        let mut obj = match rendered.to_json() {
-            JsonValue::Object(m) => m,
-            _ => BTreeMap::new(),
-        };
-        obj.insert("output_path".into(), JsonValue::String(out_path.to_string()));
-        if let Some(aj) = audit_json {
-            obj.insert("optical_audit".into(), aj);
-        }
         println!("{}", JsonValue::Object(obj).to_pretty_string());
     } else {
         println!(
-            "[FlowSketch SmartArt] Rendered '{}' ({}) -> {out_path} ({} B)",
+            "[FlowSketch SmartArt] Rendered '{}' ({}) -> {} ({} B SVG)",
             rendered.layout.as_str(),
             rendered.palette.as_str(),
+            written_outputs.join(", "),
             final_svg.len()
         );
     }
@@ -2831,12 +2963,23 @@ fn cmd_pdf(args: &[String]) -> Result<()> {
                 HeyHoError::InvalidFormat("usage: hey-ho pdf info <in.pdf> [--json]".into())
             })?;
             let bytes = fs::read(input)?;
-            let pages = inspect_pdf_pages(&bytes)?;
-            let meta = read_pdf_metadata(&bytes)?;
-            let annots = extract_pdf_annotations(&bytes).unwrap_or_default();
+            let doc = PdfDocument::parse(&bytes)?;
+            let pages = doc.page_infos()?;
+            let page_count = doc
+                .declared_page_count()
+                .filter(|&c| c > 0)
+                .unwrap_or(pages.len())
+                .max(pages.len());
+            let meta = doc.metadata()?;
+            let annots = doc.annotations().unwrap_or_default();
+            let type3_bitmap_fonts = doc.type3_bitmap_font_count();
             let mut m = BTreeMap::new();
             m.insert("module".into(), JsonValue::String("PageLens".into()));
-            m.insert("page_count".into(), JsonValue::Number(pages.len() as f64));
+            m.insert("page_count".into(), JsonValue::Number(page_count as f64));
+            m.insert(
+                "type3_bitmap_fonts".into(),
+                JsonValue::Number(type3_bitmap_fonts as f64),
+            );
             m.insert("bytes".into(), JsonValue::Number(bytes.len() as f64));
             m.insert("metadata".into(), pdf_metadata_to_json(&meta));
             m.insert("annotations_count".into(), JsonValue::Number(annots.len() as f64));
@@ -2861,8 +3004,7 @@ fn cmd_pdf(args: &[String]) -> Result<()> {
                 println!("{}", JsonValue::Object(m).to_pretty_string());
             } else {
                 println!(
-                    "[PageLens] {input}: {} page(s), {} bytes, {} annotation(s)",
-                    pages.len(),
+                    "[PageLens] {input}: {page_count} page(s), {} bytes, {} annotation(s), {type3_bitmap_fonts} Type-3 bitmap font(s)",
                     bytes.len(),
                     annots.len()
                 );
@@ -4159,13 +4301,22 @@ fn cmd_chart(args: &[String]) -> Result<()> {
     let png_out = flag_value(args, "--png");
     if out_primary.is_none() && pdf_out.is_none() && png_out.is_none() {
         return Err(HeyHoError::InvalidFormat(
-            "usage: hey-ho chart (--spec <json> | --csv <path> --kind <kind> | --db <sqlite> --query \"<SQL>\" --kind <kind> | --copy-verified <src>) [--title ...] [--medium journal_double|thesis_full|a0_poster|...] --out <out.svg> [--pdf <out.pdf>] [--png <out.png> --dpi 600] [--json]".into(),
+            "usage: hey-ho chart (--spec <json> | --svg <in.svg> | --csv <path> --kind <kind> | --db <sqlite> --query \"<SQL>\" --kind <kind> | --copy-verified <src>) [--title ...] [--medium journal_double|thesis_full|a0_poster|...] [--out <out.svg>] [--pdf <out.pdf>] [--png <out.png> --dpi 600] [--json]".into(),
         ));
     }
 
     let title_override = flag_value(args, "--title");
     let kind_arg = flag_value(args, "--kind").unwrap_or("bar");
-    let raw_svg = if let Some(spec_path) = flag_value(args, "--spec") {
+    let raw_svg = if let Some(svg_path) = flag_value(args, "--svg") {
+        let svg_txt = fs::read_to_string(svg_path)?;
+        validate_well_formed_xml(&svg_txt)?;
+        if !svg_txt.contains("<svg") {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "input '{svg_path}' does not contain an <svg> root element"
+            )));
+        }
+        svg_txt
+    } else if let Some(spec_path) = flag_value(args, "--spec") {
         let raw_json = fs::read_to_string(spec_path)?;
         let mut parsed = parse_chart_spec_json(&raw_json)?;
         if let Some(t) = title_override {
@@ -4197,7 +4348,7 @@ fn cmd_chart(args: &[String]) -> Result<()> {
         render_chart(&spec)?
     } else {
         return Err(HeyHoError::InvalidFormat(
-            "provide one of --spec <json>, --csv <path>, --db <sqlite> --query <sql>, or --copy-verified <src>".into(),
+            "provide one of --spec <json>, --svg <in.svg>, --csv <path>, --db <sqlite> --query <sql>, or --copy-verified <src>".into(),
         ));
     };
 
@@ -4310,9 +4461,34 @@ fn parse_json_table_input(raw: &str) -> Result<PublicationTable> {
 
 fn cmd_table(args: &[String]) -> Result<()> {
     let as_json = args.iter().any(|a| a == "--json");
-    let (table, mut spec) = if let Some(tex_path) = flag_value(args, "--from-tex") {
+    let all_tables_flag = args.iter().any(|a| a == "--all-tables");
+    let use_threeparttable = args.iter().any(|a| a == "--threeparttable");
+    let table_index_opt: Option<usize> = match flag_value(args, "--table-index") {
+        Some(raw) => Some(raw.parse::<usize>().map_err(|_| {
+            HeyHoError::InvalidFormat(format!("invalid --table-index '{raw}' (expected non-negative integer)"))
+        })?),
+        None => None,
+    };
+
+    let mut total_tables_in_source = 1usize;
+    let mut selected_tables: Vec<(PublicationTable, TableFormatSpec)> = if let Some(tex_path) =
+        flag_value(args, "--from-tex")
+    {
         let raw_tex = fs::read_to_string(tex_path)?;
-        parse_latex_table_source(&raw_tex)?
+        let all = parse_latex_tables_all(&raw_tex)?;
+        total_tables_in_source = all.len();
+        if all_tables_flag {
+            all
+        } else if let Some(idx) = table_index_opt {
+            let item = all.into_iter().nth(idx).ok_or_else(|| {
+                HeyHoError::InvalidFormat(format!(
+                    "--table-index {idx} out of range (source contains {total_tables_in_source} table(s))"
+                ))
+            })?;
+            vec![item]
+        } else {
+            vec![all.into_iter().next().unwrap()]
+        }
     } else if let Some(db_path) = flag_value(args, "--db") {
         let query = flag_value(args, "--query")
             .or_else(|| flag_value(args, "-q"))
@@ -4320,7 +4496,10 @@ fn cmd_table(args: &[String]) -> Result<()> {
                 HeyHoError::InvalidFormat("`hey-ho table --db` requires --query \"<SQL>\"".into())
             })?;
         let csv_tbl = query_sqlite_readonly(Path::new(db_path), query)?;
-        (PublicationTable::from_csv_table(&csv_tbl), TableFormatSpec::default())
+        vec![(
+            PublicationTable::from_csv_table(&csv_tbl),
+            TableFormatSpec::default(),
+        )]
     } else if let Some(in_path) = flag_value(args, "--input").or_else(|| flag_value(args, "-i")) {
         let raw = fs::read_to_string(in_path)?;
         let ext = Path::new(in_path)
@@ -4333,32 +4512,37 @@ fn cmd_table(args: &[String]) -> Result<()> {
             "json" => parse_json_table_input(&raw)?,
             _ => PublicationTable::from_csv_table(&CsvTable::parse(&raw, ',')),
         };
-        (tbl, TableFormatSpec::default())
+        vec![(tbl, TableFormatSpec::default())]
     } else {
         return Err(HeyHoError::InvalidFormat(
-            "usage: hey-ho table (--input <csv|tsv|json> | --db <sqlite> --query \"<SQL>\" | --from-tex <path.tex>) [--caption \"...\"] [--short-caption \"...\"] [--label \"...\"] [--env tabular|tabularx|longtable|xltabular] [--landscape] [--formats tex,csv,md,html,all] [--out-stem <dir/stem>] [--json]".into(),
+            "usage: hey-ho table (--input <csv|tsv|json> | --db <sqlite> --query \"<SQL>\" | --from-tex <path.tex> [--table-index N | --all-tables]) [--caption \"...\"] [--short-caption \"...\"] [--label \"...\"] [--env tabular|tabularx|longtable|xltabular] [--landscape] [--threeparttable] [--formats tex,csv,md,html,all] [--out-stem <dir/stem>] [--json]".into(),
         ));
     };
 
-    if let Some(cap) = flag_value(args, "--caption") {
-        spec.caption = cap.to_string();
-    }
-    if let Some(sc) = flag_value(args, "--short-caption") {
-        spec.short_caption = Some(sc.to_string());
-    }
-    if let Some(lbl) = flag_value(args, "--label") {
-        spec.label = Some(lbl.to_string());
-    }
-    if let Some(env_str) = flag_value(args, "--env") {
-        spec.env = match env_str.to_ascii_lowercase().as_str() {
-            "tabularx" => TableEnv::TabularX,
-            "longtable" => TableEnv::LongTable,
-            "xltabular" => TableEnv::XlTabular,
-            _ => TableEnv::Tabular,
-        };
-    }
-    if args.iter().any(|a| a == "--landscape") {
-        spec.landscape = true;
+    for (_, spec) in &mut selected_tables {
+        if let Some(cap) = flag_value(args, "--caption") {
+            spec.caption = cap.to_string();
+        }
+        if let Some(sc) = flag_value(args, "--short-caption") {
+            spec.short_caption = Some(sc.to_string());
+        }
+        if let Some(lbl) = flag_value(args, "--label") {
+            spec.label = Some(lbl.to_string());
+        }
+        if let Some(env_str) = flag_value(args, "--env") {
+            spec.env = match env_str.to_ascii_lowercase().as_str() {
+                "tabularx" => TableEnv::TabularX,
+                "longtable" => TableEnv::LongTable,
+                "xltabular" => TableEnv::XlTabular,
+                _ => TableEnv::Tabular,
+            };
+        }
+        if args.iter().any(|a| a == "--landscape") {
+            spec.landscape = true;
+        }
+        if use_threeparttable {
+            spec.use_threeparttable = true;
+        }
     }
 
     let raw_fmts = flag_value(args, "--formats")
@@ -4378,69 +4562,182 @@ fn cmd_table(args: &[String]) -> Result<()> {
         }
     }
 
-    let out_stem = flag_value(args, "--out-stem");
-    let out_single = flag_value(args, "--out").or_else(|| flag_value(args, "-o"));
-    let mut rendered_map: BTreeMap<String, String> = BTreeMap::new();
-    let mut written_files: Vec<String> = Vec::new();
-
-    for f in &fmts {
-        let (ext, content) = match f.as_str() {
-            "tex" | "latex" => ("tex", to_latex_booktabs(&table, &spec)?),
-            "csv" => ("csv", table_to_csv(&table, &spec)?),
-            "md" | "markdown" => ("md", table_to_markdown(&table, &spec)?),
-            "html" | "htm" => ("html", table_to_html(&table, &spec)?),
-            "ooxml" | "xml" => ("xml", to_ooxml_table_xml(&table, &spec)?),
-            other => {
-                return Err(HeyHoError::InvalidFormat(format!(
+    let render_one =
+        |f: &str, table: &PublicationTable, spec: &TableFormatSpec| -> Result<(&'static str, String)> {
+            match f {
+                "tex" | "latex" => Ok(("tex", to_latex_booktabs(table, spec)?)),
+                "csv" => Ok(("csv", table_to_csv(table, spec)?)),
+                "md" | "markdown" => Ok(("md", table_to_markdown(table, spec)?)),
+                "html" | "htm" => Ok(("html", table_to_html(table, spec)?)),
+                "ooxml" | "xml" => Ok(("xml", to_ooxml_table_xml(table, spec)?)),
+                other => Err(HeyHoError::InvalidFormat(format!(
                     "unsupported table format '{other}' (expected tex|csv|md|html|ooxml|all)"
-                )))
+                ))),
             }
         };
-        if let Some(stem) = out_stem {
-            let dst = PathBuf::from(format!("{stem}.{ext}"));
-            if let Some(parent) = dst.parent().filter(|p| !p.as_os_str().is_empty()) {
-                fs::create_dir_all(parent)?;
+
+    let out_stem = flag_value(args, "--out-stem");
+    let out_single = flag_value(args, "--out").or_else(|| flag_value(args, "-o"));
+    let mut written_files: Vec<String> = Vec::new();
+
+    if selected_tables.len() == 1 {
+        let (table, spec) = &selected_tables[0];
+        let mut rendered_map: BTreeMap<String, String> = BTreeMap::new();
+        for f in &fmts {
+            let (ext, content) = render_one(f.as_str(), table, spec)?;
+            if let Some(stem) = out_stem {
+                let dst = PathBuf::from(format!("{stem}.{ext}"));
+                if let Some(parent) = dst.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    fs::create_dir_all(parent)?;
+                }
+                atomic_write(&dst, &content)?;
+                written_files.push(dst.display().to_string());
+            } else if let Some(out) = out_single {
+                if written_files.is_empty() {
+                    atomic_write(Path::new(out), &content)?;
+                    written_files.push(out.to_string());
+                }
             }
-            atomic_write(&dst, &content)?;
-            written_files.push(dst.display().to_string());
+            rendered_map.insert(ext.to_string(), content);
+        }
+
+        if as_json {
+            let mut root = BTreeMap::new();
+            root.insert("module".into(), JsonValue::String("TabulaPress".into()));
+            root.insert("table_count".into(), JsonValue::Number(1.0));
+            root.insert(
+                "total_tables_in_source".into(),
+                JsonValue::Number(total_tables_in_source as f64),
+            );
+            root.insert("rows".into(), JsonValue::Number(table.rows.len() as f64));
+            root.insert("cols".into(), JsonValue::Number(table.col_count() as f64));
+            root.insert("caption".into(), JsonValue::String(spec.caption.clone()));
+            if let Some(ref lbl) = spec.label {
+                root.insert("label".into(), JsonValue::String(lbl.clone()));
+            }
+            root.insert("landscape".into(), JsonValue::Bool(spec.landscape));
+            root.insert(
+                "outputs".into(),
+                JsonValue::Array(written_files.iter().cloned().map(JsonValue::String).collect()),
+            );
+            let mut formats_obj = BTreeMap::new();
+            for (k, v) in rendered_map {
+                formats_obj.insert(k, JsonValue::String(v));
+            }
+            root.insert("rendered".into(), JsonValue::Object(formats_obj));
+            println!("{}", JsonValue::Object(root).to_pretty_string());
+        } else if !written_files.is_empty() {
+            println!(
+                "[TabulaPress] Emitted {} table artifact(s) ({} rows x {} cols): {}",
+                written_files.len(),
+                table.rows.len(),
+                table.col_count(),
+                written_files.join(", ")
+            );
+        } else if let Some((_, first_content)) = rendered_map.into_iter().next() {
+            print!("{first_content}");
+        }
+        return Ok(());
+    }
+
+    // Multi-table export (`--all-tables` with > 1 parsed tables): emit per-table files
+    // `<stem>_1.<ext>`..`<stem>_K.<ext>` plus combined `<stem>.tex`/`<stem>.md`/`<stem>.html`
+    // so multi-table `.tex` overlays compile cleanly inside `main.tex`.
+    let mut per_table_json: Vec<JsonValue> = Vec::with_capacity(selected_tables.len());
+    let mut combined_by_ext: BTreeMap<String, Vec<String>> = BTreeMap::new();
+
+    for (idx, (table, spec)) in selected_tables.iter().enumerate() {
+        let mut t_rendered: BTreeMap<String, JsonValue> = BTreeMap::new();
+        let mut t_outputs: Vec<String> = Vec::new();
+        for f in &fmts {
+            let (ext, content) = render_one(f.as_str(), table, spec)?;
+            combined_by_ext
+                .entry(ext.to_string())
+                .or_default()
+                .push(content.clone());
+            if let Some(stem) = out_stem {
+                let dst = PathBuf::from(format!("{stem}_{}.{ext}", idx + 1));
+                if let Some(parent) = dst.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    fs::create_dir_all(parent)?;
+                }
+                atomic_write(&dst, &content)?;
+                let p_str = dst.display().to_string();
+                t_outputs.push(p_str.clone());
+                written_files.push(p_str);
+            }
+            t_rendered.insert(ext.to_string(), JsonValue::String(content));
+        }
+        let mut tm = BTreeMap::new();
+        tm.insert("index".into(), JsonValue::Number(idx as f64));
+        tm.insert("rows".into(), JsonValue::Number(table.rows.len() as f64));
+        tm.insert("cols".into(), JsonValue::Number(table.col_count() as f64));
+        tm.insert("caption".into(), JsonValue::String(spec.caption.clone()));
+        if let Some(ref lbl) = spec.label {
+            tm.insert("label".into(), JsonValue::String(lbl.clone()));
+        }
+        tm.insert("landscape".into(), JsonValue::Bool(spec.landscape));
+        tm.insert(
+            "outputs".into(),
+            JsonValue::Array(t_outputs.into_iter().map(JsonValue::String).collect()),
+        );
+        tm.insert("rendered".into(), JsonValue::Object(t_rendered));
+        per_table_json.push(JsonValue::Object(tm));
+    }
+
+    let mut combined_rendered: BTreeMap<String, String> = BTreeMap::new();
+    for (ext, chunks) in combined_by_ext {
+        let joined = match ext.as_str() {
+            "tex" | "md" | "html" | "xml" => chunks.join("\n"),
+            _ => chunks.first().cloned().unwrap_or_default(),
+        };
+        if let Some(stem) = out_stem {
+            if matches!(ext.as_str(), "tex" | "md" | "html") {
+                let dst = PathBuf::from(format!("{stem}.{ext}"));
+                if let Some(parent) = dst.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    fs::create_dir_all(parent)?;
+                }
+                atomic_write(&dst, &joined)?;
+                written_files.push(dst.display().to_string());
+            }
         } else if let Some(out) = out_single {
             if written_files.is_empty() {
-                atomic_write(Path::new(out), &content)?;
+                atomic_write(Path::new(out), &joined)?;
                 written_files.push(out.to_string());
             }
         }
-        rendered_map.insert(ext.to_string(), content);
+        combined_rendered.insert(ext, joined);
     }
 
     if as_json {
         let mut root = BTreeMap::new();
         root.insert("module".into(), JsonValue::String("TabulaPress".into()));
-        root.insert("rows".into(), JsonValue::Number(table.rows.len() as f64));
-        root.insert("cols".into(), JsonValue::Number(table.col_count() as f64));
-        root.insert("caption".into(), JsonValue::String(spec.caption.clone()));
-        if let Some(ref lbl) = spec.label {
-            root.insert("label".into(), JsonValue::String(lbl.clone()));
-        }
-        root.insert("landscape".into(), JsonValue::Bool(spec.landscape));
+        root.insert(
+            "table_count".into(),
+            JsonValue::Number(selected_tables.len() as f64),
+        );
+        root.insert(
+            "total_tables_in_source".into(),
+            JsonValue::Number(total_tables_in_source as f64),
+        );
+        root.insert("tables".into(), JsonValue::Array(per_table_json));
         root.insert(
             "outputs".into(),
             JsonValue::Array(written_files.iter().cloned().map(JsonValue::String).collect()),
         );
         let mut formats_obj = BTreeMap::new();
-        for (k, v) in rendered_map {
+        for (k, v) in combined_rendered {
             formats_obj.insert(k, JsonValue::String(v));
         }
         root.insert("rendered".into(), JsonValue::Object(formats_obj));
         println!("{}", JsonValue::Object(root).to_pretty_string());
     } else if !written_files.is_empty() {
         println!(
-            "[TabulaPress] Emitted {} table artifact(s) ({} rows x {} cols): {}",
+            "[TabulaPress] Emitted {} artifact(s) across {} table(s): {}",
             written_files.len(),
-            table.rows.len(),
-            table.col_count(),
+            selected_tables.len(),
             written_files.join(", ")
         );
-    } else if let Some((_, first_content)) = rendered_map.into_iter().next() {
+    } else if let Some((_, first_content)) = combined_rendered.into_iter().next() {
         print!("{first_content}");
     }
     Ok(())
@@ -6772,6 +7069,132 @@ mod tests {
             fs::read_to_string(v1_out.join("paper.md")).unwrap(),
             fs::read_to_string(&md_path).unwrap()
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_svg_to_pdf_png_and_multi_table_from_tex_work_end_to_end() {
+        let dir = env::temp_dir().join(format!("heyho_cli_waveo_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // 1. Standalone SVG -> `hey-ho chart --svg` -> vector PDF (Type3=0) & 600-DPI PNG
+        let in_svg = dir.join("diagram.svg");
+        fs::write(
+            &in_svg,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" width="200" height="100"><rect width="200" height="100" fill="#ffffff"/><rect x="20" y="20" width="160" height="60" fill="#0072B2"/><text x="100" y="55" font-size="14" fill="#ffffff" text-anchor="middle">Pipeline</text></svg>"##,
+        )
+        .unwrap();
+        let chart_pdf = dir.join("diagram.pdf");
+        let chart_png = dir.join("diagram.png");
+        assert!(run(&[
+            "chart".into(),
+            "--svg".into(),
+            in_svg.display().to_string(),
+            "--pdf".into(),
+            chart_pdf.display().to_string(),
+            "--png".into(),
+            chart_png.display().to_string(),
+            "--dpi".into(),
+            "600".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+        let rep = inspect_pdf_bytes(&fs::read(&chart_pdf).unwrap());
+        assert!(rep.valid_pdf_header && rep.type3_bitmap_fonts == 0);
+        assert!(fs::read(&chart_png).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        // 2. `hey-ho mermaid` with `--pdf` & `--png --dpi 300`
+        let in_mmd = dir.join("flow.mmd");
+        fs::write(&in_mmd, "flowchart LR\nA[Input] --> B[Output]\n").unwrap();
+        let mmd_svg = dir.join("flow.svg");
+        let mmd_pdf = dir.join("flow.pdf");
+        let mmd_png = dir.join("flow.png");
+        assert!(run(&[
+            "mermaid".into(),
+            in_mmd.display().to_string(),
+            "-o".into(),
+            mmd_svg.display().to_string(),
+            "--pdf".into(),
+            mmd_pdf.display().to_string(),
+            "--png".into(),
+            mmd_png.display().to_string(),
+            "--dpi".into(),
+            "300".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+        assert_eq!(inspect_pdf_bytes(&fs::read(&mmd_pdf).unwrap()).type3_bitmap_fonts, 0);
+        assert!(fs::read(&mmd_png).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        // 3. `hey-ho smartart` with `--pdf` & `--png --dpi 300`
+        let in_sa = dir.join("sa.md");
+        fs::write(&in_sa, "# Pipeline\n- Stage 1\n- Stage 2\n").unwrap();
+        let sa_pdf = dir.join("sa.pdf");
+        let sa_png = dir.join("sa.png");
+        assert!(run(&[
+            "smartart".into(),
+            "chevron_process".into(),
+            in_sa.display().to_string(),
+            "--pdf".into(),
+            sa_pdf.display().to_string(),
+            "--png".into(),
+            sa_png.display().to_string(),
+            "--dpi".into(),
+            "300".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+        assert_eq!(inspect_pdf_bytes(&fs::read(&sa_pdf).unwrap()).type3_bitmap_fonts, 0);
+        assert!(fs::read(&sa_png).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        // 4. Multi-table `hey-ho table --from-tex --all-tables` + `--table-index 1`
+        let multi_tex = dir.join("multi.tex");
+        fs::write(
+            &multi_tex,
+            r"\begin{table}[htbp]\caption{Part 1 vs.\ Benign}\label{tab:one}\begin{tabular}{lc}\toprule A & B \\\midrule x & 1 \rightarrow 2 \\\bottomrule\end{tabular}\end{table}
+\begin{table}[htbp]\caption{Part 2}\label{tab:two}\begin{tabular}{lc}\toprule C & D \\\midrule y & 3 \\\bottomrule\end{tabular}\end{table}
+",
+        )
+        .unwrap();
+        let stem_all = dir.join("out_all");
+        assert!(run(&[
+            "table".into(),
+            "--from-tex".into(),
+            multi_tex.display().to_string(),
+            "--all-tables".into(),
+            "--formats".into(),
+            "tex,csv".into(),
+            "--out-stem".into(),
+            stem_all.display().to_string(),
+            "--json".into(),
+        ])
+        .is_ok());
+        let combined_tex = fs::read_to_string(dir.join("out_all.tex")).unwrap();
+        assert!(combined_tex.contains(r"\label{tab:one}"));
+        assert!(combined_tex.contains(r"\label{tab:two}"));
+        assert!(!combined_tex.contains(r"\begin{threeparttable}"));
+        assert!(!combined_tex.contains(r"\textbackslash{}"));
+        assert!(dir.join("out_all_1.csv").is_file());
+        assert!(dir.join("out_all_2.csv").is_file());
+
+        let stem_idx1 = dir.join("out_idx1");
+        assert!(run(&[
+            "table".into(),
+            "--from-tex".into(),
+            multi_tex.display().to_string(),
+            "--table-index".into(),
+            "1".into(),
+            "--formats".into(),
+            "tex".into(),
+            "--out-stem".into(),
+            stem_idx1.display().to_string(),
+        ])
+        .is_ok());
+        let idx1_tex = fs::read_to_string(dir.join("out_idx1.tex")).unwrap();
+        assert!(idx1_tex.contains(r"\label{tab:two}"));
+        assert!(!idx1_tex.contains(r"\label{tab:one}"));
 
         let _ = fs::remove_dir_all(&dir);
     }

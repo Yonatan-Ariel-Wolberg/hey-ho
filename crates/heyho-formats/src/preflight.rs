@@ -194,26 +194,53 @@ impl PdfPreflightReport {
     }
 }
 
-/// Inspects raw PDF bytes (including decompressed `/FlateDecode` PDF 1.5+ object streams)
-/// for header validity, Type-3 bitmap fonts, page count, and PDF/A XMP metadata.
+/// Inspects raw PDF bytes (including PDF 1.5+ `/Type /XRef` and `/ObjStm` compressed
+/// object streams via [`crate::pdf_toolkit::PdfDocument`], falling back to bounded
+/// `/FlateDecode` scanning on unindexed fragments) for header validity, Type-3 bitmap fonts,
+/// accurate page count, and PDF/A XMP metadata.
 #[must_use]
 pub fn inspect_pdf_bytes(bytes: &[u8]) -> PdfPreflightReport {
     let valid_pdf_header = bytes.starts_with(b"%PDF-");
     let raw_text = String::from_utf8_lossy(bytes);
+    let (raw_pages, raw_type3, mut pdfa_part, mut pdfa_conf) = scan_pdf_text(&raw_text);
 
-    let (mut pages, mut type3, mut pdfa_part, mut pdfa_conf) = scan_pdf_text(&raw_text);
+    let (page_count_estimate, type3) = if valid_pdf_header {
+        if let Ok(doc) = crate::pdf_toolkit::PdfDocument::parse(bytes) {
+            let exact_pages = doc
+                .declared_page_count()
+                .filter(|&c| c > 0)
+                .unwrap_or_else(|| doc.page_count())
+                .max(doc.page_count());
+            let exact_type3 = doc.type3_bitmap_font_count().max(raw_type3);
+            if !(pdfa_part && pdfa_conf) {
+                for inflated in extract_flate_streams(bytes) {
+                    let s = String::from_utf8_lossy(&inflated);
+                    let (_, _, pp, pc) = scan_pdf_text(&s);
+                    pdfa_part |= pp;
+                    pdfa_conf |= pc;
+                    if pdfa_part && pdfa_conf {
+                        break;
+                    }
+                }
+            }
+            (exact_pages.max(1), exact_type3)
+        } else {
+            let mut pages = raw_pages;
+            let mut t3_total = raw_type3;
+            for inflated in extract_flate_streams(bytes) {
+                let s = String::from_utf8_lossy(&inflated);
+                let (p, t3, pp, pc) = scan_pdf_text(&s);
+                pages += p;
+                t3_total += t3;
+                pdfa_part |= pp;
+                pdfa_conf |= pc;
+            }
+            (pages.max(1), t3_total)
+        }
+    } else {
+        (0, raw_type3)
+    };
 
-    // Also inspect inflated `/FlateDecode` streams (bounded to prevent Zip-Bomb DoS)
-    for inflated in extract_flate_streams(bytes) {
-        let s = String::from_utf8_lossy(&inflated);
-        let (p, t3, pp, pc) = scan_pdf_text(&s);
-        pages += p;
-        type3 += t3;
-        pdfa_part |= pp;
-        pdfa_conf |= pc;
-    }
-
-    let page_count_estimate = pages.max(usize::from(valid_pdf_header));
     let pdfa_xmp_present = pdfa_part && pdfa_conf;
     let mut issues = Vec::new();
     if !valid_pdf_header {
@@ -449,20 +476,56 @@ pub(crate) fn path_to_file_uri(path: &Path) -> String {
     encoded
 }
 
-/// Executes a child command with a strict wall-clock timeout using pure Rust `std`.
+fn drain_pipe_bounded<R: std::io::Read>(mut reader: R, max_retained: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if out.len() < max_retained {
+                    let take = (max_retained - out.len()).min(n);
+                    out.extend_from_slice(&buf[..take]);
+                }
+                // Always keep draining until EOF so the child never deadlocks on a full OS pipe buffer.
+            }
+        }
+    }
+    out
+}
+
+/// Executes a child command with a strict wall-clock timeout using pure Rust `std`,
+/// draining stdout/stderr concurrently so verbose outputs (e.g. 389-page `pdflatex` logs)
+/// never deadlock on OS pipe buffers.
 pub(crate) fn run_command_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<Output> {
+    const MAX_CAPTURED_PIPE_BYTES: usize = 4 * 1024 * 1024;
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn()?;
+    let stdout_handle = child
+        .stdout
+        .take()
+        .map(|s| thread::spawn(move || drain_pipe_bounded(s, MAX_CAPTURED_PIPE_BYTES)));
+    let stderr_handle = child
+        .stderr
+        .take()
+        .map(|s| thread::spawn(move || drain_pipe_bounded(s, MAX_CAPTURED_PIPE_BYTES)));
+
     let start = Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait()? {
-            Some(_) => return Ok(child.wait_with_output()?),
+            Some(st) => break st,
             None => {
                 if start.elapsed() >= timeout {
                     let _ = child.kill();
                     let _ = child.wait();
+                    if let Some(h) = stdout_handle {
+                        let _ = h.join();
+                    }
+                    if let Some(h) = stderr_handle {
+                        let _ = h.join();
+                    }
                     return Err(HeyHoError::Other(format!(
                         "subprocess timed out after {}s",
                         timeout.as_secs()
@@ -471,7 +534,18 @@ pub(crate) fn run_command_with_timeout(cmd: &mut Command, timeout: Duration) -> 
                 thread::sleep(Duration::from_millis(50));
             }
         }
-    }
+    };
+    let stdout = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 #[cfg(test)]
