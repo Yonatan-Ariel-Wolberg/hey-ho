@@ -98,7 +98,7 @@ $currentPath = [Environment]::GetEnvironmentVariable("Path", "User")
 $hasPathEntry = $false
 if ($currentPath) {
     $entries = @($currentPath.Split(";", [System.StringSplitOptions]::RemoveEmptyEntries))
-    $hasPathEntry = ($entries | Where-Object { $_.TrimEnd("\") -ieq $binDir.TrimEnd("\") }).Count -gt 0
+    $hasPathEntry = @($entries | Where-Object { $_.TrimEnd("\") -ieq $binDir.TrimEnd("\") }).Count -gt 0
 }
 $pathTag = if ($hasPathEntry) { "STRIP ENTRY" } else { "NOT PRESENT" }
 Write-Host ("  [{0,-11}] {1,-26} : {2}" -f $pathTag, "HKCU User PATH", $binDir)

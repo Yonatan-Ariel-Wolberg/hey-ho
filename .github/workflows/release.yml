@@ -205,7 +205,7 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          LC_ALL=C sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          LC_ALL=C sha256sum -- *.tar.gz *.zip > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           cat SHA256SUMS.txt
 

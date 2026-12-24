@@ -56,6 +56,7 @@ jobs:
           trap 'rm -rf -- "$WORK"' EXIT
 
           # Preserve a sentinel user document outside the install prefix
+          # shellcheck disable=SC2016
           printf '# Preserved Manuscript\nRecall reached $0.96$ [@wright2023].\n' > "$USER_DOC"
 
           # 1. Real rootless user-space install (zero sudo)

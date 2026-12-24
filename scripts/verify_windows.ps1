@@ -89,13 +89,13 @@ foreach ($scriptPath in $psScripts) {
         [ref]$tokens,
         [ref]$parseErrors
     )
-    if ($parseErrors -and $parseErrors.Count -gt 0) {
+    if ($parseErrors -and @($parseErrors).Count -gt 0) {
         $summary = ($parseErrors | ForEach-Object { "$($_.Extent.StartLineNumber): $($_.Message)" }) -join "; "
         Fail-Check "PowerShell syntax/balance errors in $scriptPath -> $summary"
     }
 
     # Verify zero active (non-comment) legacy cmd-shell /c invocations
-    $lines = Get-Content -LiteralPath $scriptPath
+    $lines = @(Get-Content -LiteralPath $scriptPath)
     $inBlockComment = $false
     for ($i = 0; $i -lt $lines.Count; $i++) {
         $line = $lines[$i]
@@ -159,7 +159,7 @@ try {
         if (-not $docObj.healthy) {
             Fail-Check "CareKit doctor reported unhealthy workspace: $docJsonRaw"
         }
-        Write-Pass "CareKit doctor --json healthy ($($docObj.checks.Count) checks)"
+        Write-Pass "CareKit doctor --json healthy ($(@($docObj.checks).Count) checks)"
 
         # CipherGate vault round-trip + wrong-passphrase rejection
         $secretSrc = Join-Path $workDir "ciphergate_input.md"

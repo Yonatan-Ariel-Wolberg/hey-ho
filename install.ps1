@@ -126,7 +126,7 @@ function Add-ToUserPath {
     $currentPath = [Environment]::GetEnvironmentVariable("Path", "User")
     if (-not $currentPath) { $currentPath = "" }
     $entries = @($currentPath.Split(";", [System.StringSplitOptions]::RemoveEmptyEntries))
-    $normalized = $entries | ForEach-Object { $_.TrimEnd("\") }
+    $normalized = @($entries | ForEach-Object { $_.TrimEnd("\") })
     if ($normalized -contains $BinDir.TrimEnd("\")) {
         Write-Log "User PATH already contains $BinDir."
         return
@@ -369,7 +369,7 @@ try {
 
     $verStr = "0.1.0"
     if (-not $DryRun -and (Test-Path -LiteralPath $installedExe)) {
-        $verOut = & $installedExe --version
+        $verOut = (& $installedExe --version | Out-String).Trim()
         Write-Log "Verified: $verOut"
         if ($verOut -match 'hey-ho\s+([0-9]+\.[0-9]+\.[0-9]+)') { $verStr = $Matches[1] }
     }
