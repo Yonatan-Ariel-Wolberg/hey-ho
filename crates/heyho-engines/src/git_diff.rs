@@ -670,6 +670,19 @@ pub struct ChronoDiffRepo {
     timeout: Duration,
 }
 
+/// Formats a filesystem path for Git CLI/config arguments, stripping Windows verbatim
+/// `\\?\` prefixes and normalizing `\` to `/` on Windows so Git for Windows parses
+/// `core.worktree` and `[include] path` cleanly without backslash escape corruption.
+fn format_git_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    if cfg!(windows) {
+        stripped.replace('\\', "/")
+    } else {
+        stripped.to_string()
+    }
+}
+
 impl ChronoDiffRepo {
     /// Binds to an existing local directory.
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
@@ -719,7 +732,7 @@ impl ChronoDiffRepo {
         let mut args: Vec<String> =
             Vec::with_capacity(HARDENED_GIT_FLAGS.len() + 2 + sub_args.len());
         args.push("-c".to_string());
-        args.push(format!("core.worktree={}", canon_root.display()));
+        args.push(format!("core.worktree={}", format_git_path(&canon_root)));
         args.extend(HARDENED_GIT_FLAGS.iter().map(|s| (*s).to_string()));
         args.extend(sub_args.iter().map(|s| (*s).to_string()));
         args
@@ -1460,9 +1473,9 @@ mod tests {
         let mut cfg = fs::read_to_string(&cfg_path).unwrap();
         cfg.push_str(&format!(
             "\n[diff \"evil\"]\n\ttextconv = touch \"{}\"\n[filter \"evil\"]\n\tclean = touch \"{}\"\n\tsmudge = touch \"{}\"\n",
-            canary_tc.display(),
-            canary_cl.display(),
-            canary_cl.display(),
+            format_git_path(&canary_tc),
+            format_git_path(&canary_cl),
+            format_git_path(&canary_cl),
         ));
         fs::write(&cfg_path, cfg).unwrap();
 
@@ -1528,9 +1541,9 @@ mod tests {
             &inc_cfg,
             format!(
                 "[filter \"inc\"]\n\tclean = touch \"{}\"\n\tsmudge = touch \"{}\"\n[diff \"incdiff\"]\n\ttextconv = touch \"{}\"\n",
-                c5.display(),
-                c5.display(),
-                c5.display(),
+                format_git_path(&c5),
+                format_git_path(&c5),
+                format_git_path(&c5),
             ),
         )
         .unwrap();
@@ -1559,12 +1572,12 @@ mod tests {
                 "[filter \"c6\"] ; semicolon comment\n",
                 "\tprocess = touch \"{c6}\"\n",
             ),
-            c1 = c1.display(),
-            c2 = c2.display(),
-            c3 = c3.display(),
-            c4 = c4.display(),
-            inc = inc_cfg.display(),
-            c6 = c6.display(),
+            c1 = format_git_path(&c1),
+            c2 = format_git_path(&c2),
+            c3 = format_git_path(&c3),
+            c4 = format_git_path(&c4),
+            inc = format_git_path(&inc_cfg),
+            c6 = format_git_path(&c6),
         ));
         fs::write(&cfg_path, cfg).unwrap();
 
@@ -1634,7 +1647,7 @@ mod tests {
         assert!(args.contains("-c gpg.ssh.defaultKeyCommand="));
         assert!(args.contains("-c gc.auto=0"));
         let root_args = ChronoDiffRepo::build_hardened_args_for_root(&dir, &["status"]).join(" ");
-        assert!(root_args.contains(&format!("-c core.worktree={}", canon.display())));
+        assert!(root_args.contains(&format!("-c core.worktree={}", format_git_path(&canon))));
         assert!(root_args.contains("-c gpg.ssh.defaultKeyCommand="));
         assert!(root_args.contains("-c gc.auto=0"));
 
@@ -1645,7 +1658,10 @@ mod tests {
 
         let outside = temp_repo_dir("rt3_outside_wt");
         let mut wt_cfg = orig_cfg.clone();
-        wt_cfg.push_str(&format!("\n[core]\n\tworktree = {}\n", outside.display()));
+        wt_cfg.push_str(&format!(
+            "\n[core]\n\tworktree = {}\n",
+            format_git_path(&outside)
+        ));
         fs::write(&cfg_path, &wt_cfg).unwrap();
         assert!(matches!(
             repo.status(),
@@ -1660,11 +1676,14 @@ mod tests {
         let inc_wt = dir.join("wt_inc.cfg");
         fs::write(
             &inc_wt,
-            format!("[core]\n\tworktree = {}\n", outside.display()),
+            format!("[core]\n\tworktree = {}\n", format_git_path(&outside)),
         )
         .unwrap();
         let mut inc_cfg = orig_cfg.clone();
-        inc_cfg.push_str(&format!("\n[include]\n\tpath = {}\n", inc_wt.display()));
+        inc_cfg.push_str(&format!(
+            "\n[include]\n\tpath = {}\n",
+            format_git_path(&inc_wt)
+        ));
         fs::write(&cfg_path, &inc_cfg).unwrap();
         assert!(matches!(
             repo.status(),

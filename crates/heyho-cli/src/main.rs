@@ -7554,8 +7554,8 @@ mod tests {
             "\\begin{table}[htbp]\n\\caption[Caller performance]{Stratified caller performance.}\n\\label{tab:perf}\n\\begin{tabular}{lrr}\n\\toprule\nCaller & Recall & Precision \\\\\n\\midrule\nConsensus & 0.96 & 0.94 \\\\\n\\bottomrule\n\\end{tabular}\n\\end{table}\n",
         )
         .unwrap();
-        let out_stem = dir.join("tables_out/tab_perf");
-        assert!(run(&[
+        let out_stem = dir.join("tables_out").join("tab_perf");
+        let table_res = run(&[
             "table".into(),
             "--from-tex".into(),
             tbl_tex_in.display().to_string(),
@@ -7564,12 +7564,12 @@ mod tests {
             "--out-stem".into(),
             out_stem.display().to_string(),
             "--json".into(),
-        ])
-        .is_ok());
-        assert!(dir.join("tables_out/tab_perf.tex").is_file());
-        assert!(dir.join("tables_out/tab_perf.csv").is_file());
-        assert!(dir.join("tables_out/tab_perf.md").is_file());
-        assert!(dir.join("tables_out/tab_perf.html").is_file());
+        ]);
+        assert!(table_res.is_ok(), "table --from-tex failed: {table_res:?}");
+        assert!(dir.join("tables_out").join("tab_perf.tex").is_file());
+        assert!(dir.join("tables_out").join("tab_perf.csv").is_file());
+        assert!(dir.join("tables_out").join("tab_perf.md").is_file());
+        assert!(dir.join("tables_out").join("tab_perf.html").is_file());
 
         // 4. ChronoDiff `diff` (unified, critic, json)
         let left_f = dir.join("left.md");
@@ -7789,7 +7789,7 @@ mod tests {
         .unwrap();
 
         let ov_out = dir.join("thesis_overlay_out");
-        assert!(run(&[
+        let ov_res = run(&[
             "thesis".into(),
             tex_src.display().to_string(),
             "--out-dir".into(),
@@ -7802,8 +7802,8 @@ mod tests {
             "--split".into(),
             "--native-pdf".into(),
             "--json".into(),
-        ])
-        .is_ok());
+        ]);
+        assert!(ov_res.is_ok(), "thesis overlay failed: {ov_res:?}");
         // Verify overlaid fresh table made it into compiled DOCX while source stayed untouched!
         let ov_zr =
             ZipReader::from_bytes(&fs::read(ov_out.join("tex_overlay_src_full.docx")).unwrap())

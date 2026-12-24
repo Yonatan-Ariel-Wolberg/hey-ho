@@ -670,6 +670,33 @@ pub struct StagedOverleafWorkspace {
     _cleanup: TempDirGuard,
 }
 
+/// Converts a filesystem-derived relative `Path` (which uses `\` separators on Windows)
+/// into a strictly portable `/`-separated relative string safe for [`safe_join`], rejecting
+/// `..`, root/drive prefixes, or empty paths fail-closed.
+fn to_portable_rel_path(rel: &Path) -> Result<String> {
+    let mut segs = Vec::new();
+    for comp in rel.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(seg) => {
+                segs.push(seg.to_string_lossy().into_owned());
+            }
+            _ => {
+                return Err(HeyHoError::SecurityViolation(format!(
+                    "non-portable relative path component rejected: '{}'",
+                    rel.display()
+                )));
+            }
+        }
+    }
+    if segs.is_empty() {
+        return Err(HeyHoError::SecurityViolation(
+            "empty relative path rejected".into(),
+        ));
+    }
+    Ok(segs.join("/"))
+}
+
 fn collect_relative_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     collect_relative_files_inner(root, dir, out, false)
 }
@@ -768,7 +795,10 @@ fn collect_referenced_image_paths(stage_dir: &Path, existing_files: &[PathBuf]) 
         if !is_tex {
             continue;
         }
-        let Ok(path) = safe_join(stage_dir, rel) else {
+        let Ok(rel_portable) = to_portable_rel_path(rel) else {
+            continue;
+        };
+        let Ok(path) = safe_join(stage_dir, &rel_portable) else {
             continue;
         };
         let Ok(meta) = fs::symlink_metadata(&path) else {
@@ -906,9 +936,10 @@ pub fn stage_overleaf_readonly_with_overlays_and_texmf(
         let tx_stage_dir = stage_dir.join(".texmf");
         fs::create_dir_all(&tx_stage_dir)?;
         for rel in tx_rels {
-            let src_file = safe_join(&canon_txdir, &rel)?;
+            let rel_portable = to_portable_rel_path(&rel)?;
+            let src_file = safe_join(&canon_txdir, &rel_portable)?;
             let data = fs::read(&src_file)?;
-            let dst = safe_join(&tx_stage_dir, &rel)?;
+            let dst = safe_join(&tx_stage_dir, &rel_portable)?;
             atomic_write_bytes(&dst, &data)?;
         }
         // Also support passing a parent directory containing a regular `.texmf/` child directory.
@@ -922,19 +953,21 @@ pub fn stage_overleaf_readonly_with_overlays_and_texmf(
                     &mut nested_rels,
                 )?;
                 for rel in nested_rels {
-                    let src_file = safe_join(&nested_texmf, &rel)?;
+                    let rel_portable = to_portable_rel_path(&rel)?;
+                    let src_file = safe_join(&nested_texmf, &rel_portable)?;
                     let data = fs::read(&src_file)?;
-                    let dst = safe_join(&tx_stage_dir, &rel)?;
+                    let dst = safe_join(&tx_stage_dir, &rel_portable)?;
                     atomic_write_bytes(&dst, &data)?;
                 }
             }
         }
     }
 
+    let canon_stage = fs::canonicalize(&stage_dir).unwrap_or_else(|_| stage_dir.clone());
     let mut existing_files = Vec::new();
-    collect_relative_files(&stage_dir, &stage_dir, &mut existing_files)?;
+    collect_relative_files(&canon_stage, &canon_stage, &mut existing_files)?;
     existing_files.sort();
-    let referenced_image_paths = collect_referenced_image_paths(&stage_dir, &existing_files);
+    let referenced_image_paths = collect_referenced_image_paths(&canon_stage, &existing_files);
 
     let mut overlaid_figures = Vec::new();
     let mut overlaid_tables = Vec::new();
@@ -963,7 +996,8 @@ pub fn stage_overleaf_readonly_with_overlays_and_texmf(
                 continue;
             };
             let fstem = rel.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-            let src_file = safe_join(&canon_fdir, &rel)?;
+            let rel_portable = to_portable_rel_path(&rel)?;
+            let src_file = safe_join(&canon_fdir, &rel_portable)?;
             let data = fs::read(&src_file)?;
 
             // Always stage into `figures/<filename>`
@@ -978,11 +1012,12 @@ pub fn stage_overleaf_readonly_with_overlays_and_texmf(
                     .and_then(|n| n.to_str())
                     .is_some_and(|n| n == fname)
                 {
-                    let dst = safe_join(&stage_dir, existing)?;
+                    let existing_portable = to_portable_rel_path(existing)?;
+                    let dst = safe_join(&stage_dir, &existing_portable)?;
                     if dst != dst_default {
                         atomic_write_bytes(&dst, &data)?;
                     }
-                    matched_paths.push(existing.to_string_lossy().replace('\\', "/"));
+                    matched_paths.push(existing_portable);
                 }
             }
             // Mirror any matching figure referenced via `images/<fname>` in staged `.tex` files
@@ -1055,7 +1090,8 @@ pub fn stage_overleaf_readonly_with_overlays_and_texmf(
             let Some(fname) = rel.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let src_file = safe_join(&canon_tdir, &rel)?;
+            let rel_portable = to_portable_rel_path(&rel)?;
+            let src_file = safe_join(&canon_tdir, &rel_portable)?;
             let data = fs::read(&src_file)?;
 
             let dst_default = safe_join(&tbl_stage_dir, fname)?;
@@ -1068,11 +1104,12 @@ pub fn stage_overleaf_readonly_with_overlays_and_texmf(
                     .and_then(|n| n.to_str())
                     .is_some_and(|n| n == fname)
                 {
-                    let dst = safe_join(&stage_dir, existing)?;
+                    let existing_portable = to_portable_rel_path(existing)?;
+                    let dst = safe_join(&stage_dir, &existing_portable)?;
                     if dst != dst_default {
                         atomic_write_bytes(&dst, &data)?;
                     }
-                    matched_paths.push(existing.to_string_lossy().replace('\\', "/"));
+                    matched_paths.push(existing_portable);
                 }
             }
             if matched_paths.is_empty() {
@@ -1424,7 +1461,8 @@ fn copy_project_readonly(root: &Path, dir: &Path, stage_root: &Path) -> Result<(
                 let rel = path
                     .strip_prefix(root)
                     .map_err(|_| HeyHoError::Other("strip_prefix failed".into()))?;
-                let dst = safe_join(stage_root, rel)?;
+                let rel_portable = to_portable_rel_path(rel)?;
+                let dst = safe_join(stage_root, &rel_portable)?;
                 if let Some(parent) = dst.parent() {
                     fs::create_dir_all(parent)?;
                 }
@@ -1438,7 +1476,8 @@ fn copy_project_readonly(root: &Path, dir: &Path, stage_root: &Path) -> Result<(
         let rel = path
             .strip_prefix(root)
             .map_err(|_| HeyHoError::Other("strip_prefix failed".into()))?;
-        let dst = safe_join(stage_root, rel)?;
+        let rel_portable = to_portable_rel_path(rel)?;
+        let dst = safe_join(stage_root, &rel_portable)?;
         if meta.is_dir() {
             fs::create_dir_all(&dst)?;
             copy_project_readonly(root, &path, stage_root)?;

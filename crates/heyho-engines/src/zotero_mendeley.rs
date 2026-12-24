@@ -1491,20 +1491,22 @@ mod tests {
         ))
     }
 
-    fn exec_sqlite_seed(db_path: &Path, sql: &str) {
-        let status = Command::new("sqlite3")
-            .arg(db_path)
-            .arg(sql)
-            .status()
-            .expect("local sqlite3 CLI required for SQLite snapshot test");
-        assert!(status.success(), "sqlite3 seed failed");
+    fn exec_sqlite_seed(db_path: &Path, sql: &str) -> bool {
+        match Command::new("sqlite3").arg(db_path).arg(sql).status() {
+            Ok(status) => {
+                assert!(status.success(), "sqlite3 seed failed");
+                true
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => panic!("failed to execute sqlite3 CLI for snapshot test: {e}"),
+        }
     }
 
     #[test]
     fn zotero_v7_snapshot_importer_extracts_records_without_touching_live_db() {
         let db = temp_sqlite_path("zotero");
         let _ = fs::remove_file(&db);
-        exec_sqlite_seed(
+        if !exec_sqlite_seed(
             &db,
             "CREATE TABLE itemTypes(itemTypeID INT, typeName TEXT); \
              CREATE TABLE items(itemID INT, itemTypeID INT, key TEXT); \
@@ -1525,7 +1527,9 @@ mod tests {
              INSERT INTO itemData VALUES (10,1,1),(10,2,2),(10,3,3),(10,4,4),(10,5,5),(10,6,6),(10,7,7),(10,8,8); \
              INSERT INTO creators VALUES (1,'Yonatan Ariel','Wolberg'),(2,'Zane','Lombard'); \
              INSERT INTO itemCreators VALUES (10,1,0),(10,2,1);",
-        );
+        ) {
+            return;
+        }
 
         let before_bytes = fs::read(&db).unwrap();
         let importer = CiteVaultImporter::default();
@@ -1552,31 +1556,33 @@ mod tests {
 
     #[test]
     fn mendeley_sqlite_snapshot_importer_and_header_validation_work() {
+        let importer = CiteVaultImporter::default();
+        // Invalid header rejection check runs unconditionally even without external sqlite3 CLI.
+        let fake_db = temp_sqlite_path("invalid");
+        fs::write(&fake_db, b"NOT_A_SQLITE_FILE_AT_ALL").unwrap();
+        assert!(importer.import_sqlite_auto(&fake_db).is_err());
+        let _ = fs::remove_file(&fake_db);
+
         let db = temp_sqlite_path("mendeley");
         let _ = fs::remove_file(&db);
-        exec_sqlite_seed(
+        if !exec_sqlite_seed(
             &db,
             "CREATE TABLE Documents(id INT, citationKey TEXT, type TEXT, title TEXT, publication TEXT, year TEXT, volume TEXT, issue TEXT, pages TEXT, doi TEXT, pmid TEXT, publisher TEXT, abstract TEXT, deletionPending TEXT); \
              CREATE TABLE DocumentContributors(documentId INT, contribution TEXT, firstNames TEXT, lastName TEXT); \
              INSERT INTO Documents VALUES (1, 'smith2025cnv', 'JournalArticle', 'Rare Exonic Deletions', 'Genome Medicine', '2025', '17', '2', '45-58', '10.1186/s13073-025-0001', '38990011', 'BMC', 'Summary', 'false'); \
              INSERT INTO Documents VALUES (2, 'trashed', 'JournalArticle', 'Deleted Entry', 'J', '2020', '', '', '', '', '', '', '', 'true'); \
              INSERT INTO DocumentContributors VALUES (1, 'DocumentAuthor', 'Alice', 'Smith');",
-        );
+        ) {
+            return;
+        }
 
-        let importer = CiteVaultImporter::default();
         let (kind, records) = importer.import_sqlite_auto(&db).unwrap();
         assert_eq!(kind, LibrarySourceKind::MendeleySqlite);
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].key, "smith2025cnv");
         assert_eq!(records[0].pmid, "38990011");
 
-        // Invalid header rejection check.
-        let fake_db = temp_sqlite_path("invalid");
-        fs::write(&fake_db, b"NOT_A_SQLITE_FILE_AT_ALL").unwrap();
-        assert!(importer.import_sqlite_auto(&fake_db).is_err());
-
         let _ = fs::remove_file(&db);
-        let _ = fs::remove_file(&fake_db);
     }
 
     #[test]
