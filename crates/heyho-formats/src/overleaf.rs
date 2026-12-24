@@ -1,30 +1,21 @@
-//! Pure-Rust Overleaf Dual-Engine Thesis Compiler (strictly READ-ONLY on source projects).
+//! **Typeset Studio** & **Folio Canvas** — Multi-file `.tex` / `.zip` LaTeX project dual-engine compiler.
 //!
-//! Features:
-//! - Loads an Overleaf directory or `.zip` archive without mutating a single byte of the source.
-//! - Auto-detects `main.tex` (or root `\documentclass` file), recursively resolves `\input`/`\include`
-//!   via `safe_join` / `validate_zip_entry_name` with cycle guard and expansion caps.
-//! - Anti-billion-laughs macro expansion cap (`MAX_MACRO_DEPTH = 16`, `MAX_MACRO_EXPANSIONS = 5_000`,
-//!   `MAX_EXPANDED_BYTES = 8 MiB`).
-//! - Splits doctoral/book projects into logical parts:
-//!   * `00_Front_Matter` (Roman `i..N` + `<w:titlePg/>`)
-//!   * `01_Chapter_1` .. `0N_Chapter_N` (Arabic `1..N`)
-//!   * `09_Consolidated_References` (Harvard-ordered `.bib`/`.bbl` bibliography)
-//!   * `10_Appendix_A` .. `12_Appendix_C` (appendices after `\appendix`)
-//! - Converts LaTeX richly into [`Document`] -> native OOXML `.docx` (`compile_overleaf_to_docx`
-//!   and `compile_overleaf_split_docx`), preserving chapters/sections, bold/italic/`\code`/`\texttt`,
-//!   lists, links, `<m:oMath>` equations, Booktabs tables with `TC \f T` LOT fields, figures with
-//!   `TC \f F` LOF fields, Roman->Arabic numbering, and `\begin{landscape}` orientation breaks.
-//! - Isolated READ-ONLY PDF compilation (`compile_overleaf_to_pdf`) via disposable temp staging dir,
-//!   running `pdflatex -interaction=nonstopmode -no-shell-escape` + `biber` + 2 `pdflatex` passes.
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strictly read-only on source projects via disposable temp staging (`-no-shell-escape`, symlink-escape filtering, wall-clock timeout); cycle-guarded `\input`/`\include` with depth/file/byte caps; anti-billion-laughs macro expansion caps (`MAX_MACRO_DEPTH = 16`, `MAX_MACRO_EXPANSIONS = 5_000`, `MAX_EXPANDED_BYTES = 8 MiB`)
+//! - **Key Public APIs:** `OverleafProject`, `OverleafPart`, `OverleafPartKind`, `BibEntry`, `SplitDocxOutput`, `PdfCompileReport`, `StagedOverleafWorkspace`, `stage_overleaf_readonly_with_overlays`, `compile_overleaf_to_docx`, `write_overleaf_docx`, `compile_overleaf_split_docx`, `write_overleaf_split_docx`, `compile_overleaf_to_pdf`, `compile_overleaf_to_pdf_with_overlays`, `compile_overleaf_to_native_pdf`, `expand_macros_bounded`, `normalize_latex_symbols`, `parse_bibtex_entries`
+//!
+//! Loads multi-file `.tex` directories, `.zip` LaTeX project archives, OR full `.docx` thesis documents read-only, flattens includes and safe macros (or partitions `.docx` headings into Front Matter / Chapters / Consolidated References / Appendices), supports read-only isolated `--figures-dir` and `--tables-dir` staging overlays, and compiles verified full or per-chapter `.docx` outputs as well as isolated `pdflatex`/`biber` or zero-TeX pure-Rust native `.pdf` builds.
 
-use crate::docx::{derive_short_caption, export_docx_bytes, DocxOptions};
+use crate::docx::{derive_short_caption, export_docx_bytes, import_docx_bytes, DocxOptions};
 use crate::ir::{
     Block, Document, Inline, PageNumberFormat, SectionDirective, SectionOrientation, Table,
     TableCellSpan, TocFieldKind, VerticalMerge,
 };
 use crate::latex::read_balanced_braces;
 use crate::markdown::{parse_inlines, render_markdown};
+use crate::pdf_native::document_to_native_pdf_bytes;
 use crate::preflight::{inspect_pdf_bytes, run_command_with_timeout};
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::fs_safe::{atomic_write_bytes, safe_join};
@@ -332,6 +323,76 @@ impl OverleafProject {
         Self::load_from_source(&src, None, "overleaf_zip".to_string(), main_tex)
     }
 
+    /// Loads a full thesis/book `.docx` strictly READ-ONLY from disk and partitions it into
+    /// Front Matter (`00_Front_Matter`), Chapters (`01_Chapter_1`..), Consolidated References,
+    /// and Appendices (`Appendix A`..), gracefully falling back to Heading-1 partitions for any
+    /// generic `.docx`.
+    pub fn from_docx_file(docx_path: &Path) -> Result<Self> {
+        if !docx_path.is_file() {
+            return Err(HeyHoError::NotFound(format!(
+                "DOCX thesis file not found: {}",
+                docx_path.display()
+            )));
+        }
+        let bytes = fs::read(docx_path)?;
+        let root_name = docx_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("thesis_docx")
+            .to_string();
+        let mut proj = Self::from_docx_bytes(&bytes, &root_name)?;
+        if let Ok(canon) = fs::canonicalize(docx_path) {
+            if let Some(parent) = canon.parent() {
+                proj.source_dir = Some(parent.to_path_buf());
+            }
+        }
+        Ok(proj)
+    }
+
+    /// Loads a full thesis/book `.docx` from bytes and partitions it into logical thesis parts.
+    pub fn from_docx_bytes(bytes: &[u8], root_name: &str) -> Result<Self> {
+        let imported = import_docx_bytes(bytes)?;
+        let title = if imported.title.trim().is_empty() || imported.title == "Imported Document" {
+            root_name.to_string()
+        } else {
+            imported.title.clone()
+        };
+        let author = imported.author.clone();
+
+        // Normalize adjacent "Table N:" captions onto Table blocks and standalone "Figure N:"
+        // caption paragraphs into Block::Image markers so scoped per-chapter LOF/LOT remain intact.
+        let normalized_blocks = normalize_docx_captions(imported.blocks);
+        let parts = partition_docx_blocks(normalized_blocks, &title, &author);
+
+        let mut full_doc = Document {
+            title: title.clone(),
+            author: author.clone(),
+            date: imported.date.clone(),
+            metadata: imported.metadata.clone(),
+            blocks: Vec::new(),
+        };
+        for part in &parts {
+            full_doc.blocks.extend(part.document.blocks.clone());
+        }
+        if full_doc.title.is_empty() {
+            full_doc.title = root_name.to_string();
+        }
+        let source_label = format!("{root_name}.docx");
+        Ok(Self {
+            root_name: root_name.to_string(),
+            source_dir: None,
+            main_tex_path: source_label.clone(),
+            title,
+            author,
+            macros: BTreeMap::new(),
+            flattened_latex: String::new(),
+            included_files: vec![source_label],
+            bibliography: Vec::new(),
+            parts,
+            full_document: full_doc,
+        })
+    }
+
     /// Renders the full compiled project document to clean Markdown.
     #[must_use]
     pub fn to_markdown(&self) -> String {
@@ -601,20 +662,99 @@ impl Drop for TempDirGuard {
     }
 }
 
-/// Compiles an Overleaf project directory (or `.zip`) to PDF strictly READ-ONLY on `project_root`:
-/// 1. Copies `project_root` into a disposable temp staging directory (skipping `.git` and unsafe symlinks).
-/// 2. Runs `pdflatex -interaction=nonstopmode -no-shell-escape <main.tex>`.
-/// 3. Runs `biber <stem>` if `<stem>.bcf` is emitted and `biber` is locally installed.
-/// 4. Runs 2 additional `pdflatex -interaction=nonstopmode -no-shell-escape` passes.
-/// 5. Verifies `%PDF-` header validity, atomically writes `out_pdf`, and deletes the staging dir.
-pub fn compile_overleaf_to_pdf(project_root: &Path, out_pdf: &Path) -> Result<PdfCompileReport> {
-    let pdflatex = find_tool(&["pdflatex", "/usr/bin/pdflatex", "/usr/local/bin/pdflatex"])
-        .ok_or_else(|| {
-            HeyHoError::Other(
-                "local `pdflatex` binary not found in PATH for Overleaf PDF compilation".into(),
-            )
-        })?;
+/// RAII isolated temporary staging copy of a read-only Overleaf source tree with optional
+/// reproduced figure (`--figures-dir`) and table (`--tables-dir`) overlays applied strictly
+/// inside the temporary staging directory. Automatically deletes itself on drop.
+pub struct StagedOverleafWorkspace {
+    pub stage_dir: PathBuf,
+    pub overlaid_figures: Vec<String>,
+    pub overlaid_tables: Vec<String>,
+    _cleanup: TempDirGuard,
+}
 
+fn collect_relative_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    collect_relative_files_inner(root, dir, out, false)
+}
+
+fn collect_relative_files_strict_overlays(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+) -> Result<()> {
+    collect_relative_files_inner(root, dir, out, true)
+}
+
+fn collect_relative_files_inner(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+    reject_escaping_symlinks: bool,
+) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path)?;
+        if meta.file_type().is_symlink() {
+            let resolved = match fs::canonicalize(&path) {
+                Ok(r) => r,
+                Err(e) => {
+                    if reject_escaping_symlinks {
+                        return Err(HeyHoError::SecurityViolation(format!(
+                            "dangling or unreadable symlink rejected in overlay directory '{}': {e}",
+                            path.display()
+                        )));
+                    }
+                    continue;
+                }
+            };
+            if !resolved.starts_with(root) {
+                if reject_escaping_symlinks {
+                    return Err(HeyHoError::SecurityViolation(format!(
+                        "symlink traversal escape rejected in overlay directory: '{}' -> '{}'",
+                        path.display(),
+                        resolved.display()
+                    )));
+                }
+                continue;
+            }
+            if resolved.is_file() {
+                if let Ok(rel) = path.strip_prefix(root) {
+                    out.push(rel.to_path_buf());
+                }
+            }
+            continue;
+        }
+        if meta.is_dir() {
+            collect_relative_files_inner(root, &path, out, reject_escaping_symlinks)?;
+        } else if meta.is_file() {
+            if let Ok(rel) = path.strip_prefix(root) {
+                out.push(rel.to_path_buf());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_figure_extension(ext: &str) -> bool {
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "pdf" | "png" | "svg" | "jpg" | "jpeg" | "eps" | "webp" | "tif" | "tiff"
+    )
+}
+
+/// Copies a read-only `.tex` directory, `.tex` file's parent project, or `.zip` bundle into
+/// a disposable temporary staging directory, and optionally overlays matching reproduced
+/// figures (`figures_dir`) and `.tex` tables (`tables_dir`) ONLY into the staging copy.
+/// NEVER mutates `source`, `figures_dir`, or `tables_dir`.
+pub fn stage_overleaf_readonly_with_overlays(
+    source: &Path,
+    figures_dir: Option<&Path>,
+    tables_dir: Option<&Path>,
+) -> Result<StagedOverleafWorkspace> {
     let seq = STAGE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -627,40 +767,263 @@ pub fn compile_overleaf_to_pdf(project_root: &Path, out_pdf: &Path) -> Result<Pd
         nanos
     ));
     fs::create_dir_all(&stage_dir)?;
-    let _cleanup = TempDirGuard(stage_dir.clone());
+    let cleanup = TempDirGuard(stage_dir.clone());
 
-    if project_root.is_dir() {
-        let canon_src = fs::canonicalize(project_root)?;
+    if source.is_dir() {
+        let canon_src = fs::canonicalize(source)?;
         copy_project_readonly(&canon_src, &canon_src, &stage_dir)?;
-    } else if project_root.is_file()
-        && project_root
+    } else if source.is_file() {
+        let ext = source
             .extension()
             .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
-    {
-        let zip_bytes = fs::read(project_root)?;
-        let zr = ZipReader::from_bytes(&zip_bytes)?;
-        let mut raw_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        for entry in zr.entries() {
-            if !entry.name.ends_with('/') {
-                let clean = validate_zip_entry_name(&entry.name)?;
-                raw_files.insert(clean, entry.data.clone());
+            .map(str::to_ascii_lowercase);
+        match ext.as_deref() {
+            Some("zip") => {
+                let zip_bytes = fs::read(source)?;
+                let zr = ZipReader::from_bytes(&zip_bytes)?;
+                let mut raw_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+                for entry in zr.entries() {
+                    if !entry.name.ends_with('/') {
+                        let clean = validate_zip_entry_name(&entry.name)?;
+                        raw_files.insert(clean, entry.data.clone());
+                    }
+                }
+                let stripped = strip_single_zip_prefix(raw_files);
+                for (rel, data) in stripped {
+                    let dst = safe_join(&stage_dir, &rel)?;
+                    atomic_write_bytes(&dst, &data)?;
+                }
             }
-        }
-        let stripped = strip_single_zip_prefix(raw_files);
-        for (rel, data) in stripped {
-            let dst = safe_join(&stage_dir, &rel)?;
-            atomic_write_bytes(&dst, &data)?;
+            Some("tex" | "ltx") => {
+                let canon_file = fs::canonicalize(source)?;
+                let parent = canon_file.parent().ok_or_else(|| {
+                    HeyHoError::InvalidFormat("LaTeX file has no parent directory".into())
+                })?;
+                copy_project_readonly(parent, parent, &stage_dir)?;
+            }
+            _ => {
+                return Err(HeyHoError::InvalidFormat(format!(
+                    "Overleaf staging requires a directory, .zip, or .tex file: {}",
+                    source.display()
+                )));
+            }
         }
     } else {
         return Err(HeyHoError::NotFound(format!(
-            "Overleaf project root must be a directory or .zip: {}",
-            project_root.display()
+            "Overleaf project root not found: {}",
+            source.display()
         )));
     }
 
-    let stage_src = ProjectSource::Dir(&stage_dir);
-    let main_tex = detect_main_tex(&stage_src)?;
+    let mut existing_files = Vec::new();
+    collect_relative_files(&stage_dir, &stage_dir, &mut existing_files)?;
+    existing_files.sort();
+
+    let mut overlaid_figures = Vec::new();
+    let mut overlaid_tables = Vec::new();
+
+    // 1. Read-only figures overlay -> stage_dir/figures/ (+ matching stem/filename paths in stage_dir)
+    if let Some(fdir) = figures_dir {
+        if !fdir.is_dir() {
+            return Err(HeyHoError::NotFound(format!(
+                "--figures-dir does not exist or is not a directory: {}",
+                fdir.display()
+            )));
+        }
+        let canon_fdir = fs::canonicalize(fdir)?;
+        let mut fig_rels = Vec::new();
+        collect_relative_files_strict_overlays(&canon_fdir, &canon_fdir, &mut fig_rels)?;
+        fig_rels.sort();
+        let fig_stage_dir = stage_dir.join("figures");
+        fs::create_dir_all(&fig_stage_dir)?;
+
+        for rel in fig_rels {
+            let ext = rel
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("");
+            if !is_figure_extension(ext) {
+                continue;
+            }
+            let Some(fname) = rel.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let src_file = safe_join(&canon_fdir, &rel)?;
+            let data = fs::read(&src_file)?;
+
+            // Always stage into `figures/<filename>`
+            let dst_default = safe_join(&fig_stage_dir, fname)?;
+            atomic_write_bytes(&dst_default, &data)?;
+
+            // Also update any matching filename anywhere inside `stage_dir` (e.g. `figures/ch4/<fname>`)
+            let mut matched_paths = Vec::new();
+            for existing in &existing_files {
+                if existing
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n == fname)
+                {
+                    let dst = safe_join(&stage_dir, existing)?;
+                    if dst != dst_default {
+                        atomic_write_bytes(&dst, &data)?;
+                    }
+                    matched_paths.push(existing.to_string_lossy().replace('\\', "/"));
+                }
+            }
+            if matched_paths.is_empty() {
+                overlaid_figures.push(format!("figures/{fname}"));
+            } else {
+                for m in matched_paths {
+                    if !overlaid_figures.contains(&m) {
+                        overlaid_figures.push(m);
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Read-only tables overlay -> stage_dir/tables/ (+ matching `.tex` filename paths in stage_dir)
+    if let Some(tdir) = tables_dir {
+        if !tdir.is_dir() {
+            return Err(HeyHoError::NotFound(format!(
+                "--tables-dir does not exist or is not a directory: {}",
+                tdir.display()
+            )));
+        }
+        let canon_tdir = fs::canonicalize(tdir)?;
+        let mut tbl_rels = Vec::new();
+        collect_relative_files_strict_overlays(&canon_tdir, &canon_tdir, &mut tbl_rels)?;
+        tbl_rels.sort();
+        let tbl_stage_dir = stage_dir.join("tables");
+        fs::create_dir_all(&tbl_stage_dir)?;
+
+        for rel in tbl_rels {
+            let is_tex = rel
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("tex") || e.eq_ignore_ascii_case("ltx"));
+            if !is_tex {
+                continue;
+            }
+            let Some(fname) = rel.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let src_file = safe_join(&canon_tdir, &rel)?;
+            let data = fs::read(&src_file)?;
+
+            let dst_default = safe_join(&tbl_stage_dir, fname)?;
+            atomic_write_bytes(&dst_default, &data)?;
+
+            let mut matched_paths = Vec::new();
+            for existing in &existing_files {
+                if existing
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n == fname)
+                {
+                    let dst = safe_join(&stage_dir, existing)?;
+                    if dst != dst_default {
+                        atomic_write_bytes(&dst, &data)?;
+                    }
+                    matched_paths.push(existing.to_string_lossy().replace('\\', "/"));
+                }
+            }
+            if matched_paths.is_empty() {
+                overlaid_tables.push(format!("tables/{fname}"));
+            } else {
+                for m in matched_paths {
+                    if !overlaid_tables.contains(&m) {
+                        overlaid_tables.push(m);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(StagedOverleafWorkspace {
+        stage_dir,
+        overlaid_figures,
+        overlaid_tables,
+        _cleanup: cleanup,
+    })
+}
+
+/// Compiles any [`OverleafProject`] (`.tex`, `.zip`, OR `.docx` input) directly to a
+/// standards-compliant pure-Rust `%PDF-1.4` file via [`document_to_native_pdf_bytes`]
+/// with **0 Type-3 bitmap fonts** and zero TeX binary requirement.
+pub fn compile_overleaf_to_native_pdf(
+    project: &OverleafProject,
+    out_pdf: &Path,
+) -> Result<PdfCompileReport> {
+    let pdf_bytes = document_to_native_pdf_bytes(&project.full_document)?;
+    let report = inspect_pdf_bytes(&pdf_bytes);
+    if !report.valid_pdf_header {
+        return Err(HeyHoError::IntegrityError(
+            "native PDF failed %PDF- signature verification".into(),
+        ));
+    }
+    if report.type3_bitmap_fonts > 0 {
+        return Err(HeyHoError::IntegrityError(format!(
+            "native PDF unexpectedly emitted {} Type-3 bitmap font(s)",
+            report.type3_bitmap_fonts
+        )));
+    }
+    atomic_write_bytes(out_pdf, &pdf_bytes)?;
+    Ok(PdfCompileReport {
+        pdf_path: out_pdf.to_path_buf(),
+        bytes_written: pdf_bytes.len(),
+        page_count_estimate: report.page_count_estimate,
+        used_biber: false,
+        passes_run: 1,
+        warnings: Vec::new(),
+    })
+}
+
+/// Compiles an Overleaf project directory (or `.zip`) to PDF strictly READ-ONLY on `project_root`:
+/// 1. Copies `project_root` into a disposable temp staging directory (skipping `.git` and unsafe symlinks).
+/// 2. Runs `pdflatex -interaction=nonstopmode -no-shell-escape <main.tex>`.
+/// 3. Runs `biber <stem>` if `<stem>.bcf` is emitted and `biber` is locally installed.
+/// 4. Runs 2 additional `pdflatex -interaction=nonstopmode -no-shell-escape` passes.
+/// 5. Verifies `%PDF-` header validity, atomically writes `out_pdf`, and deletes the staging dir.
+pub fn compile_overleaf_to_pdf(project_root: &Path, out_pdf: &Path) -> Result<PdfCompileReport> {
+    compile_overleaf_to_pdf_with_overlays(project_root, out_pdf, None, None)
+}
+
+/// Compiles an Overleaf project directory, `.tex` file, or `.zip` to PDF strictly READ-ONLY,
+/// optionally overlaying reproduced figures (`figures_dir`) and `.tex` tables (`tables_dir`)
+/// inside the disposable temporary staging directory before running `pdflatex`/`biber`.
+pub fn compile_overleaf_to_pdf_with_overlays(
+    project_root: &Path,
+    out_pdf: &Path,
+    figures_dir: Option<&Path>,
+    tables_dir: Option<&Path>,
+) -> Result<PdfCompileReport> {
+    let pdflatex = find_tool(&["pdflatex", "/usr/bin/pdflatex", "/usr/local/bin/pdflatex"])
+        .ok_or_else(|| {
+            HeyHoError::Other(
+                "local `pdflatex` binary not found in PATH for Overleaf PDF compilation".into(),
+            )
+        })?;
+
+    let staged = stage_overleaf_readonly_with_overlays(project_root, figures_dir, tables_dir)?;
+    let stage_dir = &staged.stage_dir;
+
+    let stage_src = ProjectSource::Dir(stage_dir);
+    let main_tex = if project_root.is_file()
+        && project_root
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("tex") || e.eq_ignore_ascii_case("ltx"))
+    {
+        project_root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_string)
+            .filter(|n| stage_src.exists(n))
+            .unwrap_or(detect_main_tex(&stage_src)?)
+    } else {
+        detect_main_tex(&stage_src)?
+    };
     let stem = Path::new(&main_tex)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -673,7 +1036,8 @@ pub fn compile_overleaf_to_pdf(project_root: &Path, out_pdf: &Path) -> Result<Pd
 
     let run_pdflatex = |pass: usize, warnings: &mut Vec<String>| -> Result<()> {
         let mut cmd = Command::new(&pdflatex);
-        cmd.current_dir(&stage_dir)
+        // Always enforce `-no-shell-escape` and wall-clock timeout inside the isolated staging directory.
+        cmd.current_dir(stage_dir)
             .args(["-interaction=nonstopmode", "-no-shell-escape", &main_tex]);
         let out = run_command_with_timeout(&mut cmd, Duration::from_secs(PDF_PASS_TIMEOUT_SECS))?;
         if !out.status.success() {
@@ -694,7 +1058,7 @@ pub fn compile_overleaf_to_pdf(project_root: &Path, out_pdf: &Path) -> Result<Pd
     if bcf_path.is_file() {
         if let Some(biber) = find_biber() {
             let mut cmd = Command::new(biber);
-            cmd.current_dir(&stage_dir).arg(&stem);
+            cmd.current_dir(stage_dir).arg(&stem);
             match run_command_with_timeout(&mut cmd, Duration::from_secs(PDF_PASS_TIMEOUT_SECS)) {
                 Ok(out) => {
                     used_biber = true;
@@ -771,7 +1135,9 @@ fn copy_project_readonly(root: &Path, dir: &Path, stage_root: &Path) -> Result<(
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_string();
-        if name == ".git" || name == ".heyho.lock" || name.ends_with(".zip") {
+        // Skip ALL hidden dot-entries (`.git`, `.heyho-gate.json`, `.heyho.lock`, `.heyho-wal`, `.env`)
+        // and nested `.zip` archives so protected metadata never enters the pdflatex staging workspace.
+        if name.starts_with('.') || name.ends_with(".zip") {
             continue;
         }
         let path = entry.path();
@@ -815,7 +1181,14 @@ fn copy_project_readonly(root: &Path, dir: &Path, stage_root: &Path) -> Result<(
 
 fn normalize_rel_path(raw: &str) -> Result<String> {
     let trimmed = raw.trim().trim_start_matches("./");
-    validate_zip_entry_name(trimmed)
+    let clean = validate_zip_entry_name(trimmed)?;
+    // Block hidden dot-segments (`.git`, `.heyho-gate.json`, `.heyho.lock`, `.env`) from LaTeX `\input`/`\include`
+    if clean.split('/').any(|seg| seg.starts_with('.')) {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "hidden or protected dot-path rejected in Overleaf project: '{raw}'"
+        )));
+    }
+    Ok(clean)
 }
 
 fn strip_single_zip_prefix(files: BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
@@ -934,11 +1307,13 @@ fn expand_includes_recursive(
                         format!("{target_clean}.tex")
                     };
                     let norm = normalize_rel_path(&candidate)?;
+                    // Cycle guard: reject any `\input`/`\include` pointing back to an active ancestor file.
                     if active_stack.contains(&norm) {
                         return Err(HeyHoError::SecurityViolation(format!(
                             "cyclic LaTeX \\input/\\include detected: {norm}"
                         )));
                     }
+                    // Cumulative file-count and expanded-byte ceilings block recursive include-bomb DoS.
                     *include_count += 1;
                     if *include_count > MAX_INCLUDE_FILES {
                         return Err(HeyHoError::SecurityViolation(format!(
@@ -1060,6 +1435,8 @@ pub fn expand_macros_bounded(input: &str, macros: &BTreeMap<String, String>) -> 
     if macros.is_empty() {
         return input.to_string();
     }
+    // Triple anti-billion-laughs ceiling: bound nesting passes (`MAX_MACRO_DEPTH`), total macro
+    // rewrites (`MAX_MACRO_EXPANSIONS`), and output buffer growth (`MAX_EXPANDED_BYTES`) simultaneously.
     let mut current = input.to_string();
     let mut total_expansions = 0usize;
 
@@ -1179,6 +1556,413 @@ fn extract_title_and_author(preamble: &str, body: &str) -> (String, String) {
     (title, author)
 }
 
+/// Strips a leading `Figure N:` / `Table N.M:` label prefix, returning the caption text
+/// only when it matches an explicit caption header (with `:` or `.` after the identifier).
+fn parse_caption_paragraph<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let t = text.trim();
+    let rest = t.strip_prefix(prefix)?;
+    let after_ws = rest.strip_prefix(' ')?;
+    let bytes = after_ws.as_bytes();
+    let mut i = 0usize;
+    let mut has_id_char = false;
+    while i < bytes.len()
+        && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'.' | b'-'))
+    {
+        if bytes[i].is_ascii_digit() {
+            has_id_char = true;
+        }
+        i += 1;
+    }
+    if !has_id_char || i == 0 {
+        return None;
+    }
+    let tail = after_ws[i..].trim_start();
+    if let Some(body) = tail.strip_prefix(':') {
+        let b = body.trim();
+        if !b.is_empty() {
+            return Some(b);
+        }
+    } else if after_ws[..i].ends_with('.') {
+        let b = tail.trim();
+        if !b.is_empty() && b.len() <= 320 {
+            return Some(b);
+        }
+    }
+    None
+}
+
+fn normalize_docx_captions(blocks: Vec<Block>) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::with_capacity(blocks.len());
+    let mut i = 0usize;
+    while i < blocks.len() {
+        if let Block::Paragraph(ref inls) = blocks[i] {
+            let plain: String = inls.iter().map(Inline::plain_text).collect();
+            let trimmed = plain.trim();
+            // Attach preceding "Table N: ..." caption directly to the following Table block
+            if let Some(cap_body) = parse_caption_paragraph(trimmed, "Table") {
+                if let Some(Block::Table(tbl)) = blocks.get(i + 1) {
+                    let mut tbl_cloned = tbl.clone();
+                    if tbl_cloned.caption.is_none() {
+                        tbl_cloned.caption = Some(cap_body.to_string());
+                    }
+                    if tbl_cloned.short_caption.is_none() {
+                        tbl_cloned.short_caption = Some(derive_short_caption(
+                            None,
+                            tbl_cloned.caption.as_deref(),
+                            "Table",
+                        ));
+                    }
+                    out.push(Block::Table(tbl_cloned));
+                    i += 2;
+                    continue;
+                }
+            }
+            // Convert standalone "Figure N: ..." caption paragraphs into Block::Image markers
+            // (preserving caption + short_caption for scoped per-chapter LOF!)
+            if let Some(cap_body) = parse_caption_paragraph(trimmed, "Figure") {
+                out.push(Block::Image {
+                    alt: cap_body.to_string(),
+                    src: String::new(),
+                    svg_data: None,
+                    short_caption: Some(derive_short_caption(None, Some(cap_body), "Figure")),
+                });
+                i += 1;
+                continue;
+            }
+        }
+        let mut blk = blocks[i].clone();
+        if let Block::Table(ref mut tbl) = blk {
+            if tbl.short_caption.is_none() && tbl.caption.is_some() {
+                tbl.short_caption = Some(derive_short_caption(
+                    None,
+                    tbl.caption.as_deref(),
+                    "Table",
+                ));
+            }
+        }
+        out.push(blk);
+        i += 1;
+    }
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DocxHeadingClass {
+    FrontMatter,
+    Chapter(Option<usize>),
+    References,
+    Appendix(Option<char>),
+    Generic,
+}
+
+fn classify_docx_h1(title: &str) -> DocxHeadingClass {
+    let t = title.trim();
+    let lower = t.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "references"
+            | "consolidated references"
+            | "bibliography"
+            | "works cited"
+            | "reference list"
+    ) || lower.starts_with("consolidated references")
+        || lower.starts_with("references")
+        || lower.starts_with("bibliography")
+    {
+        return DocxHeadingClass::References;
+    }
+    if let Some(rest) = lower.strip_prefix("appendix") {
+        let rest_t = rest.trim().trim_start_matches(':').trim();
+        let letter = rest_t
+            .chars()
+            .next()
+            .filter(|c| c.is_ascii_alphabetic())
+            .map(|c| c.to_ascii_uppercase());
+        return DocxHeadingClass::Appendix(letter);
+    }
+    if let Some(rest) = lower.strip_prefix("chapter") {
+        let num_str: String = rest
+            .trim()
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        let num = num_str.parse::<usize>().ok();
+        return DocxHeadingClass::Chapter(num);
+    }
+    if matches!(
+        lower.as_str(),
+        "abstract"
+            | "declaration"
+            | "declarations"
+            | "dedication"
+            | "acknowledgements"
+            | "acknowledgments"
+            | "table of contents"
+            | "contents"
+            | "list of figures"
+            | "list of tables"
+            | "list of abbreviations"
+            | "abbreviations"
+            | "nomenclature"
+            | "preface"
+            | "plagiarism declaration"
+            | "publications and presentations"
+    ) {
+        return DocxHeadingClass::FrontMatter;
+    }
+    // Check numbered heading like "1. Introduction" or "1 Introduction"
+    let first_tok = lower.split_whitespace().next().unwrap_or("");
+    let digits = first_tok.trim_end_matches(['.', ':']);
+    if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+        if let Ok(n) = digits.parse::<usize>() {
+            if (1..=30).contains(&n) {
+                return DocxHeadingClass::Chapter(Some(n));
+            }
+        }
+    }
+    DocxHeadingClass::Generic
+}
+
+/// Partitions imported `.docx` blocks into Front Matter (`00_Front_Matter`),
+/// Chapters (`01_Chapter_1`..), Consolidated References, and Appendices (`Appendix A`..),
+/// falling back cleanly to Heading-1 partitions for any generic `.docx`.
+fn partition_docx_blocks(
+    blocks: Vec<Block>,
+    proj_title: &str,
+    proj_author: &str,
+) -> Vec<OverleafPart> {
+    let has_explicit_chapters = blocks.iter().any(|b| match b {
+        Block::Heading { level: 1, inlines } => {
+            let t: String = inlines.iter().map(Inline::plain_text).collect();
+            matches!(classify_docx_h1(&t), DocxHeadingClass::Chapter(_))
+        }
+        _ => false,
+    });
+
+    let mut front_blocks: Vec<Block> = Vec::new();
+    let mut chapter_groups: Vec<(String, Vec<Block>)> = Vec::new();
+    let mut ref_blocks: Option<(String, Vec<Block>)> = None;
+    let mut appendix_groups: Vec<(Option<char>, String, Vec<Block>)> = Vec::new();
+
+    enum CurTarget {
+        Front,
+        Chapter(usize),
+        References,
+        Appendix(usize),
+    }
+    let mut cur = CurTarget::Front;
+    let mut saw_main = false;
+    let mut in_appendix_zone = false;
+
+    for blk in blocks {
+        if let Block::Heading {
+            level: 1,
+            ref inlines,
+        } = blk
+        {
+            let h_text: String = inlines.iter().map(Inline::plain_text).collect();
+            let h_clean = h_text.trim().to_string();
+            let cls = classify_docx_h1(&h_clean);
+            match cls {
+                DocxHeadingClass::FrontMatter if !saw_main => {
+                    front_blocks.push(blk);
+                    cur = CurTarget::Front;
+                    continue;
+                }
+                DocxHeadingClass::References => {
+                    saw_main = true;
+                    if let Some((_, ref mut rbs)) = ref_blocks {
+                        rbs.push(blk);
+                    } else {
+                        ref_blocks = Some((
+                            if h_clean.is_empty() {
+                                "Consolidated References".to_string()
+                            } else {
+                                h_clean
+                            },
+                            vec![blk],
+                        ));
+                    }
+                    cur = CurTarget::References;
+                    continue;
+                }
+                DocxHeadingClass::Appendix(letter_opt) => {
+                    saw_main = true;
+                    in_appendix_zone = true;
+                    appendix_groups.push((letter_opt, h_clean, vec![blk]));
+                    cur = CurTarget::Appendix(appendix_groups.len() - 1);
+                    continue;
+                }
+                DocxHeadingClass::Chapter(_) => {
+                    saw_main = true;
+                    chapter_groups.push((h_clean, vec![blk]));
+                    cur = CurTarget::Chapter(chapter_groups.len() - 1);
+                    continue;
+                }
+                DocxHeadingClass::Generic | DocxHeadingClass::FrontMatter => {
+                    if in_appendix_zone {
+                        appendix_groups.push((None, h_clean, vec![blk]));
+                        cur = CurTarget::Appendix(appendix_groups.len() - 1);
+                        continue;
+                    } else if !has_explicit_chapters || saw_main {
+                        saw_main = true;
+                        chapter_groups.push((h_clean, vec![blk]));
+                        cur = CurTarget::Chapter(chapter_groups.len() - 1);
+                        continue;
+                    } else {
+                        front_blocks.push(blk);
+                        cur = CurTarget::Front;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        match cur {
+            CurTarget::Front => front_blocks.push(blk),
+            CurTarget::Chapter(idx) => chapter_groups[idx].1.push(blk),
+            CurTarget::References => {
+                if let Some((_, ref mut rbs)) = ref_blocks {
+                    rbs.push(blk);
+                }
+            }
+            CurTarget::Appendix(idx) => appendix_groups[idx].2.push(blk),
+        }
+    }
+
+    let mut parts = Vec::new();
+
+    if !front_blocks.is_empty() {
+        let has_break = matches!(front_blocks.first(), Some(Block::SectionBreak(_)));
+        if !has_break {
+            front_blocks.insert(
+                0,
+                Block::SectionBreak(SectionDirective {
+                    orientation: Some(SectionOrientation::Portrait),
+                    page_number: Some(PageNumberFormat::LowerRoman),
+                    page_start: Some(1),
+                    different_first_page: true,
+                }),
+            );
+        }
+        parts.push(OverleafPart {
+            slug: "00_Front_Matter".to_string(),
+            title: "Front Matter".to_string(),
+            kind: OverleafPartKind::FrontMatter,
+            source_files: Vec::new(),
+            latex: String::new(),
+            document: Document {
+                title: proj_title.to_string(),
+                author: proj_author.to_string(),
+                date: String::new(),
+                metadata: BTreeMap::new(),
+                blocks: front_blocks,
+            },
+        });
+    }
+
+    let mut ch_num = 0usize;
+    for (raw_title, mut cblocks) in chapter_groups {
+        ch_num += 1;
+        if ch_num == 1 && !matches!(cblocks.first(), Some(Block::SectionBreak(_))) {
+            cblocks.insert(
+                0,
+                Block::SectionBreak(SectionDirective {
+                    orientation: Some(SectionOrientation::Portrait),
+                    page_number: Some(PageNumberFormat::Decimal),
+                    page_start: Some(1),
+                    different_first_page: false,
+                }),
+            );
+        }
+        let title = if raw_title.is_empty() {
+            format!("Chapter {ch_num}")
+        } else {
+            raw_title
+        };
+        parts.push(OverleafPart {
+            slug: format!("{ch_num:02}_Chapter_{ch_num}"),
+            title: title.clone(),
+            kind: OverleafPartKind::Chapter(ch_num),
+            source_files: Vec::new(),
+            latex: String::new(),
+            document: Document {
+                title,
+                author: proj_author.to_string(),
+                date: String::new(),
+                metadata: BTreeMap::new(),
+                blocks: cblocks,
+            },
+        });
+    }
+
+    let mut next_idx = ch_num + 1;
+    if let Some((ref_title, rblocks)) = ref_blocks {
+        parts.push(OverleafPart {
+            slug: format!("{next_idx:02}_Consolidated_References"),
+            title: ref_title.clone(),
+            kind: OverleafPartKind::References,
+            source_files: Vec::new(),
+            latex: String::new(),
+            document: Document {
+                title: ref_title,
+                author: proj_author.to_string(),
+                date: String::new(),
+                metadata: BTreeMap::new(),
+                blocks: rblocks,
+            },
+        });
+        next_idx += 1;
+    }
+
+    for (idx, (letter_opt, raw_title, ablocks)) in appendix_groups.into_iter().enumerate() {
+        let letter = letter_opt.unwrap_or_else(|| (b'A' + (idx as u8 % 26)) as char);
+        let title = if raw_title.is_empty() {
+            format!("Appendix {letter}")
+        } else {
+            raw_title
+        };
+        parts.push(OverleafPart {
+            slug: format!("{next_idx:02}_Appendix_{letter}"),
+            title: title.clone(),
+            kind: OverleafPartKind::Appendix(letter),
+            source_files: Vec::new(),
+            latex: String::new(),
+            document: Document {
+                title,
+                author: proj_author.to_string(),
+                date: String::new(),
+                metadata: BTreeMap::new(),
+                blocks: ablocks,
+            },
+        });
+        next_idx += 1;
+    }
+
+    if parts.is_empty() {
+        parts.push(OverleafPart {
+            slug: "01_Chapter_1".to_string(),
+            title: if proj_title.is_empty() {
+                "Document".to_string()
+            } else {
+                proj_title.to_string()
+            },
+            kind: OverleafPartKind::Chapter(1),
+            source_files: Vec::new(),
+            latex: String::new(),
+            document: Document {
+                title: proj_title.to_string(),
+                author: proj_author.to_string(),
+                date: String::new(),
+                metadata: BTreeMap::new(),
+                blocks: Vec::new(),
+            },
+        });
+    }
+
+    parts
+}
+
 /// Partitions the flattened LaTeX body into:
 /// - `00_Front_Matter` (Roman `i..N`, `<w:titlePg/>`)
 /// - `01_Chapter_1` .. `0N_Chapter_N` (Arabic `1..N`)
@@ -1197,6 +1981,9 @@ fn partition_overleaf_parts(
     let mut appendix_chunks: Vec<(String, Vec<String>, String)> = Vec::new();
     let mut saw_printbib = false;
 
+    // State machine partitions flattened body into Front (Roman + titlePg), Main (Chapters, Arabic),
+    // optional Consolidated References, and Appendices (triggered by `\appendix`), keying off both
+    // synthetic include markers (`chapters/`, `appendices/`) and inline `\chapter`/`\mainmatter` commands.
     enum Zone {
         Front,
         Main,
@@ -2947,6 +3734,8 @@ fn convert_paren_inline_math(input: &str) -> String {
 /// Temporarily replaces `$...$` inline math spans with PUA placeholders so prose transforms
 /// (like `\\` -> space, `--` -> en-dash, and `\{` unescaping) never corrupt inline LaTeX math.
 fn protect_inline_math_spans(input: &str) -> (String, Vec<String>) {
+    // Substitute balanced `$...$` inline math with Private-Use-Area sentinels so downstream prose
+    // transforms (`--` -> en-dash, `\\` -> space, brace unescaping) never mutate LaTeX formulas.
     let mut out = String::with_capacity(input.len());
     let mut saved: Vec<String> = Vec::new();
     let bytes = input.as_bytes();
@@ -4105,5 +4894,169 @@ y_2 = \gamma + \delta
             "DOCX 2 must preserve every cases/matrix <m:m> block"
         );
         assert!(xml2.contains("(4.1)"));
+    }
+
+    #[test]
+    fn rt4_thesis_blocks_zip_slip_overlay_symlinks_hostile_docx_dot_leaks_and_macro_bombs() {
+        let base = std::env::temp_dir().join(format!(
+            "heyho_rt4_thesis_{}_{}",
+            std::process::id(),
+            STAGE_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        // 1. Zip-Slip `.zip` archive rejected fail-closed
+        let mut raw_zip = Vec::new();
+        let evil_name = b"../../etc/evil.tex";
+        let payload = b"\\documentclass{article}\\begin{document}pwn\\end{document}";
+        let crc = heyho_core::crc32::crc32(payload);
+        raw_zip.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        raw_zip.extend_from_slice(&20u16.to_le_bytes());
+        raw_zip.extend_from_slice(&0x0800u16.to_le_bytes());
+        raw_zip.extend_from_slice(&0u16.to_le_bytes());
+        raw_zip.extend_from_slice(&0u16.to_le_bytes());
+        raw_zip.extend_from_slice(&0x5421u16.to_le_bytes());
+        raw_zip.extend_from_slice(&crc.to_le_bytes());
+        raw_zip.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        raw_zip.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        raw_zip.extend_from_slice(&(evil_name.len() as u16).to_le_bytes());
+        raw_zip.extend_from_slice(&0u16.to_le_bytes());
+        raw_zip.extend_from_slice(evil_name);
+        raw_zip.extend_from_slice(payload);
+        let cd_off = raw_zip.len() as u32;
+        raw_zip.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        raw_zip.extend_from_slice(&20u16.to_le_bytes());
+        raw_zip.extend_from_slice(&20u16.to_le_bytes());
+        raw_zip.extend_from_slice(&0x0800u16.to_le_bytes());
+        raw_zip.extend_from_slice(&0u16.to_le_bytes());
+        raw_zip.extend_from_slice(&0u16.to_le_bytes());
+        raw_zip.extend_from_slice(&0x5421u16.to_le_bytes());
+        raw_zip.extend_from_slice(&crc.to_le_bytes());
+        raw_zip.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        raw_zip.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        raw_zip.extend_from_slice(&(evil_name.len() as u16).to_le_bytes());
+        raw_zip.extend_from_slice(&0u16.to_le_bytes());
+        raw_zip.extend_from_slice(&0u16.to_le_bytes());
+        raw_zip.extend_from_slice(&0u16.to_le_bytes());
+        raw_zip.extend_from_slice(&0u16.to_le_bytes());
+        raw_zip.extend_from_slice(&0u32.to_le_bytes());
+        raw_zip.extend_from_slice(&0u32.to_le_bytes());
+        raw_zip.extend_from_slice(evil_name);
+        let cd_sz = (raw_zip.len() as u32) - cd_off;
+        raw_zip.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        raw_zip.extend_from_slice(&0u16.to_le_bytes());
+        raw_zip.extend_from_slice(&0u16.to_le_bytes());
+        raw_zip.extend_from_slice(&1u16.to_le_bytes());
+        raw_zip.extend_from_slice(&1u16.to_le_bytes());
+        raw_zip.extend_from_slice(&cd_sz.to_le_bytes());
+        raw_zip.extend_from_slice(&cd_off.to_le_bytes());
+        raw_zip.extend_from_slice(&0u16.to_le_bytes());
+        assert!(matches!(
+            OverleafProject::from_zip_bytes(&raw_zip),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // 2. Protected dot-file `\input{.heyho-gate.json}` & `.git/config` blocked fail-closed
+        let proj_dir = base.join("proj");
+        fs::create_dir_all(proj_dir.join(".git")).unwrap();
+        fs::write(proj_dir.join(".heyho-gate.json"), r#"{"salt":"secret"}"#).unwrap();
+        fs::write(proj_dir.join(".git/config"), "[core]\n").unwrap();
+        fs::write(
+            proj_dir.join("main.tex"),
+            "\\documentclass{report}\n\\begin{document}\n\\input{.heyho-gate.json}\n\\end{document}\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            OverleafProject::from_dir(&proj_dir),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // Replace with clean main.tex to test overlays and dot-file staging exclusion
+        fs::write(
+            proj_dir.join("main.tex"),
+            "\\documentclass{report}\n\\begin{document}\n\\chapter{Intro}\nClean text.\n\\end{document}\n",
+        )
+        .unwrap();
+        let clean_stage = stage_overleaf_readonly_with_overlays(&proj_dir, None, None).unwrap();
+        assert!(!clean_stage.stage_dir.join(".heyho-gate.json").exists());
+        assert!(!clean_stage.stage_dir.join(".git").exists());
+        drop(clean_stage);
+
+        // 3. Symlink escape in `--figures-dir` and `--tables-dir` overlays rejected fail-closed
+        #[cfg(unix)]
+        {
+            let outside = base.join("outside_secret");
+            fs::create_dir_all(&outside).unwrap();
+            let secret_png = outside.join("secret.png");
+            let secret_tex = outside.join("secret.tex");
+            fs::write(&secret_png, b"\x89PNG\r\n\x1a\n").unwrap();
+            fs::write(&secret_tex, b"secret table").unwrap();
+
+            let figs_dir = base.join("figs");
+            fs::create_dir_all(&figs_dir).unwrap();
+            std::os::unix::fs::symlink(&secret_png, figs_dir.join("escape.png")).unwrap();
+            assert!(matches!(
+                stage_overleaf_readonly_with_overlays(&proj_dir, Some(&figs_dir), None),
+                Err(HeyHoError::SecurityViolation(_))
+            ));
+
+            let tbls_dir = base.join("tbls");
+            fs::create_dir_all(&tbls_dir).unwrap();
+            std::os::unix::fs::symlink(&secret_tex, tbls_dir.join("escape.tex")).unwrap();
+            assert!(matches!(
+                stage_overleaf_readonly_with_overlays(&proj_dir, None, Some(&tbls_dir)),
+                Err(HeyHoError::SecurityViolation(_))
+            ));
+        }
+
+        // 4. Hostile `.docx`: unclosed malformed XML O(N^2) bomb + deep nesting bomb + zip-bomb
+        let mut zw_mal = ZipWriter::new();
+        let bad_xml = format!(
+            "<?xml version=\"1.0\"?><w:document><w:body>{}</w:body></w:document>",
+            "<w:p>".repeat(5_000)
+        );
+        zw_mal
+            .add_deflated("word/document.xml", bad_xml.as_bytes())
+            .unwrap();
+        let mal_docx = zw_mal.finish().unwrap();
+        let t_mal = std::time::Instant::now();
+        assert!(OverleafProject::from_docx_bytes(&mal_docx, "hostile").is_err());
+        assert!(
+            t_mal.elapsed().as_millis() < 200,
+            "malformed .docx must fail fast in O(N), took {} ms",
+            t_mal.elapsed().as_millis()
+        );
+
+        let mut zw_bomb = ZipWriter::new();
+        let zeros = vec![b'A'; 16 * 1024];
+        zw_bomb.add_deflated("word/document.xml", &zeros).unwrap();
+        let mut bomb_docx = zw_bomb.finish().unwrap();
+        // Patch Central Directory uncompressed size to 5 MiB (> 200x ratio over ~100-byte payload)
+        let cd_off = bomb_docx
+            .windows(4)
+            .position(|w| w == b"PK\x01\x02")
+            .expect("central directory signature");
+        bomb_docx[cd_off + 24..cd_off + 28].copy_from_slice(&(5 * 1024 * 1024u32).to_le_bytes());
+        assert!(matches!(
+            OverleafProject::from_docx_bytes(&bomb_docx, "bomb"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        // Also verify > 64 MiB single-entry uncompressed size cap fails closed
+        bomb_docx[cd_off + 24..cd_off + 28].copy_from_slice(&(70 * 1024 * 1024u32).to_le_bytes());
+        assert!(matches!(
+            OverleafProject::from_docx_bytes(&bomb_docx, "bomb_64m"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // 5. Self-recursive & exponential macro bomb terminates bounded in < 100 ms
+        let mut rec_macros = BTreeMap::new();
+        rec_macros.insert("loopm".into(), r"\loopm\loopm\loopm\loopm".into());
+        let t_mac = std::time::Instant::now();
+        let expanded = expand_macros_bounded(r"\loopm", &rec_macros);
+        assert!(expanded.len() <= MAX_EXPANDED_BYTES);
+        assert!(t_mac.elapsed().as_millis() < 200);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

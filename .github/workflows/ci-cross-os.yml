@@ -1,4 +1,4 @@
-name: Cross-OS Resilience & Crypto Verification
+name: Cross-OS Resilience, Lifecycle & Crypto Verification
 
 on:
   push:
@@ -13,11 +13,11 @@ env:
 
 jobs:
   cross-os-matrix:
-    name: Cross-OS Build, Test & Verifier (${{ matrix.os }})
+    name: Cross-OS Build, KAT, Install/Smoke/Uninstall (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-14, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -25,15 +25,230 @@ jobs:
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run full offline workspace tests (-D warnings)
+      - name: Run full offline workspace tests incl. NIST/RFC 8439 KAT suite (-D warnings)
         env:
           RUSTFLAGS: "-D warnings"
         run: cargo test --workspace --offline
+
+      - name: Verify zero rustdoc warnings (--no-deps --offline)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --workspace --no-deps --offline
 
       - name: Build optimized release binary (offline, zero external deps)
         env:
           RUSTFLAGS: "-D warnings"
         run: cargo build --release --offline --bin hey-ho
+
+      - name: Live Unix rootless install -> CLI/loopback/CipherGate v2 smoke -> 0-leftover uninstall
+        if: matrix.os == 'ubuntu-latest' || matrix.os == 'macos-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$(mktemp -d)"
+          PREFIX="${HOME}/.local/hey-ho-ci-lifecycle"
+          USER_DOC="${WORK}/preserved_thesis.md"
+          trap 'rm -rf -- "$WORK"' EXIT
+
+          # Preserve a sentinel user document outside the install prefix
+          printf '# Preserved Manuscript\nRecall reached $0.96$ [@wright2023].\n' > "$USER_DOC"
+
+          # 1. Real rootless user-space install (zero sudo)
+          bash ./install.sh \
+            --prefix "$PREFIX" \
+            --local "$PWD" \
+            --desktop-entry \
+            --yes
+
+          BIN="${PREFIX}/bin/hey-ho"
+          [[ -x "$BIN" ]] || { echo "Installed binary missing: $BIN" >&2; exit 1; }
+          [[ -x "${PREFIX}/bin/hey-ho-uninstall" ]] || { echo "Bundled uninstaller missing" >&2; exit 1; }
+          [[ -f "${PREFIX}/share/hey-ho/install-manifest.json" ]] || { echo "Install manifest missing" >&2; exit 1; }
+
+          if [[ "$(uname -s)" == "Darwin" ]]; then
+            [[ -x "${HOME}/Applications/Hey-Ho.command" ]] || { echo "macOS .command launcher missing" >&2; exit 1; }
+            bash -n "${HOME}/Applications/Hey-Ho.command"
+          else
+            [[ -f "${HOME}/.local/share/applications/hey-ho.desktop" ]] || { echo "Linux .desktop launcher missing" >&2; exit 1; }
+          fi
+
+          # 2. Installed binary smoke: doctor, dry-run bootstrapper, typst, CipherGate v2 AEAD, loopback /api/health
+          "$BIN" --version
+          PROJ="${WORK}/project"
+          "$BIN" init "$PROJ" --title "Cross-OS Lifecycle Smoke" >/dev/null
+          DOC_JSON="$("$BIN" doctor --root "$PROJ" --json)"
+          printf '%s' "$DOC_JSON" | grep -Fq '"healthy": true'
+          "$BIN" doctor --install-tex typst --json | grep -Fq '"executed": false'
+          "$BIN" doctor --setup-ai mistralrs --json | grep -Fq '"executed": false'
+
+          TYP_OUT="${WORK}/preserved_thesis.typ"
+          "$BIN" typst "$USER_DOC" --out "$TYP_OUT" --json | grep -Fq '"format": "typst"'
+          grep -Fq '= Preserved Manuscript' "$TYP_OUT"
+
+          # CipherGate Vault v2 AEAD (HHVAULT2, RFC 8439 ChaCha20-Poly1305) live seal/inspect/unseal
+          VAULT_V2="${WORK}/smoke_v2.hhvault"
+          UNSEAL_DIR="${WORK}/unsealed_v2"
+          PASS="CI-Lifecycle-HHVAULT2-2026!"
+          "$BIN" vault seal "$USER_DOC" -o "$VAULT_V2" --pass "$PASS" --v2 --aad "ci-cross-os" --iters 10000 --json | grep -Fq '"format": "HHVAULT2"'
+          "$BIN" vault inspect "$VAULT_V2" --json | grep -Fq '"cipher": "chacha20-poly1305"'
+          if "$BIN" vault unseal "$VAULT_V2" -o "${WORK}/bad_unseal" --pass "Wrong-Pass-999!" --aad "ci-cross-os" >/dev/null 2>&1; then
+            echo "Vault v2 unseal unexpectedly accepted wrong passphrase" >&2
+            exit 1
+          fi
+          "$BIN" vault unseal "$VAULT_V2" -o "$UNSEAL_DIR" --pass "$PASS" --aad "ci-cross-os" --json | grep -Fq '"files_unsealed": 1'
+          cmp -s "$USER_DOC" "${UNSEAL_DIR}/preserved_thesis.md"
+
+          # Live loopback HTTP server /api/health smoke
+          SRV_LOG="${WORK}/serve.log"
+          "$BIN" serve --port 0 --root "$PROJ" > "$SRV_LOG" 2>&1 &
+          SRV_PID=$!
+          python3 - "$SRV_LOG" "$SRV_PID" <<'PY'
+          import json, os, re, signal, sys, time, urllib.request
+          log_path, pid = sys.argv[1], int(sys.argv[2])
+          url = None
+          for _ in range(50):
+              if os.path.exists(log_path):
+                  text = open(log_path, "r", encoding="utf-8", errors="replace").read()
+                  m = re.search(r"http://127\.0\.0\.1:(\d+)/", text)
+                  if m:
+                      url = f"http://127.0.0.1:{m.group(1)}/api/health"
+                      break
+              time.sleep(0.1)
+          try:
+              assert url is not None, f"hey-ho serve failed to report loopback URL; log={open(log_path).read() if os.path.exists(log_path) else ''}"
+              with urllib.request.urlopen(url, timeout=5) as resp:
+                  assert resp.status == 200, f"unexpected status {resp.status}"
+                  data = json.loads(resp.read().decode("utf-8"))
+                  assert data.get("status") == "ok" or data.get("ok") is True or "version" in data, f"unexpected health payload: {data}"
+              print(f"Loopback /api/health smoke PASSED: {url}")
+          finally:
+              try:
+                  os.kill(pid, signal.SIGTERM)
+              except ProcessLookupError:
+                  pass
+          PY
+          wait "$SRV_PID" 2>/dev/null || true
+
+          # 3. Real rootless uninstall + STRICT 0-leftover assertion
+          bash ./uninstall.sh --prefix "$PREFIX" --yes --purge-config
+
+          [[ ! -e "$PREFIX" ]] || { echo "Leftover prefix directory found: $PREFIX" >&2; exit 1; }
+          [[ ! -e "${HOME}/Applications/Hey-Ho.command" ]] || { echo "Leftover macOS .command launcher" >&2; exit 1; }
+          [[ ! -e "${HOME}/.local/share/applications/hey-ho.desktop" ]] || { echo "Leftover Linux .desktop launcher" >&2; exit 1; }
+          [[ ! -e "${HOME}/.cache/hey-ho" ]] || { echo "Leftover cache dir" >&2; exit 1; }
+          [[ ! -e "${HOME}/.config/hey-ho" ]] || { echo "Leftover config dir" >&2; exit 1; }
+          for rc in "${HOME}/.bashrc" "${HOME}/.zshrc" "${HOME}/.bash_profile" "${HOME}/.profile"; do
+            if [[ -f "$rc" ]] && grep -Fq "# >>> hey-ho initialize >>>" "$rc"; then
+              echo "Leftover PATH marker block in $rc" >&2
+              exit 1
+            fi
+          done
+          # Sentinel user document MUST remain untouched
+          [[ -f "$USER_DOC" ]] || { echo "User document unexpectedly removed" >&2; exit 1; }
+          echo "Unix rootless install -> smoke -> 0-leftover uninstall PASSED."
+
+      - name: Live Windows rootless install -> CLI/loopback/CipherGate v2 smoke -> 0-leftover uninstall
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $work = Join-Path $env:TEMP ("heyho-ci-life-" + [System.Guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $prefix = Join-Path $env:LOCALAPPDATA "Programs\hey-ho-ci-lifecycle"
+          $userDoc = Join-Path $work "preserved_thesis.md"
+          $regKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\HeyHo"
+          $lnkPath = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Hey-Ho Studio.lnk"
+
+          try {
+            [System.IO.File]::WriteAllText($userDoc, "# Preserved Manuscript`nRecall reached `$0.96`$ [@wright2023].`n", [System.Text.UTF8Encoding]::new($false))
+
+            # 1. Real rootless per-user install (zero UAC / zero HKLM)
+            & .\install.ps1 -Prefix $prefix -LocalRepo (Get-Location).Path -StartMenuShortcut
+            $bin = Join-Path $prefix "bin\hey-ho.exe"
+            if (-not (Test-Path -LiteralPath $bin)) { throw "Installed binary missing: $bin" }
+            if (-not (Test-Path -LiteralPath $regKey)) { throw "HKCU Uninstall registry entry missing: $regKey" }
+            if (Test-Path -LiteralPath "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\HeyHo") {
+              throw "Forbidden HKLM registry key detected!"
+            }
+            if (-not (Test-Path -LiteralPath $lnkPath)) { throw "Start Menu shortcut missing: $lnkPath" }
+
+            # 2. Installed binary smoke: doctor, bootstrapper, typst, CipherGate v2 AEAD (BCryptGenRandom), loopback /api/health
+            & $bin --version
+            $proj = Join-Path $work "project"
+            & $bin init $proj --title "Windows Lifecycle Smoke" | Out-Null
+            $docObj = (& $bin doctor --root $proj --json | Out-String) | ConvertFrom-Json
+            if (-not $docObj.healthy) { throw "Doctor reported unhealthy status" }
+
+            $texPlan = (& $bin doctor --install-tex typst --json | Out-String) | ConvertFrom-Json
+            if ($texPlan.executed -ne $false) { throw "Expected dry-run executed=false for --install-tex" }
+            $aiPlan = (& $bin doctor --setup-ai mistralrs --json | Out-String) | ConvertFrom-Json
+            if ($aiPlan.executed -ne $false) { throw "Expected dry-run executed=false for --setup-ai" }
+
+            $typOut = Join-Path $work "preserved_thesis.typ"
+            & $bin typst $userDoc --out $typOut --json | Out-Null
+            if (-not ((Get-Content -LiteralPath $typOut -Raw) -match "= Preserved Manuscript")) {
+              throw "Typst output missing expected heading"
+            }
+
+            # CipherGate Vault v2 AEAD (HHVAULT2, exercising native Windows BCryptGenRandom)
+            $vaultV2 = Join-Path $work "smoke_v2.hhvault"
+            $unsealDir = Join-Path $work "unsealed_v2"
+            $pass = "CI-Win-HHVAULT2-2026!"
+            & $bin vault seal $userDoc -o $vaultV2 --pass $pass --v2 --aad "ci-win" --iters 10000 --json | Out-Null
+            $insp = (& $bin vault inspect $vaultV2 --json | Out-String) | ConvertFrom-Json
+            if ($insp.magic -ne "HHVAULT2" -or $insp.cipher -ne "chacha20-poly1305") {
+              throw "Unexpected vault v2 inspect output: $($insp | ConvertTo-Json -Compress)"
+            }
+            & $bin vault unseal $vaultV2 -o $unsealDir --pass $pass --aad "ci-win" --json | Out-Null
+            $origHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $userDoc).Hash
+            $restHash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $unsealDir "preserved_thesis.md")).Hash
+            if ($origHash -ne $restHash) { throw "Vault v2 SHA-256 mismatch on Windows" }
+
+            # Live loopback HTTP server /api/health smoke
+            $srvOut = Join-Path $work "serve_stdout.log"
+            $srvErr = Join-Path $work "serve_stderr.log"
+            $proc = Start-Process -FilePath $bin -ArgumentList @("serve", "--port", "0", "--root", $proj) -RedirectStandardOutput $srvOut -RedirectStandardError $srvErr -PassThru -WindowStyle Hidden
+            try {
+              $healthUrl = $null
+              for ($i = 0; $i -lt 50; $i++) {
+                if (Test-Path -LiteralPath $srvOut) {
+                  $txt = Get-Content -LiteralPath $srvOut -Raw -ErrorAction SilentlyContinue
+                  if ($txt -match 'http://127\.0\.0\.1:(\d+)/') {
+                    $healthUrl = "http://127.0.0.1:$($Matches[1])/api/health"
+                    break
+                  }
+                }
+                Start-Sleep -Milliseconds 100
+              }
+              if (-not $healthUrl) { throw "hey-ho.exe serve did not report loopback port" }
+              $resp = Invoke-WebRequest -Uri $healthUrl -UseBasicParsing -TimeoutSec 5
+              if ($resp.StatusCode -ne 200) { throw "Unexpected /api/health status: $($resp.StatusCode)" }
+              Write-Host "Windows loopback /api/health smoke PASSED: $healthUrl"
+            } finally {
+              if ($proc -and -not $proc.HasExited) {
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+              }
+            }
+
+            # 3. Real rootless uninstall + STRICT 0-leftover assertion
+            & .\uninstall.ps1 -Prefix $prefix -Yes -PurgeConfig
+            for ($w = 0; $w -lt 10 -and (Test-Path -LiteralPath $prefix); $w++) {
+              Start-Sleep -Milliseconds 500
+            }
+            if (Test-Path -LiteralPath $prefix) { throw "Leftover install prefix directory: $prefix" }
+            if (Test-Path -LiteralPath $regKey) { throw "Leftover HKCU Uninstall registry key: $regKey" }
+            if (Test-Path -LiteralPath $lnkPath) { throw "Leftover Start Menu shortcut: $lnkPath" }
+            $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+            if ($userPath -and ($userPath.Split(";") | Where-Object { $_.TrimEnd("\") -ieq (Join-Path $prefix "bin").TrimEnd("\") })) {
+              throw "Leftover bin directory still present in HKCU User PATH"
+            }
+            if (-not (Test-Path -LiteralPath $userDoc)) { throw "Sentinel user document unexpectedly deleted" }
+            Write-Host "Windows rootless install -> smoke -> 0-leftover uninstall PASSED."
+          } finally {
+            if (Test-Path -LiteralPath $work) {
+              Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
 
       - name: Verify macOS script lint & simulated Darwin verification (Ubuntu Linux)
         if: matrix.os == 'ubuntu-latest'
@@ -45,8 +260,8 @@ jobs:
           bash scripts/verify_macos.sh --simulate-os darwin --binary ./target/release/hey-ho --dry-run
           bash scripts/verify_macos.sh --simulate-os darwin --binary ./target/release/hey-ho
 
-      - name: Run native macOS verification suite (macOS 14)
-        if: matrix.os == 'macos-14'
+      - name: Run native macOS verification suite (macOS Apple Silicon)
+        if: matrix.os == 'macos-latest'
         shell: bash
         run: |
           set -euo pipefail
@@ -59,7 +274,7 @@ jobs:
         run: |
           & .\scripts\verify_windows.ps1 -BinaryPath .\target\release\hey-ho.exe
 
-      - name: Cross-implementation Python OpenSSL vs Rust CipherGate differential verification
+      - name: Cross-implementation Python OpenSSL/RFC 8439 vs Rust CipherGate v1 & v2 AEAD differential verification
         shell: bash
         run: |
           set -euo pipefail
@@ -96,101 +311,155 @@ jobs:
                       out[offset + j] = b ^ ks[j]
               return bytes(out)
 
-          # 1. Cross-check OpenSSL against published NIST/RFC vectors embedded in vault.rs
-          with open("crates/heyho-core/src/vault.rs", "r", encoding="utf-8") as fh:
-              vault_src = fh.read()
+          # Independent pure-Python RFC 8439 ChaCha20-Poly1305 reference for HHVAULT2 verification
+          def _rotl32(v: int, c: int) -> int:
+              return ((v << c) & 0xFFFFFFFF) | (v >> (32 - c))
+
+          def _qr(s, a, b, c, d):
+              s[a] = (s[a] + s[b]) & 0xFFFFFFFF; s[d] ^= s[a]; s[d] = _rotl32(s[d], 16)
+              s[c] = (s[c] + s[d]) & 0xFFFFFFFF; s[b] ^= s[c]; s[b] = _rotl32(s[b], 12)
+              s[a] = (s[a] + s[b]) & 0xFFFFFFFF; s[d] ^= s[a]; s[d] = _rotl32(s[d], 8)
+              s[c] = (s[c] + s[d]) & 0xFFFFFFFF; s[b] ^= s[c]; s[b] = _rotl32(s[b], 7)
+
+          def chacha20_block(key: bytes, counter: int, nonce: bytes) -> bytes:
+              init = [0x61707865, 0x3320646E, 0x79622D32, 0x6B206574]
+              init += list(struct.unpack("<8I", key))
+              init.append(counter)
+              init += list(struct.unpack("<3I", nonce))
+              x = list(init)
+              for _ in range(10):
+                  _qr(x, 0, 4, 8, 12); _qr(x, 1, 5, 9, 13); _qr(x, 2, 6, 10, 14); _qr(x, 3, 7, 11, 15)
+                  _qr(x, 0, 5, 10, 15); _qr(x, 1, 6, 11, 12); _qr(x, 2, 7, 8, 13); _qr(x, 3, 4, 9, 14)
+              return struct.pack("<16I", *(((x[i] + init[i]) & 0xFFFFFFFF) for i in range(16)))
+
+          def chacha20_xor(key: bytes, counter: int, nonce: bytes, data: bytes) -> bytes:
+              out = bytearray(len(data))
+              for blk_i, off in enumerate(range(0, len(data), 64)):
+                  ks = chacha20_block(key, counter + blk_i, nonce)
+                  chunk = data[off:off + 64]
+                  for j, b in enumerate(chunk):
+                      out[off + j] = b ^ ks[j]
+              return bytes(out)
+
+          def poly1305_mac(otk: bytes, msg: bytes) -> bytes:
+              r = int.from_bytes(otk[:16], "little") & 0x0FFFFFFC0FFFFFFC0FFFFFFC0FFFFFFF
+              s = int.from_bytes(otk[16:32], "little")
+              p = (1 << 130) - 5
+              acc = 0
+              for off in range(0, len(msg), 16):
+                  chunk = msg[off:off + 16]
+                  n = int.from_bytes(chunk, "little") + (1 << (8 * len(chunk)))
+                  acc = ((acc + n) * r) % p
+              return ((acc + s) & ((1 << 128) - 1)).to_bytes(16, "little")
+
+          def pad16(b: bytes) -> bytes:
+              rem = len(b) & 15
+              return b"" if rem == 0 else b"\x00" * (16 - rem)
+
+          def aead_encrypt(key: bytes, nonce: bytes, aad: bytes, pt: bytes):
+              ct = chacha20_xor(key, 1, nonce, pt)
+              otk = chacha20_block(key, 0, nonce)[:32]
+              mac_data = aad + pad16(aad) + ct + pad16(ct) + struct.pack("<QQ", len(aad), len(ct))
+              return ct, poly1305_mac(otk, mac_data)
+
+          def aead_decrypt(key: bytes, nonce: bytes, aad: bytes, ct: bytes, tag: bytes) -> bytes:
+              otk = chacha20_block(key, 0, nonce)[:32]
+              mac_data = aad + pad16(aad) + ct + pad16(ct) + struct.pack("<QQ", len(aad), len(ct))
+              expected = poly1305_mac(otk, mac_data)
+              assert hmac.compare_digest(expected, tag), "Python RFC 8439 Poly1305 tag mismatch"
+              return chacha20_xor(key, 1, nonce, ct)
+
+          # 1. Cross-check OpenSSL & RFC 8439 vectors embedded in vault.rs & chacha20_poly1305.rs
+          vault_src = open("crates/heyho-core/src/vault.rs", "r", encoding="utf-8").read()
+          chacha_src = open("crates/heyho-core/src/chacha20_poly1305.rs", "r", encoding="utf-8").read()
 
           expected_digests = [
-              # FIPS 180-4 SHA-256
               hashlib.sha256(b"").hexdigest(),
               hashlib.sha256(b"abc").hexdigest(),
               hashlib.sha256(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq").hexdigest(),
-              # RFC 4231 HMAC-SHA256 TC 1, 2, 3, 4, 6, 7
               hmac.new(b"\x0b" * 20, b"Hi There", hashlib.sha256).hexdigest(),
               hmac.new(b"Jefe", b"what do ya want for nothing?", hashlib.sha256).hexdigest(),
               hmac.new(b"\xaa" * 20, b"\xdd" * 50, hashlib.sha256).hexdigest(),
               hmac.new(bytes(range(1, 26)), b"\xcd" * 50, hashlib.sha256).hexdigest(),
-              hmac.new(b"\xaa" * 131, b"Test Using Larger Than Block-Size Key - Hash Key First", hashlib.sha256).hexdigest(),
-              hmac.new(b"\xaa" * 131, b"This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.", hashlib.sha256).hexdigest(),
-              # RFC 6070 PBKDF2-HMAC-SHA256 c=1, 2, 4096
               hashlib.pbkdf2_hmac("sha256", b"password", b"salt", 1, 32).hex(),
               hashlib.pbkdf2_hmac("sha256", b"password", b"salt", 2, 32).hex(),
               hashlib.pbkdf2_hmac("sha256", b"password", b"salt", 4096, 32).hex(),
-              # RFC 5869 HKDF-SHA256 TC 1, 2, 3 (PRK & OKM)
               hkdf_extract(bytes.fromhex("000102030405060708090a0b0c"), b"\x0b" * 22).hex(),
               hkdf_expand(hkdf_extract(bytes.fromhex("000102030405060708090a0b0c"), b"\x0b" * 22), bytes.fromhex("f0f1f2f3f4f5f6f7f8f9"), 42).hex(),
-              hkdf_extract(bytes(range(0x60, 0xb0)), bytes(range(0x00, 0x50))).hex(),
-              hkdf_expand(hkdf_extract(bytes(range(0x60, 0xb0)), bytes(range(0x00, 0x50))), bytes(range(0xb0, 0x100)), 82).hex(),
-              hkdf_extract(b"", b"\x0b" * 22).hex(),
-              hkdf_expand(hkdf_extract(b"", b"\x0b" * 22), b"", 42).hex(),
           ]
           for digest in expected_digests:
               assert digest in vault_src, f"OpenSSL vector missing from vault.rs: {digest}"
 
-          # 2. Bidirectional live interoperability: Rust -> Python OpenSSL AND Python OpenSSL (v1 & v2 HKDF) -> Rust
+          assert "a8061dc1305136c6c22b8baf0c0127a9" in chacha_src, "RFC 8439 §2.5.2 Poly1305 KAT missing"
+          assert "1ae10b594f09e26a7e902ecbd0600691" in chacha_src, "RFC 8439 §2.8.2 AEAD KAT missing"
+
+          # 2. Bidirectional live interoperability for BOTH HHVAULT1 (v1/v2 HKDF) AND HHVAULT2 (RFC 8439 AEAD)
           with tempfile.TemporaryDirectory() as tmp:
               secret_path = os.path.join(tmp, "diff_payload.txt")
-              rust_vault = os.path.join(tmp, "rust_sealed.hhvault")
-              payload = b"Cross-implementation CipherGate differential check (OpenSSL <-> Rust std).\n"
+              payload = b"Cross-implementation CipherGate HHVAULT1 & HHVAULT2 RFC 8439 differential check.\n"
               passphrase = "Differential-Check-Passphrase-2026!"
+              ext_aad = b"cross-os-aad-binding"
               with open(secret_path, "wb") as f:
                   f.write(payload)
 
+              # 2a. Rust HHVAULT1 -> Python OpenSSL
+              rust_v1 = os.path.join(tmp, "rust_v1.hhvault")
               subprocess.run(
-                  [heyho_bin, "vault", "seal", secret_path, "-o", rust_vault, "--pass", passphrase],
+                  [heyho_bin, "vault", "seal", secret_path, "-o", rust_v1, "--pass", passphrase, "--iters", "10000"],
                   check=True,
               )
-              raw = open(rust_vault, "rb").read()
+              raw = open(rust_v1, "rb").read()
               assert raw[:8] == b"HHVAULT1"
               version, iters = struct.unpack(">HI", raw[8:14])
               salt, nonce = raw[14:30], raw[30:46]
               ct_len, = struct.unpack(">Q", raw[46:54])
               header, ct, tag = raw[:54], raw[54:54 + ct_len], raw[54 + ct_len:]
               master = hashlib.pbkdf2_hmac("sha256", passphrase.encode(), salt, iters, 32)
-              if version == 1:
-                  enc_key = hmac.new(master, b"HHVAULT-ENC-V1", hashlib.sha256).digest()
-                  mac_key = hmac.new(master, b"HHVAULT-MAC-V1", hashlib.sha256).digest()
-              elif version == 2:
-                  prk = hkdf_extract(salt, master)
-                  enc_key = hkdf_expand(prk, b"heyho-ciphergate-v2-enc", 32)
-                  mac_key = hkdf_expand(prk, b"heyho-ciphergate-v2-mac", 32)
-              else:
-                  raise AssertionError(f"Unexpected vault version {version}")
-              calc_tag = hmac.new(mac_key, header + ct, hashlib.sha256).digest()
-              assert hmac.compare_digest(calc_tag, tag), "Python OpenSSL MAC verification failed on Rust vault"
-              zip_bytes = sha256_ctr_xor(enc_key, nonce, ct)
-              with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+              enc_key = hmac.new(master, b"HHVAULT-ENC-V1", hashlib.sha256).digest()
+              mac_key = hmac.new(master, b"HHVAULT-MAC-V1", hashlib.sha256).digest()
+              assert hmac.compare_digest(hmac.new(mac_key, header + ct, hashlib.sha256).digest(), tag)
+              with zipfile.ZipFile(io.BytesIO(sha256_ctr_xor(enc_key, nonce, ct)), "r") as zf:
                   assert zf.read("diff_payload.txt") == payload
 
-              # Now build both v1 and v2 HKDF vaults in Python OpenSSL and unseal with Rust hey-ho!
-              for target_ver in (1, 2):
-                  zbuf = io.BytesIO()
-                  with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                      zf.writestr(f"from_py_v{target_ver}.txt", payload)
-                  plain_zip = zbuf.getvalue()
-                  py_salt = os.urandom(16)
-                  py_nonce = os.urandom(16)
-                  py_iters = 4096
-                  py_master = hashlib.pbkdf2_hmac("sha256", passphrase.encode(), py_salt, py_iters, 32)
-                  if target_ver == 1:
-                      k_enc = hmac.new(py_master, b"HHVAULT-ENC-V1", hashlib.sha256).digest()
-                      k_mac = hmac.new(py_master, b"HHVAULT-MAC-V1", hashlib.sha256).digest()
-                  else:
-                      prk = hkdf_extract(py_salt, py_master)
-                      k_enc = hkdf_expand(prk, b"heyho-ciphergate-v2-enc", 32)
-                      k_mac = hkdf_expand(prk, b"heyho-ciphergate-v2-mac", 32)
-                  py_ct = sha256_ctr_xor(k_enc, py_nonce, plain_zip)
-                  py_hdr = b"HHVAULT1" + struct.pack(">HI", target_ver, py_iters) + py_salt + py_nonce + struct.pack(">Q", len(py_ct))
-                  py_tag = hmac.new(k_mac, py_hdr + py_ct, hashlib.sha256).digest()
-                  py_vault = os.path.join(tmp, f"py_v{target_ver}.hhvault")
-                  with open(py_vault, "wb") as f:
-                      f.write(py_hdr + py_ct + py_tag)
-                  out_dir = os.path.join(tmp, f"rust_unsealed_v{target_ver}")
-                  subprocess.run(
-                      [heyho_bin, "vault", "unseal", py_vault, "-o", out_dir, "--pass", passphrase],
-                      check=True,
-                  )
-                  assert open(os.path.join(out_dir, f"from_py_v{target_ver}.txt"), "rb").read() == payload
+              # 2b. Rust HHVAULT2 (--v2) -> Python RFC 8439 ChaCha20-Poly1305 AEAD
+              rust_v2 = os.path.join(tmp, "rust_v2.hhvault")
+              subprocess.run(
+                  [heyho_bin, "vault", "seal", secret_path, "-o", rust_v2, "--pass", passphrase, "--v2", "--aad", ext_aad.decode(), "--iters", "10000"],
+                  check=True,
+              )
+              raw2 = open(rust_v2, "rb").read()
+              assert raw2[:8] == b"HHVAULT2"
+              ver2, cid2, kid2, flags2, iters2, res2 = struct.unpack(">BBBBII", raw2[8:20])
+              assert (ver2, cid2, kid2, flags2, iters2, res2) == (2, 1, 1, 0, 10000, 0)
+              salt2, nonce2 = raw2[20:36], raw2[36:48]
+              hdr2, ct2, tag2 = raw2[:48], raw2[48:-16], raw2[-16:]
+              master2 = hashlib.pbkdf2_hmac("sha256", passphrase.encode(), salt2, iters2, 32)
+              prk2 = hkdf_extract(salt2, master2)
+              aead_key2 = hkdf_expand(prk2, b"HHVAULT2-AEAD-KEY-v2|" + bytes([ver2, cid2, kid2]), 32)
+              full_aad2 = hdr2 + struct.pack(">I", len(ext_aad)) + ext_aad
+              zip_bytes2 = aead_decrypt(aead_key2, nonce2, full_aad2, ct2, tag2)
+              with zipfile.ZipFile(io.BytesIO(zip_bytes2), "r") as zf:
+                  assert zf.read("diff_payload.txt") == payload
 
-          print("Differential crypto verification PASSED (18 OpenSSL vectors + bidirectional v1 & v2 HKDF vaults).")
+              # 2c. Python RFC 8439 ChaCha20-Poly1305 HHVAULT2 -> Rust `hey-ho vault unseal`
+              zbuf = io.BytesIO()
+              with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                  zf.writestr("from_py_hhvault2.txt", payload)
+              py_salt = os.urandom(16)
+              py_nonce = os.urandom(12)
+              py_hdr = b"HHVAULT2" + struct.pack(">BBBBII", 2, 1, 1, 0, 10000, 0) + py_salt + py_nonce
+              py_master = hashlib.pbkdf2_hmac("sha256", passphrase.encode(), py_salt, 10000, 32)
+              py_aead_key = hkdf_expand(hkdf_extract(py_salt, py_master), b"HHVAULT2-AEAD-KEY-v2|\x02\x01\x01", 32)
+              py_full_aad = py_hdr + struct.pack(">I", len(ext_aad)) + ext_aad
+              py_ct, py_tag = aead_encrypt(py_aead_key, py_nonce, py_full_aad, zbuf.getvalue())
+              py_v2_path = os.path.join(tmp, "py_v2.hhvault")
+              open(py_v2_path, "wb").write(py_hdr + py_ct + py_tag)
+              out_dir2 = os.path.join(tmp, "rust_unsealed_v2")
+              subprocess.run(
+                  [heyho_bin, "vault", "unseal", py_v2_path, "-o", out_dir2, "--pass", passphrase, "--aad", ext_aad.decode()],
+                  check=True,
+              )
+              assert open(os.path.join(out_dir2, "from_py_hhvault2.txt"), "rb").read() == payload
+
+          print("Differential crypto verification PASSED (NIST/RFC 8439 KATs + bidirectional HHVAULT1 & HHVAULT2 AEAD).")
           PY

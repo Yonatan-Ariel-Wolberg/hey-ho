@@ -1,8 +1,18 @@
-//! Creative & Structural Planning Models persisted atomically in pure Rust:
-//! - Plottr Timeline (plotlines, chapters, scene cards)
-//! - Aeon Chronology (events, entity lifespans, overflow-safe character-age & paradox detection)
-//! - World / Entity Bible (characters, locations, cohorts, attributes, relationships)
-//! - Corkboard & Hierarchical Outliner (cycle/orphan-safe tree, synopsis, status, word targets)
+//! **`ArcBoard`, `CastBook` & `QuillBinder` Planning Models** — Timelines, Chronology, Entity Bible & Corkboard.
+//!
+//! - **Crate / Layer:** `heyho-core` (Narrative & Structural Planning Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Zero `unsafe` code; persisted atomically via `atomic_write`,
+//!   uses overflow-safe `i64` arithmetic for historical/speculative chronology spans, and guards
+//!   corkboard hierarchies against parent cycles and orphaned subtrees (`depth <= 16`).
+//! - **Key Public APIs:** `Plotline`, `PlotCard`, `PlottrTimeline`, `ChronoEntity`, `ChronoEvent`,
+//!   `ChronologyParadox`, `AeonChronology`, `EntityRelation`, `BibleEntity`, `WorldBible`,
+//!   `CorkboardCard`, `Corkboard`, `PlanningWorkspace`.
+//!
+//! Stores 2D plotline-by-chapter grids (`ArcBoard`), dated chronology with automatic paradox
+//! detection, structured World/Research Entity Bibles (`CastBook`), and cycle-safe Corkboard/Outliner
+//! hierarchies (`QuillBinder`) in `planning.json`.
 
 use crate::error::{HeyHoError, Result};
 use crate::fs_safe::atomic_write;
@@ -12,7 +22,7 @@ use std::fs;
 use std::path::Path;
 
 // ---------------------------------------------------------------------------
-// 1. Plottr Timeline
+// 1. ArcBoard 2D Timeline Matrix
 // ---------------------------------------------------------------------------
 
 /// Horizontal narrative track (e.g., Main Plot, Character Arc, Research Aim).
@@ -36,7 +46,7 @@ pub struct PlotCard {
     pub linked_entities: Vec<String>,
 }
 
-/// Plottr-style 2D timeline matrix.
+/// `ArcBoard` 2D plotline-by-chapter timeline matrix.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlottrTimeline {
     pub chapters: Vec<String>,
@@ -77,7 +87,7 @@ impl PlottrTimeline {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Aeon Chronology (with Overflow-Safe Character-Age & Paradox Detection)
+// 2. ArcBoard Chronology (with Overflow-Safe Character-Age & Paradox Detection)
 // ---------------------------------------------------------------------------
 
 /// Temporal entity tracked across the chronology (character, institution, cohort, era).
@@ -109,7 +119,7 @@ pub struct ChronologyParadox {
     pub message: String,
 }
 
-/// Aeon-style chronology timeline with automatic overflow-safe character-age & paradox checking.
+/// `ArcBoard` dated chronology timeline with automatic overflow-safe character-age & paradox checking.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AeonChronology {
     pub entities: Vec<ChronoEntity>,
@@ -199,6 +209,8 @@ impl AeonChronology {
                     }
                     Some(ent) => {
                         if let Some(b) = ent.birth_year {
+                            // Widen to `i64` before subtracting so extreme BCE/far-future `i32` years
+                            // (e.g., `i32::MIN`..`i32::MAX`) can never overflow or panic.
                             let start_age = i64::from(ev.start_year) - i64::from(b);
                             let end_age = i64::from(ev_end) - i64::from(b);
                             if start_age < 0 {
@@ -431,7 +443,7 @@ impl PlanningWorkspace {
             JsonValue::String("heyho-planning-v1".into()),
         );
 
-        // Plottr timeline
+        // ArcBoard timeline matrix
         let mut tl = BTreeMap::new();
         tl.insert(
             "chapters".into(),
@@ -491,7 +503,7 @@ impl PlanningWorkspace {
         );
         root.insert("timeline".into(), JsonValue::Object(tl));
 
-        // Aeon chronology
+        // ArcBoard chronology
         let mut ch = BTreeMap::new();
         ch.insert(
             "entities".into(),

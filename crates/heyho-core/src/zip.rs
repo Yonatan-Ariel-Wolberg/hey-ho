@@ -1,6 +1,16 @@
-//! Pure-Rust ZIP archive writer (STORED + DEFLATE + CRC-32), hardened reader
-//! (Zip-Slip, Zip-Bomb, duplicate-entry, ZIP64, EOCD validation, and CP437 support),
-//! and tamper-evident `.hhbackup.zip` backups with strict 1:1 manifest verification.
+//! **`SafeLedger` / `PolyMorph` Hardened ZIP Archive Engine** — Writer, Reader & Tamper-Evident Backups.
+//!
+//! - **Crate / Layer:** `heyho-core` (Archive & Backup Storage Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Zero `unsafe` code; enforces Zip-Slip path rejection,
+//!   per-entry & aggregate Zip-Bomb caps (`ZipLimits`), duplicate-entry rejection (closing parser
+//!   differentials), CRC-32 verification, ZIP64 support, and 1:1 `MANIFEST.sha256.json` backup parity.
+//! - **Key Public APIs:** `ZipLimits`, `ZipWriter`, `ZipEntry`, `ZipReader`,
+//!   `validate_zip_entry_name`, `create_backup_zip`, `verify_backup_zip`.
+//!
+//! Powers all container-based publishing formats (`.docx`, `.odt`, `.pptx`, `.xlsx`, `.epub`,
+//! `.apkg`) and tamper-evident `.hhbackup.zip` workspace backups.
 
 use crate::crc32::crc32;
 use crate::deflate::{deflate_raw, inflate_raw};
@@ -61,7 +71,9 @@ impl Default for ZipLimits {
     }
 }
 
-/// Validates and normalizes a ZIP archive entry path, blocking Zip-Slip attacks.
+/// Validates and normalizes a ZIP archive entry path, blocking Zip-Slip attacks,
+/// empty path segments (`//`), current-directory segments (`.`, `./`, `/./`, `/.`),
+/// absolute paths, drive prefixes, and illegal separators.
 pub fn validate_zip_entry_name(name: &str) -> Result<String> {
     if name.is_empty() {
         return Err(HeyHoError::SecurityViolation("empty ZIP entry name".into()));
@@ -76,14 +88,119 @@ pub fn validate_zip_entry_name(name: &str) -> Result<String> {
             "absolute ZIP entry path rejected: {name}"
         )));
     }
-    for seg in name.split('/') {
-        if seg == ".." || seg.contains(':') {
+    // Allow at most a single trailing `/` for standard ZIP directory entries (e.g. `word/`),
+    // while strictly rejecting empty segments (`word//document.xml`, `word//`), `.` segments
+    // (`./word/document.xml`, `word/./document.xml`, `word/.`, `.`, `./`), `..`, and `:`.
+    let check_path = name.strip_suffix('/').unwrap_or(name);
+    if check_path.is_empty() {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "empty or root ZIP entry path rejected: {name}"
+        )));
+    }
+    for seg in check_path.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.contains(':') {
             return Err(HeyHoError::SecurityViolation(format!(
-                "Zip-Slip traversal segment rejected: {name}"
+                "invalid or Zip-Slip traversal segment rejected: {name}"
             )));
         }
     }
     Ok(name.to_string())
+}
+
+/// Canonical case-folded, trailing-slash-stripped key used to reject case/normalization
+/// duplicate entries inside ZIP archives (preventing parser & case-insensitive FS differentials).
+fn zip_entry_dedup_key(name: &str) -> String {
+    name.trim_end_matches('/').to_lowercase()
+}
+
+fn contains_ascii_ci(haystack: &[u8], needle_upper: &[u8]) -> bool {
+    if needle_upper.is_empty() || needle_upper.len() > haystack.len() {
+        return false;
+    }
+    haystack
+        .windows(needle_upper.len())
+        .any(|w| w.iter().zip(needle_upper).all(|(a, b)| a.to_ascii_uppercase() == *b))
+}
+
+fn has_dtd_or_entity_ascii_ci(bytes: &[u8]) -> bool {
+    contains_ascii_ci(bytes, b"<!DOCTYPE") || contains_ascii_ci(bytes, b"<!ENTITY")
+}
+
+fn check_utf16_dtd_or_entity(bytes: &[u8], little_endian: bool) -> bool {
+    if bytes.len() < 16 {
+        return false;
+    }
+    for offset in 0..2 {
+        let slice = &bytes[offset..];
+        let units = slice.chunks_exact(2).map(|c| {
+            if little_endian {
+                u16::from_le_bytes([c[0], c[1]])
+            } else {
+                u16::from_be_bytes([c[0], c[1]])
+            }
+        });
+        let decoded: String = char::decode_utf16(units)
+            .map(|r| r.unwrap_or('\u{FFFD}'))
+            .collect();
+        if has_dtd_or_entity_ascii_ci(decoded.as_bytes()) {
+            return true;
+        }
+    }
+    false
+}
+
+fn check_utf32_dtd_or_entity(bytes: &[u8], little_endian: bool) -> bool {
+    if bytes.len() < 32 {
+        return false;
+    }
+    for offset in 0..4 {
+        let slice = &bytes[offset..];
+        let decoded: String = slice
+            .chunks_exact(4)
+            .map(|c| {
+                let cp = if little_endian {
+                    u32::from_le_bytes([c[0], c[1], c[2], c[3]])
+                } else {
+                    u32::from_be_bytes([c[0], c[1], c[2], c[3]])
+                };
+                char::from_u32(cp).unwrap_or('\u{FFFD}')
+            })
+            .collect();
+        if has_dtd_or_entity_ascii_ci(decoded.as_bytes()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Fail-closed XXE/DTD gate for XML-family archive members and manifests (`.xml`, `.rels`,
+/// `.xhtml`, `.opf`, `.ncx`, `.scrivx`).
+///
+/// Rejects `<!DOCTYPE` and `<!ENTITY` (case-insensitive) across raw bytes, NUL-stripped ASCII,
+/// UTF-16LE, UTF-16BE, UTF-32LE, and UTF-32BE decodes with [`HeyHoError::SecurityViolation`].
+pub fn reject_xml_dtd_and_entities(bytes: &[u8], context: &str) -> Result<()> {
+    if has_dtd_or_entity_ascii_ci(bytes) {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "XXE/DTD construct (<!DOCTYPE / <!ENTITY) rejected in '{context}'"
+        )));
+    }
+    let maybe_wide = bytes.contains(&0)
+        || bytes.starts_with(&[0xFF, 0xFE])
+        || bytes.starts_with(&[0xFE, 0xFF]);
+    if maybe_wide {
+        let stripped: Vec<u8> = bytes.iter().copied().filter(|&b| b != 0).collect();
+        if has_dtd_or_entity_ascii_ci(&stripped)
+            || check_utf16_dtd_or_entity(bytes, true)
+            || check_utf16_dtd_or_entity(bytes, false)
+            || check_utf32_dtd_or_entity(bytes, true)
+            || check_utf32_dtd_or_entity(bytes, false)
+        {
+            return Err(HeyHoError::SecurityViolation(format!(
+                "XXE/DTD construct (<!DOCTYPE / <!ENTITY) rejected in '{context}'"
+            )));
+        }
+    }
+    Ok(())
 }
 
 struct PendingEntry {
@@ -115,9 +232,9 @@ impl ZipWriter {
     /// Adds an entry stored uncompressed (`ZIP_STORED`). Required for ODF/EPUB `mimetype`.
     pub fn add_stored(&mut self, name: &str, data: &[u8]) -> Result<()> {
         let clean = validate_zip_entry_name(name)?;
-        if !self.seen_names.insert(clean.clone()) {
+        if !self.seen_names.insert(zip_entry_dedup_key(&clean)) {
             return Err(HeyHoError::SecurityViolation(format!(
-                "duplicate ZIP entry '{clean}' rejected"
+                "duplicate or case-colliding ZIP entry '{clean}' rejected"
             )));
         }
         let crc = crc32(data);
@@ -138,9 +255,9 @@ impl ZipWriter {
     /// compression does not reduce size).
     pub fn add_deflated(&mut self, name: &str, data: &[u8]) -> Result<()> {
         let clean = validate_zip_entry_name(name)?;
-        if !self.seen_names.insert(clean.clone()) {
+        if !self.seen_names.insert(zip_entry_dedup_key(&clean)) {
             return Err(HeyHoError::SecurityViolation(format!(
-                "duplicate ZIP entry '{clean}' rejected"
+                "duplicate or case-colliding ZIP entry '{clean}' rejected"
             )));
         }
         let crc = crc32(data);
@@ -267,6 +384,8 @@ impl ZipReader {
         if bytes.len() < 22 {
             return Err(HeyHoError::InvalidFormat("ZIP archive too short".into()));
         }
+        // Scan backward within the max 64 KiB ZIP comment window and verify the declared
+        // `comment_len` lands cleanly on `bytes.len()`, defeating spoofed EOCD signatures inside entry payloads.
         let search_start = bytes.len().saturating_sub(65_557);
         let mut eocd_pos = None;
         for pos in (search_start..=bytes.len() - 22).rev() {
@@ -378,10 +497,11 @@ impl ZipReader {
                 )));
             }
 
-            // Strictly reject duplicate entry names (prevents get() vs extract_to_dir() parser differentials!)
-            if !seen_names.insert(name.clone()) {
+            // Strictly reject duplicate or case/normalization-colliding entry names
+            // (prevents get() vs extract_to_dir() parser differentials and case-insensitive FS clashes!)
+            if !seen_names.insert(zip_entry_dedup_key(&name)) {
                 return Err(HeyHoError::SecurityViolation(format!(
-                    "duplicate ZIP entry '{name}' rejected"
+                    "duplicate or case-colliding ZIP entry '{name}' rejected"
                 )));
             }
 
@@ -419,6 +539,8 @@ impl ZipReader {
                     "ZIP bomb ratio exceeded on '{name}' ({uncomp_size}/{comp_size})"
                 )));
             }
+            // Enforce both the per-entry cap and the remaining archive-wide budget BEFORE
+            // inflating so a Zip-Bomb aborts in bounded memory rather than exhausting RAM first.
             let remaining_budget = limits
                 .max_total_uncompressed_bytes
                 .saturating_sub(total_uncompressed);
@@ -953,5 +1075,140 @@ mod tests {
         ));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rt2_zip_rejects_empty_dot_segments_case_duplicates_and_wide_xxe() {
+        for bad in [
+            "./word/document.xml",
+            "word/./document.xml",
+            "word/.",
+            "word/./",
+            ".",
+            "./",
+            "word//document.xml",
+            "word//",
+            "a///b.xml",
+        ] {
+            assert!(
+                matches!(
+                    validate_zip_entry_name(bad),
+                    Err(HeyHoError::SecurityViolation(_))
+                ),
+                "expected validate_zip_entry_name to reject '{bad}'"
+            );
+        }
+        // Valid standard directory and dotfile entries must still pass
+        assert_eq!(validate_zip_entry_name("word/").unwrap(), "word/");
+        assert_eq!(validate_zip_entry_name("_rels/.rels").unwrap(), "_rels/.rels");
+
+        // Case-colliding duplicates rejected in ZipWriter
+        let mut w = ZipWriter::new();
+        w.add_stored("word/document.xml", b"<doc/>").unwrap();
+        assert!(matches!(
+            w.add_stored("WORD/Document.XML", b"<doc/>"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(matches!(
+            w.add_deflated("word/document.xml/", b""),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // Raw ZIP with case-colliding entries rejected in ZipReader
+        let mut raw = Vec::new();
+        let names: [&[u8]; 2] = [b"word/document.xml", b"WORD/DOCUMENT.XML"];
+        let data = b"<ok/>";
+        let crc = crc32(data);
+        let mut offsets = [0u32; 2];
+        for (idx, nm) in names.iter().enumerate() {
+            offsets[idx] = raw.len() as u32;
+            push_u32(&mut raw, LOCAL_FILE_HEADER_SIG);
+            push_u16(&mut raw, 20);
+            push_u16(&mut raw, 0x0800);
+            push_u16(&mut raw, METHOD_STORED);
+            push_u16(&mut raw, 0);
+            push_u16(&mut raw, 0x5421);
+            push_u32(&mut raw, crc);
+            push_u32(&mut raw, data.len() as u32);
+            push_u32(&mut raw, data.len() as u32);
+            push_u16(&mut raw, nm.len() as u16);
+            push_u16(&mut raw, 0);
+            raw.extend_from_slice(nm);
+            raw.extend_from_slice(data);
+        }
+        let cd_offset = raw.len() as u32;
+        for (idx, nm) in names.iter().enumerate() {
+            push_u32(&mut raw, CENTRAL_DIR_HEADER_SIG);
+            push_u16(&mut raw, 20);
+            push_u16(&mut raw, 20);
+            push_u16(&mut raw, 0x0800);
+            push_u16(&mut raw, METHOD_STORED);
+            push_u16(&mut raw, 0);
+            push_u16(&mut raw, 0x5421);
+            push_u32(&mut raw, crc);
+            push_u32(&mut raw, data.len() as u32);
+            push_u32(&mut raw, data.len() as u32);
+            push_u16(&mut raw, nm.len() as u16);
+            push_u16(&mut raw, 0);
+            push_u16(&mut raw, 0);
+            push_u16(&mut raw, 0);
+            push_u16(&mut raw, 0);
+            push_u32(&mut raw, 0);
+            push_u32(&mut raw, offsets[idx]);
+            raw.extend_from_slice(nm);
+        }
+        let cd_size = (raw.len() as u32) - cd_offset;
+        push_u32(&mut raw, EOCD_SIG);
+        push_u16(&mut raw, 0);
+        push_u16(&mut raw, 0);
+        push_u16(&mut raw, 2);
+        push_u16(&mut raw, 2);
+        push_u32(&mut raw, cd_size);
+        push_u32(&mut raw, cd_offset);
+        push_u16(&mut raw, 0);
+        assert!(matches!(
+            ZipReader::from_bytes(&raw),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // reject_xml_dtd_and_entities catches UTF-8, UTF-16LE, UTF-16BE, UTF-32LE, UTF-32BE
+        let xxe_str = r#"<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY x SYSTEM "file:///etc/passwd">]><r/>"#;
+        assert!(matches!(
+            reject_xml_dtd_and_entities(xxe_str.as_bytes(), "utf8.xml"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        let mut utf16le = vec![0xFF, 0xFE];
+        for u in xxe_str.encode_utf16() {
+            utf16le.extend_from_slice(&u.to_le_bytes());
+        }
+        assert!(matches!(
+            reject_xml_dtd_and_entities(&utf16le, "utf16le.xml"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        let mut utf16be = vec![0xFE, 0xFF];
+        for u in xxe_str.encode_utf16() {
+            utf16be.extend_from_slice(&u.to_be_bytes());
+        }
+        assert!(matches!(
+            reject_xml_dtd_and_entities(&utf16be, "utf16be.xml"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        let mut utf32le = vec![0xFF, 0xFE, 0x00, 0x00];
+        for ch in xxe_str.chars() {
+            utf32le.extend_from_slice(&(ch as u32).to_le_bytes());
+        }
+        assert!(matches!(
+            reject_xml_dtd_and_entities(&utf32le, "utf32le.xml"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        let mut utf32be = vec![0x00, 0x00, 0xFE, 0xFF];
+        for ch in xxe_str.chars() {
+            utf32be.extend_from_slice(&(ch as u32).to_be_bytes());
+        }
+        assert!(matches!(
+            reject_xml_dtd_and_entities(&utf32be, "utf32be.xml"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(reject_xml_dtd_and_entities(b"<root><ok/></root>", "clean.xml").is_ok());
     }
 }

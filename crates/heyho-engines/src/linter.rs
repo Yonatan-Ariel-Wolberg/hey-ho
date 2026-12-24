@@ -1,28 +1,77 @@
-//! Pure-Rust Writing Quality & Readability Linter:
-//! - Flesch Reading Ease & Flesch-Kincaid Grade Level
-//! - Passive voice detector
-//! - Sentence wall detector (> max words)
-//! - British (`en-GB`) vs American (`en-US`) spelling lock
-//! - Terminology consistency audit
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **StyleGuard** — Lightweight Offline Readability, Passive-Voice, Locale & Terminology Linter.
+//!
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory text analysis with zero I/O, zero network, and word-boundary-safe terminology matching.
+//! - **Key Public APIs:** `SUPPORTED_ENGLISH_LOCALES`, `SpellingLocale`, `LintConfig`, `LintIssue`, `LintReport`, `lint_text`
+//!
+//! Computes Flesch Reading Ease and Flesch-Kincaid Grade Level after stripping Markdown code,
+//! math, and frontmatter noise, and flags passive constructions, sentence walls, regional English
+//! (`en-GB` default, `en-US`, `en-IN`, `en-AU`, `en-ZA`) locale drift, mixed hyphenation variants,
+//! and preferred-term violations.
 
 use heyho_core::json::JsonValue;
 use std::collections::{BTreeMap, HashSet};
 
-/// Target English spelling locale.
+/// Supported regional English variants (`en-GB` UK English default, plus US, IN, AU, ZA).
+pub const SUPPORTED_ENGLISH_LOCALES: [&str; 5] = ["en-GB", "en-US", "en-IN", "en-AU", "en-ZA"];
+
+/// Target regional English spelling & lexical locale (defaults to UK English `en-GB`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpellingLocale {
+    /// UK English (`en-GB`, Default) — Commonwealth `-ise`/`-our`/`-re`/`-ogue`/`-ll-`.
     EnGb,
+    /// American English (`en-US`) — `-ize`/`-or`/`-er`/`-og`/`-l-`.
     EnUs,
+    /// Indian English (`en-IN`) — Commonwealth conventions + Indian regional lexical awareness.
+    EnIn,
+    /// Australian English (`en-AU`) — Commonwealth conventions (permitting `program`).
+    EnAu,
+    /// South African English (`en-ZA`) — Commonwealth conventions + South African lexical awareness.
+    EnZa,
+}
+
+impl Default for SpellingLocale {
+    fn default() -> Self {
+        Self::EnGb
+    }
 }
 
 impl SpellingLocale {
-    /// Parses locale name (`gb`, `en-gb`, `uk`, `us`, `en-us`).
+    /// All 5 supported regional English variants.
+    pub const ALL: [Self; 5] = [Self::EnGb, Self::EnUs, Self::EnIn, Self::EnAu, Self::EnZa];
+
+    /// Parses a regional English locale name (`en-GB`, `en-US`, `en-IN`, `en-AU`, `en-ZA` and aliases).
+    /// Defaults to UK English (`SpellingLocale::EnGb`).
     #[must_use]
     pub fn parse(s: &str) -> Self {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "us" | "en-us" | "en_us" | "american" => Self::EnUs,
+        match s.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+            "us" | "en-us" | "american" | "usa" => Self::EnUs,
+            "in" | "en-in" | "indian" | "india" => Self::EnIn,
+            "au" | "en-au" | "australian" | "australia" => Self::EnAu,
+            "za" | "en-za" | "south-african" | "sa" => Self::EnZa,
             _ => Self::EnGb,
         }
+    }
+
+    /// Canonical BCP-47 locale tag (`en-GB`, `en-US`, `en-IN`, `en-AU`, `en-ZA`).
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::EnGb => "en-GB",
+            Self::EnUs => "en-US",
+            Self::EnIn => "en-IN",
+            Self::EnAu => "en-AU",
+            Self::EnZa => "en-ZA",
+        }
+    }
+
+    /// Returns `true` for Commonwealth English variants (`en-GB`, `en-IN`, `en-AU`, `en-ZA`).
+    #[must_use]
+    pub fn is_commonwealth(self) -> bool {
+        !matches!(self, Self::EnUs)
     }
 }
 
@@ -148,8 +197,26 @@ const GB_US_PAIRS: &[(&str, &str)] = &[
     ("normalised", "normalized"),
     ("normalisation", "normalization"),
     ("visualise", "visualize"),
+    ("visualised", "visualized"),
+    ("visualising", "visualizing"),
     ("visualisation", "visualization"),
+    ("summarise", "summarize"),
+    ("summarised", "summarized"),
+    ("summarising", "summarizing"),
+    ("customise", "customize"),
+    ("customised", "customized"),
+    ("customising", "customizing"),
+    ("customisation", "customization"),
+    ("organise", "organize"),
+    ("organised", "organized"),
+    ("organising", "organizing"),
+    ("organisation", "organization"),
+    ("humanise", "humanize"),
+    ("humanised", "humanized"),
+    ("humanising", "humanizing"),
+    ("humaniser", "humanizer"),
     ("colour", "color"),
+    ("colours", "colors"),
     ("behaviour", "behavior"),
     ("favour", "favor"),
     ("modelling", "modeling"),
@@ -159,7 +226,10 @@ const GB_US_PAIRS: &[(&str, &str)] = &[
     ("haematology", "hematology"),
     ("catalogue", "catalog"),
     ("centre", "center"),
+    ("centres", "centers"),
     ("metre", "meter"),
+    ("litre", "liter"),
+    ("fibre", "fiber"),
     ("programme", "program"),
     ("acknowledgement", "acknowledgment"),
     ("artefact", "artifact"),
@@ -206,6 +276,8 @@ pub fn lint_text(input: &str, cfg: &LintConfig) -> LintReport {
         0.0
     };
 
+    // Standard Flesch Reading Ease (`206.835 - 1.015*ASL - 84.6*ASW`) and Flesch-Kincaid
+    // Grade Level (`0.39*ASL + 11.8*ASW - 15.59`, clamped >= 0.0).
     let flesch_reading_ease = if word_count > 0 {
         206.835 - 1.015 * avg_sentence_words - 84.6 * avg_syllables
     } else {
@@ -260,27 +332,78 @@ pub fn lint_text(input: &str, cfg: &LintConfig) -> LintReport {
         }
     }
 
-    // Spelling locale lock
+    // Regional English spelling locale lock (en-GB default, en-US, en-IN, en-AU, en-ZA)
     let mut seen_spelling = HashSet::new();
     for w in &words {
         for &(gb, us) in GB_US_PAIRS {
-            let (disallowed, preferred) = match cfg.locale {
-                SpellingLocale::EnGb => (us, gb),
-                SpellingLocale::EnUs => (gb, us),
+            // Australian English (Macquarie convention) accepts `program` alongside `programme`.
+            if cfg.locale == SpellingLocale::EnAu && w == "program" {
+                continue;
+            }
+            let (disallowed, preferred) = if cfg.locale.is_commonwealth() {
+                (us, gb)
+            } else {
+                (gb, us)
             };
             if w == disallowed && seen_spelling.insert(w.clone()) {
                 spelling_issue_count += 1;
                 issues.push(LintIssue {
                     category: "spelling".into(),
-                    message: format!("Use '{preferred}' instead of '{disallowed}' for target locale"),
+                    message: format!(
+                        "Use '{preferred}' instead of '{disallowed}' for target locale {}",
+                        cfg.locale.as_str()
+                    ),
                     excerpt: disallowed.to_string(),
                 });
             }
         }
     }
 
-    // Terminology consistency (word-boundary aware)
+    // Terminology consistency & regional lexical awareness (word-boundary aware)
     let lower_full = cleaned.to_lowercase();
+    let regional_lexical: &[(&str, &str)] = match cfg.locale {
+        SpellingLocale::EnGb => &[
+            ("zip code", "postcode"),
+            ("sidewalk", "pavement"),
+            ("faucet", "tap"),
+            ("cell phone", "mobile phone"),
+        ],
+        SpellingLocale::EnUs => &[
+            ("postcode", "ZIP code"),
+            ("pin code", "ZIP code"),
+            ("pavement", "sidewalk"),
+        ],
+        SpellingLocale::EnIn => &[
+            ("zip code", "PIN code"),
+            ("sidewalk", "footpath"),
+            ("faucet", "tap"),
+            ("cell phone", "mobile phone"),
+        ],
+        SpellingLocale::EnAu => &[
+            ("zip code", "postcode"),
+            ("sidewalk", "footpath"),
+            ("faucet", "tap"),
+            ("cell phone", "mobile phone"),
+        ],
+        SpellingLocale::EnZa => &[
+            ("zip code", "postal code"),
+            ("sidewalk", "pavement"),
+            ("faucet", "tap"),
+        ],
+    };
+    for &(regional_avoid, regional_prefer) in regional_lexical {
+        if contains_whole_phrase(&lower_full, regional_avoid) {
+            terminology_issue_count += 1;
+            issues.push(LintIssue {
+                category: "regional_lexicon".into(),
+                message: format!(
+                    "Prefer '{regional_prefer}' over '{regional_avoid}' for regional English {}",
+                    cfg.locale.as_str()
+                ),
+                excerpt: regional_avoid.to_string(),
+            });
+        }
+    }
     for &(a, b) in MIXED_TERM_PAIRS {
         if contains_whole_phrase(&lower_full, a) && contains_whole_phrase(&lower_full, b) {
             terminology_issue_count += 1;
@@ -318,6 +441,8 @@ pub fn lint_text(input: &str, cfg: &LintConfig) -> LintReport {
     }
 }
 
+// Enforce Unicode alphanumeric word boundaries on both sides of `needle` so preferred-term
+// rules (e.g. `WES` -> `ES`) never match inside unrelated words like `western`.
 fn contains_whole_phrase(haystack: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return false;
@@ -344,24 +469,30 @@ fn contains_whole_phrase(haystack: &str, needle: &str) -> bool {
 }
 
 fn strip_markdown_links(line: &str) -> String {
+    if !line.contains("](") {
+        return line.to_string();
+    }
     let mut out = String::with_capacity(line.len());
     let mut pos = 0usize;
     while pos < line.len() {
         if let Some(open_b) = line[pos..].find('[') {
             let b_abs = pos + open_b;
             out.push_str(&line[pos..b_abs]);
-            if let Some(close_b) = line[b_abs + 1..].find("](") {
-                let label_start = b_abs + 1;
-                let label_end = label_start + close_b;
-                let url_start = label_end + 2;
-                if let Some(close_p) = line[url_start..].find(')') {
-                    out.push_str(&line[label_start..label_end]);
-                    pos = url_start + close_p + 1;
-                    continue;
-                }
-            }
-            out.push('[');
-            pos = b_abs + 1;
+            let Some(close_b) = line[b_abs + 1..].find("](") else {
+                // No further `](` exists anywhere in the remainder, so no later `[` can close a link.
+                out.push_str(&line[b_abs..]);
+                break;
+            };
+            let label_start = b_abs + 1;
+            let label_end = label_start + close_b;
+            let url_start = label_end + 2;
+            let Some(close_p) = line[url_start..].find(')') else {
+                // No closing `)` exists at or after the earliest `](`, so no later `[` can complete a link.
+                out.push_str(&line[b_abs..]);
+                break;
+            };
+            out.push_str(&line[label_start..label_end]);
+            pos = url_start + close_p + 1;
         } else {
             out.push_str(&line[pos..]);
             break;
@@ -439,6 +570,8 @@ fn split_sentences(text: &str) -> Vec<String> {
             let is_numbered_list = last_tok
                 .strip_suffix('.')
                 .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+            // Guard sentence splitting against numbered list markers (`1.`) and academic
+            // abbreviations (`e.g.`, `Prof.`, `Fig.`, `al.`) to keep ASL metrics accurate.
             let abbrev = is_numbered_list
                 || matches!(
                     last_tok,
@@ -557,5 +690,137 @@ mod tests {
         assert_eq!(clean_rep.terminology_issue_count, 0);
         assert_eq!(clean_rep.passive_count, 0);
         assert_eq!(clean_rep.sentence_count, 1);
+    }
+
+    #[test]
+    fn supports_uk_default_and_all_five_regional_english_variants() {
+        assert_eq!(LintConfig::default().locale, SpellingLocale::EnGb);
+        assert_eq!(SpellingLocale::parse("en"), SpellingLocale::EnGb);
+        assert_eq!(SpellingLocale::parse("en-GB"), SpellingLocale::EnGb);
+        assert_eq!(SpellingLocale::parse("en-US"), SpellingLocale::EnUs);
+        assert_eq!(SpellingLocale::parse("en-IN"), SpellingLocale::EnIn);
+        assert_eq!(SpellingLocale::parse("en-AU"), SpellingLocale::EnAu);
+        assert_eq!(SpellingLocale::parse("en-ZA"), SpellingLocale::EnZa);
+        assert_eq!(SUPPORTED_ENGLISH_LOCALES.len(), 5);
+
+        // Commonwealth variants (en-GB, en-IN, en-AU, en-ZA) enforce -ise/-our/-re
+        let us_prose = "We summarize and customize the color center to organize and visualize data.";
+        for loc in [
+            SpellingLocale::EnGb,
+            SpellingLocale::EnIn,
+            SpellingLocale::EnAu,
+            SpellingLocale::EnZa,
+        ] {
+            assert!(loc.is_commonwealth());
+            let rep = lint_text(
+                us_prose,
+                &LintConfig {
+                    locale: loc,
+                    ..LintConfig::default()
+                },
+            );
+            assert!(
+                rep.spelling_issue_count >= 6,
+                "expected >=6 US spelling flags under {}, got {}",
+                loc.as_str(),
+                rep.spelling_issue_count
+            );
+        }
+
+        // en-US enforces -ize/-or/-er and flags Commonwealth prose cleanly
+        let uk_prose = "We summarise and customise the colour centre to organise and visualise data.";
+        let rep_us = lint_text(
+            uk_prose,
+            &LintConfig {
+                locale: SpellingLocale::EnUs,
+                ..LintConfig::default()
+            },
+        );
+        assert!(rep_us.spelling_issue_count >= 6);
+        assert_eq!(
+            lint_text(
+                us_prose,
+                &LintConfig {
+                    locale: SpellingLocale::EnUs,
+                    ..LintConfig::default()
+                },
+            )
+            .spelling_issue_count,
+            0
+        );
+
+        // Australian English permits "program", whereas UK English flags "program" -> "programme"
+        let prog_text = "Our national screening program analyses colour metrics.";
+        let rep_au = lint_text(
+            prog_text,
+            &LintConfig {
+                locale: SpellingLocale::EnAu,
+                ..LintConfig::default()
+            },
+        );
+        assert_eq!(rep_au.spelling_issue_count, 0);
+        let rep_gb = lint_text(prog_text, &LintConfig::default());
+        assert_eq!(rep_gb.spelling_issue_count, 1);
+
+        // Regional lexical awareness: "zip code" maps differently across en-GB, en-IN, en-AU, en-ZA
+        let zip_text = "Enter your zip code on the form.";
+        let za_rep = lint_text(
+            zip_text,
+            &LintConfig {
+                locale: SpellingLocale::EnZa,
+                ..LintConfig::default()
+            },
+        );
+        assert!(za_rep
+            .issues
+            .iter()
+            .any(|i| i.category == "regional_lexicon" && i.message.contains("postal code")));
+        let in_rep = lint_text(
+            zip_text,
+            &LintConfig {
+                locale: SpellingLocale::EnIn,
+                ..LintConfig::default()
+            },
+        );
+        assert!(in_rep
+            .issues
+            .iter()
+            .any(|i| i.category == "regional_lexicon" && i.message.contains("PIN code")));
+    }
+
+    #[test]
+    fn rt1_linter_strip_markdown_links_is_strictly_linear_on_200k_brackets() {
+        use std::time::Instant;
+
+        let brackets_only = "[".repeat(200_000);
+        let t0 = Instant::now();
+        let res1 = strip_markdown_links(&brackets_only);
+        assert_eq!(res1.len(), 200_000);
+        assert!(
+            t0.elapsed().as_millis() < 250,
+            "strip_markdown_links took {}ms on 200k '['",
+            t0.elapsed().as_millis()
+        );
+
+        // Also defend against `[` * 200k followed by unclosed `](` or preceded by a valid link.
+        let unclosed_url = format!("{}](http://unclosed", "[".repeat(200_000));
+        let t1 = Instant::now();
+        let res2 = strip_markdown_links(&unclosed_url);
+        assert_eq!(res2.len(), unclosed_url.len());
+        assert!(
+            t1.elapsed().as_millis() < 250,
+            "strip_markdown_links took {}ms on 200k '[' + unclosed ']('",
+            t1.elapsed().as_millis()
+        );
+
+        let mixed = format!("[ok](https://example.org) {}", "[".repeat(200_000));
+        let t2 = Instant::now();
+        let res3 = strip_markdown_links(&mixed);
+        assert!(res3.starts_with("ok ["));
+        assert!(
+            t2.elapsed().as_millis() < 250,
+            "strip_markdown_links took {}ms on link + 200k '['",
+            t2.elapsed().as_millis()
+        );
     }
 }

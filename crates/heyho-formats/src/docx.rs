@@ -1,18 +1,12 @@
-//! Pure-Rust Native OOXML `.docx` Exporter & Importer.
+//! **Folio Canvas** — Native OOXML `.docx` exporter and depth-aware round-trip importer.
 //!
-//! Features:
-//! - Valid ECMA-376 WordprocessingML ZIP (`[Content_Types].xml`, `_rels/.rels`,
-//!   `word/document.xml`, `word/styles.xml`, `word/numbering.xml`, `word/settings.xml`,
-//!   `word/footer1.xml`, `word/comments.xml`, `docProps/core.xml`, `docProps/app.xml`).
-//! - Booktabs tables with explicit DXA `<w:tblW>`, `<w:tblGrid>`, `<w:tblHeader/>`, `<w:cantSplit/>`,
-//!   captions, and `TC \f T` List of Tables fields.
-//! - Mid-document Portrait <-> Landscape section breaks.
-//! - Per-section page numbering & renumbering (`<w:pgNumType w:fmt="..." w:start="..."/>` + `<w:titlePg/>`).
-//! - Jailed local PNG/JPEG/SVG embedding (`safe_join` inside optional `base_dir`, blocking symlink LFI),
-//!   SVG XSS sanitization + XML validation, `<asvg:svgBlip>`, and `TC \f F` List of Figures fields.
-//! - Track Changes (`<w:ins>` / `<w:del>`) and Comments (`word/comments.xml`).
-//! - Depth-aware round-trip `.docx` importer preserving headings, paragraphs with inline `<w:sectPr>`,
-//!   tables, Track Changes, comments, landscape sections, and page numbering directives.
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; zero filesystem reads unless jailed `base_dir` is opted in via `safe_join` + symlink containment; SVG XXE/XSS element & URI sanitizer; URL scheme allowlist; verify-before-overwrite archive writes
+//! - **Key Public APIs:** `DocxOptions`, `markdown_to_docx_bytes`, `export_docx_bytes`, `write_docx_file`, `import_docx_bytes`, `import_docx_to_markdown`, `sanitize_and_validate_svg`, `derive_short_caption`
+//!
+//! Produces and parses ECMA-376 `.docx` archives featuring Booktabs DXA tables (`<w:tblHeader/>`, `<w:cantSplit/>`, `<w:gridSpan>`, `<w:vMerge>`), Portrait/Landscape `<w:sectPr>` breaks with Roman/Arabic `<w:pgNumType>`, `<asvg:svgBlip>` vector figures, `<m:oMath>` equations, Track Changes, comments, and pre-populated dot-leader TOC/LOF/LOT fields.
 
 use crate::find_matching_xml_close;
 use crate::ir::{
@@ -23,7 +17,7 @@ use crate::markdown::{parse_markdown, render_markdown};
 use heyho_core::error::Result;
 use heyho_core::fs_safe::safe_join;
 use heyho_core::xml::{extract_attr, validate_well_formed_xml, xml_escape, xml_unescape};
-use heyho_core::zip::{ZipReader, ZipWriter};
+use heyho_core::zip::{reject_xml_dtd_and_entities, ZipReader, ZipWriter};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -114,29 +108,57 @@ struct CommentRecord {
 
 /// Sanitizes and validates an SVG XML payload:
 /// - rejects oversized input and `<!ENTITY` (XXE),
-/// - strips `<!DOCTYPE ...>`, `<script>`, `<foreignObject>`, `<iframe>`, `<object>`, `<embed>`,
-/// - strips `on*=` event-handler attributes and `javascript:`/`vbscript:`/`file:`/`data:text/html` hrefs,
+/// - strips `<!DOCTYPE ...>`, non-`<?xml` processing instructions, foreign-namespace elements
+///   (any non-SVG XML namespace such as XHTML `h:body`/`<body xmlns="...xhtml">`), and all
+///   active/script/style/SMIL/embedding/XHTML-resource elements by local name,
+/// - strips `on*=` event-handler attributes, `xml:base`/`manifest`/`profile`/`srcset`/`poster`/`ping`,
+///   raw-URL `background`, CSS obfuscation (`/*...*/`, `\hex`), double-encoded & HTML5 entities
+///   (`&colon;`, `&tab;`, `&newline;`), dangerous URI/CSS payloads (`javascript:`, `vbscript:`,
+///   `data:text/html`, `data:image/svg+xml`, `data:application/xhtml+xml`, `data:text/xml`,
+///   `expression(`, `@import`, `image-set(`, `src(`, `image(`, `cross-fade(`, `element(`,
+///   external `url(...)`), and external `href` on `<use>`/`<image>`/`<feImage>`/`<pattern>`/`<linearGradient>`/`<radialGradient>`,
 /// - verifies `<svg` root presence and well-formed XML via `validate_well_formed_xml`.
 #[must_use]
 pub fn sanitize_and_validate_svg(raw: &str) -> Option<String> {
-    if raw.is_empty() || raw.len() > MAX_SVG_BYTES {
-        return None;
-    }
-    let clean_bom = raw.strip_prefix('\u{FEFF}').unwrap_or(raw).trim();
-    let upper = clean_bom.to_ascii_uppercase();
-    if upper.contains("<!ENTITY") {
-        return None;
-    }
-    let mut s = strip_doctype_decls(clean_bom);
-    for tag in [
+    const FORBIDDEN_SVG_LOCAL_TAGS: &[&str] = &[
         "script",
-        "foreignObject",
+        "style",
+        "foreignobject",
         "iframe",
         "object",
         "embed",
         "applet",
-    ] {
-        s = strip_xml_element_ci(&s, tag);
+        "handler",
+        "listener",
+        "set",
+        "animate",
+        "animatecolor",
+        "animatetransform",
+        "animatemotion",
+        "discard",
+    ];
+
+    if raw.is_empty() || raw.len() > MAX_SVG_BYTES {
+        return None;
+    }
+    let clean_bom = raw.strip_prefix('\u{FEFF}').unwrap_or(raw).trim();
+    // Defense-in-depth XXE gate: reject any entity declaration before stripping DOCTYPE or active tags.
+    let upper = clean_bom.to_ascii_uppercase();
+    if upper.contains("<!ENTITY") {
+        return None;
+    }
+    // Strip DOCTYPE, foreign-namespace / XHTML elements, and active scripting/style/embedding/SMIL
+    // elements to a fixed point so nested-tag reconstruction (e.g. `<scr<script/>ipt>`) cannot survive.
+    let mut s = strip_doctype_decls(clean_bom);
+    for _ in 0..4 {
+        let prev = s.clone();
+        s = strip_foreign_ns_and_blocked_svg_elements(&s);
+        for tag in FORBIDDEN_SVG_LOCAL_TAGS {
+            s = strip_xml_element_ci(&s, tag);
+        }
+        if s == prev {
+            break;
+        }
     }
     s = strip_dangerous_svg_attributes(&s);
     let trimmed = s.trim();
@@ -147,6 +169,263 @@ pub fn sanitize_and_validate_svg(raw: &str) -> Option<String> {
         return None;
     }
     Some(trimmed.to_string())
+}
+
+fn is_svg_namespace_uri(ns: &str) -> bool {
+    let t = ns.trim();
+    t.is_empty() || t.eq_ignore_ascii_case("http://www.w3.org/2000/svg")
+}
+
+fn is_blocked_xhtml_or_active_local(local_lower: &str) -> bool {
+    matches!(
+        local_lower,
+        "script"
+            | "style"
+            | "foreignobject"
+            | "iframe"
+            | "object"
+            | "embed"
+            | "applet"
+            | "handler"
+            | "listener"
+            | "set"
+            | "animate"
+            | "animatecolor"
+            | "animatetransform"
+            | "animatemotion"
+            | "discard"
+            | "html"
+            | "head"
+            | "body"
+            | "base"
+            | "link"
+            | "meta"
+            | "img"
+            | "picture"
+            | "source"
+            | "video"
+            | "audio"
+            | "track"
+            | "form"
+            | "input"
+            | "button"
+            | "textarea"
+            | "select"
+            | "frame"
+            | "frameset"
+            | "table"
+            | "tr"
+            | "td"
+            | "th"
+            | "tbody"
+            | "thead"
+            | "tfoot"
+    ) || local_lower.starts_with("animate")
+}
+
+/// Parses raw XML attributes `(name, value)` from the attribute substring inside an opening tag.
+fn parse_svg_tag_attrs_raw(attr_src: &str) -> Vec<(String, String)> {
+    let bytes = attr_src.as_bytes();
+    let mut i = 0usize;
+    let mut out = Vec::new();
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let ns = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' {
+            i += 1;
+        }
+        let name = &attr_src[ns..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let val = if bytes[i] == b'"' || bytes[i] == b'\'' {
+            let q = bytes[i];
+            i += 1;
+            let vs = i;
+            while i < bytes.len() && bytes[i] != q {
+                i += 1;
+            }
+            let v = &attr_src[vs..i];
+            if i < bytes.len() {
+                i += 1;
+            }
+            v
+        } else {
+            let vs = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            &attr_src[vs..i]
+        };
+        if !name.is_empty() {
+            out.push((name.to_string(), xml_unescape(val)));
+        }
+    }
+    out
+}
+
+/// Strips any element belonging to a non-SVG XML namespace (e.g., `<h:body>`, `<body xmlns="...xhtml">`,
+/// `<h:table>`, `<ev:listener>`), any blocked active/XHTML element, and any non-`<?xml` PI.
+fn strip_foreign_ns_and_blocked_svg_elements(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    let mut ns_stack: Vec<(Option<String>, BTreeMap<String, String>)> = Vec::new();
+    let mut skip_depth = 0usize;
+
+    while pos < bytes.len() {
+        let Some(lt_rel) = input[pos..].find('<') else {
+            if skip_depth == 0 {
+                out.push_str(&input[pos..]);
+            }
+            break;
+        };
+        let lt = pos + lt_rel;
+        if skip_depth == 0 {
+            out.push_str(&input[pos..lt]);
+        }
+
+        if input[lt..].starts_with("<!--") {
+            if let Some(end) = input[lt + 4..].find("-->") {
+                let after = lt + 4 + end + 3;
+                if skip_depth == 0 {
+                    out.push_str(&input[lt..after]);
+                }
+                pos = after;
+                continue;
+            }
+            break;
+        }
+        if input[lt..].starts_with("<![CDATA[") {
+            if let Some(end) = input[lt + 9..].find("]]>") {
+                let after = lt + 9 + end + 3;
+                if skip_depth == 0 {
+                    out.push_str(&input[lt..after]);
+                }
+                pos = after;
+                continue;
+            }
+            break;
+        }
+        if input[lt..].starts_with("<?") {
+            if let Some(end) = input[lt + 2..].find("?>") {
+                let after = lt + 2 + end + 2;
+                let pi_body = input[lt + 2..lt + 2 + end].trim_start();
+                let is_xml_decl = pi_body
+                    .split(|c: char| c.is_ascii_whitespace())
+                    .next()
+                    .is_some_and(|t| t.eq_ignore_ascii_case("xml"));
+                if skip_depth == 0 && is_xml_decl {
+                    out.push_str(&input[lt..after]);
+                }
+                pos = after;
+                continue;
+            }
+            break;
+        }
+
+        let Some(gt) = find_xml_tag_close_gt(bytes, lt + 1) else {
+            if skip_depth == 0 {
+                out.push_str(&input[lt..]);
+            }
+            break;
+        };
+        let raw_tag = &input[lt..=gt];
+        pos = gt + 1;
+
+        if raw_tag.starts_with("<!") {
+            if skip_depth == 0 {
+                out.push_str(raw_tag);
+            }
+            continue;
+        }
+
+        let is_closing = raw_tag.starts_with("</");
+        let is_self_closing = !is_closing && raw_tag.ends_with("/>");
+
+        if skip_depth > 0 {
+            if is_closing {
+                skip_depth -= 1;
+            } else if !is_self_closing {
+                skip_depth += 1;
+            }
+            continue;
+        }
+
+        if is_closing {
+            ns_stack.pop();
+            out.push_str(raw_tag);
+            continue;
+        }
+
+        let inner_end = if is_self_closing {
+            raw_tag.len().saturating_sub(2)
+        } else {
+            raw_tag.len().saturating_sub(1)
+        };
+        let inner = raw_tag[1..inner_end].trim();
+        let name_end = inner
+            .find(|c: char| c.is_ascii_whitespace())
+            .unwrap_or(inner.len());
+        let qname = &inner[..name_end];
+        let attrs = parse_svg_tag_attrs_raw(&inner[name_end..]);
+
+        let (mut cur_default_ns, mut cur_prefixes) = ns_stack
+            .last()
+            .cloned()
+            .unwrap_or_else(|| (None, BTreeMap::new()));
+        for (k, v) in &attrs {
+            if k == "xmlns" {
+                cur_default_ns = Some(v.trim().to_string());
+            } else if let Some(pfx) = k.strip_prefix("xmlns:") {
+                cur_prefixes.insert(pfx.to_string(), v.trim().to_string());
+            }
+        }
+
+        let (elem_prefix, elem_local) = match qname.split_once(':') {
+            Some((p, l)) => (Some(p), l),
+            None => (None, qname),
+        };
+        let local_lower = elem_local.to_ascii_lowercase();
+
+        let is_foreign_ns = match elem_prefix {
+            Some(pfx) => !cur_prefixes
+                .get(pfx)
+                .is_some_and(|uri| is_svg_namespace_uri(uri)),
+            None => cur_default_ns
+                .as_deref()
+                .is_some_and(|uri| !is_svg_namespace_uri(uri)),
+        };
+
+        if is_foreign_ns || is_blocked_xhtml_or_active_local(&local_lower) {
+            if !is_self_closing {
+                skip_depth = 1;
+            }
+            continue;
+        }
+
+        if !is_self_closing {
+            ns_stack.push((cur_default_ns, cur_prefixes));
+        }
+        out.push_str(raw_tag);
+    }
+
+    out
 }
 
 fn has_svg_root(xml: &str) -> bool {
@@ -208,37 +487,153 @@ fn strip_doctype_decls(input: &str) -> String {
     out
 }
 
+fn is_xml_tag_name_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':')
+}
+
+fn is_xml_prefix_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')
+}
+
+fn xml_qname_matches_local_ci(qname_lower: &str, lower_tag: &str) -> bool {
+    if qname_lower == lower_tag {
+        return true;
+    }
+    if let Some((prefix, local)) = qname_lower.split_once(':') {
+        return !prefix.is_empty()
+            && !local.contains(':')
+            && prefix.bytes().all(is_xml_prefix_byte)
+            && local == lower_tag;
+    }
+    false
+}
+
+fn find_xml_tag_close_gt(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut i = start;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            None if b == b'>' => return Some(i),
+            None => {}
+        }
+        i += 1;
+    }
+    None
+}
+
 fn strip_xml_element_ci(input: &str, tag: &str) -> String {
     let lower_tag = tag.to_ascii_lowercase();
-    let open_needle = format!("<{lower_tag}");
-    let close_needle = format!("</{lower_tag}>");
-    let mut out = String::with_capacity(input.len());
     let lower = input.to_ascii_lowercase();
     let bytes = input.as_bytes();
+    let lbytes = lower.as_bytes();
+    let mut out = String::with_capacity(input.len());
     let mut pos = 0usize;
 
-    while let Some(rel) = lower[pos..].find(&open_needle) {
+    while let Some(rel) = input[pos..].find('<') {
         let start = pos + rel;
-        let after_name = start + open_needle.len();
-        if !matches!(
-            bytes.get(after_name),
+        // Skip comments and CDATA verbatim so we do not corrupt unrelated XML markup.
+        if input[start..].starts_with("<!--") {
+            if let Some(end) = input[start + 4..].find("-->") {
+                let after = start + 4 + end + 3;
+                out.push_str(&input[pos..after]);
+                pos = after;
+                continue;
+            }
+        }
+        if input[start..].starts_with("<![CDATA[") {
+            if let Some(end) = input[start + 9..].find("]]>") {
+                let after = start + 9 + end + 3;
+                out.push_str(&input[pos..after]);
+                pos = after;
+                continue;
+            }
+        }
+
+        let name_start = start + 1;
+        let mut name_end = name_start;
+        while name_end < lbytes.len() && is_xml_tag_name_byte(lbytes[name_end]) {
+            name_end += 1;
+        }
+        let qname_lower = &lower[name_start..name_end];
+        let valid_boundary = matches!(
+            bytes.get(name_end),
             Some(b'>' | b' ' | b'/' | b'\t' | b'\n' | b'\r')
-        ) {
-            out.push_str(&input[pos..after_name]);
-            pos = after_name;
+        );
+
+        if name_end == name_start
+            || !valid_boundary
+            || !xml_qname_matches_local_ci(qname_lower, &lower_tag)
+        {
+            out.push_str(&input[pos..start + 1]);
+            pos = start + 1;
             continue;
         }
+
+        // Matched `<tag ...>` or `<prefix:tag ...>` (case-insensitive).
         out.push_str(&input[pos..start]);
-        let Some(gt_rel) = input[start..].find('>') else {
+        let Some(gt_abs) = find_xml_tag_close_gt(bytes, name_end) else {
             return out;
         };
-        let gt_abs = start + gt_rel;
         if bytes.get(gt_abs.saturating_sub(1)) == Some(&b'/') {
             pos = gt_abs + 1;
             continue;
         }
-        if let Some(close_rel) = lower[gt_abs + 1..].find(&close_needle) {
-            pos = gt_abs + 1 + close_rel + close_needle.len();
+
+        // Scan forward for the matching closing tag `</qname ...>` (handling nested same-tag depth).
+        let mut depth = 1usize;
+        let mut scan = gt_abs + 1;
+        let mut closed_at = None;
+        while let Some(lt_rel) = input[scan..].find('<') {
+            let lt = scan + lt_rel;
+            if bytes.get(lt + 1) == Some(&b'/') {
+                let cn_start = lt + 2;
+                let mut cn_end = cn_start;
+                while cn_end < lbytes.len() && is_xml_tag_name_byte(lbytes[cn_end]) {
+                    cn_end += 1;
+                }
+                let close_qname = &lower[cn_start..cn_end];
+                let mut after_ws = cn_end;
+                while after_ws < bytes.len() && bytes[after_ws].is_ascii_whitespace() {
+                    after_ws += 1;
+                }
+                if close_qname == qname_lower && bytes.get(after_ws) == Some(&b'>') {
+                    depth -= 1;
+                    if depth == 0 {
+                        closed_at = Some(after_ws + 1);
+                        break;
+                    }
+                    scan = after_ws + 1;
+                    continue;
+                }
+            } else {
+                let on_start = lt + 1;
+                let mut on_end = on_start;
+                while on_end < lbytes.len() && is_xml_tag_name_byte(lbytes[on_end]) {
+                    on_end += 1;
+                }
+                if &lower[on_start..on_end] == qname_lower
+                    && matches!(
+                        bytes.get(on_end),
+                        Some(b'>' | b' ' | b'/' | b'\t' | b'\n' | b'\r')
+                    )
+                {
+                    if let Some(inner_gt) = find_xml_tag_close_gt(bytes, on_end) {
+                        if bytes.get(inner_gt.saturating_sub(1)) != Some(&b'/') {
+                            depth += 1;
+                        }
+                        scan = inner_gt + 1;
+                        continue;
+                    }
+                }
+            }
+            scan = lt + 1;
+        }
+        if let Some(end_pos) = closed_at {
+            pos = end_pos;
         } else {
             return out;
         }
@@ -316,6 +711,10 @@ fn clean_svg_tag_attrs(tag: &str) -> String {
         i += 1;
     }
     let tag_name = &inner[..i];
+    let tag_lower = tag_name.to_ascii_lowercase();
+    let tag_local = tag_lower
+        .rsplit_once(':')
+        .map_or(tag_lower.as_str(), |(_, l)| l);
     let mut out = String::with_capacity(tag.len());
     out.push('<');
     out.push_str(tag_name);
@@ -370,12 +769,55 @@ fn clean_svg_tag_attrs(tag: &str) -> String {
         };
 
         let lower_name = attr_name.to_ascii_lowercase();
-        let is_event_handler = lower_name.starts_with("on") && lower_name.len() > 2;
-        let is_dangerous_url = matches!(lower_name.as_str(), "href" | "xlink:href" | "src")
-            && is_unsafe_svg_uri(val_raw);
-        let is_dangerous_style = lower_name == "style" && is_unsafe_svg_uri(val_raw);
+        let is_xmlns = lower_name == "xmlns" || lower_name.starts_with("xmlns:");
+        let local_name = lower_name
+            .rsplit_once(':')
+            .map_or(lower_name.as_str(), |(_, l)| l);
+        let is_event_handler = !is_xmlns && local_name.starts_with("on") && local_name.len() > 2;
+        let is_blocked_attr_name = !is_xmlns
+            && matches!(
+                local_name,
+                "base"
+                    | "manifest"
+                    | "profile"
+                    | "srcset"
+                    | "poster"
+                    | "ping"
+                    | "codebase"
+                    | "archive"
+                    | "longdesc"
+                    | "usemap"
+                    | "dynsrc"
+                    | "lowsrc"
+                    | "action"
+                    | "formaction"
+            );
+        let is_unsafe_background = !is_xmlns
+            && local_name == "background"
+            && is_unsafe_background_attr_value(val_raw);
+        let is_ref_attr = !is_xmlns
+            && matches!(
+                local_name,
+                "href" | "src" | "to" | "values" | "from" | "by"
+            );
+        let is_dangerous_payload =
+            !is_xmlns && is_unsafe_svg_attr_value(val_raw, is_ref_attr || local_name == "style");
+        let is_external_element_ref = !is_xmlns
+            && matches!(local_name, "href" | "src")
+            && match tag_local {
+                "use" | "pattern" | "lineargradient" | "radialgradient" => {
+                    is_external_use_href(val_raw)
+                }
+                "image" | "feimage" => is_external_image_href(val_raw),
+                _ => false,
+            };
 
-        if !is_event_handler && !is_dangerous_url && !is_dangerous_style {
+        if !is_event_handler
+            && !is_blocked_attr_name
+            && !is_unsafe_background
+            && !is_dangerous_payload
+            && !is_external_element_ref
+        {
             out.push(' ');
             out.push_str(attr_name);
             out.push('=');
@@ -393,17 +835,294 @@ fn clean_svg_tag_attrs(tag: &str) -> String {
     out
 }
 
-fn is_unsafe_svg_uri(val: &str) -> bool {
-    let decoded = xml_unescape(val);
-    let compact: String = decoded
+/// Decodes XML & HTML5 named/numeric entities (2 passes, also stripping zero/control numeric
+/// refs such as `&#0;` and decoding `&colon;`, `&tab;`, `&newline;`) so double-encoded or
+/// HTML5-entity payloads like `&amp;#x6a;avascript:`, `java&tab;script&colon;`, and
+/// `java&#0;script:` cannot evade security checks.
+fn decode_xml_entities_2pass(val: &str) -> String {
+    fn decode_one_pass(input: &str) -> String {
+        let base = xml_unescape(input);
+        let mut out = String::with_capacity(base.len());
+        let bytes = base.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if bytes[i] == b'&' && bytes.get(i + 1) == Some(&b'#') {
+                let mut j = i + 2;
+                let is_hex = matches!(bytes.get(j), Some(b'x' | b'X'));
+                if is_hex {
+                    j += 1;
+                }
+                let d_start = j;
+                while j < bytes.len()
+                    && (j - d_start) < 8
+                    && if is_hex {
+                        bytes[j].is_ascii_hexdigit()
+                    } else {
+                        bytes[j].is_ascii_digit()
+                    }
+                {
+                    j += 1;
+                }
+                if j > d_start {
+                    let digits = &base[d_start..j];
+                    let has_semi = bytes.get(j) == Some(&b';');
+                    let parsed = if is_hex {
+                        u32::from_str_radix(digits, 16).ok()
+                    } else {
+                        digits.parse::<u32>().ok()
+                    };
+                    if let Some(cp) = parsed {
+                        if let Some(ch) = char::from_u32(cp) {
+                            if !ch.is_control() {
+                                out.push(ch);
+                            }
+                        }
+                        i = if has_semi { j + 1 } else { j };
+                        continue;
+                    }
+                }
+            } else if bytes[i] == b'&' {
+                if let Some(rel_semi) = base[i + 1..].find(';') {
+                    if rel_semi > 0 && rel_semi <= 12 {
+                        let ent = &base[i + 1..i + 1 + rel_semi];
+                        let mapped = match ent.to_ascii_lowercase().as_str() {
+                            "colon" => Some(':'),
+                            "tab" => Some('\t'),
+                            "newline" => Some('\n'),
+                            "lpar" => Some('('),
+                            "rpar" => Some(')'),
+                            "sol" => Some('/'),
+                            "bsol" => Some('\\'),
+                            "semi" => Some(';'),
+                            "commat" => Some('@'),
+                            "num" => Some('#'),
+                            _ => None,
+                        };
+                        if let Some(ch) = mapped {
+                            out.push(ch);
+                            i = i + 1 + rel_semi + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            let ch = base[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+        out
+    }
+
+    let pass1 = decode_one_pass(val);
+    decode_one_pass(&pass1)
+}
+
+/// Strips CSS `/* ... */` comments in O(N) linear time (including unterminated `/*` to EOF).
+fn strip_css_comments(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    while let Some(rel) = input[pos..].find("/*") {
+        let start = pos + rel;
+        out.push_str(&input[pos..start]);
+        if let Some(end_rel) = input[start + 2..].find("*/") {
+            pos = start + 2 + end_rel + 2;
+        } else {
+            return out;
+        }
+    }
+    out.push_str(&input[pos..]);
+    out
+}
+
+/// Decodes CSS Syntax Level 3 backslash escapes (`\XXXXXX[optional ws]` and `\c`).
+fn decode_css_escapes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            let next = bytes[i + 1];
+            if next.is_ascii_hexdigit() {
+                let mut j = i + 1;
+                while j < bytes.len() && (j - (i + 1)) < 6 && bytes[j].is_ascii_hexdigit() {
+                    j += 1;
+                }
+                if let Ok(cp) = u32::from_str_radix(&input[i + 1..j], 16) {
+                    if let Some(ch) = char::from_u32(cp) {
+                        if !ch.is_control() {
+                            out.push(ch);
+                        }
+                    }
+                }
+                // CSS consumes a single optional trailing whitespace (or `\r\n`) after `\hex`.
+                if j < bytes.len() && bytes[j] == b'\r' && bytes.get(j + 1) == Some(&b'\n') {
+                    j += 2;
+                } else if j < bytes.len()
+                    && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
+                {
+                    j += 1;
+                }
+                i = j;
+                continue;
+            }
+            if !matches!(next, b'\n' | b'\r' | 0x0c) {
+                let ch = input[i + 1..].chars().next().unwrap();
+                out.push(ch);
+                i += 1 + ch.len_utf8();
+                continue;
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Normalizes an SVG attribute value for security inspection:
+/// 2-pass XML entity decode -> strip CSS comments -> decode CSS `\hex` escapes ->
+/// strip CSS comments again -> remove whitespace & control characters -> ASCII lowercase.
+fn normalize_svg_attr_for_check(val: &str) -> String {
+    let decoded = decode_xml_entities_2pass(val);
+    let no_comments1 = strip_css_comments(&decoded);
+    let css_decoded = decode_css_escapes(&no_comments1);
+    let no_comments2 = strip_css_comments(&css_decoded);
+    no_comments2
         .chars()
         .filter(|c| !c.is_whitespace() && !c.is_control())
         .collect::<String>()
-        .to_ascii_lowercase();
-    compact.contains("javascript:")
+        .to_ascii_lowercase()
+}
+
+/// Returns `true` if `compact_lower` contains any CSS `url(...)` referencing an external or
+/// non-fragment target (same-document `url(#id)` references are preserved).
+fn contains_external_css_url(compact_lower: &str) -> bool {
+    let mut pos = 0usize;
+    while let Some(rel) = compact_lower[pos..].find("url(") {
+        let arg_start = pos + rel + 4;
+        let arg = &compact_lower[arg_start..];
+        let trimmed_arg = arg.trim_start_matches(['"', '\'']);
+        if !trimmed_arg.starts_with('#') {
+            return true;
+        }
+        let Some(close_rel) = trimmed_arg.find(')') else {
+            return true;
+        };
+        let frag = trimmed_arg[..close_rel].trim_end_matches(['"', '\'']);
+        if frag.len() <= 1 || frag.contains(':') || frag.contains("//") || frag.contains('\\') {
+            return true;
+        }
+        pos = arg_start;
+    }
+    false
+}
+
+fn contains_dangerous_css_func(compact_lower: &str) -> bool {
+    const FUNCS: &[&str] = &[
+        "image-set(",
+        "cross-fade(",
+        "image(",
+        "src(",
+        "element(",
+    ];
+    let bytes = compact_lower.as_bytes();
+    for needle in FUNCS {
+        let mut pos = 0usize;
+        while let Some(rel) = compact_lower[pos..].find(needle) {
+            let start = pos + rel;
+            let boundary_ok = if start == 0 {
+                true
+            } else {
+                let prev = bytes[start - 1];
+                !prev.is_ascii_alphanumeric() && prev != b'_' && prev != b'-'
+            };
+            let vendor_prefixed = ["-webkit-", "-moz-", "-o-", "-ms-"]
+                .iter()
+                .any(|p| compact_lower[..start].ends_with(p));
+            if boundary_ok || vendor_prefixed {
+                return true;
+            }
+            pos = start + needle.len();
+        }
+    }
+    false
+}
+
+fn is_unsafe_background_attr_value(val: &str) -> bool {
+    let compact = normalize_svg_attr_for_check(val);
+    if compact.is_empty() {
+        return false;
+    }
+    // Legacy HTML `background="..."` triggers 0-click URL fetches on raw URLs/paths;
+    // reject any value that isn't a plain `#hex` or alphabetic color keyword.
+    if compact.starts_with('#')
+        && matches!(compact.len(), 4 | 5 | 7 | 9)
+        && compact[1..].bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return false;
+    }
+    if compact.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    true
+}
+
+fn is_unsafe_svg_attr_value(val: &str, reject_file_scheme: bool) -> bool {
+    let compact = normalize_svg_attr_for_check(val);
+    if compact.contains("javascript:")
         || compact.contains("vbscript:")
-        || compact.starts_with("data:text/html")
-        || compact.starts_with("file:")
+        || compact.contains("data:text/html")
+        || compact.contains("data:image/svg+xml")
+        || compact.contains("data:application/xhtml")
+        || compact.contains("data:text/xml")
+        || compact.contains("data:application/xml")
+        || compact.contains("expression(")
+        || compact.contains("@import")
+        || compact.contains("-moz-binding")
+        || compact.contains("behavior:")
+        || contains_dangerous_css_func(&compact)
+        || contains_external_css_url(&compact)
+    {
+        return true;
+    }
+    if reject_file_scheme
+        && (compact.starts_with("file:")
+            || compact.contains(";file:")
+            || compact.contains("url(file:"))
+    {
+        return true;
+    }
+    false
+}
+
+fn is_pure_internal_fragment(compact: &str) -> bool {
+    compact.starts_with('#')
+        && compact.len() > 1
+        && !compact.contains(':')
+        && !compact.contains("//")
+        && !compact.contains('\\')
+}
+
+/// On `<use>` (and `<pattern>`/`<linearGradient>`/`<radialGradient>`), only pure same-document
+/// `#fragment` references are permitted.
+fn is_external_use_href(val: &str) -> bool {
+    let compact = normalize_svg_attr_for_check(val);
+    !is_pure_internal_fragment(&compact)
+}
+
+/// On `<image>` and `<feImage>`, block all external URLs / relative paths / active data URIs,
+/// permitting only pure same-document `#fragment` or inline raster `data:image/(png|jpeg|jpg|gif|webp);`.
+fn is_external_image_href(val: &str) -> bool {
+    let compact = normalize_svg_attr_for_check(val);
+    if is_pure_internal_fragment(&compact) {
+        return false;
+    }
+    let is_safe_inline_raster = compact.starts_with("data:image/png;")
+        || compact.starts_with("data:image/jpeg;")
+        || compact.starts_with("data:image/jpg;")
+        || compact.starts_with("data:image/gif;")
+        || compact.starts_with("data:image/webp;");
+    !is_safe_inline_raster
 }
 
 /// Resolves an image block strictly within `base_dir` (never escaping `base_dir`, never
@@ -467,6 +1186,7 @@ fn try_load_jailed_local_asset(
 
     let canon_root = fs::canonicalize(root).ok()?;
     for cand in candidates {
+        // Jail relative figure lookups strictly inside `canon_root` and block escaping symlinks (anti-LFI).
         let Ok(joined) = safe_join(&canon_root, &cand) else {
             continue;
         };
@@ -538,6 +1258,8 @@ fn try_load_jailed_local_asset(
 }
 
 fn make_svg_asset(idx: usize, next_rid: &mut usize, svg_xml: String) -> MediaAsset {
+    // OOXML SVG embedding pairs a primary raster fallback (`rId_png`, 1x1 transparent PNG) with the
+    // vector `<asvg:svgBlip>` extension relationship (`rId_svg`) so older and modern viewers both validate.
     let r_id_png = format!("rId{}", *next_rid);
     *next_rid += 1;
     let r_id_svg = format!("rId{}", *next_rid);
@@ -969,25 +1691,51 @@ pub fn write_docx_file(doc: &Document, out_path: &Path, opts: &DocxOptions) -> R
     Ok(())
 }
 
+/// Fail-closed XXE/DTD gate for `.docx` archives: rejects `<!DOCTYPE` and `<!ENTITY`
+/// (case-insensitive, across UTF-8, NUL-stripped, UTF-16LE/BE, and UTF-32LE/BE) across ALL
+/// XML-family archive members BEFORE any XML parsing occurs.
+fn reject_docx_dtd_and_entities(reader: &ZipReader) -> Result<()> {
+    for entry in reader.entries() {
+        let lower_name = entry.name.to_ascii_lowercase();
+        if lower_name.ends_with(".xml")
+            || lower_name.ends_with(".rels")
+            || lower_name.ends_with(".xhtml")
+            || lower_name.ends_with(".opf")
+            || lower_name.ends_with(".ncx")
+            || lower_name.ends_with(".scrivx")
+        {
+            reject_xml_dtd_and_entities(&entry.data, &entry.name)?;
+        }
+    }
+    Ok(())
+}
+
 /// Imports a `.docx` archive back into a [`Document`], recovering headings, paragraphs
 /// (including paragraphs that carry an inline `<w:sectPr>`), nested tables, inline formatting,
 /// Track Changes, comments, landscape sections, and `<w:pgNumType>`/`<w:titlePg/>`!
 pub fn import_docx_bytes(bytes: &[u8]) -> Result<Document> {
     let reader = ZipReader::from_bytes(bytes)?;
+    reject_docx_dtd_and_entities(&reader)?;
     let doc_xml = reader.read_text("word/document.xml")?;
+    // Enforce well-formed XML & bounded nesting depth BEFORE scanning paragraphs/tables so
+    // malformed or unclosed-tag hostile `.docx` files fail closed in O(N) instead of O(N^2).
+    validate_well_formed_xml(&doc_xml)?;
 
     let mut comment_map: BTreeMap<String, String> = BTreeMap::new();
     if let Ok(comments_xml) = reader.read_text("word/comments.xml") {
+        validate_well_formed_xml(&comments_xml)?;
         parse_comments_xml(&comments_xml, &mut comment_map);
     }
 
     let mut link_rels: BTreeMap<String, String> = BTreeMap::new();
     if let Ok(rels_xml) = reader.read_text("word/_rels/document.xml.rels") {
+        validate_well_formed_xml(&rels_xml)?;
         parse_hyperlink_rels(&rels_xml, &mut link_rels);
     }
 
     let mut doc = Document::default();
     if let Ok(core_xml) = reader.read_text("docProps/core.xml") {
+        validate_well_formed_xml(&core_xml)?;
         if let Some(title) = extract_tag_text(&core_xml, "dc:title") {
             doc.title = title;
         }
@@ -1088,6 +1836,8 @@ pub fn import_docx_to_markdown(bytes: &[u8]) -> Result<String> {
 }
 
 fn build_sect_pr(sec: &SectionState) -> String {
+    // Emit section orientation (`<w:pgSz>` portrait 12240x15840 DXA vs landscape 15840x12240 DXA),
+    // Roman/Arabic/alphabetic `<w:pgNumType w:fmt w:start>`, and `<w:titlePg/>` first-page suppression.
     let mut xml = String::from("<w:sectPr>");
     if sec.page_number == Some(PageNumberFormat::None) {
         xml.push_str(r#"<w:footerReference w:type="default" r:id="rIdFooterEmpty"/>"#);
@@ -1700,6 +2450,8 @@ fn compute_proportional_col_widths(table: &Table, col_count: usize, total_width_
     if col_count == 0 {
         return Vec::new();
     }
+    // Weight each grid column by observed unspanned text length (clamped 6..48 chars), enforce a
+    // readable minimum column width floor, then renormalize so `<w:tblGrid>` sums exactly to `total_width_dxa`.
     let mut weights = vec![8.0f64; col_count];
     let mut observe_row = |cells: &[String], spans: &[TableCellSpan]| {
         let mut grid_col = 0usize;
@@ -1764,6 +2516,7 @@ fn emit_booktabs_row(
     out: &mut String,
 ) {
     out.push_str("<w:tr><w:trPr>");
+    // Repeat header rows across page breaks (`<w:tblHeader/>`) and prevent mid-row splits (`<w:cantSplit/>`).
     if is_header {
         out.push_str("<w:tblHeader/>");
     }
@@ -2901,6 +3654,7 @@ fn collect_tag_texts(xml: &str, tag: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use heyho_core::error::HeyHoError;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn unique_tmp_dir(tag: &str) -> PathBuf {
@@ -3394,5 +4148,203 @@ mod tests {
 
         let imported2 = import_docx_bytes(&bytes2).unwrap();
         assert_eq!(imported1.blocks, imported2.blocks);
+    }
+
+    #[test]
+    fn rt1_svg_sanitizer_blocks_namespaced_script_smil_and_unsafe_uris() {
+        // Red-Team #14: Namespace-prefixed `<svg:script>`, SMIL `<set>`/`<animate>`/
+        // `<animateTransform>`/`<animateMotion>`/`<handler>`, and unsafe URIs in
+        // `href`/`xlink:href`/`to`/`values`/`from`/`by` must ALL be stripped cleanly.
+        let evil_svg = concat!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">"#,
+            r#"<svg:script>alert('xss1')</svg:script>"#,
+            r#"<SVG:SCRIPT data-x=">">alert('xss2')</SVG:SCRIPT>"#,
+            r#"<set attributeName="href" to="javascript:alert(1)"/>"#,
+            r#"<svg:animate attributeName="xlink:href" values="ok;javascript:alert(2)"/>"#,
+            r#"<animateTransform attributeName="transform" type="rotate" from="0" to="360"/>"#,
+            r#"<s:animateMotion path="M0,0 L10,10"></s:animateMotion>"#,
+            r#"<svg:handler ev:event="load">alert(3)</svg:handler>"#,
+            r#"<a xlink:href="javascript:alert(4)" href="data:text/html,<script>alert(5)</script>" to="vbscript:msgbox(1)" values="a;data:text/html,boom" from="javascript:void(0)" by="vbscript:evil"><rect width="10" height="10"/></a>"#,
+            r#"</svg>"#
+        );
+
+        let clean = sanitize_and_validate_svg(evil_svg)
+            .expect("sanitized SVG should remain valid after stripping active payloads");
+        let lower = clean.to_ascii_lowercase();
+        for forbidden in [
+            "script",
+            "alert",
+            "<set",
+            "<svg:set",
+            "<animate",
+            "<svg:animate",
+            "animatetransform",
+            "animatemotion",
+            "handler",
+            "javascript:",
+            "vbscript:",
+            "data:text/html",
+        ] {
+            assert!(
+                !lower.contains(forbidden),
+                "forbidden payload '{forbidden}' survived SVG sanitization:\n{clean}"
+            );
+        }
+        assert!(clean.contains(r#"<rect width="10" height="10"/>"#));
+    }
+
+    #[test]
+    fn rt1_import_docx_rejects_doctype_and_entity_across_all_xml_and_rels() {
+        // Red-Team #17: `import_docx_bytes` must fail closed with SecurityViolation on any
+        // `<!DOCTYPE` or `<!ENTITY` (case-insensitive) in ANY `.xml` or `.rels` archive member.
+        let clean_doc = Document {
+            title: "Safe Doc".into(),
+            blocks: vec![Block::Paragraph(vec![Inline::Text("Hello".into())])],
+            ..Document::default()
+        };
+        let clean_bytes = export_docx_bytes(&clean_doc, &DocxOptions::default()).unwrap();
+        let clean_reader = ZipReader::from_bytes(&clean_bytes).unwrap();
+
+        let cases = [
+            (
+                "word/document.xml",
+                r#"<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>&xxe;</w:t></w:r></w:p></w:body></w:document>"#,
+            ),
+            (
+                "word/comments.xml",
+                r#"<?xml version="1.0"?><!doctype comments><w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#,
+            ),
+            (
+                "word/_rels/document.xml.rels",
+                r#"<?xml version="1.0"?><!ENTITY evil "boom"><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"#,
+            ),
+            (
+                "docProps/core.xml",
+                r#"<?xml version="1.0"?><!DoCtYpE core><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"/>"#,
+            ),
+            (
+                "[Content_Types].xml",
+                r#"<?xml version="1.0"?><!entity x "y"><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"#,
+            ),
+        ];
+
+        for (target_member, evil_xml) in cases {
+            let mut zw = ZipWriter::new();
+            let mut replaced = false;
+            for entry in clean_reader.entries() {
+                if entry.name == target_member {
+                    zw.add_deflated(&entry.name, evil_xml.as_bytes()).unwrap();
+                    replaced = true;
+                } else {
+                    zw.add_deflated(&entry.name, &entry.data).unwrap();
+                }
+            }
+            if !replaced {
+                zw.add_deflated(target_member, evil_xml.as_bytes()).unwrap();
+            }
+            let evil_bytes = zw.finish().unwrap();
+            let err = import_docx_bytes(&evil_bytes).unwrap_err();
+            assert!(
+                matches!(err, HeyHoError::SecurityViolation(_)),
+                "expected SecurityViolation for XXE/DTD in '{target_member}', got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rt2_svg_sanitizer_blocks_style_smil_css_escapes_double_entities_and_external_refs() {
+        let hostile_svg = concat!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg" xmlns:ev="http://www.w3.org/2001/xml-events" xmlns:xlink="http://www.w3.org/1999/xlink">"#,
+            r#"<style>@import url("https://evil.example/a.css");</style>"#,
+            r#"<svg:style>rect { fill: url(https://evil.example/leak); }</svg:style>"#,
+            r##"<ev:listener event="load" handler="#h"/>"##,
+            r#"<svg:animateColor attributeName="fill" from="red" to="blue"/>"#,
+            r#"<svg:discard begin="0s"/>"#,
+            r#"<a href="&amp;#x6a;avascript:alert(1)" xlink:href="data:image/svg+xml;base64,PHN2Zz4="><rect id="keep1" fill="url(#grad1)" width="10" height="10"/></a>"#,
+            r#"<rect style="width: ex/*c*/\70 ression(alert(2)); background: \75\72\6c(https://evil.example/bg); background-image: -webkit-image-set(url(https://evil.example/i) 1x); @\69 mport 'x';" fill="url(https://evil.example/f.svg#g)" width="5" height="5"/>"#,
+            r#"<use xlink:href="https://evil.example/sprite.svg#icon"/>"#,
+            r##"<svg:use href="#keep1"/>"##,
+            r#"<image xlink:href="https://evil.example/tracker.png" width="10" height="10"/>"#,
+            r#"<svg:feImage href="http://127.0.0.1/ssrf.svg"/>"#,
+            r#"</svg>"#
+        );
+
+        let clean = sanitize_and_validate_svg(hostile_svg)
+            .expect("sanitized SVG should remain well-formed");
+        let lower = clean.to_ascii_lowercase();
+        for forbidden in [
+            "<style",
+            "<svg:style",
+            "listener",
+            "animatecolor",
+            "discard",
+            "javascript:",
+            "data:image/svg+xml",
+            "expression",
+            "@import",
+            "image-set",
+            "evil.example",
+            "127.0.0.1",
+        ] {
+            assert!(
+                !lower.contains(forbidden),
+                "forbidden payload '{forbidden}' survived SVG sanitization:\n{clean}"
+            );
+        }
+        // Legitimate internal references MUST survive intact
+        assert!(
+            clean.contains(r#"fill="url(#grad1)""#),
+            "internal url(#grad1) was lost:\n{clean}"
+        );
+        assert!(
+            clean.contains(r##"href="#keep1""##),
+            "internal <use href=\"#keep1\"> was lost:\n{clean}"
+        );
+    }
+
+    #[test]
+    fn rt3_docx_svg_sanitizer_blocks_html5_entities_xhtml_foreign_ns_and_css_funcs() {
+        let hostile_svg = concat!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml" xmlns:xlink="http://www.w3.org/1999/xlink" xml:base="https://evil.test/base/">"#,
+            r#"<h:body background="https://evil.test/track.png"><h:img srcset="https://evil.test/s.png 2x"/></h:body>"#,
+            r#"<body xmlns="http://www.w3.org/1999/xhtml" background="https://evil.test/b2.png">x</body>"#,
+            r#"<h:html manifest="https://evil.test/app.manifest"><h:head profile="https://evil.test/p"/></h:html>"#,
+            r#"<g xml:base="https://evil.test/g/" manifest="x" profile="y" srcset="z" poster="p" ping="https://evil.test/ping">"#,
+            r#"<a href="java&tab;script&colon;alert(1)" xlink:href="java&newline;script&colon;alert(2)" ping="https://evil.test/p"><rect id="ok" width="10" height="10" fill="url(#grad1)"/></a>"#,
+            r#"<a href="data:application/xhtml+xml,&lt;html/&gt;"><rect width="5" height="5"/></a>"#,
+            r#"<a href="data:text/xml,&lt;x/&gt;"><rect width="5" height="5"/></a>"#,
+            r#"<rect fill="src(https://evil.test/s.svg#g)" stroke="image(https://evil.test/i.png)" style="background: cross-fade(url(https://evil.test/c.png), white);" width="10" height="10"/>"#,
+            r#"</g></svg>"#
+        );
+
+        let clean = sanitize_and_validate_svg(hostile_svg)
+            .expect("sanitized SVG should remain well-formed");
+        let lower = clean.to_ascii_lowercase();
+        for forbidden in [
+            "h:body",
+            "<body",
+            "h:img",
+            "h:html",
+            "xml:base",
+            "manifest=",
+            "profile=",
+            "srcset=",
+            "poster=",
+            "ping=",
+            "evil.test",
+            "javascript",
+            "&colon;",
+            "application/xhtml",
+            "data:text/xml",
+            "src(",
+            "image(",
+            "cross-fade(",
+        ] {
+            assert!(
+                !lower.contains(forbidden),
+                "forbidden H3 payload '{forbidden}' leaked into DOCX SVG:\n{clean}"
+            );
+        }
+        assert!(clean.contains(r#"fill="url(#grad1)""#));
     }
 }

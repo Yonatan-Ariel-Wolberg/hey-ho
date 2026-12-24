@@ -1,14 +1,20 @@
-//! Pure-Rust offline engines for `hey-ho`: Mermaid-to-SVG compiler, publication SVG
-//! charts, BibTeX/RIS/CSL-JSON citations, read-only SQLite/CSV data adapter,
-//! loopback-only Ollama client, writing quality linter, plus **StatLens**
-//! (mathematical optimization & statistics), **DataLoom** (ETL), **TabulaPress**
-//! (publication tables), **VectorPlot** (multi-panel SVG), **FlowSketch** (diagrams),
-//! and **MetricBoard** (offline reactive dashboards).
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **`heyho-engines` Umbrella** — Offline Computation, Visualisation, Research & AI Engine Crate.
 //!
-//! Zero external crates.io dependencies — built strictly on `heyho-core` and Rust `std`.
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strictly air-gapped & loopback-only local AI adapters; read-only `?mode=ro&immutable=1` SQLite access; zero shell interpolation and `--` barriers on optional local subprocesses; finite-math input validation.
+//! - **Key Public APIs:** `ai_runtime`, `ai_skills`, `bibtex`, `budget_templates`, `calc_notebook`, `charts`, `csl_pdf`, `dashboard`, `data`, `etl`, `git_diff`, `grammar_spell`, `linter`, `math_prog`, `mermaid`, `ollama`, `smartart`, `stats`, `svg_annotator`, `table_exporter`, `typography`, `vector_scale`, `zotero_mendeley`
+//!
+//! Re-exports all 23 pure-Rust offline engines powering **LocalMuse**, **LabBench**, **StatLens**,
+//! **DataLoom**, **GridCalc**, **QueryForge**, **VectorPlot**, **FlowSketch**, **TabulaPress**,
+//! **MetricBoard**, **CiteVault**, **PageLens**, **StyleGuard**, **ChronoDiff**, **PressForge**,
+//! and **Folio Canvas** / **Typeset Studio** / **InkFlow**.
 
 #![forbid(unsafe_code)]
 
+// 23 pure-Rust zero-external-dep offline engine modules (alphabetical re-export order preserved).
 pub mod ai_runtime;
 pub mod ai_skills;
 pub mod bibtex;

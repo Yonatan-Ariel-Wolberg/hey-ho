@@ -1,6 +1,15 @@
-//! Pure-Rust Calc Formula Evaluator, Visual Pivot Table Builder, Jupyter `.ipynb` v4.5
-//! Read/Write, Optional Local Python (Matplotlib/Seaborn) & R Execution Bridge,
-//! and Optional Local `whisper.cpp` Dictation & OS TTS Command Adapters.
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **GridCalc** & **LabBench** — Sparse Formula Engine, Pivot Builder, `.ipynb` v4.5 Codec & Local Runtime Bridges.
+//!
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; `MAX_RANGE_CELLS = 50_000` OOM guard and `MAX_EVAL_DEPTH = 64` + `#CIRC!` cycle detection; CSV formula-injection neutralization; zero shell interpolation, `--` barriers, hard timeouts, and 16 MiB output caps on optional local runtimes.
+//! - **Key Public APIs:** `MAX_RANGE_CELLS`, `MAX_EVAL_DEPTH`, `neutralize_formula_cell`, `CalcValue`, `CalcSheet`, `PivotAgg`, `build_pivot_table`, `NotebookOutput`, `NotebookCell`, `Notebook`, `SubprocessOutcome`, `detect_python`, `detect_rscript`, `run_python_plot`, `run_r_plot`, `execute_notebook_python`, `detect_whisper_cli`, `build_whisper_args`, `transcribe_audio_offline`, `detect_os_tts`, `build_tts_args`, `speak_text_offline`
+//!
+//! Implements pure-Rust spreadsheet formulas (`SUM`, `XLOOKUP`, `INDEX`/`MATCH`, `*IFS`, `UNIQUE`,
+//! `SORT`, `FILTER`), 1D/2D pivot tables, `.ipynb` v4.5 notebook interoperability, and graceful
+//! optional local Python (`MPLBACKEND=Agg`), R (`--vanilla`), `whisper.cpp`, and OS TTS adapters.
 
 use crate::data::CsvTable;
 use heyho_core::error::{HeyHoError, Result};
@@ -23,26 +32,58 @@ const MAX_EXCEL_ROW: usize = 1_048_576;
 const SUBPROCESS_TIMEOUT: Duration = Duration::from_secs(60);
 const SUBPROCESS_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
+fn is_invisible_formula_char(c: char) -> bool {
+    let u = c as u32;
+    matches!(
+        u,
+        0x00AD
+            | 0x034F
+            | 0x061C
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x206F
+            | 0xFEFF
+    )
+}
+
+fn is_leading_ignorable_formula_char(c: char) -> bool {
+    c.is_whitespace() || c.is_control() || is_invisible_formula_char(c)
+}
+
 /// Neutralizes CSV/spreadsheet formula injection on untrusted cell strings.
 ///
-/// Prefixes cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r` (including after leading
-/// ASCII whitespace) with a single quote `'` so Excel and LibreOffice Calc treat them as
-/// literal text. Plain finite signed numeric literals (e.g., `-3.14`, `+42`) are preserved.
+/// Strips leading whitespace, ASCII/C1 control characters (`\x00-\x1f`, `\x7f`, `\u{0080}-\u{009f}`),
+/// BOM (`\u{feff}`), and ZWSP/invisible format characters before checking `=`, `+`, `-`, `@`,
+/// `\t`, `\r`, or `\n`, prefixing dangerous payloads with a single quote `'` so Excel and
+/// LibreOffice Calc treat them as literal text. Only pure finite signed numeric literals without
+/// control characters, invisible format characters, or trailing newlines are preserved unquoted.
 #[must_use]
 pub fn neutralize_formula_cell(cell: &str) -> String {
     if cell.is_empty() {
         return String::new();
     }
-    if cell.starts_with('\t') || cell.starts_with('\r') {
+    if cell.starts_with('\t') || cell.starts_with('\r') || cell.starts_with('\n') {
         return format!("'{cell}");
     }
-    let trimmed = cell.trim_start();
+    let trimmed = cell.trim_start_matches(is_leading_ignorable_formula_char);
+    let stripped_prefix = &cell[..cell.len() - trimmed.len()];
+    if stripped_prefix.contains(['\t', '\r', '\n']) {
+        return format!("'{cell}");
+    }
     if trimmed.starts_with('=') || trimmed.starts_with('@') {
         return format!("'{cell}");
     }
+    // Preserve ONLY pure finite signed numeric literals (`-3.14`, `+42`) free of control chars,
+    // invisible/BOM format chars, and trailing newlines while neutralizing formula payloads.
     if trimmed.starts_with('+') || trimmed.starts_with('-') {
-        let is_plain_num = trimmed.parse::<f64>().is_ok_and(f64::is_finite)
-            && trimmed
+        let has_unsafe_chars = cell
+            .chars()
+            .any(|c| c == '\n' || c == '\r' || c == '\t' || c.is_control() || is_invisible_formula_char(c));
+        let candidate = trimmed.trim_end_matches(' ');
+        let is_plain_num = !has_unsafe_chars
+            && candidate.parse::<f64>().is_ok_and(f64::is_finite)
+            && candidate
                 .chars()
                 .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | 'e' | 'E'));
         if !is_plain_num {
@@ -232,6 +273,8 @@ impl CalcSheet {
         let raw = self.get_cell(col, row);
         if let CalcValue::Text(ref s) = raw {
             let trimmed = s.trim_start();
+            // Track active `(col, row)` call stack in `visiting` to detect direct/indirect
+            // circular cell dependencies (`#CIRC!`) alongside the `MAX_EVAL_DEPTH = 64` guard.
             if let Some(formula) = trimmed.strip_prefix('=') {
                 if !visiting.insert((col, row)) {
                     return CalcValue::Error("#CIRC!".into());
@@ -275,6 +318,8 @@ impl CalcSheet {
                     .and_then(|d| d.checked_add(1))
                     .and_then(|cs| rs.checked_mul(cs))
             });
+        // Checked multiplication + `MAX_RANGE_CELLS` (50,000) cap prevents hostile formulas
+        // like `SUM(A1:XFD1048576)` from exhausting host memory.
         let Some(total_cells) = total else {
             return Err(CalcValue::Error("#RANGE!".into()));
         };
@@ -1199,6 +1244,8 @@ fn run_command_with_timeout(
         .take()
         .ok_or_else(|| HeyHoError::Other("failed capturing subprocess stderr".into()))?;
 
+    // Drain stdout and stderr concurrently on bounded reader threads so verbose scripts
+    // cannot deadlock on full OS pipe buffers before the timeout watchdog fires.
     let out_h = thread::spawn(move || -> Vec<u8> {
         let mut buf = Vec::new();
         let _ = stdout_pipe
@@ -1430,6 +1477,8 @@ sys.stdout.write(json.dumps(results))
 "#;
     atomic_write(&runner_path, runner_py)?;
 
+    // Pass code cells out-of-band via a temporary JSON file (zero shell interpolation) and
+    // force headless `MPLBACKEND=Agg` while sharing one Python namespace across cells.
     let mut cmd = Command::new(&py);
     cmd.arg(&runner_path)
         .arg(&payload_path)
@@ -2145,5 +2194,42 @@ Consensus,UK,0.97,YES
             assert!(res.available);
             assert_eq!(res.stdout.trim(), "42");
         }
+    }
+
+    #[test]
+    fn rt2_neutralize_formula_cell_blocks_bom_zwsp_controls_and_trailing_newlines() {
+        for bypass in [
+            "\u{feff}=CMD|' /C calc'!A0",
+            "\u{200b}=1+1",
+            "\u{200f}@SUM(A1:A2)",
+            "\u{202e}+CMD|' /C id'!A0",
+            "\u{2060}-2+3",
+            "\u{00ad}=HYPERLINK(\"http://evil\")",
+            "\u{180e}=1+1",
+            "\x00=1+1",
+            "\x01+1+1",
+            "\x1f@SUM(1,2)",
+            "\x7f=1+1",
+            "\u{0085}=1+1",
+            "\u{009b}=1+1",
+            "\u{feff}+42",
+            "\u{200b}-3.14",
+            "-3.14\n",
+            "+42\r\n=1+1",
+            "\n=1+1",
+            "\u{feff}\t=1+1",
+        ] {
+            let out = neutralize_formula_cell(bypass);
+            assert!(
+                out.starts_with('\''),
+                "expected formula bypass {bypass:?} to be prefixed with single quote, got {out:?}"
+            );
+        }
+
+        // Pure finite signed numbers and benign text remain preserved.
+        assert_eq!(neutralize_formula_cell("-3.14"), "-3.14");
+        assert_eq!(neutralize_formula_cell("+42"), "+42");
+        assert_eq!(neutralize_formula_cell("-1.5e-4"), "-1.5e-4");
+        assert_eq!(neutralize_formula_cell("Benign Label"), "Benign Label");
     }
 }

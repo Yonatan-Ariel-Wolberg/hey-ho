@@ -1,5 +1,17 @@
-//! Pure-Rust IEEE 802.3 CRC-32 checksum implementation (256-entry lookup table + streaming API).
+//! **`SafeLedger` / `PolyMorph` CRC-32** — IEEE 802.3 Checksum Engine.
+//!
+//! - **Crate / Layer:** `heyho-core` (Archive & Integrity Primitives)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Zero `unsafe` code; compile-time `const fn` lookup table,
+//!   deterministic constant-memory streaming updates.
+//! - **Key Public APIs:** `Crc32Hasher`, `crc32`.
+//!
+//! Computes standard IEEE 802.3 CRC-32 checksums (check value `0xCBF43926` for `"123456789"`)
+//! used by the pure-Rust ZIP reader/writer across `.docx`, `.odt`, `.pptx`, `.xlsx`, `.epub`, and `.hhbackup.zip`.
 
+// Compile-time 256-entry lookup table for the reflected IEEE 802.3 CRC-32 polynomial
+// (`0xEDB88320`, bit-reversal of `0x04C11DB7`), avoiding any runtime initialization or allocation.
 const fn build_crc32_table() -> [u32; 256] {
     let mut table = [0u32; 256];
     let mut i = 0usize;
@@ -54,6 +66,7 @@ impl Crc32Hasher {
     /// Finalizes and returns the IEEE 802.3 CRC-32 checksum.
     #[must_use]
     pub fn finalize(self) -> u32 {
+        // Post-conditioning XOR with `0xFFFF_FFFF` completes the standard IEEE 802.3 CRC-32 framing.
         !self.crc
     }
 }

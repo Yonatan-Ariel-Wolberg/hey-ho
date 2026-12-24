@@ -1,18 +1,12 @@
-//! Pure-Rust `SceneScript` (Fountain Screenplay Engine) & `SlideCraft` (Quarto `.qmd` /
-//! Markdown Slide Deck Compiler).
+//! **SceneScript** & **SlideCraft** — `.fountain` screenplay engine and `.qmd` / Markdown slide deck compiler.
 //!
-//! Zero external crates.io dependencies — built strictly on `heyho-core`, `crate::ir`, and `std`.
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; 100% offline zero-CDN HTML5 output; SVG XSS sanitization via `sanitize_and_validate_svg`; strict URL scheme allowlist; `\end{lstlisting}` breakout neutralization in Beamer `.tex` export
+//! - **Key Public APIs:** `FountainScript`, `FountainElement`, `DialogueBlock`, `DialogueItem`, `parse_fountain`, `export_fountain_html`, `export_fountain_markdown`, `export_fountain_latex`, `fountain_to_document`, `export_fountain_docx_bytes`, `SlideDeck`, `CraftSlide`, `SlideBlock`, `SlidePacing`, `DeckPacingReport`, `parse_slide_deck`, `export_beamer_tex`, `export_reveal_html`, `export_slides_pptx`
 //!
-//! - **`SceneScript`**: Full Fountain 1.1 screenplay parser (`parse_fountain`) handling title
-//!   page key/values, scene headings (`INT.`/`EXT.`/forced `.`), action, character cues,
-//!   parentheticals, dialogue, transitions, dual dialogue (`^`), centered text, lyrics, sections,
-//!   synopses, boneyard comments (`/*...*/`), and script notes (`[[...]]`), with exporters to
-//!   Hollywood-formatted HTML5, Markdown, LaTeX, and [`Document`] (for `.docx`/`.pdf`/`.odt`).
-//! - **`SlideCraft`**: Quarto-compatible `.qmd` & Markdown slide deck compiler (`parse_slide_deck`,
-//!   `export_beamer_tex`, `export_reveal_html`, `export_slides_pptx`) with `---` and `##` slide
-//!   splitting, speaker notes (`::: {.notes}` and `Note:`), 125–135 wpm presenter pacing estimator,
-//!   math equations, 10 pt code blocks, sanitized vector SVG figures, and 100% offline zero-CDN
-//!   self-contained HTML presentation mode (keyboard Arrow/Space/S-notes navigation).
+//! Parses Fountain 1.1 `.fountain` screenplays (title page, scenes, dual dialogue, boneyard/notes) to HTML/Markdown/LaTeX/`.docx`, and compiles `.qmd`/Markdown slide decks with 125–135 wpm presenter pacing into LaTeX Beamer, zero-CDN HTML5, and OOXML `.pptx` with `<asvg:svgBlip>` figures and 10 pt code blocks.
 
 use crate::docx::{export_docx_bytes, sanitize_and_validate_svg, DocxOptions};
 use crate::ir::{Block, Document, Inline, Slide, Table};
@@ -247,10 +241,14 @@ pub fn parse_fountain(input: &str) -> FountainScript {
         // Standalone single-line or multi-line `[[note]]`
         if trimmed.starts_with("[[") {
             let mut note_buf = String::from(trimmed);
-            while !note_buf.contains("]]") && i + 1 < all_lines.len() {
+            let mut has_close = trimmed.contains("]]");
+            while !has_close && i + 1 < all_lines.len() {
                 i += 1;
                 note_buf.push('\n');
                 note_buf.push_str(all_lines[i]);
+                if all_lines[i].contains("]]") {
+                    has_close = true;
+                }
             }
             if let Some(end_idx) = note_buf.find("]]") {
                 let inner = note_buf[2..end_idx].trim().to_string();
@@ -267,6 +265,11 @@ pub fn parse_fountain(input: &str) -> FountainScript {
                         script.elements.push(FountainElement::Action(clean));
                     }
                 }
+                continue;
+            } else {
+                // Unclosed `[[` note: emit as plain Action and advance so the parser always terminates.
+                script.elements.push(FountainElement::Action(note_buf));
+                i += 1;
                 continue;
             }
         }
@@ -292,9 +295,13 @@ pub fn parse_fountain(input: &str) -> FountainScript {
                     depth,
                     text: clean,
                 });
-                i += 1;
-                continue;
+            } else {
+                script
+                    .elements
+                    .push(FountainElement::Action(trimmed.to_string()));
             }
+            i += 1;
+            continue;
         }
 
         // Synopsis: `= ...`
@@ -440,6 +447,7 @@ pub fn parse_fountain(input: &str) -> FountainScript {
         }
 
         // Default: Action paragraph (collect contiguous non-empty action lines)
+        let action_start = i;
         let mut act_lines = Vec::new();
         while i < all_lines.len() {
             let cur = all_lines[i].trim();
@@ -462,6 +470,12 @@ pub fn parse_fountain(input: &str) -> FountainScript {
             script
                 .elements
                 .push(FountainElement::Action(act_lines.join("\n")));
+        } else if i == action_start {
+            // Defensive progress guarantee: never stall if a line bypassed earlier branches.
+            script
+                .elements
+                .push(FountainElement::Action(trimmed.to_string()));
+            i += 1;
         }
     }
 
@@ -689,6 +703,8 @@ fn strip_character_extension(name: &str) -> String {
 }
 
 fn pop_previous_dialogue_block(elements: &mut Vec<FountainElement>) -> Option<DialogueBlock> {
+    // Dual dialogue (`^`) pairs the current cue with the immediately preceding character block;
+    // if no prior cue is found, restore popped items verbatim so dialogue is never dropped.
     let mut items_rev = Vec::new();
     while let Some(last) = elements.last() {
         match last {
@@ -933,7 +949,7 @@ pub fn export_fountain_html(script: &FountainScript, standalone: bool) -> String
 
     format!(
         r#"<!DOCTYPE html>
-<html lang="en">
+<html lang="en-GB">
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -1483,6 +1499,7 @@ impl SlideDeck {
         for (idx, slide) in self.slides.iter().enumerate() {
             let notes_words = slide.notes.split_whitespace().count();
             let on_slide_words = slide.on_slide_plain_text().split_whitespace().count();
+            // Prefer speaker-note word count over on-slide text when notes exist, matching live presenter delivery.
             let spoken_words = if notes_words > 0 {
                 notes_words
             } else {
@@ -1643,7 +1660,8 @@ pub fn parse_slide_deck(input: &str) -> SlideDeck {
         }
     }
 
-    // 2. Partition body into raw slide chunks (respecting fenced code blocks & fenced divs)
+    // 2. Partition body into raw slide chunks (tracking code fences, `$$` math blocks, and `:::`
+    //    fenced-div depth so `---`, `#`, and `##` inside code or speaker notes never trigger false splits)
     let mut raw_slides: Vec<Vec<&str>> = Vec::new();
     let mut cur_chunk: Vec<&str> = Vec::new();
     let mut in_code_fence = false;
@@ -2485,7 +2503,7 @@ pub fn export_reveal_html(deck: &SlideDeck) -> String {
 
     format!(
         r#"<!DOCTYPE html>
-<html lang="en">
+<html lang="en-GB">
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -2679,7 +2697,7 @@ pub fn export_slides_pptx(deck: &SlideDeck) -> Result<Vec<u8>> {
             concat!(
                 r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>"#,
                 r#"<p:spPr><a:xfrm><a:off x="457200" y="274320"/><a:ext cx="11277600" cy="1000000"/></a:xfrm></p:spPr>"#,
-                r#"<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="2800" b="1"/><a:t>{}</a:t></a:r></a:p></p:txBody></p:sp>"#
+                r#"<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB" sz="2800" b="1"/><a:t>{}</a:t></a:r></a:p></p:txBody></p:sp>"#
             ),
             xml_escape(&title_text)
         ));
@@ -2691,7 +2709,7 @@ pub fn export_slides_pptx(deck: &SlideDeck) -> Result<Vec<u8>> {
                 SlideBlock::Paragraph(inl) | SlideBlock::BlockQuote(inl) => {
                     let t: String = inl.iter().map(Inline::plain_text).collect();
                     text_paras.push_str(&format!(
-                        r#"<a:p><a:r><a:rPr lang="en-US" sz="1800"/><a:t>{}</a:t></a:r></a:p>"#,
+                        r#"<a:p><a:r><a:rPr lang="en-GB" sz="1800"/><a:t>{}</a:t></a:r></a:p>"#,
                         xml_escape(&t)
                     ));
                 }
@@ -2699,35 +2717,36 @@ pub fn export_slides_pptx(deck: &SlideDeck) -> Result<Vec<u8>> {
                     for it in items {
                         let t: String = it.iter().map(Inline::plain_text).collect();
                         text_paras.push_str(&format!(
-                            r#"<a:p><a:r><a:rPr lang="en-US" sz="1800"/><a:t>• {}</a:t></a:r></a:p>"#,
+                            r#"<a:p><a:r><a:rPr lang="en-GB" sz="1800"/><a:t>• {}</a:t></a:r></a:p>"#,
                             xml_escape(&t)
                         ));
                     }
                 }
                 SlideBlock::CodeBlock { code, .. } => {
+                    // Emit explicit 10 pt (`sz="1000"` hundredths of a point) monospace code lines.
                     for line in code.lines() {
                         text_paras.push_str(&format!(
-                            r#"<a:p><a:r><a:rPr lang="en-US" sz="1000"><a:latin typeface="Courier New"/></a:rPr><a:t>{}</a:t></a:r></a:p>"#,
+                            r#"<a:p><a:r><a:rPr lang="en-GB" sz="1000"><a:latin typeface="Courier New"/></a:rPr><a:t>{}</a:t></a:r></a:p>"#,
                             xml_escape(line)
                         ));
                     }
                 }
                 SlideBlock::MathBlock(expr) => {
                     text_paras.push_str(&format!(
-                        r#"<a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="en-US" sz="1800" i="1"/><a:t>{}</a:t></a:r></a:p>"#,
+                        r#"<a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="en-GB" sz="1800" i="1"/><a:t>{}</a:t></a:r></a:p>"#,
                         xml_escape(&pretty_offline_math(expr))
                     ));
                 }
                 SlideBlock::Callout { title, body, .. } => {
                     text_paras.push_str(&format!(
-                        r#"<a:p><a:r><a:rPr lang="en-US" sz="1600" b="1"/><a:t>{}: </a:t></a:r><a:r><a:rPr lang="en-US" sz="1600"/><a:t>{}</a:t></a:r></a:p>"#,
+                        r#"<a:p><a:r><a:rPr lang="en-GB" sz="1600" b="1"/><a:t>{}: </a:t></a:r><a:r><a:rPr lang="en-GB" sz="1600"/><a:t>{}</a:t></a:r></a:p>"#,
                         xml_escape(title),
                         xml_escape(body)
                     ));
                 }
                 SlideBlock::Image { alt, .. } => {
                     text_paras.push_str(&format!(
-                        r#"<a:p><a:r><a:rPr lang="en-US" sz="1600" i="1"/><a:t>[Figure: {}]</a:t></a:r></a:p>"#,
+                        r#"<a:p><a:r><a:rPr lang="en-GB" sz="1600" i="1"/><a:t>[Figure: {}]</a:t></a:r></a:p>"#,
                         xml_escape(alt)
                     ));
                 }
@@ -2950,7 +2969,7 @@ fn build_slidecraft_table_xml(tbl: &Table, shape_id: usize, y_pos: i64) -> Strin
     for c in 0..cols {
         let h = tbl.headers.get(c).map(String::as_str).unwrap_or("");
         xml.push_str(&format!(
-            r#"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1400" b="1"/><a:t>{}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>"#,
+            r#"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB" sz="1400" b="1"/><a:t>{}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>"#,
             xml_escape(h)
         ));
     }
@@ -2960,7 +2979,7 @@ fn build_slidecraft_table_xml(tbl: &Table, shape_id: usize, y_pos: i64) -> Strin
         for c in 0..cols {
             let val = row.get(c).map(String::as_str).unwrap_or("");
             xml.push_str(&format!(
-                r#"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1300"/><a:t>{}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>"#,
+                r#"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB" sz="1300"/><a:t>{}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>"#,
                 xml_escape(val)
             ));
         }
@@ -2974,7 +2993,7 @@ fn build_slidecraft_notes_xml(notes: &str) -> String {
     let mut paras = String::new();
     for line in notes.lines() {
         paras.push_str(&format!(
-            r#"<a:p><a:r><a:rPr lang="en-US" sz="1200"/><a:t>{}</a:t></a:r></a:p>"#,
+            r#"<a:p><a:r><a:rPr lang="en-GB" sz="1200"/><a:t>{}</a:t></a:r></a:p>"#,
             xml_escape(line)
         ));
     }
@@ -3311,9 +3330,39 @@ Note: Highlight the seven-point recall improvement and nine-point precision gain
         let s2 = zr.read_text("ppt/slides/slide2.xml").unwrap();
         let n1 = zr.read_text("ppt/notesSlides/notesSlide1.xml").unwrap();
         assert!(s1.contains(r#"sz="1000""#));
+        assert!(s1.contains(r#"lang="en-GB""#));
+        assert!(!s1.contains(r#"lang="en-US""#));
         assert!(s2.contains("asvg:svgBlip"));
         assert!(s2.contains("<a:tbl>"));
+        assert!(s2.contains(r#"lang="en-GB""#));
+        assert!(!s2.contains(r#"lang="en-US""#));
         assert!(n1.contains("125-135 wpm"));
+        assert!(n1.contains(r#"lang="en-GB""#));
+        assert!(!n1.contains(r#"lang="en-US""#));
         assert!(zr.get("ppt/media/slide_fig_1.svg").is_some());
+    }
+
+    #[test]
+    fn rt2_fountain_unclosed_note_terminates_without_infinite_loop() {
+        let t0 = std::time::Instant::now();
+        let script = parse_fountain("[[");
+        let elapsed = t0.elapsed();
+        assert!(
+            elapsed.as_millis() < 5,
+            "2-byte `[[` took {:?} (expected < 5 ms)",
+            elapsed
+        );
+        assert_eq!(script.elements, vec![FountainElement::Action("[[".into())]);
+
+        // Also verify multi-line unclosed `[[` and bare `#` terminate immediately
+        let t1 = std::time::Instant::now();
+        let ml = parse_fountain("[[unclosed note\nsecond line");
+        let hash = parse_fountain("#\n###");
+        assert!(t1.elapsed().as_millis() < 5);
+        assert_eq!(
+            ml.elements,
+            vec![FountainElement::Action("[[unclosed note\nsecond line".into())]
+        );
+        assert_eq!(hash.elements.len(), 2);
     }
 }

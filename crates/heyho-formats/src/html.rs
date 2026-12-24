@@ -1,4 +1,12 @@
-//! Pure-Rust semantic HTML5 / XHTML5 renderer with strict XSS escaping and HTML-to-Markdown importer.
+//! **InkFlow** — Semantic HTML5 / XHTML5 renderer with strict XSS escaping and sanitized HTML-to-Markdown importer.
+//!
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strict URL scheme allowlist blocking `javascript:`/`data:`/protocol-relative `//`/backslash URLs, full XML entity escaping, and upfront `<script>`/`<style>`/`<noscript>`/`<head>` stripping on import
+//! - **Key Public APIs:** `markdown_to_html`, `export_html`, `render_blocks_html`, `render_blocks_html_with_rewriter`, `html_to_markdown`
+//!
+//! Renders `Document` blocks to standalone HTML5 or XHTML5 fragments (supporting custom link rewriting for `.epub` chapters) and imports sanitized `.html`/`.xhtml` documents back into Markdown.
 
 use crate::ir::{Block, Document, Inline, SectionOrientation, TocFieldKind};
 use crate::markdown::parse_markdown;
@@ -205,7 +213,8 @@ fn is_safe_internal_url(trimmed: &str) -> bool {
     if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
         return false;
     }
-    // Block protocol-relative `//` and backslash-normalized `\\` URLs
+    // Block protocol-relative `//` and backslash-normalized `\\` URLs (browser open-redirect/XSS vector),
+    // and disallow `:` in non-fragment paths so obfuscated schemes (`javascript:`, `vbscript:`, `data:`) fail closed.
     if trimmed.starts_with("//") || trimmed.starts_with('\\') || trimmed.contains('\\') {
         return false;
     }
@@ -277,6 +286,7 @@ fn deduplicate_html_id(slug: &str, seen: &mut HashSet<String>) -> String {
     if slug.is_empty() {
         return String::new();
     }
+    // Guarantee deterministic unique HTML/XHTML `id` attributes so duplicate headings do not break anchor targets.
     if seen.insert(slug.to_string()) {
         return slug.to_string();
     }
@@ -597,6 +607,8 @@ pub fn html_to_markdown(html: &str) -> String {
 }
 
 fn strip_html_tag_ci(input: &str, tag: &str) -> String {
+    // Case-insensitively excise active/non-body blocks (`<script>`, `<style>`, `<noscript>`, `<head>`),
+    // verifying tag-name boundaries so prefix-sharing elements are not falsely stripped.
     let lower_tag = tag.to_ascii_lowercase();
     let open_needle = format!("<{lower_tag}");
     let close_needle = format!("</{lower_tag}>");

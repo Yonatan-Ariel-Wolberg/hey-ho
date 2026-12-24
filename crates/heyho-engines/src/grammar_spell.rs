@@ -1,34 +1,56 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **StyleGuard** — Pure-Rust Offline Spellchecker & Academic Prose Auditor.
+//! **StyleGuard** — Offline UK/US Spellchecker, Damerau-Levenshtein & Academic Prose Auditor.
 //!
-//! Zero external crates.io dependencies — built strictly on `heyho-core` and Rust `std`.
-//! Provides:
-//! - Curated embedded English + academic, statistical, clinical, and bioinformatics
-//!   dictionary with British (`UK`) and American (`US`) spelling modes plus custom
-//!   project vocabularies.
-//! - Exact Optimal String Alignment / Damerau-Levenshtein edit distance (`<= 2`)
-//!   producing deterministically ranked spelling suggestions.
-//! - Deterministic prose & readability diagnostics: passive-voice and passive-chain
-//!   detection, zombie-noun nominalisations with active-verb hints, AI-cliché & puffery
-//!   screening, weasel-word flagging, long-sentence wall detection (`> 40` words),
-//!   consecutive repeated-word detection, UK/US spelling consistency auditing, and
-//!   exact Flesch Reading Ease, Flesch-Kincaid Grade Level, and Gunning Fog indices.
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; 100% offline in-memory dictionary and deterministic prose rules with zero network requests, zero subprocesses, and Unicode-safe tokenization.
+//! - **Key Public APIs:** `SUPPORTED_ENGLISH_LOCALES`, `SpellingMode`, `StyleGuardConfig`, `SpellingSuggestion`, `SpellingFinding`, `ProseSeverity`, `ProseFinding`, `StyleGuardReport`, `damerau_levenshtein`, `UK_US_SPELLING_PAIRS`, `StyleGuardEngine`, `count_syllables`
+//!
+//! Combines an embedded academic/scientific 5-variant regional English (`en-GB` default, `en-US`,
+//! `en-IN`, `en-AU`, `en-ZA`) lexicon, Optimal String Alignment Damerau-Levenshtein suggestions
+//! (`distance <= 2`), passive-chain/zombie-noun/AI-cliche/weasel prose auditing, and Flesch
+//! Reading Ease, Flesch-Kincaid Grade, and Gunning Fog metrics.
 
 use heyho_core::json::JsonValue;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// Target English dialect for **StyleGuard** spelling verification.
+/// Supported regional English variants (`en-GB` UK English default, plus US, IN, AU, ZA).
+pub const SUPPORTED_ENGLISH_LOCALES: [&str; 5] = ["en-GB", "en-US", "en-IN", "en-AU", "en-ZA"];
+
+/// Target regional English dialect for **StyleGuard** spelling & lexical verification.
+/// Defaults to UK English (`SpellingMode::Uk` / `en-GB`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpellingMode {
+    /// UK English (`en-GB`, Default) — Commonwealth `-ise`/`-our`/`-re`/`-ogue`/`-ll-`.
     Uk,
+    /// American English (`en-US`) — `-ize`/`-or`/`-er`/`-og`/`-l-`.
     Us,
+    /// Indian English (`en-IN`) — Commonwealth conventions + Indian academic/institutional lexicon.
+    In,
+    /// Australian English (`en-AU`) — Commonwealth conventions + Australian lexicon (`program` permitted).
+    Au,
+    /// South African English (`en-ZA`) — Commonwealth conventions + South African academic/POPIA lexicon.
+    Za,
+}
+
+impl Default for SpellingMode {
+    fn default() -> Self {
+        Self::Uk
+    }
 }
 
 impl SpellingMode {
+    /// All 5 supported regional English dialect modes.
+    pub const ALL: [Self; 5] = [Self::Uk, Self::Us, Self::In, Self::Au, Self::Za];
+
     #[must_use]
     pub fn parse(s: &str) -> Self {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "us" | "en-us" | "en_us" | "american" => Self::Us,
+        match s.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+            "us" | "en-us" | "american" | "usa" => Self::Us,
+            "in" | "en-in" | "indian" | "india" => Self::In,
+            "au" | "en-au" | "australian" | "australia" => Self::Au,
+            "za" | "en-za" | "south-african" | "sa" => Self::Za,
             _ => Self::Uk,
         }
     }
@@ -38,7 +60,16 @@ impl SpellingMode {
         match self {
             Self::Uk => "en-GB",
             Self::Us => "en-US",
+            Self::In => "en-IN",
+            Self::Au => "en-AU",
+            Self::Za => "en-ZA",
         }
+    }
+
+    /// Returns `true` for Commonwealth English variants (`en-GB`, `en-IN`, `en-AU`, `en-ZA`).
+    #[must_use]
+    pub fn is_commonwealth(self) -> bool {
+        !matches!(self, Self::Us)
     }
 }
 
@@ -336,6 +367,8 @@ pub fn damerau_levenshtein(a: &str, b: &str) -> usize {
             let mut best = (dp[i - 1][j] + 1)
                 .min(dp[i][j - 1] + 1)
                 .min(dp[i - 1][j - 1] + cost);
+            // Adjacent transposition recurrence (Optimal String Alignment): swapping two
+            // neighbouring characters (e.g. `hte` -> `the`) costs 1 edit rather than 2.
             if i > 1 && j > 1 && av[i - 1] == bv[j - 2] && av[i - 2] == bv[j - 1] {
                 best = best.min(dp[i - 2][j - 2] + 1);
             }
@@ -374,9 +407,19 @@ pub const UK_US_SPELLING_PAIRS: &[(&str, &str)] = &[
     ("normalisation", "normalization"),
     ("visualise", "visualize"),
     ("visualised", "visualized"),
+    ("visualising", "visualizing"),
     ("visualisation", "visualization"),
     ("summarise", "summarize"),
     ("summarised", "summarized"),
+    ("summarising", "summarizing"),
+    ("customise", "customize"),
+    ("customised", "customized"),
+    ("customising", "customizing"),
+    ("customisation", "customization"),
+    ("humanise", "humanize"),
+    ("humanised", "humanized"),
+    ("humanising", "humanizing"),
+    ("humaniser", "humanizer"),
     ("generalise", "generalize"),
     ("generalised", "generalized"),
     ("generalisability", "generalizability"),
@@ -394,6 +437,7 @@ pub const UK_US_SPELLING_PAIRS: &[(&str, &str)] = &[
     ("recognised", "recognized"),
     ("organise", "organize"),
     ("organised", "organized"),
+    ("organising", "organizing"),
     ("organisation", "organization"),
     ("containerised", "containerized"),
     ("anonymised", "anonymized"),
@@ -418,7 +462,14 @@ pub const UK_US_SPELLING_PAIRS: &[(&str, &str)] = &[
     ("labelling", "labeling"),
     ("centre", "center"),
     ("centres", "centers"),
+    ("metre", "meter"),
+    ("metres", "meters"),
+    ("litre", "liter"),
+    ("litres", "liters"),
+    ("fibre", "fiber"),
+    ("fibres", "fibers"),
     ("programme", "program"),
+    ("acknowledgement", "acknowledgment"),
     ("catalogue", "catalog"),
     ("dialogues", "dialogs"),
     ("artefact", "artifact"),
@@ -432,6 +483,7 @@ pub const UK_US_SPELLING_PAIRS: &[(&str, &str)] = &[
     ("oedema", "edema"),
     ("grey", "gray"),
     ("defence", "defense"),
+    ("offence", "offense"),
     ("fulfil", "fulfill"),
     ("enrolment", "enrollment"),
     ("travelling", "traveling"),
@@ -463,7 +515,7 @@ can cancer candidate candidates cannot cap capability capable capacity capital c
 cases cast catalog category causal cause cell cells cellular central centroid century certain chain challenge chance \
 change changed channel chapter character characteristic charge chart check checked checklist chemical chemistry child \
 children choice choose chosen chromosome chromosomal chromosomes chronic circle circuit citation citations cite cited \
-claim claims class classic classification classified classifier classify clean clear clearly clinical clinician clip \
+claim claims class classic classification classified classifier classify clean clear clearance clearly clinical clinician clip \
 clone close closed closely cluster clustered clustering clusters code codebase coefficient cohorts cohort cold \
 collaborate collaboration collapse collapsed collect collected collection column columns combination combine combined \
 combiner come command comment commercial commit common communicate community compact comparable compare compared \
@@ -763,14 +815,40 @@ impl StyleGuardEngine {
                 uk_to_us.insert(uk.to_string(), us.to_string());
                 us_to_uk.insert(us.to_string(), uk.to_string());
             }
-            match config.mode {
-                SpellingMode::Uk => {
-                    dictionary.insert(uk.to_string());
-                }
-                SpellingMode::Us => {
-                    dictionary.insert(us.to_string());
-                }
+            if config.mode.is_commonwealth() {
+                dictionary.insert(uk.to_string());
+            } else {
+                dictionary.insert(us.to_string());
             }
+        }
+        // Variant-specific accepted regional vocabulary (keeps valid regional terms out of spelling false positives)
+        let regional_vocab: &[&str] = match config.mode {
+            SpellingMode::Uk => &[
+                "nhs", "ukri", "nihr", "gbp", "postcode", "postcodes", "gcse", "bursary",
+                "bursaries", "pavement", "tap",
+            ],
+            SpellingMode::Us => &[
+                "nih", "fda", "hipaa", "usd", "zipcode", "sidewalk", "faucet", "program",
+            ],
+            SpellingMode::In => &[
+                "lakh", "lakhs", "crore", "crores", "rupee", "rupees", "inr", "icmr", "aiims",
+                "dbt", "csir", "ugc", "naac", "nirf", "ayurveda", "ayurvedic", "panchayat",
+                "tehsil", "taluk", "aadhaar", "bharat", "prepone", "preponed", "felicitate",
+                "felicitation", "footpath", "tap",
+            ],
+            SpellingMode::Au => &[
+                "nhmrc", "csiro", "aud", "medicare", "outback", "bushfire", "bushfires",
+                "electorate", "postcode", "postcodes", "program", "footpath", "tap",
+            ],
+            SpellingMode::Za => &[
+                "popia", "hrec", "samrc", "nrf", "wits", "zar", "rand", "rands", "matric",
+                "bursary", "bursaries", "veld", "karoo", "fynbos", "ubuntu", "indaba",
+                "municipality", "provincial", "township", "townships", "cellphone", "pavement",
+                "tap",
+            ],
+        };
+        for &word in regional_vocab {
+            dictionary.insert(word.to_string());
         }
         for w in &config.custom_dictionary {
             let clean = w.trim().to_ascii_lowercase();
@@ -899,6 +977,8 @@ impl StyleGuardEngine {
         let first_char = lower.chars().next();
 
         let mut scored: Vec<(usize, usize, usize, String)> = Vec::new();
+        // Triangle-inequality length filter skips vocabulary entries differing by > 2 chars
+        // before running DP; sort ties by edit distance, matching initial char, length delta, lex.
         for cand in &self.sorted_vocab {
             let cand_len = cand.chars().count();
             if cand_len.abs_diff(target_len) > 2 {
@@ -961,6 +1041,52 @@ impl StyleGuardEngine {
                 }
             }
 
+            // Regional lexical phrase awareness per variant (en-GB, en-US, en-IN, en-AU, en-ZA).
+            let regional_phrases: &[(&str, &str)] = match self.config.mode {
+                SpellingMode::Uk => &[
+                    ("zip code", "postcode"),
+                    ("sidewalk", "pavement"),
+                    ("faucet", "tap"),
+                    ("cell phone", "mobile phone"),
+                ],
+                SpellingMode::Us => &[
+                    ("postcode", "ZIP code"),
+                    ("pin code", "ZIP code"),
+                ],
+                SpellingMode::In => &[
+                    ("zip code", "PIN code"),
+                    ("sidewalk", "footpath"),
+                    ("faucet", "tap"),
+                    ("cell phone", "mobile phone"),
+                ],
+                SpellingMode::Au => &[
+                    ("zip code", "postcode"),
+                    ("sidewalk", "footpath"),
+                    ("faucet", "tap"),
+                    ("cell phone", "mobile phone"),
+                ],
+                SpellingMode::Za => &[
+                    ("zip code", "postal code"),
+                    ("sidewalk", "pavement"),
+                    ("faucet", "tap"),
+                ],
+            };
+            for &(avoid_phrase, prefer_phrase) in regional_phrases {
+                if contains_phrase(&lower_line, avoid_phrase) {
+                    prose_findings.push(ProseFinding {
+                        category: "regional_lexicon".into(),
+                        severity: ProseSeverity::Info,
+                        line: line_no,
+                        excerpt: avoid_phrase.to_string(),
+                        message: format!(
+                            "Regional lexical variant '{avoid_phrase}' detected under {} mode.",
+                            self.config.mode.as_str()
+                        ),
+                        suggestion: Some(format!("Prefer '{prefer_phrase}' for {}.", self.config.mode.as_str())),
+                    });
+                }
+            }
+
             for token in extract_word_tokens(raw_line) {
                 word_count += 1;
                 let lower = token.to_ascii_lowercase();
@@ -987,7 +1113,7 @@ impl StyleGuardEngine {
                 }
                 prev_word = Some(lower.clone());
 
-                // 2. UK / US dialect tracking & target-mode enforcement.
+                // 2. Regional English dialect tracking & target-mode enforcement (en-GB/IN/AU/ZA vs en-US).
                 if let Some(us_equiv) = self.uk_to_us.get(&lower) {
                     seen_uk_words.insert(lower.clone());
                     if self.config.mode == SpellingMode::Us {
@@ -998,25 +1124,32 @@ impl StyleGuardEngine {
                             line: line_no,
                             excerpt: token.clone(),
                             message: format!(
-                                "UK spelling '{token}' found under US mode (expected '{us_equiv}')."
+                                "Commonwealth spelling '{token}' found under {} mode (expected '{us_equiv}').",
+                                self.config.mode.as_str()
                             ),
                             suggestion: Some(us_equiv.clone()),
                         });
                     }
                 } else if let Some(uk_equiv) = self.us_to_uk.get(&lower) {
-                    seen_us_words.insert(lower.clone());
-                    if self.config.mode == SpellingMode::Uk {
-                        dialect_mismatch_count += 1;
-                        prose_findings.push(ProseFinding {
-                            category: "spelling_dialect".into(),
-                            severity: ProseSeverity::Warning,
-                            line: line_no,
-                            excerpt: token.clone(),
-                            message: format!(
-                                "US spelling '{token}' found under UK mode (expected '{uk_equiv}')."
-                            ),
-                            suggestion: Some(uk_equiv.clone()),
-                        });
+                    // Australian English (Macquarie) accepts "program" alongside "programme".
+                    if self.config.mode == SpellingMode::Au && lower == "program" {
+                        // Accepted Australian convention
+                    } else {
+                        seen_us_words.insert(lower.clone());
+                        if self.config.mode.is_commonwealth() {
+                            dialect_mismatch_count += 1;
+                            prose_findings.push(ProseFinding {
+                                category: "spelling_dialect".into(),
+                                severity: ProseSeverity::Warning,
+                                line: line_no,
+                                excerpt: token.clone(),
+                                message: format!(
+                                    "US spelling '{token}' found under {} mode (expected '{uk_equiv}').",
+                                    self.config.mode.as_str()
+                                ),
+                                suggestion: Some(uk_equiv.clone()),
+                            });
+                        }
                     }
                 }
 
@@ -1129,6 +1262,8 @@ impl StyleGuardEngine {
                     message: format!("Passive construction detected ({clause_hits} clause(s))."),
                     suggestion: Some("Prefer an active subject-verb construction where appropriate.".into()),
                 });
+                // Escalate passive voice to a `passive_chain` warning when either multiple
+                // passive clauses occur in one sentence or >= 2 consecutive sentences are passive.
                 if clause_hits >= 2 || consecutive_passive_sentences >= 2 {
                     passive_chain_count += 1;
                     prose_findings.push(ProseFinding {
@@ -1251,6 +1386,8 @@ fn strip_inline_latex_and_urls(line: &str) -> String {
                 i += 1;
             }
             let cmd: String = chars[cmd_start..i].iter().collect();
+            // Consume brace-delimited arguments of citation/ref/URL LaTeX commands so citekeys
+            // and internal labels are not falsely flagged as misspelled English words.
             if matches!(
                 cmd.as_str(),
                 "cite" | "citep" | "citet" | "parencite" | "textcite" | "ref" | "eqref" | "label"
@@ -1547,5 +1684,55 @@ We analyzed the pediatric samples while optimising the colour palette.";
         let report = engine.audit("We analyzed the pediatric cohort using catboostx and optimized calibration.");
         assert_eq!(report.dialect_mismatch_count, 0);
         assert!(report.spelling_findings.is_empty());
+    }
+
+    #[test]
+    fn styleguard_supports_all_five_regional_english_variants_with_uk_default() {
+        assert_eq!(StyleGuardConfig::default().mode, SpellingMode::Uk);
+        assert_eq!(SpellingMode::Uk.as_str(), "en-GB");
+        assert_eq!(SpellingMode::parse("en-US"), SpellingMode::Us);
+        assert_eq!(SpellingMode::parse("en-IN"), SpellingMode::In);
+        assert_eq!(SpellingMode::parse("en-AU"), SpellingMode::Au);
+        assert_eq!(SpellingMode::parse("en-ZA"), SpellingMode::Za);
+
+        // en-IN accepts Indian institutional/numeric vocabulary while enforcing Commonwealth spelling
+        let in_engine = StyleGuardEngine::new(StyleGuardConfig {
+            mode: SpellingMode::In,
+            ..StyleGuardConfig::default()
+        });
+        assert!(in_engine.is_known_word("lakh"));
+        assert!(in_engine.is_known_word("crore"));
+        assert!(in_engine.is_known_word("rupee"));
+        let in_rep = in_engine.audit("The ICMR cohort analysed 2 lakh samples to optimise colour and summarize data with a zip code.");
+        assert_eq!(in_rep.dialect_mismatch_count, 1); // summarize -> summarise
+        assert!(in_rep
+            .prose_findings
+            .iter()
+            .any(|f| f.category == "regional_lexicon" && f.suggestion.as_deref().is_some_and(|s| s.contains("PIN code"))));
+
+        // en-AU permits "program" while still flagging US "color" / "customize"
+        let au_engine = StyleGuardEngine::new(StyleGuardConfig {
+            mode: SpellingMode::Au,
+            ..StyleGuardConfig::default()
+        });
+        assert!(au_engine.is_known_word("bushfire"));
+        let au_rep = au_engine.audit("The CSIRO screening program will customize the color centre.");
+        assert_eq!(au_rep.dialect_mismatch_count, 2); // customize + color (NOT program!)
+
+        // en-ZA accepts South African academic/POPIA vocabulary and enforces Commonwealth orthography
+        let za_engine = StyleGuardEngine::new(StyleGuardConfig {
+            mode: SpellingMode::Za,
+            ..StyleGuardConfig::default()
+        });
+        assert!(za_engine.is_known_word("popia"));
+        assert!(za_engine.is_known_word("bursary"));
+        assert!(za_engine.is_known_word("veld"));
+        let za_rep = za_engine.audit("Under POPIA and HREC clearance, the bursary cohort analysed paediatric colour and a zip code.");
+        assert_eq!(za_rep.dialect_mismatch_count, 0);
+        assert!(za_rep.spelling_findings.is_empty());
+        assert!(za_rep
+            .prose_findings
+            .iter()
+            .any(|f| f.category == "regional_lexicon" && f.suggestion.as_deref().is_some_and(|s| s.contains("postal code"))));
     }
 }

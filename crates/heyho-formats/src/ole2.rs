@@ -1,15 +1,12 @@
-//! `PolyMorph` Pure-Rust MS-CFB OLE2 `.doc`/`.dot` Reader (`[MS-CFB]` v3/v4 + `[MS-DOC]` FIB/PlcPcd).
+//! **PolyMorph** — Hardened MS-CFB OLE2 `.doc` / `.dot` container and `[MS-DOC]` text reader.
 //!
-//! Zero external crates.io dependencies — built strictly on `heyho-core` and Rust `std`.
-//! Dual-licensed `MIT OR Apache-2.0`.
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strict MS-CFB v3 (512 B) / v4 (4096 B) header & sector-offset validation; `HashSet<u32>` cycle guards on DIFAT, FAT, and MiniFAT chains; hard `32 MiB` memory ceiling (`MAX_OLE2_MEMORY_BYTES`); fail-closed `SecurityViolation` on encrypted containers (`fEncrypted`, `fObfuscated`, `EncryptedPackage`, `EncryptionInfo`)
+//! - **Key Public APIs:** `OLE2_MAGIC`, `MAX_OLE2_MEMORY_BYTES`, `MAXREGSECT`, `DIFSECT`, `FATSECT`, `ENDOFCHAIN`, `FREESECT`, `OBJ_UNKNOWN`, `OBJ_STORAGE`, `OBJ_STREAM`, `OBJ_ROOT`, `CfbHeader`, `DirectoryEntry`, `WordFibInfo`, `Ole2CompoundFile`, `parse_word_fib`, `extract_ole2_word_text`, `decode_cp1252`, `cp1252_byte_to_char`
 //!
-//! Security & hardening guarantees:
-//! - `#![forbid(unsafe_code)]` (crate-wide)
-//! - Strict MS-CFB v3 (512-byte sectors) and v4 (4096-byte sectors) header validation
-//! - Strict cycle detection (`HashSet<u32>`) on DIFAT, FAT, and MiniFAT chains
-//! - Hard `32 MiB` memory ceiling on all sector chains, FAT/MiniFAT tables, MiniStream, and stream reads
-//! - Fail-closed `HeyHoError::SecurityViolation` on encrypted Word files (`fEncrypted`, `fObfuscated`,
-//!   `EncryptedPackage`, `EncryptionInfo`)
+//! Reads legacy binary `.doc`/`.dot` compound files without external libraries, decoding `[MS-CFB]` DIFAT/FAT/Directory/MiniFAT/MiniStream structures and `[MS-DOC]` `Fib`/`Clx`/`PlcPcd` piece tables across compressed 8-bit CP1252 and 16-bit UTF-16LE runs.
 
 use heyho_core::error::{HeyHoError, Result};
 use std::collections::HashSet;
@@ -115,6 +112,7 @@ impl<'a> Ole2CompoundFile<'a> {
 
         let sector_shift = read_u16_le(data, 30)?;
         let mini_sector_shift = read_u16_le(data, 32)?;
+        // `[MS-CFB]` §2.2 mandates exactly 512 B sectors (`2^9`) for v3 and 4096 B sectors (`2^12`) for v4.
         let sector_size: usize = match (major_version, sector_shift) {
             (3, 9) => 512,
             (4, 12) => 4096,
@@ -189,7 +187,8 @@ impl<'a> Ole2CompoundFile<'a> {
             }
         }
 
-        // Follow external DIFAT sectors if present (strict cycle detection!)
+        // Follow external DIFAT sectors if present: each DIFAT sector holds `(sector_size / 4) - 1`
+        // FAT sector IDs followed by a trailing next-DIFAT pointer; guard against loops via `visited_difat`.
         if first_difat_sector != ENDOFCHAIN && first_difat_sector != FREESECT {
             let mut visited_difat = HashSet::new();
             let mut cur_difat = first_difat_sector;
@@ -374,6 +373,8 @@ impl<'a> Ole2CompoundFile<'a> {
         }
 
         let want = entry.stream_size as usize;
+        // Per `[MS-CFB]` §2.1, streams strictly smaller than `mini_stream_cutoff` (typically 4096 B)
+        // live in 64-byte MiniSectors inside the Root Entry MiniStream; larger streams use regular FAT sectors.
         let mut raw = if entry.stream_size < u64::from(self.header.mini_stream_cutoff) {
             self.read_minifat_chain(entry.start_sector, MAX_OLE2_MEMORY_BYTES)?
         } else {
@@ -500,6 +501,8 @@ impl<'a> Ole2CompoundFile<'a> {
 }
 
 fn sector_slice_raw(data: &[u8], sector_size: usize, sector_id: u32) -> Result<&[u8]> {
+    // `[MS-CFB]` §2.1 sector addressing: sector 0 immediately follows the header sector, so
+    // `byte_offset = (sector_id + 1) * sector_size` computed via checked arithmetic against overflow.
     let idx = (sector_id as u64)
         .checked_add(1)
         .ok_or_else(|| HeyHoError::InvalidFormat("sector ID overflow".into()))?;
@@ -567,6 +570,8 @@ pub fn parse_word_fib(word_doc: &[u8]) -> Result<WordFibInfo> {
         )));
     }
     let n_fib = read_u16_le(word_doc, 2)?;
+    // `[MS-DOC]` FibBase bitflags at offset 10: bit 0 (`fDot`), bit 8 (`fEncrypted`),
+    // bit 9 (`fWhichTblStm`: 0 -> `0Table`, 1 -> `1Table`), bit 15 (`fObfuscated`).
     let flags = read_u16_le(word_doc, 10)?;
     let is_template = (flags & 0x0001) != 0;
     let is_encrypted = (flags & 0x0100) != 0;
@@ -804,7 +809,9 @@ fn parse_clx_piece_table(
             ));
         }
 
-        // Pcd layout: [0..2] flags, [2..6] FcCompressed, [6..8] Prm
+        // Pcd layout: [0..2] flags, [2..6] FcCompressed, [6..8] Prm.
+        // `[MS-DOC]` §2.8.35: bit 30 (`0x4000_0000`) marks 8-bit CP1252 compressed text stored at
+        // byte offset `(fc & 0x3FFF_FFFF) / 2`; clear bit 30 marks 16-bit UTF-16LE at offset `fc`.
         let pcd_off = pcd_array_start + i * 8;
         let fc_compressed = read_u32_le(plc, pcd_off + 2)?;
         let is_compressed = (fc_compressed & 0x4000_0000) != 0;
@@ -972,6 +979,8 @@ fn clean_word_control_chars(raw: &str) -> String {
         Result,
     }
 
+    // Field state stack tracks nested `[MS-DOC]` field delimiters (`0x13` begin instruction,
+    // `0x14` separator to visible result, `0x15` end field) so hidden instructions never leak into prose.
     let mut out = String::with_capacity(raw.len());
     let mut field_stack: Vec<FieldPhase> = Vec::new();
     let mut chars = raw.chars().peekable();

@@ -1,12 +1,12 @@
-//! Pure-Rust Dual-Engine Parity & OpenXML Auditor.
+//! **Folio Canvas** — Dual-engine parity and `.docx` OOXML structural auditor.
 //!
-//! Verifies:
-//! - Hardened ZIP structural & CRC-32 integrity.
-//! - Required OOXML parts present (`[Content_Types].xml`, `_rels/.rels`, `word/document.xml`, `word/styles.xml`).
-//! - Well-formed XML across every `.xml` and `.rels` part + internal relationship target existence.
-//! - Zero raw LaTeX leaks in body prose (excluding fenced code blocks and math blocks).
-//! - Per-table Booktabs DXA integrity (`tblW`, `tblGrid`, `tblHeader`, `cantSplit`).
-//! - Word-count ratio, heading-count parity, and table-count parity against reference Markdown.
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strictly read-only in-memory auditing through hardened `ZipReader` and `validate_well_formed_xml` with zero filesystem mutation
+//! - **Key Public APIs:** `AuditIssue`, `AuditReport`, `audit_docx`
+//!
+//! Audits `.docx` archives for ZIP/CRC-32 integrity, mandatory OOXML parts, well-formed XML, internal relationship targets, zero raw-LaTeX prose leaks, per-table Booktabs DXA pagination flags (`<w:tblW>`, `<w:tblGrid>`, `<w:tblHeader/>`, `<w:cantSplit/>`), and Markdown reference parity.
 
 use crate::docx::import_docx_bytes;
 use crate::find_matching_xml_close;
@@ -185,6 +185,7 @@ pub fn audit_docx(docx_bytes: &[u8], reference_markdown: Option<&str>) -> AuditR
     }
 
     // Verify internal relationship targets in word/_rels/document.xml.rels exist in the ZIP
+    // (skip External hyperlink targets and resolve relative paths under `word/`).
     if let Ok(rels_xml) = reader.read_text("word/_rels/document.xml.rels") {
         let mut rpos = 0usize;
         while let Some(rel) = rels_xml[rpos..].find("<Relationship ") {
@@ -308,6 +309,7 @@ pub fn audit_docx(docx_bytes: &[u8], reference_markdown: Option<&str>) -> AuditR
         let ref_doc = parse_markdown(ref_md);
         let ref_words = ref_doc.word_count();
         word_count_reference = Some(ref_words);
+        // Guard 0-word reference against division-by-zero while flagging unexpected non-empty docx drift.
         if ref_words == 0 && word_count_docx > 0 {
             word_ratio = f64::INFINITY;
             issues.push(AuditIssue {
@@ -318,6 +320,7 @@ pub fn audit_docx(docx_bytes: &[u8], reference_markdown: Option<&str>) -> AuditR
                 ),
             });
         } else if ref_words > 0 {
+            // Allow +-20-25% tokenization variance across formats while catching dropped/duplicated sections.
             word_ratio = word_count_docx as f64 / ref_words as f64;
             if !(0.80..=1.25).contains(&word_ratio) {
                 issues.push(AuditIssue {
@@ -367,6 +370,8 @@ pub fn audit_docx(docx_bytes: &[u8], reference_markdown: Option<&str>) -> AuditR
 }
 
 fn extract_top_level_tables(doc_xml: &str) -> Vec<&str> {
+    // Use depth-aware matching so nested `<w:tbl>` elements inside table cells do not split
+    // or double-count the enclosing top-level Booktabs table.
     let mut out = Vec::new();
     let mut pos = 0usize;
     while let Some(rel) = doc_xml[pos..].find("<w:tbl") {

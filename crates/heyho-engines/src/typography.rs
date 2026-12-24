@@ -1,7 +1,17 @@
-//! Pure-Rust SIL OFL 1.1 Commercial-Safe Font Picker, Full 8-72 pt Font Size Scale,
-//! 40 Code-Syntax Languages + Lightweight Offline Syntax Highlighter, and
-//! 535-Symbol 15-Category Cross-Editor Symbol Catalog (including Hebrew Letters,
-//! Niqqud Vowelisation, and Rashi Script).
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **Folio Canvas** / **Typeset Studio** / **InkFlow** — 28 SIL OFL Fonts, 8–72 pt Scale, 40-Language Highlighter & 508-Symbol Catalog.
+//!
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; zero web-font CDNs or system font installation required; strict `xml_escape` XSS protection on all highlighted `<span>` and OOXML `<w:r>` outputs; full 10-metacharacter TeX escaping on `\rashi{...}` formatting.
+//! - **Key Public APIs:** `CODE_BLOCK_FONT_SIZE_PT`, `CODE_BLOCK_LINE_HEIGHT`, `FONT_SIZES_PT`, `validate_font_size_pt`, `FontEntry`, `FONT_CATALOG`, `BundledHebrewFont`, `BUNDLED_HEBREW_SCRIPT_FONTS`, `CODE_LANGUAGES`, `highlight_code_html`, `SymbolEntry`, `SYMBOL_CATEGORIES`, `format_hebrew_script_html_span`, `format_hebrew_script_docx_run_xml`, `format_rashi_latex`, `format_rashi_html`, `format_rashi_ooxml_run`, `symbol_catalog`, `search_symbols`, `typography_catalog_to_json`
+//!
+//! Centralizes the 28-entry commercial-safe font catalog (including 5 SIL OFL Hebrew fonts:
+//! `Noto Rashi Hebrew`, `Gveret Levin` Cursive Ktav Yad, `Solitreo` Sephardic Cursive,
+//! `Noto Serif Hebrew`, and `Frank Ruhl Libre`), 19-step 8–72 pt scale, 40-language offline HTML
+//! syntax highlighter, RTL Hebrew script LaTeX/HTML/OOXML formatters, and 508-symbol 14-category
+//! cross-editor picker.
 
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::json::JsonValue;
@@ -40,8 +50,54 @@ pub struct FontEntry {
     pub is_office_alias: bool,
 }
 
-/// Expanded SIL OFL 1.1 commercial-safe Font Catalog (including Hebrew & Rashi Script) + Office system-ref aliases.
-pub const FONT_CATALOG: [FontEntry; 26] = [
+/// Metadata for bundled offline SIL OFL 1.1 Hebrew script fonts (`Noto Rashi Hebrew`,
+/// `Gveret Levin` Cursive Ktav Yad, and `Solitreo` Sephardic Cursive).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BundledHebrewFont {
+    pub name: &'static str,
+    pub style_label: &'static str,
+    pub css_class: &'static str,
+    pub css_stack: &'static str,
+    pub license: &'static str,
+    pub woff_file: &'static str,
+    pub ttf_file: &'static str,
+}
+
+/// All 3 bundled offline SIL OFL 1.1 Hebrew script fonts (`Rashi Script`, `Cursive Hebrew (Ktav Yad)`,
+/// and `Sephardic Cursive Hebrew (Solitreo)`).
+pub const BUNDLED_HEBREW_SCRIPT_FONTS: [BundledHebrewFont; 3] = [
+    BundledHebrewFont {
+        name: "Noto Rashi Hebrew",
+        style_label: "Rashi Script",
+        css_class: "rashi-hebrew",
+        css_stack: "'Noto Rashi Hebrew','Rashi',serif",
+        license: "SIL OFL 1.1",
+        woff_file: "NotoRashiHebrew-Regular.woff",
+        ttf_file: "NotoRashiHebrew-Regular.ttf",
+    },
+    BundledHebrewFont {
+        name: "Gveret Levin",
+        style_label: "Cursive Hebrew (Ktav Yad)",
+        css_class: "ktav-hebrew",
+        css_stack: "'Gveret Levin','Cursive Hebrew',cursive",
+        license: "SIL OFL 1.1",
+        woff_file: "GveretLevin-Regular.woff",
+        ttf_file: "GveretLevin-Regular.ttf",
+    },
+    BundledHebrewFont {
+        name: "Solitreo",
+        style_label: "Sephardic Cursive Hebrew (Solitreo)",
+        css_class: "solitreo-hebrew",
+        css_stack: "'Solitreo','Sephardic Cursive Hebrew',cursive",
+        license: "SIL OFL 1.1",
+        woff_file: "Solitreo-Regular.woff",
+        ttf_file: "Solitreo-Regular.ttf",
+    },
+];
+
+/// Expanded SIL OFL 1.1 commercial-safe Font Catalog (including Hebrew Rashi Script, Cursive
+/// Hebrew Ktav Yad `Gveret Levin`, and Sephardic Cursive `Solitreo`) + Office system-ref aliases.
+pub const FONT_CATALOG: [FontEntry; 28] = [
     // SIL OFL 1.1 / Apache-2.0 open publication fonts
     FontEntry { name: "Carlito", category: "sans", license: "SIL OFL 1.1", css_stack: "'Carlito', 'Calibri', sans-serif", latex_font: "carlito", is_office_alias: false },
     FontEntry { name: "Caladea", category: "serif", license: "SIL OFL 1.1", css_stack: "'Caladea', 'Cambria', Georgia, serif", latex_font: "caladea", is_office_alias: false },
@@ -61,8 +117,10 @@ pub const FONT_CATALOG: [FontEntry; 26] = [
     FontEntry { name: "Source Code Pro", category: "mono", license: "SIL OFL 1.1", css_stack: "'Source Code Pro', ui-monospace, monospace", latex_font: "Source Code Pro", is_office_alias: false },
     FontEntry { name: "Noto Sans", category: "sans", license: "SIL OFL 1.1", css_stack: "'Noto Sans', sans-serif", latex_font: "Noto Sans", is_office_alias: false },
     FontEntry { name: "Noto Serif", category: "serif", license: "SIL OFL 1.1", css_stack: "'Noto Serif', serif", latex_font: "Noto Serif", is_office_alias: false },
-    // SIL OFL 1.1 Hebrew & Rashi Script publication fonts
+    // SIL OFL 1.1 Hebrew, Rashi Script & Cursive (Ktav Yad / Solitreo) publication fonts
     FontEntry { name: "Noto Rashi Hebrew", category: "hebrew-rashi", license: "SIL OFL 1.1", css_stack: "'Noto Rashi Hebrew', 'Rashi', serif", latex_font: "Noto Rashi Hebrew", is_office_alias: false },
+    FontEntry { name: "Gveret Levin", category: "hebrew-cursive", license: "SIL OFL 1.1", css_stack: "'Gveret Levin', 'Cursive Hebrew', cursive", latex_font: "Gveret Levin", is_office_alias: false },
+    FontEntry { name: "Solitreo", category: "hebrew-solitreo", license: "SIL OFL 1.1", css_stack: "'Solitreo', 'Sephardic Cursive Hebrew', cursive", latex_font: "Solitreo", is_office_alias: false },
     FontEntry { name: "Noto Serif Hebrew", category: "hebrew-serif", license: "SIL OFL 1.1", css_stack: "'Noto Serif Hebrew', 'Frank Ruhl Libre', serif", latex_font: "Noto Serif Hebrew", is_office_alias: false },
     FontEntry { name: "Frank Ruhl Libre", category: "hebrew-serif", license: "SIL OFL 1.1", css_stack: "'Frank Ruhl Libre', 'Noto Serif Hebrew', serif", latex_font: "Frank Ruhl Libre", is_office_alias: false },
     // Office system-reference aliases
@@ -141,6 +199,9 @@ pub fn highlight_code_html(code: &str, lang: &str) -> String {
         let bytes = line.as_bytes();
         while i < bytes.len() {
             let b = bytes[i];
+            // Disambiguate single quotes: in Rust, only match char literals (`'a'`, `'\n'`)
+            // so lifetimes (`'a`, `'static`) never swallow code; elsewhere require a closing
+            // quote on the same line so English apostrophes in comments/text stay isolated.
             let is_single_quote_string = if b == b'\'' {
                 if l == "rust" {
                     // Only treat single quotes as char literals in Rust (e.g. 'a', '\n'), not lifetimes ('a, 'static)
@@ -226,7 +287,7 @@ pub fn highlight_code_html(code: &str, lang: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// 535-Symbol 15-Category Cross-Editor Symbol Picker & Rashi Script Formatters
+// 508-Symbol 14-Category Cross-Editor Symbol Picker & Hebrew Script Formatters
 // ---------------------------------------------------------------------------
 
 /// One symbol entry usable in Markdown/Word (Unicode) and LaTeX (`latex`).
@@ -238,8 +299,8 @@ pub struct SymbolEntry {
     pub category: &'static str,
 }
 
-/// The 15 canonical Cross-Editor Symbol Picker categories.
-pub const SYMBOL_CATEGORIES: [&str; 15] = [
+/// The 14 canonical Cross-Editor Symbol Picker categories (12 core + 2 Hebrew categories).
+pub const SYMBOL_CATEGORIES: [&str; 14] = [
     "Greek Lower/Upper",
     "Operators",
     "Relations",
@@ -254,12 +315,57 @@ pub const SYMBOL_CATEGORIES: [&str; 15] = [
     "Super/Subscripts & Fractions",
     "Hebrew Letters & Punctuation",
     "Hebrew Vowelisation (Niqqud & Vocalised)",
-    "Hebrew Rashi Script (27 Letters)",
 ];
+
+fn resolve_bundled_hebrew_font(script_or_font: &str) -> &'static BundledHebrewFont {
+    match script_or_font.trim().to_ascii_lowercase().as_str() {
+        "gveret levin"
+        | "gveret_levin"
+        | "gveret-levin"
+        | "ktav"
+        | "ktav yad"
+        | "cursive"
+        | "cursive hebrew"
+        | "hebrew-cursive" => &BUNDLED_HEBREW_SCRIPT_FONTS[1],
+        "solitreo"
+        | "sephardic"
+        | "sephardic cursive"
+        | "sephardic cursive hebrew"
+        | "hebrew-solitreo" => &BUNDLED_HEBREW_SCRIPT_FONTS[2],
+        _ => &BUNDLED_HEBREW_SCRIPT_FONTS[0],
+    }
+}
+
+/// Wraps Hebrew text in an XSS-safe RTL HTML `<span>` styled with a bundled SIL OFL 1.1 Hebrew
+/// script font (`"Noto Rashi Hebrew"` / `"rashi"`, `"Gveret Levin"` / `"ktav"`, or `"Solitreo"`).
+#[must_use]
+pub fn format_hebrew_script_html_span(text: &str, font: &str) -> String {
+    let spec = resolve_bundled_hebrew_font(font);
+    format!(
+        "<span class=\"{}\" style=\"font-family:{}\" dir=\"rtl\">{}</span>",
+        spec.css_class,
+        spec.css_stack,
+        xml_escape(text)
+    )
+}
+
+/// Wraps Hebrew text in an XML-safe OOXML WordprocessingML `<w:r>` run styled with a bundled
+/// SIL OFL 1.1 Hebrew script font (`w:cs`, `<w:rtl/>`, and `he-IL` bidi metadata).
+#[must_use]
+pub fn format_hebrew_script_docx_run_xml(text: &str, font: &str) -> String {
+    let spec = resolve_bundled_hebrew_font(font);
+    format!(
+        "<w:r><w:rPr><w:rFonts w:cs=\"{0}\" w:ascii=\"{0}\" w:hAnsi=\"{0}\"/><w:rtl/><w:lang w:bidi=\"he-IL\"/></w:rPr><w:t xml:space=\"preserve\">{1}</w:t></w:r>",
+        spec.name,
+        xml_escape(text)
+    )
+}
 
 /// Formats Hebrew text as a LaTeX `\rashi{...}` command (escaping TeX metacharacters safely).
 #[must_use]
 pub fn format_rashi_latex(text: &str) -> String {
+    // Escape all 10 LaTeX metacharacters before wrapping inside `\rashi{...}` so untrusted
+    // Hebrew/commentary strings cannot break out of braces or inject arbitrary TeX commands.
     let mut escaped = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
@@ -282,22 +388,16 @@ pub fn format_rashi_latex(text: &str) -> String {
 /// Wraps Hebrew text in an XSS-safe RTL Rashi-script HTML `<span>` using SIL OFL `Noto Rashi Hebrew`.
 #[must_use]
 pub fn format_rashi_html(text: &str) -> String {
-    format!(
-        "<span class=\"rashi-hebrew\" style=\"font-family:'Noto Rashi Hebrew','Rashi',serif\" dir=\"rtl\">{}</span>",
-        xml_escape(text)
-    )
+    format_hebrew_script_html_span(text, "Noto Rashi Hebrew")
 }
 
 /// Wraps Hebrew text in an XML-safe OOXML WordprocessingML `<w:r>` run styled with SIL OFL `Noto Rashi Hebrew` and `<w:rtl/>`.
 #[must_use]
 pub fn format_rashi_ooxml_run(text: &str) -> String {
-    format!(
-        "<w:r><w:rPr><w:rFonts w:cs=\"Noto Rashi Hebrew\" w:ascii=\"Noto Rashi Hebrew\" w:hAnsi=\"Noto Rashi Hebrew\"/><w:rtl/><w:lang w:bidi=\"he-IL\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
-        xml_escape(text)
-    )
+    format_hebrew_script_docx_run_xml(text, "Noto Rashi Hebrew")
 }
 
-/// Full 535-entry 15-Category Cross-Editor Symbol Catalog.
+/// Full 508-entry 14-Category Cross-Editor Symbol Catalog.
 #[must_use]
 pub fn symbol_catalog() -> &'static [SymbolEntry] {
     SYMBOL_ENTRIES
@@ -368,6 +468,25 @@ pub fn typography_catalog_to_json() -> JsonValue {
                     m.insert("css_stack".into(), JsonValue::String(f.css_stack.into()));
                     m.insert("latex_font".into(), JsonValue::String(f.latex_font.into()));
                     m.insert("is_office_alias".into(), JsonValue::Bool(f.is_office_alias));
+                    JsonValue::Object(m)
+                })
+                .collect(),
+        ),
+    );
+    root.insert(
+        "hebrew_script_fonts".into(),
+        JsonValue::Array(
+            BUNDLED_HEBREW_SCRIPT_FONTS
+                .iter()
+                .map(|f| {
+                    let mut m = BTreeMap::new();
+                    m.insert("name".into(), JsonValue::String(f.name.into()));
+                    m.insert("style_label".into(), JsonValue::String(f.style_label.into()));
+                    m.insert("css_class".into(), JsonValue::String(f.css_class.into()));
+                    m.insert("css_stack".into(), JsonValue::String(f.css_stack.into()));
+                    m.insert("license".into(), JsonValue::String(f.license.into()));
+                    m.insert("woff_file".into(), JsonValue::String(f.woff_file.into()));
+                    m.insert("ttf_file".into(), JsonValue::String(f.ttf_file.into()));
                     JsonValue::Object(m)
                 })
                 .collect(),
@@ -944,34 +1063,6 @@ const SYMBOL_ENTRIES: &[SymbolEntry] = &[
     sym!("\u{05D1}\u{05B0}\u{05BC}", "\\texthebrew{\u{05D1}\u{05B0}\u{05BC}}", "Bet Dagesh Shva (בית דגושה שווא, prefix be-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
     sym!("\u{05DB}\u{05B0}\u{05BC}", "\\texthebrew{\u{05DB}\u{05B0}\u{05BC}}", "Kaf Dagesh Shva (כף דגושה שווא, prefix ke-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
     sym!("\u{05E9}\u{05B6}\u{05C1}", "\\texthebrew{\u{05E9}\u{05B6}\u{05C1}}", "Shin Segol (שין סגול, relative prefix she-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    // 15. Hebrew Rashi Script (27 Letters: 22 letters + 5 Sofit finals, Noto Rashi Hebrew)
-    sym!("\u{05D0}", "\\rashi{\u{05D0}}", "Rashi Alef / Aleph (רש״י אלף)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05D1}", "\\rashi{\u{05D1}}", "Rashi Bet / Vet (רש״י בית)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05D2}", "\\rashi{\u{05D2}}", "Rashi Gimel (רש״י גימל)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05D3}", "\\rashi{\u{05D3}}", "Rashi Dalet (רש״י דלת)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05D4}", "\\rashi{\u{05D4}}", "Rashi He / Hey (רש״י הא)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05D5}", "\\rashi{\u{05D5}}", "Rashi Vav / Waw (רש״י וו)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05D6}", "\\rashi{\u{05D6}}", "Rashi Zayin (רש״י זין)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05D7}", "\\rashi{\u{05D7}}", "Rashi Chet / Het (רש״י חית)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05D8}", "\\rashi{\u{05D8}}", "Rashi Tet (רש״י טית)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05D9}", "\\rashi{\u{05D9}}", "Rashi Yod / Yud (רש״י יוד)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05DB}", "\\rashi{\u{05DB}}", "Rashi Kaf / Khaf (רש״י כף)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05DC}", "\\rashi{\u{05DC}}", "Rashi Lamed (רש״י למד)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05DE}", "\\rashi{\u{05DE}}", "Rashi Mem (רש״י מם)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05E0}", "\\rashi{\u{05E0}}", "Rashi Nun (רש״י נון)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05E1}", "\\rashi{\u{05E1}}", "Rashi Samekh / Samech (רש״י סמך)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05E2}", "\\rashi{\u{05E2}}", "Rashi Ayin (רש״י עין)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05E4}", "\\rashi{\u{05E4}}", "Rashi Pe / Fe (רש״י פא)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05E6}", "\\rashi{\u{05E6}}", "Rashi Tsadi / Tzadi (רש״י צדי)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05E7}", "\\rashi{\u{05E7}}", "Rashi Qof / Kuf (רש״י קוף)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05E8}", "\\rashi{\u{05E8}}", "Rashi Resh (רש״י ריש)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05E9}", "\\rashi{\u{05E9}}", "Rashi Shin / Sin (רש״י שין)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05EA}", "\\rashi{\u{05EA}}", "Rashi Tav / Taf (רש״י תו)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05DA}", "\\rashi{\u{05DA}}", "Rashi Kaf Sofit / Final Kaf (רש״י כף סופית)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05DD}", "\\rashi{\u{05DD}}", "Rashi Mem Sofit / Final Mem (רש״י מם סופית)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05DF}", "\\rashi{\u{05DF}}", "Rashi Nun Sofit / Final Nun (רש״י נון סופית)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05E3}", "\\rashi{\u{05E3}}", "Rashi Pe Sofit / Final Pe (רש״י פא סופית)", "Hebrew Rashi Script (27 Letters)"),
-    sym!("\u{05E5}", "\\rashi{\u{05E5}}", "Rashi Tsadi Sofit / Final Tzadi (רש״י צדי סופית)", "Hebrew Rashi Script (27 Letters)"),
 ];
 
 #[cfg(test)]
@@ -981,16 +1072,17 @@ mod tests {
 
     #[test]
     fn catalogs_meet_symbol_font_size_and_language_counts() {
-        assert!(symbol_catalog().len() >= 534, "got {}", symbol_catalog().len());
-        assert_eq!(symbol_catalog().len(), 535);
-        assert_eq!(SYMBOL_CATEGORIES.len(), 15);
+        assert!(symbol_catalog().len() >= 500, "got {}", symbol_catalog().len());
+        assert_eq!(symbol_catalog().len(), 508);
+        assert_eq!(SYMBOL_CATEGORIES.len(), 14);
+        assert!(!SYMBOL_CATEGORIES.contains(&"Hebrew Rashi Script (27 Letters)"));
         for cat in SYMBOL_CATEGORIES {
             let count = search_symbols("", Some(cat)).len();
             assert!(count >= 20, "category '{cat}' had only {count} symbols");
         }
         assert_eq!(FONT_SIZES_PT.len(), 19);
         assert_eq!(CODE_LANGUAGES.len(), 40);
-        assert_eq!(FONT_CATALOG.len(), 26);
+        assert_eq!(FONT_CATALOG.len(), 28);
         assert!(FONT_CATALOG.iter().any(|f| f.name == "Carlito"));
         assert!(FONT_CATALOG.iter().any(|f| f.name == "STIX Two Text"));
         assert!(FONT_CATALOG.iter().any(|f| f.name == "JetBrains Mono"));
@@ -1012,8 +1104,14 @@ mod tests {
 
     #[test]
     fn hebrew_sil_ofl_fonts_and_original_12_categories_intact() {
-        // Verify SIL OFL 1.1 Hebrew fonts including Noto Rashi Hebrew
-        for required_font in ["Noto Rashi Hebrew", "Noto Serif Hebrew", "Frank Ruhl Libre"] {
+        // Verify all 5 SIL OFL 1.1 Hebrew fonts including Noto Rashi Hebrew, Gveret Levin, and Solitreo
+        for required_font in [
+            "Noto Rashi Hebrew",
+            "Gveret Levin",
+            "Solitreo",
+            "Noto Serif Hebrew",
+            "Frank Ruhl Libre",
+        ] {
             let entry = FONT_CATALOG
                 .iter()
                 .find(|f| f.name == required_font)
@@ -1022,6 +1120,17 @@ mod tests {
             assert!(!entry.is_office_alias);
             assert_eq!(entry.latex_font, required_font);
         }
+        assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS.len(), 3);
+        assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[0].name, "Noto Rashi Hebrew");
+        assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[0].woff_file, "NotoRashiHebrew-Regular.woff");
+        assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[0].ttf_file, "NotoRashiHebrew-Regular.ttf");
+        assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[1].name, "Gveret Levin");
+        assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[1].woff_file, "GveretLevin-Regular.woff");
+        assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[1].ttf_file, "GveretLevin-Regular.ttf");
+        assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[2].name, "Solitreo");
+        assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[2].woff_file, "Solitreo-Regular.woff");
+        assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[2].ttf_file, "Solitreo-Regular.ttf");
+
         let rashi_font = FONT_CATALOG
             .iter()
             .find(|f| f.name == "Noto Rashi Hebrew")
@@ -1153,36 +1262,20 @@ mod tests {
     }
 
     #[test]
-    fn hebrew_rashi_script_letters_and_formatters() {
-        let rashi = search_symbols("", Some("Hebrew Rashi Script (27 Letters)"));
-        assert_eq!(rashi.len(), 27);
+    fn hebrew_script_formatters_and_clean_14_category_catalog() {
+        // Redundant duplicate "Hebrew Rashi Script (27 Letters)" category is removed cleanly.
+        assert!(search_symbols("", Some("Hebrew Rashi Script (27 Letters)")).is_empty());
 
-        let unicodes: HashSet<&str> = rashi.iter().map(|s| s.unicode).collect();
-        assert_eq!(unicodes.len(), 27, "duplicate unicode in Hebrew Rashi Script");
-
-        // All 22 Hebrew letters + 5 Sofit finals (U+05D0..=U+05EA) with \rashi{<char>}
-        for cp in 0x05D0u32..=0x05EAu32 {
-            let ch = char::from_u32(cp).unwrap().to_string();
-            let entry = rashi
-                .iter()
-                .find(|s| s.unicode == ch)
-                .unwrap_or_else(|| panic!("missing Rashi letter U+{cp:04X}"));
-            assert_eq!(entry.latex, format!("\\rashi{{{ch}}}"));
-            assert_eq!(format_rashi_latex(&ch), entry.latex);
-        }
-
-        // LaTeX formatter (normal + injection-safe escaping)
+        // Preserved Rashi LaTeX formatter (normal + injection-safe escaping)
         assert_eq!(format_rashi_latex("בראשית"), "\\rashi{בראשית}");
         assert_eq!(format_rashi_latex("א}\\cmd{x}"), "\\rashi{א\\}\\textbackslash{}cmd\\{x\\}}");
 
-        // HTML wrapper helper (exact class, Noto Rashi Hebrew font-family, dir="rtl", XSS escaping)
+        // Preserved Rashi HTML & OOXML wrappers (identical contract)
         let html = format_rashi_html("רש״י <script>&");
         assert_eq!(
             html,
             "<span class=\"rashi-hebrew\" style=\"font-family:'Noto Rashi Hebrew','Rashi',serif\" dir=\"rtl\">רש״י &lt;script&gt;&amp;</span>"
         );
-
-        // OOXML DOCX run helper (Noto Rashi Hebrew complex-script font + <w:rtl/> + XML escaping)
         let ooxml = format_rashi_ooxml_run("בראשית & <1>");
         assert!(ooxml.starts_with("<w:r><w:rPr>"));
         assert!(ooxml.contains("w:rFonts w:cs=\"Noto Rashi Hebrew\""));
@@ -1190,34 +1283,64 @@ mod tests {
         assert!(ooxml.contains("<w:lang w:bidi=\"he-IL\"/>"));
         assert!(ooxml.contains("<w:t xml:space=\"preserve\">בראשית &amp; &lt;1&gt;</w:t></w:r>"));
 
-        // JSON catalog export reflects 15 categories, 535 symbols, and SIL OFL Hebrew fonts
+        // New Cursive Hebrew (Ktav Yad — Gveret Levin) & Sephardic Cursive (Solitreo) RTL helpers
+        let ktav_html = format_hebrew_script_html_span("שלום <x>", "Gveret Levin");
+        assert_eq!(
+            ktav_html,
+            "<span class=\"ktav-hebrew\" style=\"font-family:'Gveret Levin','Cursive Hebrew',cursive\" dir=\"rtl\">שלום &lt;x&gt;</span>"
+        );
+        let ktav_docx = format_hebrew_script_docx_run_xml("שלום & עולם", "ktav");
+        assert!(ktav_docx.contains("w:rFonts w:cs=\"Gveret Levin\""));
+        assert!(ktav_docx.contains("<w:rtl/>"));
+        assert!(ktav_docx.contains("שלום &amp; עולם"));
+
+        let sol_html = format_hebrew_script_html_span("ברכה", "Solitreo");
+        assert_eq!(
+            sol_html,
+            "<span class=\"solitreo-hebrew\" style=\"font-family:'Solitreo','Sephardic Cursive Hebrew',cursive\" dir=\"rtl\">ברכה</span>"
+        );
+        let sol_docx = format_hebrew_script_docx_run_xml("ברכה", "solitreo");
+        assert!(sol_docx.contains("w:rFonts w:cs=\"Solitreo\""));
+        assert!(sol_docx.contains("<w:rtl/>"));
+
+        // JSON catalog export reflects 14 categories, 508 symbols, 28 fonts, and all 3 bundled Hebrew script fonts
         let catalog = typography_catalog_to_json();
-        assert_eq!(catalog.get("symbol_count").and_then(JsonValue::as_u64), Some(535));
+        assert_eq!(catalog.get("symbol_count").and_then(JsonValue::as_u64), Some(508));
         assert_eq!(
             catalog
                 .get("symbol_categories")
                 .and_then(JsonValue::as_array)
                 .map(|a| a.len()),
-            Some(15)
+            Some(14)
         );
         assert_eq!(
             catalog
                 .get("fonts")
                 .and_then(JsonValue::as_array)
                 .map(|a| a.len()),
-            Some(26)
+            Some(28)
+        );
+        assert_eq!(
+            catalog
+                .get("hebrew_script_fonts")
+                .and_then(JsonValue::as_array)
+                .map(|a| a.len()),
+            Some(3)
         );
         let json = catalog.to_pretty_string();
         assert!(json.contains("Noto Rashi Hebrew"));
+        assert!(json.contains("Gveret Levin"));
+        assert!(json.contains("Solitreo"));
+        assert!(json.contains("GveretLevin-Regular.woff"));
+        assert!(json.contains("Solitreo-Regular.woff"));
         assert!(json.contains("Noto Serif Hebrew"));
         assert!(json.contains("Frank Ruhl Libre"));
         assert!(json.contains("Hebrew Letters & Punctuation"));
         assert!(json.contains("Hebrew Vowelisation (Niqqud & Vocalised)"));
-        assert!(json.contains("Hebrew Rashi Script (27 Letters)"));
+        assert!(!json.contains("Hebrew Rashi Script (27 Letters)"));
 
-        // Search helper finds Hebrew, Niqqud, and Rashi symbols cleanly
+        // Search helper finds Hebrew and Niqqud symbols cleanly
         assert!(!search_symbols("kamatz", None).is_empty());
-        assert!(!search_symbols("rashi", None).is_empty());
         assert!(!search_symbols("sofit", Some("Hebrew Letters & Punctuation")).is_empty());
     }
 }

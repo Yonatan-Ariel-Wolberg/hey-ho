@@ -1,4 +1,15 @@
-//! Pure-Rust FIPS 180-4 SHA-256 implementation with volatile state zeroization on drop.
+//! **`CipherGate` / `ProofSeal` SHA-256** — FIPS 180-4 Cryptographic Digest Engine.
+//!
+//! - **Crate / Layer:** `heyho-core` (Cryptographic Primitives)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Scoped `unsafe` restricted exclusively to `ptr::write_volatile`
+//!   zeroization inside `Drop` (paired with `Ordering::SeqCst` compiler fence) to scrub sensitive
+//!   key/digest state from memory; `sha256_file` rejects non-regular files (FIFOs/devices) to prevent hangs.
+//! - **Key Public APIs:** `Sha256`, `sha256_bytes`, `sha256_hex`, `sha256_file`.
+//!
+//! Implements FIPS 180-4 SHA-256 (verified against NIST test vectors) underpinning HMAC-SHA256,
+//! PBKDF2-HMAC-SHA256, RFC 5869 HKDF-SHA256, `SafeLedger` WAL checksums, and `ProofSeal` provenance receipts.
 
 use crate::error::{HeyHoError, Result};
 use std::fs::File;
@@ -6,6 +17,8 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{compiler_fence, Ordering};
 
+// FIPS 180-4 initial hash values: first 32 bits of the fractional parts of the square roots
+// of the first 8 primes (2..19).
 const H0: [u32; 8] = [
     0x6a09_e667,
     0xbb67_ae85,
@@ -17,6 +30,8 @@ const H0: [u32; 8] = [
     0x5be0_cd19,
 ];
 
+// FIPS 180-4 round constants: first 32 bits of the fractional parts of the cube roots
+// of the first 64 primes (2..311).
 const K: [u32; 64] = [
     0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4,
     0xab1c_5ed5, 0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3, 0x72be_5d74, 0x80de_b1fe,
@@ -105,6 +120,9 @@ impl Sha256 {
     /// Finalizes the hash and returns the 32-byte digest.
     #[must_use]
     pub fn finalize(mut self) -> [u8; 32] {
+        // FIPS 180-4 padding: append `0x80` bit marker, zero-pad to 56 mod 64 bytes
+        // (spilling into an extra compression block if >56 bytes are occupied), then append
+        // the original message bit-length as a big-endian 64-bit integer.
         let bit_len = self.total_bits;
         self.buffer[self.buf_len] = 0x80;
         self.buf_len += 1;
@@ -139,6 +157,7 @@ impl Sha256 {
     }
 
     fn compress(&mut self, block: &[u8; 64]) {
+        // Expand the 16 big-endian 32-bit input words into the 64-word FIPS 180-4 message schedule.
         let mut w = [0u32; 64];
         for i in 0..16 {
             w[i] = u32::from_be_bytes([

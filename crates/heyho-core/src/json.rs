@@ -1,4 +1,15 @@
-//! Pure-Rust RFC 8259 JSON AST, strict O(N) parser (with nesting depth guard), and serializer.
+//! **`heyho-core` RFC 8259 JSON Codec** — Strict Linear-Time Parser, AST & Deterministic Serializer.
+//!
+//! - **Crate / Layer:** `heyho-core` (Serialization Primitives)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Zero `unsafe` code; `MAX_DEPTH = 128` parser & writer recursion
+//!   caps against stack-exhaustion DoS, strict `O(N)` string scanning, UTF-8 BOM tolerance, and
+//!   rejection of non-finite floats or RFC-8259-illegal leading zeros.
+//! - **Key Public APIs:** `JsonValue`, `parse_json`, `write_json_string`.
+//!
+//! Deterministic `BTreeMap`-backed JSON engine used across project metadata, WAL journals,
+//! `ProofSeal` ledgers, `CipherGate` headers, CLI `--json` outputs, and Studio HTTP APIs.
 
 use crate::error::{HeyHoError, Result};
 use std::collections::BTreeMap;
@@ -44,6 +55,7 @@ impl JsonValue {
     /// Returns `u64` if this value is an exact non-negative finite integer within IEEE-754 exact range.
     #[must_use]
     pub fn as_u64(&self) -> Option<u64> {
+        // Bound at `2^53` (9,007,199,254,740,992) because IEEE-754 `f64` loses unit precision above it.
         match self {
             Self::Number(n)
                 if n.is_finite()
@@ -322,6 +334,9 @@ impl<'a> Parser<'a> {
                         b't' => out.push('\t'),
                         b'u' => {
                             let code = self.parse_hex4()?;
+                            // RFC 8259 §7: UTF-16 high surrogates (`0xD800..=0xDBFF`) MUST be
+                            // immediately followed by a valid low surrogate (`0xDC00..=0xDFFF`)
+                            // to decode astral Unicode scalar values (`U+10000..=U+10FFFF`).
                             if (0xd800..=0xdbff).contains(&code) {
                                 if self.bytes[self.pos..].starts_with(b"\\u") {
                                     self.pos += 2;

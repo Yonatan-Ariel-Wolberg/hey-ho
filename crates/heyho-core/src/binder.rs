@@ -1,5 +1,15 @@
-//! Multi-file Binder Project (`.heyho` / `project.json` + Draft/Research/Trash
-//! + Scrivenings composite + metadata/tags/word-targets).
+//! **`QuillBinder` & `Atlas Explorer`** — Multi-File Binder Project, Composite Compilation & Soft Trash.
+//!
+//! - **Crate / Layer:** `heyho-core` (Workspace Project Model Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Zero `unsafe` code; every item path is workspace-jailed via
+//!   `safe_join`, persisted atomically with `SafeLedger` recovery journals + rolling SHA-256 snapshots,
+//!   and disambiguated against filename/slug collisions.
+//! - **Key Public APIs:** `BinderSection`, `BinderItem`, `ScriveningsResult`, `BinderProject`.
+//!
+//! Manages `.heyho` / `project.json` manuscript trees (`draft/`, `research/`, `trash/`),
+//! ordered composite draft assembly, tags, word targets, and byte-exact non-destructive soft delete.
 
 use crate::error::{HeyHoError, Result};
 use crate::fs_safe::{atomic_write, atomic_write_bytes, safe_join};
@@ -380,6 +390,8 @@ impl BinderProject {
             .find(|i| i.id == id)
             .ok_or_else(|| HeyHoError::NotFound(format!("binder item '{id}' not found")))?;
         let full = safe_join(&self.root, &item.rel_path)?;
+        // Journal-first durability: stage the pending payload before mutating the target file,
+        // commit the journal once `atomic_write` succeeds, then append a rolling SHA-256 snapshot.
         let journal = RecoveryJournal::new(self.root.join(".heyho/journal"))?;
         let tx = journal.begin(&item.rel_path, content.as_bytes())?;
         atomic_write(&full, content)?;
@@ -427,6 +439,8 @@ impl BinderProject {
         }
 
         if old_full.exists() && old_full != new_full {
+            // Copy raw bytes atomically to `trash/` BEFORE unlinking the original path so a crash
+            // mid-move can never lose data and arbitrary non-UTF-8 attachments stay bit-identical.
             let data = fs::read(&old_full)?;
             atomic_write_bytes(&new_full, &data)?;
             fs::remove_file(&old_full)?;

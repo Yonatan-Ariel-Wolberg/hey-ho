@@ -1,12 +1,12 @@
-//! Pure-Rust Scrivener 3 `.scriv` package (`.scrivx` + `Files/Data/<UUID>/content.rtf`)
-//! Importer & Exporter with hardened RTF <-> Markdown conversion.
+//! **QuillBinder** — `.scriv` compatible binder package and hardened RTF codec.
 //!
-//! Hardening:
-//! - Proper signed 16-bit `\uN?` UTF-16 encoding (including surrogate pairs for emoji/astral chars).
-//! - Full Windows-1252 (`CP1252`) table for `\'80`..`\'9f` and raw non-ASCII bytes.
-//! - Group-scoped `\ucN` skip count, `\plain` formatting reset, and non-clobbering nested
-//!   `skip_group_depth` (so `{\fonttbl{\*\fname ...}}` never leaks stylesheet text).
-//! - Bounded `<BinderItem>` `<Title>` extraction and binary-safe `fs::read` on `.rtf` files.
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; `safe_join` jailed package I/O and atomic writes; binary-safe CP1252/UTF-16 surrogate RTF decoding; non-clobbering nested `skip_group_depth`; bounded `<BinderItem>` `<Title>` extraction
+//! - **Key Public APIs:** `ScrivDocument`, `markdown_to_rtf`, `rtf_to_markdown`, `rtf_bytes_to_markdown`, `export_document_to_scriv`, `export_binder_to_scriv`, `export_items_to_scriv`, `import_scriv`
+//!
+//! Imports and exports `.scriv` package directories (`.scrivx` manifest + `Files/Data/<UUID>/content.rtf`) and converts between Markdown and RTF 1.x with lossless signed 16-bit `\uN?` UTF-16 surrogate pairs and Windows-1252 byte mapping.
 
 use crate::ir::{Block, Document, Inline};
 use crate::markdown::parse_markdown;
@@ -14,6 +14,7 @@ use heyho_core::binder::{BinderProject, BinderSection};
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::fs_safe::{atomic_write, safe_join};
 use heyho_core::xml::{extract_attr, xml_escape, xml_unescape};
+use heyho_core::zip::reject_xml_dtd_and_entities;
 use std::fs;
 use std::path::Path;
 
@@ -91,13 +92,17 @@ pub fn rtf_to_markdown(rtf: &str) -> String {
 pub fn rtf_bytes_to_markdown(bytes: &[u8]) -> String {
     let mut i = 0usize;
     let mut out = String::new();
+    // Tracks the outermost skipped destination depth (`{\fonttbl...}`, `{\*\...}`); never overwritten
+    // by nested `\*` groups so exiting an inner skipped group cannot leak outer metadata text.
     let mut skip_group_depth: Option<usize> = None;
     let mut depth = 0usize;
+    // Group-scoped formatting and `\ucN` ANSI fallback-skip stacks inherit on `{` and pop on `}`.
     let mut bold_stack: Vec<bool> = vec![false];
     let mut italic_stack: Vec<bool> = vec![false];
     let mut uc_stack: Vec<usize> = vec![1];
     let mut bold_open = false;
     let mut italic_open = false;
+    // Buffers a UTF-16 high surrogate (`0xD800..=0xDBFF`) until paired with a following low surrogate.
     let mut pending_high_surrogate: Option<u16> = None;
 
     let flush_surrogate = |pending: &mut Option<u16>, out: &mut String| {
@@ -313,6 +318,8 @@ pub fn rtf_bytes_to_markdown(bytes: &[u8]) -> String {
                     }
                     "u" => {
                         if let Some(code) = param {
+                            // RTF `\uN` encodes UTF-16 code units as signed 16-bit integers (`< 0` wraps via +65536);
+                            // reassemble astral surrogate pairs and consume the group-scoped `\ucN` ANSI fallback bytes.
                             let unit = if code < 0 {
                                 (code + 65_536) as u32
                             } else {
@@ -507,7 +514,14 @@ pub fn import_scriv(scriv_dir: &Path) -> Result<Vec<ScrivDocument>> {
     let scrivx_path = scrivx_path.ok_or_else(|| {
         HeyHoError::NotFound("no .scrivx manifest found in .scriv package".into())
     })?;
-    let xml = fs::read_to_string(&scrivx_path)?;
+    let raw_xml = fs::read(&scrivx_path)?;
+    let ctx = scrivx_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "project.scrivx".to_string());
+    reject_xml_dtd_and_entities(&raw_xml, &ctx)?;
+    let xml = String::from_utf8(raw_xml)
+        .map_err(|_| HeyHoError::InvalidFormat(format!("'{ctx}' is not valid UTF-8")))?;
 
     let mut docs = Vec::new();
     let mut pos = 0usize;
@@ -539,6 +553,7 @@ pub fn import_scriv(scriv_dir: &Path) -> Result<Vec<ScrivDocument>> {
                 })
                 .unwrap_or_else(|| uuid.clone());
             let rtf_rel = format!("Files/Data/{uuid}/content.rtf");
+            // Jail UUID-derived `.rtf` lookups inside `scriv_dir` and read raw bytes so legacy CP1252 never fails UTF-8 decoding.
             let rtf_path = safe_join(scriv_dir, &rtf_rel)?;
             let markdown = if rtf_path.exists() {
                 let raw_bytes = fs::read(&rtf_path)?;
@@ -648,5 +663,43 @@ mod tests {
         assert!(!md.contains("BadFont"));
         assert!(md.contains("“quoted”"));
         assert!(md.contains("Real"));
+    }
+
+    #[test]
+    fn rt2_scrivener_rejects_scrivx_dtd_and_entities_utf8_and_utf16() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "heyho_rt2_scriv_xxe_{}_{}.scriv",
+            std::process::id(),
+            nanos
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        // 1. UTF-8 DOCTYPE/ENTITY in .scrivx
+        fs::write(
+            dir.join("evil.scrivx"),
+            r#"<?xml version="1.0"?><!DOCTYPE ScrivenerProject [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><ScrivenerProject/>"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            import_scriv(&dir),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // 2. UTF-16BE DOCTYPE/ENTITY in .scrivx
+        let mut utf16be = vec![0xFE, 0xFF];
+        for u in r#"<?xml version="1.0"?><!DOCTYPE ScrivenerProject><ScrivenerProject/>"#.encode_utf16() {
+            utf16be.extend_from_slice(&u.to_be_bytes());
+        }
+        fs::write(dir.join("evil.scrivx"), &utf16be).unwrap();
+        assert!(matches!(
+            import_scriv(&dir),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

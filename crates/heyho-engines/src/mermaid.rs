@@ -1,12 +1,15 @@
-//! Pure-Rust Offline Mermaid-to-SVG Compiler supporting:
-//! - `flowchart` / `graph` (TD/TB/LR/RL/BT, node shapes, edge labels, `subgraph ... end`)
-//! - `sequenceDiagram`
-//! - `stateDiagram-v2` / `stateDiagram`
-//! - `classDiagram`
-//! - `erDiagram`
-//! - `pie`
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **FlowSketch** — Offline Mermaid-Syntax to Publication SVG Diagram Compiler.
 //!
-//! Supports `Light`, `Dark`, and `Sepia` themes with strict XML/XSS escaping on every string.
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; zero headless-browser or JS runtime required; strict `xml_escape` XSS sanitization on every node, edge, entity, and title; cycle-bounded Bellman-Ford topological layering.
+//! - **Key Public APIs:** `MermaidTheme`, `compile_mermaid`
+//!
+//! Compiles Mermaid syntax (`flowchart`/`graph`, `sequenceDiagram`, `stateDiagram`,
+//! `classDiagram`, `erDiagram`, `pie`) offline into crisp vector SVGs across `Light`, `Dark`,
+//! and `Sepia` themes using colorblind-safe Okabe-Ito accents.
 
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::sha256::sha256_hex;
@@ -112,6 +115,8 @@ pub fn compile_mermaid(source: &str, theme: MermaidTheme) -> Result<String> {
     }
 }
 
+// Content-hashed `<marker>` ID prevents SVG `<defs>` ID collisions when multiple compiled
+// diagrams are embedded inline in the same HTML or EPUB document.
 fn marker_id_for(source: &str) -> String {
     let hex = sha256_hex(source.as_bytes());
     format!("hh-arrow-{}", &hex[..8])
@@ -253,7 +258,8 @@ fn render_flowchart(source: &str, pal: ThemePalette) -> String {
         }
     }
 
-    // Topological layer assignment (Bellman-Ford relaxation with cycle cap)
+    // Bellman-Ford longest-path layering assigns each node to `max(pred_layer) + 1`,
+    // capped at `nodes.len() + 2` so back-edges in cyclic flowcharts terminate deterministically.
     let mut layer: BTreeMap<String, usize> = BTreeMap::new();
     for n in &nodes {
         layer.insert(n.id.clone(), 0);
@@ -456,7 +462,8 @@ fn render_flowchart(source: &str, pal: ThemePalette) -> String {
 
 fn parse_node_token(raw: &str) -> (String, String, NodeShape) {
     let t = raw.trim();
-    // Pick the earliest opening shape delimiter immediately following the node ID.
+    // Match earliest opening delimiter (breaking ties by longest token, e.g. `([` over `(`)
+    // so inner brackets inside labels like `A(Step [1])` never misparse as the outer shape.
     let candidates = [
         ("([", "])", NodeShape::Stadium),
         ("((", "))", NodeShape::Circle),
@@ -1029,6 +1036,7 @@ fn render_pie(source: &str, pal: ThemePalette) -> Result<String> {
             let y1 = cy + r * start_angle.sin();
             let x2 = cx + r * end_angle.cos();
             let y2 = cy + r * end_angle.sin();
+            // SVG elliptical arc `large-arc-flag` switches to `1` for slices > 180 deg (`pi` rad).
             let large_arc = if sweep > std::f64::consts::PI { 1 } else { 0 };
             svg.push_str(&format!(
                 r#"  <path d="M {cx:.1} {cy:.1} L {x1:.1} {y1:.1} A {r:.1} {r:.1} 0 {large_arc} 1 {x2:.1} {y2:.1} Z" fill="{color}" stroke="{}" stroke-width="1.5"/>"#,

@@ -1,7 +1,12 @@
-//! Pure-Rust `FormCast` — 50 Commercially-Safe Built-in Document Templates (across 6 Categories)
-//! & Context-Aware Batch Mail Merge Engine (CSV / TSV / JSON -> Markdown / HTML / LaTeX / XML / `.docx`).
+//! **FormCast** — 50 built-in commercially-safe templates across 6 categories and context-aware batch Mail Merge engine.
 //!
-//! Zero external crates.io dependencies — built strictly on `heyho-core`, `crate::ir`, and `std`.
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; bounded `{{#if}}` recursion (`MAX_IF_NESTING = 32`); context-aware HTML/XML/LaTeX/Markdown substitution escaping; sanitized batch filename stems blocking path traversal; zero private cohort identifiers
+//! - **Key Public APIs:** `TemplateCategory`, `DocumentTemplate`, `list_templates`, `get_template`, `list_templates_by_category`, `templates_catalog_json`, `MailMergeFormat`, `MailMergeEscapeContext`, `MailMergeDataFormat`, `MailMergeOptions`, `MailMergeRecordOutput`, `MailMergeReport`, `escape_merge_value`, `parse_merge_records`, `render_merge_template`, `run_mail_merge`
+//!
+//! Provides 50 templates spanning Academic & Thesis (18), Fiction & Narrative (9), Business & Finance (10), Career & Personal (5), Technical & Software (4), and Publishing (4), plus RFC 4180 CSV/TSV and JSON batch Mail Merge to `.md`, `.html`, `.tex`, `.xml`, and `.docx`.
 
 use crate::docx::{export_docx_bytes, DocxOptions};
 use crate::html::markdown_to_html;
@@ -475,6 +480,28 @@ fn parse_rfc4180_rows(input: &str, delim: char) -> Vec<Vec<String>> {
     rows
 }
 
+/// Escapes an untrusted record field value for substitution into a Markdown template that will
+/// subsequently be compiled to LaTeX, escaping all TeX/Markdown active characters
+/// (`$`, `\`, `{`, `}`, `%`, `#`, `&`, `_`, `~`, `^`, `` ` ``, `*`, `[`, `]`, `|`, `<`, `>`)
+/// so CSV/JSON values cannot inject inline/display math mode or raw TeX primitives.
+fn escape_markdown_for_latex_value(val: &str) -> String {
+    let mut out = String::with_capacity(val.len() + 8);
+    for ch in val.chars() {
+        match ch {
+            '\\' | '$' | '{' | '}' | '%' | '#' | '&' | '_' | '~' | '^' | '`' | '*' | '[' | ']'
+            | '|' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            c if c.is_control() && !matches!(c, '\n' | '\r' | '\t') => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Renders a single template string against one record using `{{field}}` and
 /// `{{#if field}}...{{else}}...{{/if}}` with context-aware escaping.
 /// Returns `(rendered_output, substitutions_made, missing_fields)`.
@@ -486,18 +513,43 @@ pub fn render_merge_template(
 ) -> (String, usize, Vec<String>) {
     let mut subs = 0usize;
     let mut missing = BTreeSet::new();
-    let rendered = eval_template_slice(template, record, ctx, 0, &mut subs, &mut missing);
+    let rendered = eval_template_slice(
+        template,
+        record,
+        &|v| escape_merge_value(v, ctx),
+        0,
+        &mut subs,
+        &mut missing,
+    );
     (rendered, subs, missing.into_iter().collect())
 }
 
-fn eval_template_slice(
+fn render_merge_template_markdown_for_latex(
+    template: &str,
+    record: &BTreeMap<String, String>,
+) -> (String, usize, Vec<String>) {
+    let mut subs = 0usize;
+    let mut missing = BTreeSet::new();
+    let rendered = eval_template_slice(
+        template,
+        record,
+        &escape_markdown_for_latex_value,
+        0,
+        &mut subs,
+        &mut missing,
+    );
+    (rendered, subs, missing.into_iter().collect())
+}
+
+fn eval_template_slice<F: Fn(&str) -> String>(
     tpl: &str,
     record: &BTreeMap<String, String>,
-    ctx: MailMergeEscapeContext,
+    escape_fn: &F,
     depth: usize,
     subs: &mut usize,
     missing: &mut BTreeSet<String>,
 ) -> String {
+    // Hard `{{#if}}` recursion ceiling (`MAX_IF_NESTING = 32`) prevents stack overflow on deeply nested templates.
     if depth > MAX_IF_NESTING {
         return tpl.to_string();
     }
@@ -531,7 +583,7 @@ fn eval_template_slice(
                 out.push_str(&eval_template_slice(
                     chosen,
                     record,
-                    ctx,
+                    escape_fn,
                     depth + 1,
                     subs,
                     missing,
@@ -549,7 +601,7 @@ fn eval_template_slice(
 
         if !tag.is_empty() {
             if let Some(val) = lookup_record_field(record, tag) {
-                out.push_str(&escape_merge_value(val, ctx));
+                out.push_str(&escape_fn(val));
                 *subs += 1;
             } else {
                 missing.insert(tag.to_string());
@@ -563,6 +615,8 @@ fn eval_template_slice(
 }
 
 fn find_matching_if_block(tpl: &str, after_open: usize) -> Option<(&str, Option<&str>, usize)> {
+    // Track nested `{{#if}}` / `{{/if}}` depth and record only the first top-level `{{else}}`
+    // branch while respecting LaTeX triple-brace `{{{` adjacency.
     let mut depth = 1usize;
     let mut pos = after_open;
     let mut top_else: Option<(usize, usize)> = None;
@@ -680,9 +734,9 @@ pub fn run_mail_merge(
                     let bytes = tex.as_bytes().to_vec();
                     (Some(tex), bytes, s, miss)
                 } else {
-                    // Render Markdown first with plain unescaped values so markdown_to_latex escapes once cleanly
-                    let (md, s, miss) =
-                        render_merge_template(template, record, MailMergeEscapeContext::Markdown);
+                    // Escape all TeX/Markdown active metacharacters in substituted CSV/JSON fields
+                    // so untrusted records cannot open `$...$`/`$$...$$` math mode or inject `\write18`.
+                    let (md, s, miss) = render_merge_template_markdown_for_latex(template, record);
                     let tex = markdown_to_latex(&md, true);
                     let bytes = tex.as_bytes().to_vec();
                     (Some(tex), bytes, s, miss)
@@ -735,6 +789,8 @@ pub fn run_mail_merge(
 }
 
 fn sanitize_filename_stem(raw: &str, fallback_num: usize) -> String {
+    // Restrict merged output filenames to ASCII `[A-Za-z0-9_-]` (max 64 chars) so untrusted
+    // CSV/JSON record fields cannot inject path separators (`/`/`\`) or `..` traversal segments.
     let cleaned: String = raw
         .trim()
         .chars()
@@ -1514,5 +1570,32 @@ mod tests {
             },
         );
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn rt1_mail_merge_markdown_to_latex_blocks_write18_and_tex_injection() {
+        // Red-Team #5: Mail merge targeting MailMergeFormat::Latex on a Markdown template with
+        // CSV value `$\write18{canary}$` must NEVER pass raw `\write18{canary}` into `.tex`.
+        let csv_data = "name,note\n\"$\\write18{canary}$\",\"100% #1 & _a ~b ^c `tick` {x}\"\n";
+        let md_tpl = "# Report for {{name}}\n\nDetails: {{note}}\n\n$$\n{{name}}\n$$\n";
+
+        let rep = run_mail_merge(
+            md_tpl,
+            csv_data,
+            &MailMergeOptions {
+                output_format: MailMergeFormat::Latex,
+                data_format: MailMergeDataFormat::Csv,
+                ..MailMergeOptions::default()
+            },
+        )
+        .unwrap();
+
+        let tex = rep.outputs[0].rendered_text.as_deref().unwrap();
+        assert!(
+            !tex.contains("\\write18"),
+            "raw \\write18 leaked into merged LaTeX output:\n{tex}"
+        );
+        assert!(tex.contains(r"\$\textbackslash{}write18\{canary\}\$"));
+        assert!(tex.contains(r"100\% \#1 \& \_a \textasciitilde{}b \textasciicircum{}c \textasciigrave{}tick\textasciigrave{} \{x\}"));
     }
 }

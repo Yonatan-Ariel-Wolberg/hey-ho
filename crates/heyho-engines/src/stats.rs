@@ -1,29 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **StatLens** — Pure-Rust Comprehensive Statistical Analysis Suite.
+//! **StatLens** — Inferential Statistics, Special Functions, Regression, Survival & Calibration Suite.
 //!
-//! Zero external crates.io dependencies. Every hypothesis test, correlation,
-//! regression, survival estimator, and calibration metric strictly validates
-//! finite numerical inputs and rejects `NaN`/`Inf` rather than silently
-//! fabricating `p = 0.0` or degenerate statistics.
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory numerical computation with zero I/O or subprocesses; strictly rejects `NaN`/`Inf` and degenerate variance/denominator inputs rather than fabricating `p = 0.0`.
+//! - **Key Public APIs:** `ln_gamma`, `regularized_incomplete_beta`, `regularized_gamma_p`, `regularized_gamma_q`, `normal_cdf`, `normal_quantile`, `student_t_two_tailed_p`, `beta_quantile`, `descriptive_stats`, `welch_t_test`, `student_t_test`, `paired_t_test`, `mann_whitney_u`, `wilcoxon_signed_rank`, `kruskal_wallis`, `one_way_anova`, `chi_square_contingency`, `fisher_exact_2x2`, `pearson_correlation`, `spearman_correlation`, `ols_simple`, `ols_multiple`, `logistic_regression_irls`, `clopper_pearson_ci`, `wilson_score_ci`, `cluster_bootstrap_ci`, `benjamini_hochberg`, `holm_bonferroni`, `kaplan_meier`, `log_rank_test`, `roc_auc`, `pr_auc`, `brier_score`, `expected_calibration_error`
 //!
-//! Includes:
-//! - Descriptive statistics (`n`, `mean`, `median`, sample/population `std`,
-//!   `iqr`, Fisher-Pearson `skewness`, excess `kurtosis`, Type-7 `quantiles`).
-//! - Exact special functions (Lanczos `ln_gamma`, regularized incomplete beta
-//!   via Lentz continued fraction, regularized incomplete gamma, exact normal
-//!   CDF/quantile, Student-t, Chi-square, F distributions, beta quantile).
-//! - Parametric & non-parametric hypothesis tests: one-sample, Welch two-sample,
-//!   Student pooled two-sample, and paired t-tests; Mann-Whitney U (with tie
-//!   correction); Wilcoxon signed-rank (exact DP for small untied samples,
-//!   tie-corrected normal approximation otherwise); Kruskal-Wallis H; one-way
-//!   ANOVA F-test; Chi-square goodness-of-fit and contingency; Fisher exact 2x2.
-//! - Correlation & regression: Pearson `r`, Spearman `rho`, OLS simple &
-//!   multiple regression (Householder QR), and logistic regression (damped IRLS).
-//! - Clinical & bioinformatics rigor: exact Clopper-Pearson binomial CI, Wilson
-//!   score CI, deterministic seeded patient/cluster bootstrap CI,
-//!   Benjamini-Hochberg FDR and Holm-Bonferroni adjustments, Kaplan-Meier
-//!   survival curves with Greenwood SE + Mantel-Haenszel log-rank test, and
-//!   empirical ROC-AUC, PR-AUC, Brier score, and Expected Calibration Error.
+//! Provides exact special functions, parametric and non-parametric tests, Householder QR OLS
+//! and damped IRLS logistic regression, seeded patient/cluster bootstrap CIs, FDR/FWER
+//! adjustments, Kaplan-Meier survival curves, and empirical ROC/PR/Brier/ECE calibration.
 
 use heyho_core::error::{HeyHoError, Result};
 use std::cmp::Ordering;
@@ -95,9 +81,11 @@ pub fn ln_gamma(z: f64) -> f64 {
     if !z.is_finite() || z <= 0.0 {
         return f64::NAN;
     }
+    // Euler reflection `Gamma(z)*Gamma(1-z) = pi/sin(pi*z)` extends Lanczos accuracy into `(0, 0.5)`.
     if z < 0.5 {
         return PI.ln() - (PI * z).sin().abs().ln() - ln_gamma(1.0 - z);
     }
+    // Shift by 1 (`zm = z - 1`) and evaluate g = 7, n = 9 Lanczos series in log space (`t = zm + 7.5`).
     let zm = z - 1.0;
     let mut x = COEFFS[0];
     for (i, &c) in COEFFS.iter().enumerate().skip(1) {
@@ -119,6 +107,9 @@ pub fn ln_choose(n: u64, k: u64) -> f64 {
     ln_gamma((n + 1) as f64) - ln_gamma((k + 1) as f64) - ln_gamma((n - k + 1) as f64)
 }
 
+// Modified Lentz continued-fraction evaluator for `I_x(a, b)` (Numerical Recipes §6.4).
+// Floors denominators at `FPMIN = 1e-300` to prevent 0/0 underflow while alternating
+// even (`2m`) and odd (`2m+1`) convergents until `|del - 1| < CF_EPS`.
 fn betacf(a: f64, b: f64, x: f64) -> f64 {
     let qab = a + b;
     let qap = a + 1.0;
@@ -178,6 +169,7 @@ pub fn regularized_incomplete_beta(a: f64, b: f64, x: f64) -> f64 {
     }
     let ln_bt = ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) + a * x.ln() + b * (1.0 - x).ln();
     let bt = ln_bt.exp();
+    // Symmetry relation `I_x(a,b) = 1 - I_{1-x}(b,a)`: evaluate Lentz CF on the faster-converging half.
     let val = if x < (a + 1.0) / (a + b + 2.0) {
         bt * betacf(a, b, x) / a
     } else {
@@ -195,6 +187,8 @@ pub fn regularized_gamma_p(a: f64, x: f64) -> f64 {
     if x == 0.0 {
         return 0.0;
     }
+    // Crossover at `x = a + 1`: power series converges rapidly for `x < a + 1`,
+    // whereas the Legendre continued fraction for `Q(a, x)` converges rapidly for `x >= a + 1`.
     if x < a + 1.0 {
         gamma_series_p(a, x)
     } else {
@@ -211,6 +205,7 @@ pub fn regularized_gamma_q(a: f64, x: f64) -> f64 {
     if x == 0.0 {
         return 1.0;
     }
+    // Mirror the `x < a + 1` series/CF crossover to preserve deep upper-tail accuracy.
     if x < a + 1.0 {
         (1.0 - gamma_series_p(a, x)).clamp(0.0, 1.0)
     } else {
@@ -535,6 +530,57 @@ pub fn quantiles(data: &[f64], probs: &[f64]) -> Result<Vec<f64>> {
     Ok(probs.iter().map(|&p| quantile_sorted(&s, p)).collect())
 }
 
+/// Computes `(mean, sample_sd, pop_sd, scaled_m3_ratio, scaled_m4_ratio)` stably via
+/// `max_abs` rescaling so `1e308` inputs never overflow intermediate sums or squares.
+fn scaled_mean_and_moments(xs: &[f64]) -> (f64, f64, f64, f64, f64) {
+    let n = xs.len();
+    let nf = n as f64;
+    let max_abs = xs.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+    if max_abs == 0.0 {
+        return (0.0, 0.0, 0.0, 0.0, 0.0);
+    }
+    let scaled: Vec<f64> = xs.iter().map(|&x| x / max_abs).collect();
+    let mean_u = scaled.iter().sum::<f64>() / nf;
+    let mean = mean_u * max_abs;
+
+    let devs: Vec<f64> = scaled.iter().map(|&u| u - mean_u).collect();
+    let max_dev = devs.iter().map(|d| d.abs()).fold(0.0_f64, f64::max);
+    if max_dev == 0.0 {
+        return (mean, 0.0, 0.0, 0.0, 0.0);
+    }
+
+    let mut s2 = 0.0;
+    let mut s3 = 0.0;
+    let mut s4 = 0.0;
+    for &d in &devs {
+        let w = d / max_dev;
+        let w2 = w * w;
+        s2 += w2;
+        s3 += w2 * w;
+        s4 += w2 * w2;
+    }
+
+    let scale_sd = max_abs * max_dev;
+    let pop_std = (s2 / nf).sqrt() * scale_sd;
+    let sample_std = if n > 1 {
+        (s2 / (nf - 1.0)).sqrt() * scale_sd
+    } else {
+        0.0
+    };
+    let m2_norm = s2 / nf;
+    let g1 = if m2_norm > 0.0 {
+        (s3 / nf) / m2_norm.powf(1.5)
+    } else {
+        0.0
+    };
+    let g2 = if m2_norm > 0.0 {
+        (s4 / nf) / (m2_norm * m2_norm) - 3.0
+    } else {
+        0.0
+    };
+    (mean, sample_std, pop_std, g1, g2)
+}
+
 /// Computes comprehensive descriptive statistics for a finite sample (`n >= 1`).
 pub fn descriptive_stats(data: &[f64]) -> Result<DescriptiveStats> {
     if data.is_empty() {
@@ -545,35 +591,19 @@ pub fn descriptive_stats(data: &[f64]) -> Result<DescriptiveStats> {
     let s = sorted_finite(data, "data")?;
     let n = s.len();
     let nf = n as f64;
-    let mean = s.iter().sum::<f64>() / nf;
+    let (mean, std, pop_std, g1, g2) = scaled_mean_and_moments(&s);
+    let variance = std * std;
 
-    let mut m2 = 0.0;
-    let mut m3 = 0.0;
-    let mut m4 = 0.0;
-    for &x in &s {
-        let d = x - mean;
-        let d2 = d * d;
-        m2 += d2;
-        m3 += d2 * d;
-        m4 += d2 * d2;
-    }
-    let pop_var = m2 / nf;
-    let variance = if n > 1 { m2 / (nf - 1.0) } else { 0.0 };
-    let pop_std = pop_var.sqrt();
-    let std = variance.sqrt();
-
-    let skewness = if n >= 3 && pop_var > 0.0 {
-        let g1 = (m3 / nf) / pop_var.powf(1.5);
+    let skewness = if n >= 3 && pop_std > 0.0 {
         ((nf * (nf - 1.0)).sqrt() / (nf - 2.0)) * g1
     } else {
         0.0
     };
 
-    let kurtosis = if n >= 4 && pop_var > 0.0 {
-        let g2 = (m4 / nf) / (pop_var * pop_var) - 3.0;
+    let kurtosis = if n >= 4 && pop_std > 0.0 {
         ((nf - 1.0) / ((nf - 2.0) * (nf - 3.0))) * ((nf + 1.0) * g2 + 6.0)
-    } else if n >= 2 && pop_var > 0.0 {
-        (m4 / nf) / (pop_var * pop_var) - 3.0
+    } else if n >= 2 && pop_std > 0.0 {
+        g2
     } else {
         0.0
     };
@@ -581,8 +611,9 @@ pub fn descriptive_stats(data: &[f64]) -> Result<DescriptiveStats> {
     let q1 = quantile_sorted(&s, 0.25);
     let median = quantile_sorted(&s, 0.50);
     let q3 = quantile_sorted(&s, 0.75);
+    let iqr = q3 - q1;
 
-    Ok(DescriptiveStats {
+    let res = DescriptiveStats {
         n,
         mean,
         median,
@@ -593,17 +624,33 @@ pub fn descriptive_stats(data: &[f64]) -> Result<DescriptiveStats> {
         max: s[n - 1],
         q1,
         q3,
-        iqr: q3 - q1,
+        iqr,
         skewness,
         kurtosis,
-    })
+    };
+    if !res.mean.is_finite()
+        || !res.median.is_finite()
+        || !res.std.is_finite()
+        || !res.pop_std.is_finite()
+        || !res.variance.is_finite()
+        || !res.min.is_finite()
+        || !res.max.is_finite()
+        || !res.q1.is_finite()
+        || !res.q3.is_finite()
+        || !res.iqr.is_finite()
+        || !res.skewness.is_finite()
+        || !res.kurtosis.is_finite()
+    {
+        return Err(HeyHoError::InvalidFormat(
+            "descriptive_stats overflowed finite f64 output range".into(),
+        ));
+    }
+    Ok(res)
 }
 
-fn sample_mean_var(xs: &[f64]) -> (f64, f64) {
-    let n = xs.len() as f64;
-    let mean = xs.iter().sum::<f64>() / n;
-    let ss: f64 = xs.iter().map(|&x| (x - mean) * (x - mean)).sum();
-    (mean, ss / (n - 1.0))
+fn sample_mean_sd(xs: &[f64]) -> (f64, f64) {
+    let (mean, sample_sd, _, _, _) = scaled_mean_and_moments(xs);
+    (mean, sample_sd)
 }
 
 // ---------------------------------------------------------------------------
@@ -621,6 +668,21 @@ pub struct TTestResult {
     pub cohens_d: f64,
 }
 
+fn verify_finite_ttest(res: TTestResult, name: &str) -> Result<TTestResult> {
+    if !res.t_stat.is_finite()
+        || !res.df.is_finite()
+        || !res.p_value.is_finite()
+        || !res.mean_diff.is_finite()
+        || !res.std_error.is_finite()
+        || !res.cohens_d.is_finite()
+    {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "{name} overflowed finite f64 output range"
+        )));
+    }
+    Ok(res)
+}
+
 /// One-sample Student t-test against hypothesized mean `mu0`.
 pub fn one_sample_t_test(x: &[f64], mu0: f64) -> Result<TTestResult> {
     validate_finite_slice(x, "x")?;
@@ -630,10 +692,10 @@ pub fn one_sample_t_test(x: &[f64], mu0: f64) -> Result<TTestResult> {
             "one_sample_t_test requires at least 2 observations".into(),
         ));
     }
-    let (mean, var) = sample_mean_var(x);
+    let (mean, sd) = sample_mean_sd(x);
     let diff = mean - mu0;
     let df = (x.len() - 1) as f64;
-    let se = (var / x.len() as f64).sqrt();
+    let se = sd / (x.len() as f64).sqrt();
     if se == 0.0 {
         if diff == 0.0 {
             return Ok(TTestResult {
@@ -651,15 +713,18 @@ pub fn one_sample_t_test(x: &[f64], mu0: f64) -> Result<TTestResult> {
     }
     let t_stat = diff / se;
     let p_value = student_t_two_tailed_p(t_stat, df);
-    let cohens_d = diff / var.sqrt();
-    Ok(TTestResult {
-        t_stat,
-        df,
-        p_value,
-        mean_diff: diff,
-        std_error: se,
-        cohens_d,
-    })
+    let cohens_d = diff / sd;
+    verify_finite_ttest(
+        TTestResult {
+            t_stat,
+            df,
+            p_value,
+            mean_diff: diff,
+            std_error: se,
+            cohens_d,
+        },
+        "one_sample_t_test",
+    )
 }
 
 /// Two-sample t-test: Welch unequal-variance (`welch = true`) or Student pooled-variance (`welch = false`).
@@ -671,17 +736,24 @@ pub fn two_sample_t_test(x: &[f64], y: &[f64], welch: bool) -> Result<TTestResul
             "two_sample_t_test requires at least 2 observations per group".into(),
         ));
     }
-    let (mx, vx) = sample_mean_var(x);
-    let (my, vy) = sample_mean_var(y);
+    let (mx, sdx) = sample_mean_sd(x);
+    let (my, sdy) = sample_mean_sd(y);
     let nx = x.len() as f64;
     let ny = y.len() as f64;
     let diff = mx - my;
+    if !diff.is_finite() {
+        return Err(HeyHoError::InvalidFormat(
+            "two_sample_t_test mean_diff overflowed f64 range".into(),
+        ));
+    }
 
     let (se, df, pooled_sd) = if welch {
-        let sx2 = vx / nx;
-        let sy2 = vy / ny;
-        let se2 = sx2 + sy2;
-        if se2 == 0.0 {
+        // Compute Welch SE, Welch-Satterthwaite df, and pooled SD via `max_sd` rescaling so
+        // values near `1e308` never overflow intermediate squared variances.
+        let sex = sdx / nx.sqrt();
+        let sey = sdy / ny.sqrt();
+        let se_scale = sex.max(sey);
+        if se_scale == 0.0 {
             if diff == 0.0 {
                 return Ok(TTestResult {
                     t_stat: 0.0,
@@ -696,16 +768,27 @@ pub fn two_sample_t_test(x: &[f64], y: &[f64], welch: bool) -> Result<TTestResul
                 "welch_t_test has zero variance in both groups with non-zero difference".into(),
             ));
         }
-        let num = se2 * se2;
-        let den = (sx2 * sx2) / (nx - 1.0) + (sy2 * sy2) / (ny - 1.0);
-        let df = num / den;
-        let psd = (0.5 * (vx + vy)).sqrt();
-        (se2.sqrt(), df, psd)
+        let rx = sex / se_scale;
+        let ry = sey / se_scale;
+        let rx2 = rx * rx;
+        let ry2 = ry * ry;
+        let r_sum = rx2 + ry2;
+        let se = se_scale * r_sum.sqrt();
+        let df = (r_sum * r_sum) / ((rx2 * rx2) / (nx - 1.0) + (ry2 * ry2) / (ny - 1.0));
+
+        let sd_scale = sdx.max(sdy);
+        let psd = if sd_scale > 0.0 {
+            let ux = sdx / sd_scale;
+            let uy = sdy / sd_scale;
+            sd_scale * (0.5 * (ux * ux + uy * uy)).sqrt()
+        } else {
+            0.0
+        };
+        (se, df, psd)
     } else {
         let df = nx + ny - 2.0;
-        let sp2 = ((nx - 1.0) * vx + (ny - 1.0) * vy) / df;
-        let se = (sp2 * (1.0 / nx + 1.0 / ny)).sqrt();
-        if se == 0.0 {
+        let sd_scale = sdx.max(sdy);
+        if sd_scale == 0.0 {
             if diff == 0.0 {
                 return Ok(TTestResult {
                     t_stat: 0.0,
@@ -720,20 +803,27 @@ pub fn two_sample_t_test(x: &[f64], y: &[f64], welch: bool) -> Result<TTestResul
                 "student_t_test has zero pooled variance with non-zero difference".into(),
             ));
         }
-        (se, df, sp2.sqrt())
+        let ux = sdx / sd_scale;
+        let uy = sdy / sd_scale;
+        let sp = sd_scale * (((nx - 1.0) * ux * ux + (ny - 1.0) * uy * uy) / df).sqrt();
+        let se = sp * (1.0 / nx + 1.0 / ny).sqrt();
+        (se, df, sp)
     };
 
     let t_stat = diff / se;
     let p_value = student_t_two_tailed_p(t_stat, df);
     let cohens_d = if pooled_sd > 0.0 { diff / pooled_sd } else { 0.0 };
-    Ok(TTestResult {
-        t_stat,
-        df,
-        p_value,
-        mean_diff: diff,
-        std_error: se,
-        cohens_d,
-    })
+    verify_finite_ttest(
+        TTestResult {
+            t_stat,
+            df,
+            p_value,
+            mean_diff: diff,
+            std_error: se,
+            cohens_d,
+        },
+        if welch { "welch_t_test" } else { "student_t_test" },
+    )
 }
 
 /// Convenience wrapper for Welch's unequal-variance two-sample t-test.
@@ -822,6 +912,8 @@ pub fn mann_whitney_u(x: &[f64], y: &[f64]) -> Result<MannWhitneyResult> {
     let mean_u = 0.5 * n1 * n2;
     let rank_biserial_r = 1.0 - (2.0 * u_stat) / (n1 * n2);
 
+    // Tie-corrected variance `Var(U) = (n1*n2/12) * ((N+1) - sum(t^3 - t)/(N*(N-1)))`,
+    // followed by 0.5 continuity correction before two-tailed normal evaluation.
     let denom = n_total * (n_total - 1.0);
     let var_u = if denom > 0.0 {
         (n1 * n2 / 12.0) * ((n_total + 1.0) - tie_sum / denom)
@@ -915,6 +1007,8 @@ pub fn wilcoxon_signed_rank(x: &[f64], y: &[f64]) -> Result<WilcoxonResult> {
         0.0
     };
 
+    // Exact null distribution via 0/1 subset-sum DP when `n <= 25` and untied: `dp[s]` counts
+    // sign assignments of ranks `{1..=n}` summing to `s` out of `2^n`; reverse `s` avoids reuse.
     if n <= 25 && tie_sum == 0.0 {
         let max_sum = n * (n + 1) / 2;
         let mut dp = vec![0_u64; max_sum + 1];
@@ -1041,7 +1135,7 @@ pub fn one_way_anova(groups: &[&[f64]]) -> Result<AnovaResult> {
         ));
     }
     let mut total_n = 0usize;
-    let mut grand_sum = 0.0;
+    let mut max_abs = 0.0_f64;
     for (i, g) in groups.iter().enumerate() {
         if g.is_empty() {
             return Err(HeyHoError::InvalidFormat(format!(
@@ -1050,45 +1144,75 @@ pub fn one_way_anova(groups: &[&[f64]]) -> Result<AnovaResult> {
         }
         validate_finite_slice(g, &format!("group[{i}]"))?;
         total_n += g.len();
-        grand_sum += g.iter().sum::<f64>();
+        for &v in *g {
+            max_abs = max_abs.max(v.abs());
+        }
     }
     if total_n <= groups.len() {
         return Err(HeyHoError::InvalidFormat(
             "one_way_anova requires total observations > number of groups".into(),
         ));
     }
-    let grand_mean = grand_sum / total_n as f64;
-    let mut ss_between = 0.0;
-    let mut ss_within = 0.0;
-    for g in groups {
-        let ng = g.len() as f64;
-        let mg = g.iter().sum::<f64>() / ng;
-        ss_between += ng * (mg - grand_mean) * (mg - grand_mean);
-        for &v in *g {
-            ss_within += (v - mg) * (v - mg);
-        }
-    }
+
     let df_between = (groups.len() - 1) as f64;
     let df_within = (total_n - groups.len()) as f64;
-    let ms_between = ss_between / df_between;
-    let ms_within = ss_within / df_within;
-    let ss_total = ss_between + ss_within;
-    let eta_squared = if ss_total > 0.0 {
-        ss_between / ss_total
+    if max_abs == 0.0 {
+        return Ok(AnovaResult {
+            f_stat: 0.0,
+            df_between,
+            df_within,
+            ss_between: 0.0,
+            ss_within: 0.0,
+            ms_between: 0.0,
+            ms_within: 0.0,
+            p_value: 1.0,
+            eta_squared: 0.0,
+        });
+    }
+
+    // Rescale all observations by `max_abs` into `[-1, 1]` before summing and squaring so
+    // `1e200..1e308` magnitudes never overflow intermediate sums of squares to `inf`/`NaN`.
+    let mut u_grand_sum = 0.0_f64;
+    let mut u_group_means = Vec::with_capacity(groups.len());
+    for g in groups {
+        let ng = g.len() as f64;
+        let u_sum: f64 = g.iter().map(|&v| v / max_abs).sum();
+        u_grand_sum += u_sum;
+        u_group_means.push(u_sum / ng);
+    }
+    let u_grand_mean = u_grand_sum / total_n as f64;
+
+    let mut u_ss_between = 0.0_f64;
+    let mut u_ss_within = 0.0_f64;
+    for (g, &u_mg) in groups.iter().zip(u_group_means.iter()) {
+        let ng = g.len() as f64;
+        let db = u_mg - u_grand_mean;
+        u_ss_between += ng * db * db;
+        for &v in *g {
+            let dw = (v / max_abs) - u_mg;
+            u_ss_within += dw * dw;
+        }
+    }
+
+    let u_ms_between = u_ss_between / df_between;
+    let u_ms_within = u_ss_within / df_within;
+    let u_ss_total = u_ss_between + u_ss_within;
+    let eta_squared = if u_ss_total > 0.0 {
+        u_ss_between / u_ss_total
     } else {
         0.0
     };
 
-    if ms_within == 0.0 {
-        if ms_between == 0.0 {
+    if u_ms_within == 0.0 {
+        if u_ms_between == 0.0 {
             return Ok(AnovaResult {
                 f_stat: 0.0,
                 df_between,
                 df_within,
-                ss_between,
-                ss_within,
-                ms_between,
-                ms_within,
+                ss_between: 0.0,
+                ss_within: 0.0,
+                ms_between: 0.0,
+                ms_within: 0.0,
                 p_value: 1.0,
                 eta_squared: 0.0,
             });
@@ -1099,8 +1223,29 @@ pub fn one_way_anova(groups: &[&[f64]]) -> Result<AnovaResult> {
         ));
     }
 
-    let f_stat = ms_between / ms_within;
+    let f_stat = u_ms_between / u_ms_within;
     let p_value = f_dist_sf(f_stat, df_between, df_within);
+    // Recover original-scale sums/means of squares without `0.0 * inf = NaN`.
+    let ss_between = (u_ss_between * max_abs) * max_abs;
+    let ss_within = (u_ss_within * max_abs) * max_abs;
+    let ms_between = (u_ms_between * max_abs) * max_abs;
+    let ms_within = (u_ms_within * max_abs) * max_abs;
+
+    if !f_stat.is_finite()
+        || !df_between.is_finite()
+        || !df_within.is_finite()
+        || !ss_between.is_finite()
+        || !ss_within.is_finite()
+        || !ms_between.is_finite()
+        || !ms_within.is_finite()
+        || !p_value.is_finite()
+        || !eta_squared.is_finite()
+    {
+        return Err(HeyHoError::InvalidFormat(
+            "one_way_anova encountered numerical overflow or non-finite output".into(),
+        ));
+    }
+
     Ok(AnovaResult {
         f_stat,
         df_between,
@@ -1241,8 +1386,14 @@ pub fn fisher_exact_2x2(a: u64, b: u64, c: u64, d: u64) -> Result<FisherExactRes
         ));
     }
 
-    let k_min = r1.saturating_add(c1).saturating_sub(n);
+    const FISHER_MAX_ENUM_WIDTH: u64 = 1_000_000;
+    let k_min = c1.saturating_sub(r2);
     let k_max = r1.min(c1);
+    if k_max.saturating_sub(k_min) > FISHER_MAX_ENUM_WIDTH {
+        return Err(HeyHoError::InvalidFormat(
+            "Fisher exact table exceeds exact enumeration limit; use chi-square test".into(),
+        ));
+    }
     let denom = ln_choose(n, c1);
     let hypergeom_p = |k: u64| -> f64 { (ln_choose(r1, k) + ln_choose(r2, c1 - k) - denom).exp() };
 
@@ -1302,31 +1453,68 @@ pub fn pearson_correlation(x: &[f64], y: &[f64]) -> Result<CorrelationResult> {
     }
     let n = x.len();
     let nf = n as f64;
-    let mx = x.iter().sum::<f64>() / nf;
-    let my = y.iter().sum::<f64>() / nf;
+    let max_x = x.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+    let max_y = y.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+    if max_x == 0.0 || max_y == 0.0 {
+        return Err(HeyHoError::InvalidFormat(
+            "pearson_correlation is undefined when either variable has zero variance".into(),
+        ));
+    }
+
+    let ux: Vec<f64> = x.iter().map(|&v| v / max_x).collect();
+    let uy: Vec<f64> = y.iter().map(|&v| v / max_y).collect();
+    let mx = ux.iter().sum::<f64>() / nf;
+    let my = uy.iter().sum::<f64>() / nf;
+    let dx: Vec<f64> = ux.iter().map(|&v| v - mx).collect();
+    let dy: Vec<f64> = uy.iter().map(|&v| v - my).collect();
+    let max_dx = dx.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+    let max_dy = dy.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+    if max_dx == 0.0 || max_dy == 0.0 {
+        return Err(HeyHoError::InvalidFormat(
+            "pearson_correlation is undefined when either variable has zero variance".into(),
+        ));
+    }
+
     let mut sxy = 0.0;
     let mut sxx = 0.0;
     let mut syy = 0.0;
-    for (&xi, &yi) in x.iter().zip(y.iter()) {
-        let dx = xi - mx;
-        let dy = yi - my;
-        sxy += dx * dy;
-        sxx += dx * dx;
-        syy += dy * dy;
+    for (&dxi, &dyi) in dx.iter().zip(dy.iter()) {
+        let wx = dxi / max_dx;
+        let wy = dyi / max_dy;
+        sxy += wx * wy;
+        sxx += wx * wx;
+        syy += wy * wy;
     }
     if sxx == 0.0 || syy == 0.0 {
         return Err(HeyHoError::InvalidFormat(
             "pearson_correlation is undefined when either variable has zero variance".into(),
         ));
     }
-    let r = (sxy / (sxx * syy).sqrt()).clamp(-1.0, 1.0);
+    let denom = sxx.sqrt() * syy.sqrt();
+    if !denom.is_finite() || denom == 0.0 || !sxy.is_finite() {
+        return Err(HeyHoError::InvalidFormat(
+            "pearson_correlation encountered non-finite correlation term".into(),
+        ));
+    }
+    let r = (sxy / denom).clamp(-1.0, 1.0);
     let df = (n - 2) as f64;
     let (t_stat, p_value) = if (1.0 - r * r).abs() <= 1e-15 {
         (f64::INFINITY.copysign(r), 0.0)
     } else {
         let t = r * (df / (1.0 - r * r)).sqrt();
-        (t, student_t_two_tailed_p(t, df))
+        let p = student_t_two_tailed_p(t, df);
+        if !t.is_finite() || !p.is_finite() {
+            return Err(HeyHoError::InvalidFormat(
+                "pearson_correlation produced non-finite t-statistic or p-value".into(),
+            ));
+        }
+        (t, p)
     };
+    if !r.is_finite() || !df.is_finite() || !p_value.is_finite() {
+        return Err(HeyHoError::InvalidFormat(
+            "pearson_correlation produced non-finite output".into(),
+        ));
+    }
     Ok(CorrelationResult {
         coefficient: r,
         t_stat,
@@ -1411,38 +1599,79 @@ pub fn ols_multiple(x_features: &[Vec<f64>], y: &[f64], add_intercept: bool) -> 
         )));
     }
 
-    let mut a = vec![vec![0.0; n]; p];
-    for i in 0..n {
-        let mut col = 0;
-        if add_intercept {
-            a[0][i] = 1.0;
-            col = 1;
-        }
-        for j in 0..raw_p {
-            a[col + j][i] = x_features[i][j];
+    // Column-major storage `a[col][row]` with per-column & response `max_abs` rescaling into
+    // `[-1, 1]` lets Householder QR avoid both condition-number squaring AND IEEE-754 overflow
+    // when predictors or responses sit at `1e155..1e308` magnitudes.
+    let mut col_scales = vec![1.0_f64; p];
+    let mut a = vec![vec![0.0_f64; n]; p];
+    let col_offset = usize::from(add_intercept);
+    if add_intercept {
+        for slot in &mut a[0] {
+            *slot = 1.0;
         }
     }
-    let mut qty = y.to_vec();
-
-    for k in 0..p {
-        let mut norm_sq = 0.0;
-        for i in k..n {
-            norm_sq += a[k][i] * a[k][i];
-        }
-        let norm = norm_sq.sqrt();
-        if norm < 1e-12 {
+    for j in 0..raw_p {
+        let s = x_features
+            .iter()
+            .map(|row| row[j].abs())
+            .fold(0.0_f64, f64::max);
+        if s == 0.0 || !s.is_finite() {
             return Err(HeyHoError::InvalidFormat(
                 "ols_multiple design matrix is rank-deficient / collinear".into(),
             ));
         }
+        col_scales[col_offset + j] = s;
+        for i in 0..n {
+            a[col_offset + j][i] = x_features[i][j] / s;
+        }
+    }
+
+    let y_max_abs = y.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+    let y_scale = if y_max_abs > 0.0 { y_max_abs } else { 1.0 };
+    let y_scaled: Vec<f64> = if y_max_abs > 0.0 {
+        y.iter().map(|&v| v / y_scale).collect()
+    } else {
+        vec![0.0; n]
+    };
+    let mut qty = y_scaled.clone();
+
+    for k in 0..p {
+        let mut col_max = 0.0_f64;
+        for i in k..n {
+            col_max = col_max.max(a[k][i].abs());
+        }
+        if !col_max.is_finite() || col_max == 0.0 {
+            return Err(HeyHoError::InvalidFormat(
+                "ols_multiple design matrix is rank-deficient / collinear".into(),
+            ));
+        }
+        let mut norm_sq_scaled = 0.0_f64;
+        for i in k..n {
+            let u = a[k][i] / col_max;
+            norm_sq_scaled += u * u;
+        }
+        let norm = col_max * norm_sq_scaled.sqrt();
+        if !norm.is_finite() || norm < 1e-12 {
+            return Err(HeyHoError::InvalidFormat(
+                "ols_multiple design matrix is rank-deficient / collinear".into(),
+            ));
+        }
+        // Pick `alpha` opposite in sign to `a[k][k]` to prevent catastrophic cancellation in `v[0]`.
         let alpha = if a[k][k] >= 0.0 { -norm } else { norm };
         let mut v = vec![0.0; n - k];
         v[0] = a[k][k] - alpha;
         for i in (k + 1)..n {
             v[i - k] = a[k][i];
         }
+        let v_max = v.iter().map(|val| val.abs()).fold(0.0_f64, f64::max);
+        if v_max < 1e-30 || !v_max.is_finite() {
+            continue;
+        }
+        for val in &mut v {
+            *val /= v_max;
+        }
         let v_norm_sq: f64 = v.iter().map(|&val| val * val).sum();
-        if v_norm_sq < 1e-30 {
+        if v_norm_sq < 1e-30 || !v_norm_sq.is_finite() {
             continue;
         }
         for j in k..p {
@@ -1465,20 +1694,26 @@ pub fn ols_multiple(x_features: &[Vec<f64>], y: &[f64], add_intercept: bool) -> 
         }
     }
 
-    let mut beta = vec![0.0; p];
+    let mut beta_tilde = vec![0.0; p];
     for k in (0..p).rev() {
-        if a[k][k].abs() < 1e-12 {
+        if !a[k][k].is_finite() || a[k][k].abs() < 1e-12 {
             return Err(HeyHoError::InvalidFormat(
                 "ols_multiple singular R matrix".into(),
             ));
         }
         let mut sum = qty[k];
         for j in (k + 1)..p {
-            sum -= a[j][k] * beta[j];
+            sum -= a[j][k] * beta_tilde[j];
         }
-        beta[k] = sum / a[k][k];
+        beta_tilde[k] = sum / a[k][k];
+        if !beta_tilde[k].is_finite() {
+            return Err(HeyHoError::InvalidFormat(
+                "ols_multiple produced non-finite scaled coefficient".into(),
+            ));
+        }
     }
 
+    // Invert upper-triangular `R` (on scaled columns) so `||row_j(R^{-1})||_2` stays well-conditioned.
     let mut r_inv = vec![vec![0.0; p]; p];
     for col in 0..p {
         for row in (0..=col).rev() {
@@ -1486,42 +1721,112 @@ pub fn ols_multiple(x_features: &[Vec<f64>], y: &[f64], add_intercept: bool) -> 
             for k in (row + 1)..=col {
                 s -= a[k][row] * r_inv[k][col];
             }
-            r_inv[row][col] = s / a[row][row];
+            let val = s / a[row][row];
+            if !val.is_finite() {
+                return Err(HeyHoError::InvalidFormat(
+                    "ols_multiple encountered non-finite R-inverse entry".into(),
+                ));
+            }
+            r_inv[row][col] = val;
         }
     }
 
+    // Rescale coefficients back to original units while avoiding spurious intermediate overflow.
+    let mut beta = Vec::with_capacity(p);
+    for j in 0..p {
+        let b = if y_max_abs == 0.0 {
+            0.0
+        } else {
+            let ratio = y_scale / col_scales[j];
+            if ratio.is_finite() && ratio != 0.0 {
+                beta_tilde[j] * ratio
+            } else {
+                (beta_tilde[j] * y_scale) / col_scales[j]
+            }
+        };
+        if !b.is_finite() {
+            return Err(HeyHoError::InvalidFormat(
+                "ols_multiple coefficient overflowed finite f64 range".into(),
+            ));
+        }
+        beta.push(b);
+    }
+
+    // Compute fitted values, residuals, and RSS in normalized space first to prevent squaring overflow.
     let mut fitted = Vec::with_capacity(n);
     let mut residuals = Vec::with_capacity(n);
-    let mut rss = 0.0;
+    let mut rss_tilde = 0.0_f64;
     for i in 0..n {
-        let mut yhat = 0.0;
-        let mut col = 0;
+        let mut yhat_tilde = 0.0_f64;
         if add_intercept {
-            yhat += beta[0];
-            col = 1;
+            yhat_tilde += beta_tilde[0];
         }
         for j in 0..raw_p {
-            yhat += beta[col + j] * x_features[i][j];
+            yhat_tilde += beta_tilde[col_offset + j] * (x_features[i][j] / col_scales[col_offset + j]);
         }
-        let res = y[i] - yhat;
-        rss += res * res;
+        let res_tilde = y_scaled[i] - yhat_tilde;
+        rss_tilde += res_tilde * res_tilde;
+        let yhat = if y_max_abs == 0.0 { 0.0 } else { yhat_tilde * y_scale };
+        let res = if y_max_abs == 0.0 { 0.0 } else { res_tilde * y_scale };
+        if !yhat.is_finite() || !res.is_finite() {
+            return Err(HeyHoError::InvalidFormat(
+                "ols_multiple fitted/residual value overflowed finite f64 range".into(),
+            ));
+        }
         fitted.push(yhat);
         residuals.push(res);
     }
 
     let df_resid = (n - p) as f64;
-    let mse = rss / df_resid;
-    let residual_std_error = mse.sqrt();
+    let mse_tilde = rss_tilde / df_resid;
+    let rse_tilde = mse_tilde.max(0.0).sqrt();
+    let residual_std_error = if y_max_abs == 0.0 {
+        0.0
+    } else {
+        rse_tilde * y_scale
+    };
+    if !mse_tilde.is_finite() || !rse_tilde.is_finite() || !residual_std_error.is_finite() {
+        return Err(HeyHoError::InvalidFormat(
+            "ols_multiple residual standard error overflowed finite f64 range".into(),
+        ));
+    }
 
     let mut std_errors = Vec::with_capacity(p);
     let mut t_stats = Vec::with_capacity(p);
     let mut p_values = Vec::with_capacity(p);
     for j in 0..p {
-        let xtx_inv_jj: f64 = r_inv[j].iter().map(|&v| v * v).sum();
-        let se = (mse * xtx_inv_jj).max(0.0).sqrt();
+        let row_max = r_inv[j].iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+        let r_inv_norm = if row_max == 0.0 {
+            0.0
+        } else {
+            let sum_sq: f64 = r_inv[j]
+                .iter()
+                .map(|&v| {
+                    let u = v / row_max;
+                    u * u
+                })
+                .sum();
+            row_max * sum_sq.sqrt()
+        };
+        let se_tilde = rse_tilde * r_inv_norm;
+        let se = if y_max_abs == 0.0 {
+            0.0
+        } else {
+            let ratio = y_scale / col_scales[j];
+            if ratio.is_finite() && ratio != 0.0 {
+                se_tilde * ratio
+            } else {
+                (se_tilde * y_scale) / col_scales[j]
+            }
+        };
+        if !se_tilde.is_finite() || !se.is_finite() {
+            return Err(HeyHoError::InvalidFormat(
+                "ols_multiple standard error overflowed finite f64 range".into(),
+            ));
+        }
         std_errors.push(se);
-        if se == 0.0 {
-            if beta[j] == 0.0 {
+        if se_tilde == 0.0 {
+            if beta_tilde[j] == 0.0 {
                 t_stats.push(0.0);
                 p_values.push(1.0);
             } else {
@@ -1529,21 +1834,33 @@ pub fn ols_multiple(x_features: &[Vec<f64>], y: &[f64], add_intercept: bool) -> 
                 p_values.push(0.0);
             }
         } else {
-            let t = beta[j] / se;
+            let t = beta_tilde[j] / se_tilde;
+            let pv = student_t_two_tailed_p(t, df_resid);
+            if !t.is_finite() || !pv.is_finite() {
+                return Err(HeyHoError::InvalidFormat(
+                    "ols_multiple produced non-finite t-statistic or p-value".into(),
+                ));
+            }
             t_stats.push(t);
-            p_values.push(student_t_two_tailed_p(t, df_resid));
+            p_values.push(pv);
         }
     }
 
-    let y_mean = y.iter().sum::<f64>() / n as f64;
-    let tss: f64 = if add_intercept {
-        y.iter().map(|&yi| (yi - y_mean) * (yi - y_mean)).sum()
+    let y_mean_tilde = y_scaled.iter().sum::<f64>() / n as f64;
+    let tss_tilde: f64 = if add_intercept {
+        y_scaled
+            .iter()
+            .map(|&yi| {
+                let d = yi - y_mean_tilde;
+                d * d
+            })
+            .sum()
     } else {
-        y.iter().map(|&yi| yi * yi).sum()
+        y_scaled.iter().map(|&yi| yi * yi).sum()
     };
-    let r_squared = if tss > 0.0 {
-        (1.0 - rss / tss).clamp(0.0, 1.0)
-    } else if rss == 0.0 {
+    let r_squared = if tss_tilde > 0.0 {
+        (1.0 - rss_tilde / tss_tilde).clamp(0.0, 1.0)
+    } else if rss_tilde == 0.0 {
         1.0
     } else {
         0.0
@@ -1555,14 +1872,35 @@ pub fn ols_multiple(x_features: &[Vec<f64>], y: &[f64], add_intercept: bool) -> 
     };
     let adj_r_squared = 1.0 - (1.0 - r_squared) * (df_tot / df_resid);
 
-    let (f_stat, f_p_value) = if add_intercept && p > 1 && mse > 0.0 {
+    let (f_stat, f_p_value) = if add_intercept && p > 1 && mse_tilde > 0.0 {
         let df1 = (p - 1) as f64;
-        let msr = ((tss - rss).max(0.0)) / df1;
-        let f = msr / mse;
-        (Some(f), Some(f_dist_sf(f, df1, df_resid)))
+        let msr_tilde = ((tss_tilde - rss_tilde).max(0.0)) / df1;
+        let f = msr_tilde / mse_tilde;
+        let fp = f_dist_sf(f, df1, df_resid);
+        if !f.is_finite() || !fp.is_finite() {
+            return Err(HeyHoError::InvalidFormat(
+                "ols_multiple produced non-finite F-statistic or p-value".into(),
+            ));
+        }
+        (Some(f), Some(fp))
     } else {
         (None, None)
     };
+
+    if !r_squared.is_finite()
+        || !adj_r_squared.is_finite()
+        || !residual_std_error.is_finite()
+        || !df_resid.is_finite()
+        || beta.iter().any(|v| !v.is_finite())
+        || std_errors.iter().any(|v| !v.is_finite())
+        || p_values.iter().any(|v| !v.is_finite())
+        || fitted.iter().any(|v| !v.is_finite())
+        || residuals.iter().any(|v| !v.is_finite())
+    {
+        return Err(HeyHoError::InvalidFormat(
+            "ols_multiple produced non-finite output".into(),
+        ));
+    }
 
     Ok(OlsResult {
         coefficients: beta,
@@ -2006,16 +2344,21 @@ where
         boot_vals.push(val);
     }
 
-    let (boot_mean, boot_var) = sample_mean_var(&boot_vals);
+    let (boot_mean, boot_se) = sample_mean_sd(&boot_vals);
     boot_vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
     let alpha = 1.0 - confidence;
     let lower = quantile_sorted(&boot_vals, 0.5 * alpha);
     let upper = quantile_sorted(&boot_vals, 1.0 - 0.5 * alpha);
+    if !boot_mean.is_finite() || !boot_se.is_finite() || !lower.is_finite() || !upper.is_finite() {
+        return Err(HeyHoError::InvalidFormat(
+            "cluster_bootstrap_ci overflowed finite f64 output range".into(),
+        ));
+    }
 
     Ok(BootstrapCiResult {
         estimate,
         bootstrap_mean: boot_mean,
-        bootstrap_se: boot_var.sqrt(),
+        bootstrap_se: boot_se,
         lower,
         upper,
         confidence,
@@ -2042,6 +2385,8 @@ pub fn benjamini_hochberg(p_values: &[f64]) -> Result<Vec<f64>> {
     let mut order: Vec<usize> = (0..m).collect();
     order.sort_by(|&a, &b| p_values[a].partial_cmp(&p_values[b]).unwrap_or(Ordering::Equal));
 
+    // Step-up monotonicity enforcement: sweep largest-to-smallest rank taking cumulative min
+    // of `p_(k) * m / k` so BH-adjusted q-values remain non-decreasing with raw p-value rank.
     let mut adj_sorted = vec![0.0; m];
     let mf = m as f64;
     let mut running_min = 1.0_f64;
@@ -2075,6 +2420,8 @@ pub fn holm_bonferroni(p_values: &[f64]) -> Result<Vec<f64>> {
     let mut order: Vec<usize> = (0..m).collect();
     order.sort_by(|&a, &b| p_values[a].partial_cmp(&p_values[b]).unwrap_or(Ordering::Equal));
 
+    // Step-down monotonicity enforcement: sweep smallest-to-largest rank taking cumulative max
+    // of `p_(k) * (m - k + 1)` so Holm-adjusted p-values never drop below a smaller rank.
     let mut adj_sorted = vec![0.0; m];
     let mut running_max = 0.0_f64;
     for rank in 0..m {
@@ -2783,5 +3130,159 @@ mod tests {
         let cal = expected_calibration_error(&y_true, &y_prob, 5).expect("ece");
         assert!(cal.brier >= 0.0 && cal.brier < 0.2);
         assert!(cal.ece >= 0.0 && cal.ece <= 1.0);
+    }
+
+    #[test]
+    fn rt1_fisher_exact_2x2_caps_huge_enumeration_width_immediately() {
+        use std::time::Instant;
+
+        let t0 = Instant::now();
+        let err = fisher_exact_2x2(1_000_000_000, 1_000_000_000, 1_000_000_000, 1_000_000_000);
+        assert!(
+            t0.elapsed().as_millis() < 100,
+            "fisher_exact_2x2 should fail fast without looping"
+        );
+        match err {
+            Err(HeyHoError::InvalidFormat(msg)) => {
+                assert!(msg.contains("exact enumeration limit"));
+            }
+            other => panic!("expected InvalidFormat error, got {other:?}"),
+        }
+
+        // Just over the 1,000,000 width cap is rejected cleanly.
+        assert!(matches!(
+            fisher_exact_2x2(1_000_001, 1_000_001, 1_000_001, 1_000_001),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+
+        // Normal tables continue to compute exact results.
+        let ok = fisher_exact_2x2(8, 2, 1, 9).expect("small Fisher table");
+        assert!(ok.p_two_sided < 0.01);
+    }
+
+    #[test]
+    fn rt2_stats_handles_1e308_scale_without_overflow_and_rejects_unrepresentable_variance() {
+        // Constant 1e308 sample: naive sum overflows to inf, rescaled computation is exact & finite.
+        let const_huge = [1.0e308, 1.0e308, 1.0e308, 1.0e308];
+        let ds_const = descriptive_stats(&const_huge).expect("constant 1e308 descriptive_stats");
+        assert!(ds_const.mean.is_finite() && (ds_const.mean - 1.0e308).abs() <= 1.0e293);
+        assert_eq!(ds_const.std, 0.0);
+        assert_eq!(ds_const.variance, 0.0);
+        assert!(ds_const.skewness.is_finite() && ds_const.kurtosis.is_finite());
+
+        // 1e100 scale: naive d^4 kurtosis overflows to inf/NaN, rescaled kurtosis is exact & finite.
+        let scaled_1e100 = [2.0e100, 4.0e100, 4.0e100, 4.0e100, 5.0e100, 5.0e100, 7.0e100, 9.0e100];
+        let ds_base = descriptive_stats(&[2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]).unwrap();
+        let ds_1e100 = descriptive_stats(&scaled_1e100).expect("1e100 descriptive_stats");
+        assert!((ds_1e100.skewness - ds_base.skewness).abs() < 1e-12);
+        assert!((ds_1e100.kurtosis - ds_base.kurtosis).abs() < 1e-12);
+        assert!(ds_1e100.variance.is_finite());
+
+        // Spread near 1e308 has variance ~1e616 which cannot fit in f64: MUST return Err, never inf/NaN.
+        assert!(matches!(
+            descriptive_stats(&[-1.0e308, 1.0e308]),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            descriptive_stats(&[1.0e308, 1.1e308, 1.2e308]),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+
+        // Welch t-test on 1e308-scaled samples stays completely finite and scale-invariant!
+        let g1 = [14.0, 15.0, 15.0, 16.0, 17.0, 18.0];
+        let g2 = [10.0, 11.0, 11.0, 12.0, 13.0, 14.0];
+        let g1_huge: Vec<f64> = g1.iter().map(|&v| v * 1.0e306).collect();
+        let g2_huge: Vec<f64> = g2.iter().map(|&v| v * 1.0e306).collect();
+        let w_base = welch_t_test(&g1, &g2).unwrap();
+        let w_huge = welch_t_test(&g1_huge, &g2_huge).expect("1e306 welch_t_test");
+        assert!(w_huge.t_stat.is_finite() && (w_huge.t_stat - w_base.t_stat).abs() < 1e-11);
+        assert!(w_huge.df.is_finite() && (w_huge.df - w_base.df).abs() < 1e-11);
+        assert!(w_huge.p_value.is_finite() && (w_huge.p_value - w_base.p_value).abs() < 1e-11);
+        assert!(w_huge.cohens_d.is_finite() && (w_huge.cohens_d - w_base.cohens_d).abs() < 1e-11);
+        assert!(w_huge.mean_diff.is_finite() && w_huge.std_error.is_finite());
+
+        // Welch t-test with overflowing mean_diff (`1e308 - (-1e308) = inf`) returns Err.
+        assert!(matches!(
+            welch_t_test(&[1.0e308, 1.1e308], &[-1.0e308, -1.1e308]),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+
+        // Pearson correlation on 1e308-scaled samples stays completely finite and scale-invariant!
+        let px = [1.0e307, 2.0e307, 3.0e307, 4.0e307, 5.0e307, 6.0e307];
+        let py = [3.1e307, 4.9e307, 7.2e307, 8.8e307, 11.1e307, 12.9e307];
+        let pr_base = pearson_correlation(
+            &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            &[3.1, 4.9, 7.2, 8.8, 11.1, 12.9],
+        )
+        .unwrap();
+        let pr_huge = pearson_correlation(&px, &py).expect("1e307 pearson_correlation");
+        assert!(pr_huge.coefficient.is_finite() && (pr_huge.coefficient - pr_base.coefficient).abs() < 1e-12);
+        assert!(pr_huge.t_stat.is_finite() && (pr_huge.t_stat - pr_base.t_stat).abs() < 1e-10);
+        assert!(pr_huge.p_value.is_finite() && (pr_huge.p_value - pr_base.p_value).abs() < 1e-12);
+    }
+
+    #[test]
+    fn rt3_stats_ols_and_anova_rescale_and_enforce_finite_outputs() {
+        // 1. OLS at 1e307 scale (both x and y scaled) stays completely finite and matches unscaled.
+        let x_base = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let y_base = [3.1, 4.9, 7.2, 8.8, 11.1, 12.9];
+        let ols_base = ols_simple(&x_base, &y_base).expect("base ols");
+
+        let x_huge: Vec<f64> = x_base.iter().map(|&v| v * 1.0e307).collect();
+        let y_huge: Vec<f64> = y_base.iter().map(|&v| v * 1.0e307).collect();
+        let ols_huge = ols_simple(&x_huge, &y_huge).expect("1e307 ols");
+        assert!(ols_huge.coefficients.iter().all(|v| v.is_finite()));
+        assert!(ols_huge.std_errors.iter().all(|v| v.is_finite()));
+        assert!(ols_huge.t_stats.iter().all(|v| v.is_finite()));
+        assert!(ols_huge.p_values.iter().all(|v| v.is_finite()));
+        assert!(ols_huge.fitted.iter().all(|v| v.is_finite()));
+        assert!(ols_huge.residuals.iter().all(|v| v.is_finite()));
+        assert!((ols_huge.coefficients[1] - ols_base.coefficients[1]).abs() < 1e-12);
+        assert!((ols_huge.r_squared - ols_base.r_squared).abs() < 1e-12);
+        assert!((ols_huge.adj_r_squared - ols_base.adj_r_squared).abs() < 1e-12);
+        assert!((ols_huge.t_stats[1] - ols_base.t_stats[1]).abs() < 1e-10);
+        assert!((ols_huge.f_stat.unwrap() - ols_base.f_stat.unwrap()).abs() < 1e-8);
+        assert!((ols_huge.f_p_value.unwrap() - ols_base.f_p_value.unwrap()).abs() < 1e-12);
+
+        // Overflowing OLS slope (`y ~ 1e200, x ~ 1e-200 -> slope ~ 1e400`) returns InvalidFormat, never inf/NaN.
+        let x_tiny: Vec<f64> = x_base.iter().map(|&v| v * 1.0e-200).collect();
+        let y_big: Vec<f64> = y_base.iter().map(|&v| v * 1.0e200).collect();
+        assert!(matches!(
+            ols_simple(&x_tiny, &y_big),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+
+        // 2. One-way ANOVA at 1e100 scale stays completely finite and scale-invariant.
+        let g1 = [1.0, 2.0, 3.0];
+        let g2 = [10.0, 11.0, 12.0];
+        let g3 = [20.0, 21.0, 22.0];
+        let an_base = one_way_anova(&[&g1[..], &g2[..], &g3[..]]).expect("base anova");
+        let g1_100: Vec<f64> = g1.iter().map(|&v| v * 1.0e100).collect();
+        let g2_100: Vec<f64> = g2.iter().map(|&v| v * 1.0e100).collect();
+        let g3_100: Vec<f64> = g3.iter().map(|&v| v * 1.0e100).collect();
+        let an_100 = one_way_anova(&[&g1_100[..], &g2_100[..], &g3_100[..]]).expect("1e100 anova");
+        assert!(an_100.f_stat.is_finite() && (an_100.f_stat - an_base.f_stat).abs() < 1e-9);
+        assert!(an_100.p_value.is_finite() && (an_100.p_value - an_base.p_value).abs() < 1e-12);
+        assert!(
+            an_100.eta_squared.is_finite()
+                && (an_100.eta_squared - an_base.eta_squared).abs() < 1e-12
+        );
+        assert!(an_100.ss_between.is_finite() && an_100.ss_within.is_finite());
+
+        // Constant 1e308 ANOVA stays finite with F=0, p=1.
+        let c_huge = [1.0e308, 1.0e308, 1.0e308];
+        let an_const = one_way_anova(&[&c_huge[..], &c_huge[..]]).expect("const 1e308 anova");
+        assert_eq!(an_const.f_stat, 0.0);
+        assert_eq!(an_const.p_value, 1.0);
+        assert_eq!(an_const.ss_between, 0.0);
+        assert_eq!(an_const.ss_within, 0.0);
+
+        // Spread at 1e200 whose SS ~ 1e400 overflows f64 MUST return InvalidFormat, never inf/NaN!
+        let g1_200: Vec<f64> = g1.iter().map(|&v| v * 1.0e200).collect();
+        let g2_200: Vec<f64> = g2.iter().map(|&v| v * 1.0e200).collect();
+        assert!(matches!(
+            one_way_anova(&[&g1_200[..], &g2_200[..]]),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
     }
 }

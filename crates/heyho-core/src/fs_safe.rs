@@ -1,4 +1,15 @@
-//! Crash-safe atomic file I/O and strict path-traversal / symlink / reserved-name containment.
+//! **`SafeLedger` / `Atlas Explorer` Safe Filesystem I/O** — Atomic Writes & Workspace Path Jail.
+//!
+//! - **Crate / Layer:** `heyho-core` (Crash-Safe Storage & Containment Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Scoped `unsafe` restricted exclusively to Win32 `MoveFileExW`
+//!   on Windows targets (0 `unsafe` on Linux/macOS); blocks `..` traversal, NUL/backslash/drive
+//!   injection, Windows reserved device names (`CON`, `NUL`, `COM1`..`LPT9`), and symlink escapes.
+//! - **Key Public APIs:** `safe_join`, `atomic_write_bytes`, `atomic_write`.
+//!
+//! Provides POSIX/Windows crash-safe write-sync-rename durability and canonical segment-by-segment
+//! path containment enforced across every workspace read/write, archive unpack, and HTTP route.
 
 use crate::error::{HeyHoError, Result};
 use std::fs::{self, File, OpenOptions};
@@ -77,6 +88,11 @@ pub fn safe_join(root: &Path, rel: impl AsRef<Path>) -> Result<PathBuf> {
             "path contains NUL byte".into(),
         ));
     }
+    if rel_str.chars().any(char::is_control) {
+        return Err(HeyHoError::SecurityViolation(
+            "path contains disallowed control character".into(),
+        ));
+    }
     if rel_str.contains('\\') {
         return Err(HeyHoError::SecurityViolation(
             "backslash path separator disallowed in portable relative path".into(),
@@ -115,8 +131,23 @@ pub fn safe_join(root: &Path, rel: impl AsRef<Path>) -> Result<PathBuf> {
                     )));
                 }
                 current.push(seg);
+                // Inspect every existing prefix via `symlink_metadata` (non-following) so an
+                // intermediate symlink cannot silently redirect subsequent segments outside
+                // `canon_root` or mask protected dot-directories (e.g. `sub/link_git -> ../.git`).
                 if let Ok(meta) = fs::symlink_metadata(&current) {
                     if meta.file_type().is_symlink() {
+                        if matches!(
+                            seg_str.to_ascii_lowercase().as_str(),
+                            ".heyho-gate.json"
+                                | ".heyho.lock"
+                                | ".heyho.lock.reclaim"
+                                | ".heyho-wal"
+                        ) {
+                            return Err(HeyHoError::SecurityViolation(format!(
+                                "security-critical workspace metadata path must not be a symlink: {}",
+                                current.display()
+                            )));
+                        }
                         let resolved = fs::canonicalize(&current).map_err(|e| {
                             HeyHoError::SecurityViolation(format!(
                                 "dangling or unreadable symlink rejected: {} ({e})",
@@ -130,6 +161,7 @@ pub fn safe_join(root: &Path, rel: impl AsRef<Path>) -> Result<PathBuf> {
                                 resolved.display()
                             )));
                         }
+                        current = resolved;
                     }
                 }
             }
@@ -139,6 +171,41 @@ pub fn safe_join(root: &Path, rel: impl AsRef<Path>) -> Result<PathBuf> {
                     rel.display()
                 )));
             }
+        }
+    }
+
+    // Re-canonicalize the deepest existing ancestor of `current` and re-attach any non-existent
+    // leaf components so callers ALWAYS receive the true canonical target path inside `canon_root`.
+    let mut non_existent_tail = Vec::new();
+    let mut probe = current.clone();
+    loop {
+        match fs::symlink_metadata(&probe) {
+            Ok(_) => {
+                let canon_base = fs::canonicalize(&probe).map_err(|e| {
+                    HeyHoError::SecurityViolation(format!(
+                        "dangling or unreadable path rejected: {} ({e})",
+                        probe.display()
+                    ))
+                })?;
+                let mut rebuilt = canon_base;
+                for seg in non_existent_tail.into_iter().rev() {
+                    rebuilt.push(seg);
+                }
+                current = rebuilt;
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if probe == canon_root {
+                    break;
+                }
+                if let Some(name) = probe.file_name() {
+                    non_existent_tail.push(name.to_os_string());
+                }
+                if !probe.pop() {
+                    break;
+                }
+            }
+            Err(_) => break,
         }
     }
 
@@ -176,6 +243,9 @@ pub fn atomic_write_bytes(path: &Path, data: &[u8]) -> Result<()> {
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "file".to_string());
 
+    // Stage into a sibling temp file in the SAME parent directory so the final rename stays on
+    // a single filesystem mount (atomic POSIX `rename` / Win32 `MoveFileExW`) and never leaves
+    // a truncated destination if the process crashes mid-write.
     let mut chosen_tmp: Option<(PathBuf, File)> = None;
     for _ in 0..8 {
         let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -391,6 +461,62 @@ mod tests {
             let _ = fs::remove_dir_all(&outside);
         }
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rt2_safe_join_returns_canonical_path_for_internal_symlinks() {
+        let dir = temp_dir("rt2_internal_symlink");
+        let canon_dir = fs::canonicalize(&dir).unwrap();
+        let git_dir = dir.join(".git");
+        let sub_dir = dir.join("sub");
+        fs::create_dir_all(&git_dir).unwrap();
+        fs::create_dir_all(&sub_dir).unwrap();
+        fs::write(git_dir.join("config"), "[core]\n").unwrap();
+
+        // Internal symlink inside workspace pointing to `../.git`
+        std::os::unix::fs::symlink(Path::new("../.git"), sub_dir.join("link_git_dir")).unwrap();
+        // Internal symlink pointing directly to workspace root
+        std::os::unix::fs::symlink(Path::new(".."), sub_dir.join("link_root")).unwrap();
+
+        // 1. Existing target through internal symlink MUST resolve to true canonical `.git/config`
+        let resolved_existing = safe_join(&dir, "sub/link_git_dir/config").unwrap();
+        assert_eq!(resolved_existing, canon_dir.join(".git/config"));
+        let rel_existing = resolved_existing.strip_prefix(&canon_dir).unwrap();
+        assert_eq!(rel_existing, Path::new(".git/config"));
+
+        // 2. Non-existent leaf under internal symlink MUST still expose true canonical `.git/hooks/pre-commit`
+        let resolved_new = safe_join(&dir, "sub/link_git_dir/hooks/pre-commit").unwrap();
+        assert_eq!(resolved_new, canon_dir.join(".git/hooks/pre-commit"));
+        let rel_new = resolved_new.strip_prefix(&canon_dir).unwrap();
+        assert_eq!(rel_new, Path::new(".git/hooks/pre-commit"));
+
+        // 3. Internal symlink aliasing workspace root itself MUST be rejected as root-alias
+        let root_alias = safe_join(&dir, "sub/link_root");
+        assert!(matches!(root_alias, Err(HeyHoError::SecurityViolation(_))));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rt3_safe_join_rejects_control_characters() {
+        let dir = temp_dir("rt3_ctrl");
+        for bad in [
+            "bad\nname.md",
+            "bad\rname.md",
+            "bad\tname.md",
+            "bad\0name.md",
+            "sub/esc\x1b[31m.md",
+            "sub/del\x7f.md",
+            "sub/c1\u{0085}.md",
+        ] {
+            assert!(
+                matches!(safe_join(&dir, bad), Err(HeyHoError::SecurityViolation(_))),
+                "expected safe_join to reject control-char path {bad:?}"
+            );
+        }
+        assert!(safe_join(&dir, "sub/clean_name-1.md").is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 }

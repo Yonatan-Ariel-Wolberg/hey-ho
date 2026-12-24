@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **DataLoom** — Pure-Rust Reproducible Visual ETL Pipeline Engine.
+//! **DataLoom** — 12-Step Declarative Columnar ETL Pipeline, Safe Expression Evaluator & SHA-256 Lineage.
 //!
-//! Zero external crates.io dependencies. Provides a strongly typed columnar
-//! [`DataTable`] with RFC 4180 CSV/TSV and RFC 8259 JSON I/O, a declarative
-//! [`EtlPipeline`] supporting 12 composable transformations (`Filter`, `Select`,
-//! `Rename`, `Mutate` with a safe recursive-descent arithmetic evaluator,
-//! `CastType`, `FillNa`, `DropNa`, `Deduplicate`, `Sort`, `GroupAggregate`,
-//! `Join`, and `Pivot`), JSON recipe import/export, and cryptographic SHA-256
-//! step-by-step audit lineage ([`EtlExecutionReport`]).
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory columnar engine with zero shell or code-eval execution; `Mutate` uses a depth-capped (`MAX_DEPTH = 64`) recursive-descent math parser with strictly allowlisted functions; rejects duplicate/unequal columns and non-finite literals.
+//! - **Key Public APIs:** `ColumnType`, `CellValue`, `Column`, `DataTable`, `FilterOp`, `FillStrategy`, `SortKey`, `AggOp`, `AggSpec`, `JoinKind`, `EtlStep`, `StepAuditRecord`, `EtlExecutionReport`, `EtlPipeline`
+//!
+//! Provides a strongly typed columnar `DataTable` (CSV/TSV/JSON I/O), 12 composable ETL steps
+//! (`Filter`, `Select`, `Rename`, `Mutate`, `CastType`, `FillNa`, `DropNa`, `Deduplicate`,
+//! `Sort`, `GroupAggregate`, `Join`, `Pivot`), JSON recipes, and SHA-256 step audit lineage.
 
 use crate::data::CsvTable;
 use heyho_core::error::{HeyHoError, Result};
@@ -116,6 +118,8 @@ impl CellValue {
     /// Canonical key string for grouping, deduplication, and joins (distinguishes null).
     #[must_use]
     fn canonical_key(&self) -> String {
+        // Type-prefixed canonical key keeps `Null` distinct from `""` while unifying integral
+        // floats (`42.0`) with `Int(42)` across grouping, deduplication, and hash-join lookups.
         match self {
             Self::Null => "\0NULL".to_string(),
             Self::Int(v) => format!("I:{v}"),
@@ -1258,17 +1262,27 @@ struct ExprParser<'a> {
 }
 
 impl<'a> ExprParser<'a> {
+    // Hard recursion cap prevents stack exhaustion from deeply nested `((((...))))`,
+    // unary chains `-----1`, or right-associative `1^1^...^1` formulas;
+    // precedence follows standard math order: `+`/`-` < `*`/`/` < right-associative `^` < unary.
     const MAX_DEPTH: usize = 64;
 
     fn peek(&self) -> Option<&ExprToken> {
         self.tokens.get(self.pos)
     }
 
-    fn parse_add(&mut self) -> Result<ExprNode> {
+    fn enter_depth(&mut self) -> Result<()> {
         self.depth += 1;
         if self.depth > Self::MAX_DEPTH {
-            return Err(HeyHoError::InvalidFormat("expression nesting depth exceeded".into()));
+            return Err(HeyHoError::InvalidFormat(
+                "expression nesting depth exceeded".into(),
+            ));
         }
+        Ok(())
+    }
+
+    fn parse_add(&mut self) -> Result<ExprNode> {
+        self.enter_depth()?;
         let mut left = self.parse_mul()?;
         while let Some(tok) = self.peek() {
             match tok {
@@ -1312,8 +1326,10 @@ impl<'a> ExprParser<'a> {
     fn parse_pow(&mut self) -> Result<ExprNode> {
         let base = self.parse_unary()?;
         if matches!(self.peek(), Some(ExprToken::Caret)) {
+            self.enter_depth()?;
             self.pos += 1;
             let exp = self.parse_pow()?;
+            self.depth -= 1;
             return Ok(ExprNode::BinOp('^', Box::new(base), Box::new(exp)));
         }
         Ok(base)
@@ -1322,12 +1338,18 @@ impl<'a> ExprParser<'a> {
     fn parse_unary(&mut self) -> Result<ExprNode> {
         match self.peek() {
             Some(ExprToken::Plus) => {
+                self.enter_depth()?;
                 self.pos += 1;
-                self.parse_unary()
+                let inner = self.parse_unary()?;
+                self.depth -= 1;
+                Ok(inner)
             }
             Some(ExprToken::Minus) => {
+                self.enter_depth()?;
                 self.pos += 1;
-                Ok(ExprNode::Neg(Box::new(self.parse_unary()?)))
+                let inner = self.parse_unary()?;
+                self.depth -= 1;
+                Ok(ExprNode::Neg(Box::new(inner)))
             }
             _ => self.parse_primary(),
         }
@@ -1400,55 +1422,116 @@ impl<'a> ExprParser<'a> {
     }
 }
 
-fn eval_expr(node: &ExprNode, table: &DataTable, row: usize) -> Option<f64> {
+const MAX_EVAL_DEPTH: usize = 128;
+
+fn eval_expr(node: &ExprNode, table: &DataTable, row: usize, depth: usize) -> Result<Option<f64>> {
+    if depth > MAX_EVAL_DEPTH {
+        return Err(HeyHoError::InvalidFormat(
+            "expression evaluation nesting depth exceeded".into(),
+        ));
+    }
+    let next_depth = depth + 1;
     let val = match node {
         ExprNode::Lit(v) => *v,
-        ExprNode::Col(c) => table.columns[*c].values[row].as_f64()?,
-        ExprNode::Neg(inner) => -eval_expr(inner, table, row)?,
+        ExprNode::Col(c) => match table.columns[*c].values[row].as_f64() {
+            Some(v) => v,
+            None => return Ok(None),
+        },
+        ExprNode::Neg(inner) => match eval_expr(inner, table, row, next_depth)? {
+            Some(v) => -v,
+            None => return Ok(None),
+        },
         ExprNode::BinOp(op, l, r) => {
-            let lv = eval_expr(l, table, row)?;
-            let rv = eval_expr(r, table, row)?;
+            let Some(lv) = eval_expr(l, table, row, next_depth)? else {
+                return Ok(None);
+            };
+            let Some(rv) = eval_expr(r, table, row, next_depth)? else {
+                return Ok(None);
+            };
             match op {
                 '+' => lv + rv,
                 '-' => lv - rv,
                 '*' => lv * rv,
                 '/' => {
                     if rv == 0.0 {
-                        return None;
+                        return Ok(None);
                     }
                     lv / rv
                 }
                 '^' => lv.powf(rv),
-                _ => return None,
+                _ => return Ok(None),
             }
         }
         ExprNode::Func(name, args) => match name.as_str() {
-            "abs" => eval_expr(&args[0], table, row)?.abs(),
+            "abs" => match eval_expr(&args[0], table, row, next_depth)? {
+                Some(x) => x.abs(),
+                None => return Ok(None),
+            },
             "sqrt" => {
-                let x = eval_expr(&args[0], table, row)?;
-                if x < 0.0 { return None; }
+                let Some(x) = eval_expr(&args[0], table, row, next_depth)? else {
+                    return Ok(None);
+                };
+                if x < 0.0 {
+                    return Ok(None);
+                }
                 x.sqrt()
             }
             "ln" => {
-                let x = eval_expr(&args[0], table, row)?;
-                if x <= 0.0 { return None; }
+                let Some(x) = eval_expr(&args[0], table, row, next_depth)? else {
+                    return Ok(None);
+                };
+                if x <= 0.0 {
+                    return Ok(None);
+                }
                 x.ln()
             }
             "log10" => {
-                let x = eval_expr(&args[0], table, row)?;
-                if x <= 0.0 { return None; }
+                let Some(x) = eval_expr(&args[0], table, row, next_depth)? else {
+                    return Ok(None);
+                };
+                if x <= 0.0 {
+                    return Ok(None);
+                }
                 x.log10()
             }
-            "exp" => eval_expr(&args[0], table, row)?.exp(),
-            "round" => eval_expr(&args[0], table, row)?.round(),
-            "floor" => eval_expr(&args[0], table, row)?.floor(),
-            "ceil" => eval_expr(&args[0], table, row)?.ceil(),
-            "min" => eval_expr(&args[0], table, row)?.min(eval_expr(&args[1], table, row)?),
-            "max" => eval_expr(&args[0], table, row)?.max(eval_expr(&args[1], table, row)?),
-            _ => return None,
+            "exp" => match eval_expr(&args[0], table, row, next_depth)? {
+                Some(x) => x.exp(),
+                None => return Ok(None),
+            },
+            "round" => match eval_expr(&args[0], table, row, next_depth)? {
+                Some(x) => x.round(),
+                None => return Ok(None),
+            },
+            "floor" => match eval_expr(&args[0], table, row, next_depth)? {
+                Some(x) => x.floor(),
+                None => return Ok(None),
+            },
+            "ceil" => match eval_expr(&args[0], table, row, next_depth)? {
+                Some(x) => x.ceil(),
+                None => return Ok(None),
+            },
+            "min" => {
+                let Some(a) = eval_expr(&args[0], table, row, next_depth)? else {
+                    return Ok(None);
+                };
+                let Some(b) = eval_expr(&args[1], table, row, next_depth)? else {
+                    return Ok(None);
+                };
+                a.min(b)
+            }
+            "max" => {
+                let Some(a) = eval_expr(&args[0], table, row, next_depth)? else {
+                    return Ok(None);
+                };
+                let Some(b) = eval_expr(&args[1], table, row, next_depth)? else {
+                    return Ok(None);
+                };
+                a.max(b)
+            }
+            _ => return Ok(None),
         },
     };
-    val.is_finite().then_some(val)
+    Ok(val.is_finite().then_some(val))
 }
 
 fn aggregate_values(vals: &[&CellValue], op: AggOp) -> CellValue {
@@ -1568,7 +1651,7 @@ fn apply_step(
             }
             let mut values = Vec::with_capacity(table.row_count());
             for r in 0..table.row_count() {
-                match eval_expr(&ast, table, r) {
+                match eval_expr(&ast, table, r, 0)? {
                     Some(v) => values.push(CellValue::Float(v)),
                     None => values.push(CellValue::Null),
                 }
@@ -1843,7 +1926,8 @@ fn apply_step(
                 .column_index(right_on)
                 .ok_or_else(|| HeyHoError::NotFound(format!("Join right_on '{right_on}' not found")))?;
 
-            // Index right table rows by canonical key (skipping Null keys for standard SQL join semantics).
+            // Hash-join build phase: index non-null right keys so `Null == Null` never spuriously
+            // joins (matching SQL semantics), while tracking matched indices for `Outer` emission.
             let mut r_index: HashMap<String, Vec<usize>> = HashMap::new();
             for r in 0..right.row_count() {
                 let cell = &right.columns[r_key_idx].values[r];
@@ -2114,6 +2198,8 @@ impl EtlPipeline {
         let mut current = input.clone();
         let mut audit = Vec::with_capacity(self.steps.len());
 
+        // Emit an immutable SHA-256 content fingerprint and row/column delta after every step
+        // so downstream thesis tables and reports remain cryptographically auditable.
         for (idx, step) in self.steps.iter().enumerate() {
             let rows_in = current.row_count();
             let cols_in = current.col_count();
@@ -2291,5 +2377,61 @@ mod tests {
         assert_eq!(rep.result.column_names(), vec!["caller", "F1", "Precision"]);
         assert_eq!(rep.result.column("F1").unwrap().values[0], CellValue::Float(0.88));
         assert_eq!(rep.result.column("Precision").unwrap().values[1], CellValue::Float(0.85));
+    }
+
+    #[test]
+    fn rt1_etl_deep_unary_pow_and_eval_depth_rejected_without_stack_overflow() {
+        let tbl = DataTable::from_csv("x\n2\n").expect("csv");
+
+        let unary_minus = format!("{}1", "-".repeat(200_000));
+        let pipe_u = EtlPipeline::new(
+            "DeepUnaryMinus",
+            vec![EtlStep::Mutate {
+                new_column: "y".into(),
+                expression: unary_minus,
+            }],
+        );
+        assert!(matches!(pipe_u.execute(&tbl), Err(HeyHoError::InvalidFormat(_))));
+
+        let unary_plus = format!("{}1", "+".repeat(200_000));
+        let pipe_up = EtlPipeline::new(
+            "DeepUnaryPlus",
+            vec![EtlStep::Mutate {
+                new_column: "y".into(),
+                expression: unary_plus,
+            }],
+        );
+        assert!(matches!(pipe_up.execute(&tbl), Err(HeyHoError::InvalidFormat(_))));
+
+        let pow_chain = format!("{}1", "1^".repeat(500));
+        let pipe_p = EtlPipeline::new(
+            "DeepPow",
+            vec![EtlStep::Mutate {
+                new_column: "y".into(),
+                expression: pow_chain,
+            }],
+        );
+        assert!(matches!(pipe_p.execute(&tbl), Err(HeyHoError::InvalidFormat(_))));
+
+        // Direct eval_expr recursion cap on a synthetically deep AST (> MAX_EVAL_DEPTH).
+        let mut deep_ast = ExprNode::Lit(1.0);
+        for _ in 0..(MAX_EVAL_DEPTH + 20) {
+            deep_ast = ExprNode::Neg(Box::new(deep_ast));
+        }
+        assert!(matches!(
+            eval_expr(&deep_ast, &tbl, 0, 0),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+
+        // Moderate valid unary/pow expressions continue to evaluate cleanly.
+        let ok_pipe = EtlPipeline::new(
+            "ValidPowUnary",
+            vec![EtlStep::Mutate {
+                new_column: "y".into(),
+                expression: "--2^3^2".into(),
+            }],
+        );
+        let ok_rep = ok_pipe.execute(&tbl).expect("valid expression");
+        assert_eq!(ok_rep.result.column("y").unwrap().values[0], CellValue::Float(512.0));
     }
 }

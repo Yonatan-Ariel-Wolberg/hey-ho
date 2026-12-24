@@ -1,23 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **VectorPlot / PressForge** Multi-Scale Physical Medium Engine.
+//! **VectorPlot** & **PressForge** — 7-Medium Physical Scaling (`Business Card` -> `ISO A0`) & Optical/DPI Preflight.
 //!
-//! Bridges the full physical print-and-projection spectrum from pocket-sized
-//! **Business Cards** (`85 × 55 mm`) through **Single/Double-Column Journals**,
-//! **A4 Thesis Plates**, **16:9 Presentation Slides**, and **ISO A1 / A0
-//! Conference Posters** (`841 × 1189 mm`).
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; rejects `<!DOCTYPE`/`<!ENTITY` XXE declarations in SVG input; enforces XML well-formedness; bounds-checked binary header parsing with zero panics on truncated or malformed raster payloads.
+//! - **Key Public APIs:** `MM_PER_INCH`, `PT_PER_INCH`, `PX_PER_INCH`, `PT_PER_MM`, `MM_PER_PT`, `PX_PER_MM`, `PhysicalMedium`, `MediumSpec`, `PHYSICAL_MEDIUM_SPECS`, `AuditStatus`, `OpticalFindingKind`, `OpticalFinding`, `OpticalAuditReport`, `EffectiveDpiReport`, `scale_svg_for_medium`, `scale_svg_with_bleed`, `audit_svg_optical_legibility`, `inspect_raster_dimensions`, `check_effective_raster_dpi`
 //!
-//! Enforces both axes of multi-scale publication visual sharpness:
-//! - **Zoom-In Fidelity (400%–3,200% magnification & archival print)**:
-//!   exact physical `width="<W>mm" height="<H>mm"`, `preserveAspectRatio="xMidYMid meet"`,
-//!   `shape-rendering="geometricPrecision"`, valid `viewBox`, optional 3 mm bleed
-//!   guides & corner crop marks, and pure-Rust raster header Effective-DPI preflight
-//!   (PNG `IHDR`, JPEG `SOF0`/`SOF2`, BMP, GIF).
-//! - **Zoom-Out Optical Legibility (thumbnail, page-fit, auditorium, poster hall)**:
-//!   computes exact `viewBox -> mm -> pt` physical scale factors and audits every
-//!   rendered text element and visible stroke against per-medium PostScript-point
-//!   typography and hairline-dropout floors.
-//!
-//! Zero external crates.io dependencies — built strictly on `heyho-core` and Rust `std`.
+//! Scales SVGs across 7 physical media (`85 x 55 mm` Business Card to `841 x 1,189 mm` ISO A0
+//! poster) with optional 3 mm bleed & crop marks, audits `viewBox -> mm -> pt` optical typography
+//! and hairline-dropout floors across nested `<g transform>` trees, and computes Effective DPI.
 
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::json::JsonValue;
@@ -586,6 +578,26 @@ pub fn scale_svg_for_medium(
     scale_svg_with_bleed(svg, medium, bleed_mm)
 }
 
+const MAX_SVG_COORD: f64 = 1.0e9;
+
+fn check_svg_coord_bound(val: f64, label: &str) -> Result<f64> {
+    if !val.is_finite() || val.abs() > MAX_SVG_COORD {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "SVG {label} ({val}) must be finite and within +/-{MAX_SVG_COORD:.0e}"
+        )));
+    }
+    Ok(val)
+}
+
+fn check_svg_positive_bound(val: f64, label: &str) -> Result<f64> {
+    if !val.is_finite() || val <= 0.0 || val > MAX_SVG_COORD {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "SVG {label} ({val}) must be finite and within (0, {MAX_SVG_COORD:.0e}]"
+        )));
+    }
+    Ok(val)
+}
+
 /// Rewrites an SVG's root `<svg ...>` attributes for `medium` using an explicit
 /// `bleed_mm` per-side margin (`>= 0.0`).
 pub fn scale_svg_with_bleed(
@@ -614,34 +626,44 @@ pub fn scale_svg_with_bleed(
     let total_h_mm = spec.height_mm + 2.0 * bleed_mm;
 
     let (out_vb_x, out_vb_y, out_vb_w, out_vb_h, bleed_overlay) = if bleed_mm > 0.0 {
-        // Compute exact uniform scale under `xMidYMid meet` inside the trim box so
-        // expanding by `bleed_mm` on all 4 sides preserves artwork physical size 1:1.
+        // Under `preserveAspectRatio="xMidYMid meet"`, uniform scale inside trim is
+        // `s = min(trim_w_mm / vb_w, trim_h_mm / vb_h)`. Expanding the viewBox first to the
+        // centered trim frame and then outward by `bleed_u = bleed_mm / s` keeps artwork 1:1.
         let scale_mm_per_unit = (spec.width_mm / vb_w).min(spec.height_mm / vb_h);
-        let trim_w_u = spec.width_mm / scale_mm_per_unit;
-        let trim_h_u = spec.height_mm / scale_mm_per_unit;
-        let bleed_u = bleed_mm / scale_mm_per_unit;
+        if !scale_mm_per_unit.is_finite() || scale_mm_per_unit <= 0.0 {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "SVG scale_mm_per_unit ({scale_mm_per_unit}) is non-finite or non-positive"
+            )));
+        }
+        let trim_w_u = check_svg_positive_bound(spec.width_mm / scale_mm_per_unit, "trim_w_u")?;
+        let trim_h_u = check_svg_positive_bound(spec.height_mm / scale_mm_per_unit, "trim_h_u")?;
+        let bleed_u = check_svg_positive_bound(bleed_mm / scale_mm_per_unit, "bleed_u")?;
 
-        let trim_x = vb_x - (trim_w_u - vb_w) * 0.5;
-        let trim_y = vb_y - (trim_h_u - vb_h) * 0.5;
-        let new_vb_x = trim_x - bleed_u;
-        let new_vb_y = trim_y - bleed_u;
-        let new_vb_w = trim_w_u + 2.0 * bleed_u;
-        let new_vb_h = trim_h_u + 2.0 * bleed_u;
+        let trim_x = check_svg_coord_bound(vb_x - (trim_w_u - vb_w) * 0.5, "trim_x")?;
+        let trim_y = check_svg_coord_bound(vb_y - (trim_h_u - vb_h) * 0.5, "trim_y")?;
+        let new_vb_x = check_svg_coord_bound(trim_x - bleed_u, "out_vb_x")?;
+        let new_vb_y = check_svg_coord_bound(trim_y - bleed_u, "out_vb_y")?;
+        let new_vb_w = check_svg_positive_bound(trim_w_u + 2.0 * bleed_u, "out_vb_w")?;
+        let new_vb_h = check_svg_positive_bound(trim_h_u + 2.0 * bleed_u, "out_vb_h")?;
 
         // Hairline press registration stroke: 0.25 pt expressed in SVG user units.
-        let crop_sw = (0.25 * MM_PER_PT) / scale_mm_per_unit;
-        let guide_sw = (0.35 * MM_PER_PT) / scale_mm_per_unit;
-        let dash = (1.5 * MM_PER_PT) / scale_mm_per_unit;
-        let crop_gap = bleed_u * 0.25;
+        let crop_sw = check_svg_positive_bound((0.25 * MM_PER_PT) / scale_mm_per_unit, "crop_sw")?;
+        let guide_sw = check_svg_positive_bound((0.35 * MM_PER_PT) / scale_mm_per_unit, "guide_sw")?;
+        let dash = check_svg_positive_bound((1.5 * MM_PER_PT) / scale_mm_per_unit, "dash")?;
+        let crop_gap = check_svg_positive_bound(bleed_u * 0.25, "crop_gap")?;
 
         let tx0 = trim_x;
         let ty0 = trim_y;
-        let tx1 = trim_x + trim_w_u;
-        let ty1 = trim_y + trim_h_u;
+        let tx1 = check_svg_coord_bound(trim_x + trim_w_u, "tx1")?;
+        let ty1 = check_svg_coord_bound(trim_y + trim_h_u, "ty1")?;
         let bx0 = new_vb_x;
         let by0 = new_vb_y;
-        let bx1 = new_vb_x + new_vb_w;
-        let by1 = new_vb_y + new_vb_h;
+        let bx1 = check_svg_coord_bound(new_vb_x + new_vb_w, "bx1")?;
+        let by1 = check_svg_coord_bound(new_vb_y + new_vb_h, "by1")?;
+        let tl_hx = check_svg_coord_bound(tx0 - crop_gap, "tl_hx")?;
+        let tl_vy = check_svg_coord_bound(ty0 - crop_gap, "tl_vy")?;
+        let tr_hx = check_svg_coord_bound(tx1 + crop_gap, "tr_hx")?;
+        let bl_vy = check_svg_coord_bound(ty1 + crop_gap, "bl_vy")?;
 
         let overlay = format!(
             concat!(
@@ -677,25 +699,26 @@ pub fn scale_svg_with_bleed(
             guide_sw = guide_sw,
             crop_sw = crop_sw,
             dash = dash,
-            tl_hx = tx0 - crop_gap,
-            tl_vy = ty0 - crop_gap,
-            tr_hx = tx1 + crop_gap,
-            bl_vy = ty1 + crop_gap,
+            tl_hx = tl_hx,
+            tl_vy = tl_vy,
+            tr_hx = tr_hx,
+            bl_vy = bl_vy,
         );
         (new_vb_x, new_vb_y, new_vb_w, new_vb_h, Some(overlay))
     } else {
-        (vb_x, vb_y, vb_w, vb_h, None)
+        (
+            check_svg_coord_bound(vb_x, "out_vb_x")?,
+            check_svg_coord_bound(vb_y, "out_vb_y")?,
+            check_svg_positive_bound(vb_w, "out_vb_w")?,
+            check_svg_positive_bound(vb_h, "out_vb_h")?,
+            None,
+        )
     };
 
-    // Build clean root `<svg ...>` attribute list with zero duplicate keys.
+    // Build clean root `<svg ...>` attribute list with zero duplicate keys and strict XSS sanitization.
+    // Always pin root `xmlns` to the SVG namespace (never inheriting a hostile foreign default namespace).
     let mut new_attrs: Vec<(String, String)> = Vec::new();
-    let existing_xmlns = root
-        .attrs
-        .iter()
-        .find(|(k, _)| k == "xmlns")
-        .map(|(_, v)| v.clone())
-        .unwrap_or_else(|| "http://www.w3.org/2000/svg".to_string());
-    new_attrs.push(("xmlns".into(), existing_xmlns));
+    new_attrs.push(("xmlns".into(), "http://www.w3.org/2000/svg".to_string()));
     new_attrs.push(("width".into(), format!("{}mm", format_clean_num(total_w_mm))));
     new_attrs.push(("height".into(), format!("{}mm", format_clean_num(total_h_mm))));
     new_attrs.push((
@@ -729,6 +752,9 @@ pub fn scale_svg_with_bleed(
         ) {
             continue;
         }
+        if !is_safe_svg_attribute("svg", k, v) {
+            continue;
+        }
         new_attrs.push((k.clone(), v.clone()));
     }
 
@@ -751,7 +777,7 @@ pub fn scale_svg_with_bleed(
             format!("{prefix}{open_tag}/>{suffix}")
         }
     } else {
-        let close_pos = svg.rfind("</svg>").ok_or_else(|| {
+        let (close_pos, close_end) = find_last_svg_close_tag(svg).ok_or_else(|| {
             HeyHoError::InvalidFormat("SVG missing closing </svg> tag".into())
         })?;
         if close_pos < root.tag_end {
@@ -760,13 +786,15 @@ pub fn scale_svg_with_bleed(
             ));
         }
         let raw_inner = &svg[root.tag_end..close_pos];
-        let cleaned_inner = strip_existing_bleed_group(raw_inner);
-        let trailing = &svg[close_pos..];
+        let stripped_inner = strip_existing_bleed_group(raw_inner);
+        let cleaned_inner =
+            sanitize_svg_fragment_strict_with_root_attrs(&stripped_inner, &root.attrs);
+        let trailing = &svg[close_end..];
         if let Some(overlay) = bleed_overlay {
             let sep = if cleaned_inner.ends_with('\n') { "" } else { "\n" };
-            format!("{prefix}{open_tag}>{cleaned_inner}{sep}{overlay}{trailing}")
+            format!("{prefix}{open_tag}>{cleaned_inner}{sep}{overlay}</svg>{trailing}")
         } else {
-            format!("{prefix}{open_tag}>{cleaned_inner}{trailing}")
+            format!("{prefix}{open_tag}>{cleaned_inner}</svg>{trailing}")
         }
     };
 
@@ -900,6 +928,9 @@ pub fn audit_svg_optical_legibility(svg: &str, medium: PhysicalMedium) -> Optica
     let eff_w_mm = spec.width_mm + 2.0 * stamped_bleed_mm;
     let eff_h_mm = spec.height_mm + 2.0 * stamped_bleed_mm;
 
+    // Exact `viewBox -> mm -> pt` physical CTM scale (`PT_PER_MM = 72/25.4`): converts SVG
+    // user units to rendered PostScript points under `xMidYMid meet`, while `scale_factor`
+    // compares physical output against nominal 96-DPI SVG pixels (`PX_PER_MM = 96/25.4`).
     let mm_per_user_unit = (eff_w_mm / vb_w).min(eff_h_mm / vb_h);
     let pt_per_user_unit = mm_per_user_unit * PT_PER_MM;
     let scale_factor = mm_per_user_unit * PX_PER_MM;
@@ -1011,6 +1042,8 @@ pub fn audit_svg_optical_legibility(svg: &str, medium: PhysicalMedium) -> Optica
 
         let skip_subtree = parent_skip || is_hidden || is_bleed_layer || is_non_rendered_container;
 
+        // Propagate cumulative `<g transform>` CTM scale and CSS `font-size` (`em`/`%`
+        // resolved against parent font size, inline `style` taking precedence over attributes).
         let local_scale = attr_lookup(&attrs, "transform")
             .map(parse_transform_min_scale)
             .unwrap_or(1.0);
@@ -1114,6 +1147,8 @@ pub fn audit_svg_optical_legibility(svg: &str, medium: PhysicalMedium) -> Optica
                     .is_some_and(|o| o <= 0.0);
 
                 if stroke_visible && !stroke_opacity_zero && eff_sw_u > 0.0 {
+                    // `vector-effect="non-scaling-stroke"` pins stroke width in CSS px (`72/96 pt`),
+                    // bypassing both viewBox shrink and nested `<g transform>` CTM scaling.
                     let non_scaling = prop_lookup(&attrs, &style_map, "vector-effect")
                         .is_some_and(|v| v.eq_ignore_ascii_case("non-scaling-stroke"));
                     let rendered_stroke_pt = if non_scaling {
@@ -1234,6 +1269,8 @@ pub fn inspect_raster_dimensions(bytes: &[u8]) -> Option<(u32, u32, &'static str
     None
 }
 
+// Pure-Rust PNG `IHDR` parser: verifies 8-byte signature + `IHDR` chunk length >= 13,
+// then reads big-endian width (bytes 16..20) and height (bytes 20..24) with zero allocations.
 fn parse_png_ihdr(bytes: &[u8]) -> Option<(u32, u32)> {
     const PNG_SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     if bytes.len() < 24 || bytes[..8] != PNG_SIG {
@@ -1251,6 +1288,8 @@ fn parse_png_ihdr(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((width, height))
 }
 
+// Pure-Rust JPEG marker walker: skips SOI, `0xFF` padding bytes, and non-frame segments
+// with checked length arithmetic until `SOF0` (0xC0) / `SOF2` (0xC2) exposes height & width.
 fn parse_jpeg_sof(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
         return None;
@@ -1409,6 +1448,8 @@ pub fn check_effective_raster_dpi(
         };
     };
 
+    // Effective resolution per axis (`px / (mm / 25.4)`); take `min(x, y)` as the bottleneck
+    // DPI so anisotropic upscaling along either axis cannot hide print pixelation.
     let effective_dpi_x = f64::from(pixel_width) * MM_PER_INCH / placed_width_mm;
     let effective_dpi_y = f64::from(pixel_height) * MM_PER_INCH / placed_height_mm;
     let effective_dpi = effective_dpi_x.min(effective_dpi_y);
@@ -1557,16 +1598,16 @@ fn resolve_svg_viewbox(attrs: &[(String, String)], spec: &MediumSpec) -> Result<
             .map_err(|_| {
                 HeyHoError::InvalidFormat(format!("malformed SVG viewBox '{vb}'"))
             })?;
-        if nums.len() != 4
-            || !nums.iter().all(|n| n.is_finite())
-            || nums[2] <= 0.0
-            || nums[3] <= 0.0
-        {
+        if nums.len() != 4 {
             return Err(HeyHoError::InvalidFormat(format!(
                 "SVG viewBox '{vb}' must contain 4 finite numbers with positive width and height"
             )));
         }
-        return Ok((nums[0], nums[1], nums[2], nums[3]));
+        let vx = check_svg_coord_bound(nums[0], "viewBox min-x")?;
+        let vy = check_svg_coord_bound(nums[1], "viewBox min-y")?;
+        let vw = check_svg_positive_bound(nums[2], "viewBox width")?;
+        let vh = check_svg_positive_bound(nums[3], "viewBox height")?;
+        return Ok((vx, vy, vw, vh));
     }
 
     let w_attr = attr_lookup(attrs, "width");
@@ -1574,16 +1615,16 @@ fn resolve_svg_viewbox(attrs: &[(String, String)], spec: &MediumSpec) -> Result<
     match (w_attr, h_attr) {
         (Some(w_raw), Some(h_raw)) => {
             let w = parse_svg_length_user_units(w_raw, 16.0)
-                .filter(|v| v.is_finite() && *v > 0.0)
                 .ok_or_else(|| {
                     HeyHoError::InvalidFormat(format!("invalid SVG width attribute '{w_raw}'"))
                 })?;
             let h = parse_svg_length_user_units(h_raw, 16.0)
-                .filter(|v| v.is_finite() && *v > 0.0)
                 .ok_or_else(|| {
                     HeyHoError::InvalidFormat(format!("invalid SVG height attribute '{h_raw}'"))
                 })?;
-            Ok((0.0, 0.0, w, h))
+            let vw = check_svg_positive_bound(w, "width")?;
+            let vh = check_svg_positive_bound(h, "height")?;
+            Ok((0.0, 0.0, vw, vh))
         }
         (None, None) => Ok((0.0, 0.0, spec.width_px_96dpi(), spec.height_px_96dpi())),
         _ => Err(HeyHoError::InvalidFormat(
@@ -1754,6 +1795,8 @@ fn parse_transform_min_scale(transform: &str) -> f64 {
                     }
                 }
                 "matrix" if args.len() == 6 => {
+                    // Column norms `||(a, b)||` and `||(c, d)||` of the 2x3 affine matrix yield
+                    // conservative axis scale factors under arbitrary rotation + anisotropic scale.
                     let sx = args[0].hypot(args[1]);
                     let sy = args[2].hypot(args[3]);
                     let s = sx.min(sy);
@@ -1805,6 +1848,560 @@ fn strip_existing_bleed_group(inner: &str) -> String {
 
 fn local_tag_name(raw: &str) -> &str {
     raw.rsplit(':').next().unwrap_or(raw)
+}
+
+fn find_last_svg_close_tag(svg: &str) -> Option<(usize, usize)> {
+    let mut search_end = svg.len();
+    while let Some(pos) = svg[..search_end].rfind("</") {
+        if let Some(rel_gt) = svg[pos + 2..].find('>') {
+            let tag_name = svg[pos + 2..pos + 2 + rel_gt].trim();
+            if local_tag_name(tag_name).eq_ignore_ascii_case("svg") {
+                return Some((pos, pos + 2 + rel_gt + 1));
+            }
+        }
+        search_end = pos;
+    }
+    None
+}
+
+fn is_svg_namespace_uri(ns: &str) -> bool {
+    let t = ns.trim();
+    t.is_empty() || t.eq_ignore_ascii_case("http://www.w3.org/2000/svg")
+}
+
+fn is_blocked_svg_element(local_lower: &str) -> bool {
+    matches!(
+        local_lower,
+        "script"
+            | "style"
+            | "foreignobject"
+            | "iframe"
+            | "object"
+            | "embed"
+            | "applet"
+            | "handler"
+            | "listener"
+            | "set"
+            | "animate"
+            | "animatecolor"
+            | "animatetransform"
+            | "animatemotion"
+            | "discard"
+            | "html"
+            | "head"
+            | "body"
+            | "base"
+            | "link"
+            | "meta"
+            | "img"
+            | "picture"
+            | "source"
+            | "video"
+            | "audio"
+            | "track"
+            | "form"
+            | "input"
+            | "button"
+            | "textarea"
+            | "select"
+            | "frame"
+            | "frameset"
+            | "table"
+            | "tr"
+            | "td"
+            | "th"
+            | "tbody"
+            | "thead"
+            | "tfoot"
+    ) || local_lower.starts_with("animate")
+}
+
+/// Decodes named and numeric XML/HTML character references (`&#...;`, `&#x...;`, handling
+/// arbitrary leading-zero padding) so obfuscated URI schemes cannot bypass sanitization.
+fn decode_xml_entities_for_security(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'&' {
+            if let Some(rel_semi) = raw[i + 1..].find(';') {
+                let ent = &raw[i + 1..i + 1 + rel_semi];
+                let decoded = if let Some(hex) = ent
+                    .strip_prefix("#x")
+                    .or_else(|| ent.strip_prefix("#X"))
+                {
+                    let trimmed = hex.trim_start_matches('0');
+                    let val = if trimmed.is_empty() && !hex.is_empty() {
+                        Some(0u32)
+                    } else if trimmed.len() <= 8 {
+                        u32::from_str_radix(trimmed, 16).ok()
+                    } else {
+                        None
+                    };
+                    val.and_then(char::from_u32)
+                } else if let Some(dec) = ent.strip_prefix('#') {
+                    let trimmed = dec.trim_start_matches('0');
+                    let val = if trimmed.is_empty() && !dec.is_empty() {
+                        Some(0u32)
+                    } else if trimmed.len() <= 10 {
+                        trimmed.parse::<u32>().ok()
+                    } else {
+                        None
+                    };
+                    val.and_then(char::from_u32)
+                } else {
+                    match ent.to_ascii_lowercase().as_str() {
+                        "amp" => Some('&'),
+                        "lt" => Some('<'),
+                        "gt" => Some('>'),
+                        "quot" => Some('"'),
+                        "apos" => Some('\''),
+                        "colon" => Some(':'),
+                        "tab" => Some('\t'),
+                        "newline" => Some('\n'),
+                        "lpar" => Some('('),
+                        "rpar" => Some(')'),
+                        "sol" => Some('/'),
+                        "bsol" => Some('\\'),
+                        "semi" => Some(';'),
+                        "commat" => Some('@'),
+                        _ => None,
+                    }
+                };
+                if let Some(ch) = decoded {
+                    out.push(ch);
+                    i = i + 1 + rel_semi + 1;
+                    continue;
+                }
+            }
+        }
+        let ch = raw[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Strips CSS `/* ... */` comments in strictly O(N) time (including unclosed trailing comments).
+fn strip_css_comments(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    while pos < input.len() {
+        if let Some(rel_start) = input[pos..].find("/*") {
+            out.push_str(&input[pos..pos + rel_start]);
+            let after_open = pos + rel_start + 2;
+            if let Some(rel_end) = input[after_open..].find("*/") {
+                pos = after_open + rel_end + 2;
+            } else {
+                break;
+            }
+        } else {
+            out.push_str(&input[pos..]);
+            break;
+        }
+    }
+    out
+}
+
+/// Decodes CSS Syntax Level 3 backslash escapes (`\XXXXXX[ws]` hex codepoints and `\<char>`).
+fn decode_css_escapes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 1;
+            if bytes[i].is_ascii_hexdigit() {
+                let hex_start = i;
+                while i < bytes.len() && (i - hex_start) < 6 && bytes[i].is_ascii_hexdigit() {
+                    i += 1;
+                }
+                if let Ok(cp) = u32::from_str_radix(&input[hex_start..i], 16) {
+                    if let Some(ch) = char::from_u32(cp) {
+                        out.push(ch);
+                    }
+                }
+                if i < bytes.len() {
+                    if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                        i += 2;
+                    } else if matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0c) {
+                        i += 1;
+                    }
+                }
+                continue;
+            } else if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                i += 2;
+                continue;
+            } else if matches!(bytes[i], b'\n' | b'\r' | 0x0c) {
+                i += 1;
+                continue;
+            }
+            let ch = input[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn compact_lowercase_security(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_ascii_whitespace() && !c.is_control())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn contains_external_css_url(compact: &str) -> bool {
+    let mut pos = 0usize;
+    while let Some(rel) = compact[pos..].find("url(") {
+        let arg_start = pos + rel + 4;
+        let arg = &compact[arg_start..];
+        let trimmed_arg = arg.trim_start_matches(['"', '\'']);
+        if !trimmed_arg.starts_with('#') {
+            return true;
+        }
+        let Some(close_rel) = trimmed_arg.find(')') else {
+            return true;
+        };
+        let frag = trimmed_arg[..close_rel].trim_end_matches(['"', '\'']);
+        if frag.len() <= 1 || frag.contains(':') || frag.contains("//") || frag.contains('\\') {
+            return true;
+        }
+        pos = arg_start;
+    }
+    false
+}
+
+fn contains_dangerous_css_func(compact: &str) -> bool {
+    const FUNCS: &[&str] = &[
+        "image-set(",
+        "cross-fade(",
+        "image(",
+        "src(",
+        "element(",
+    ];
+    let bytes = compact.as_bytes();
+    for needle in FUNCS {
+        let mut pos = 0usize;
+        while let Some(rel) = compact[pos..].find(needle) {
+            let start = pos + rel;
+            let boundary_ok = if start == 0 {
+                true
+            } else {
+                let prev = bytes[start - 1];
+                !prev.is_ascii_alphanumeric() && prev != b'_' && prev != b'-'
+            };
+            let vendor_prefixed = ["-webkit-", "-moz-", "-o-", "-ms-"]
+                .iter()
+                .any(|p| compact[..start].ends_with(p));
+            if boundary_ok || vendor_prefixed {
+                return true;
+            }
+            pos = start + needle.len();
+        }
+    }
+    false
+}
+
+fn is_pure_internal_fragment(compact: &str) -> bool {
+    compact.starts_with('#')
+        && compact.len() > 1
+        && !compact.contains(':')
+        && !compact.contains("//")
+        && !compact.contains('\\')
+}
+
+fn is_unsafe_background_attr_value(compact: &str) -> bool {
+    if compact.is_empty() {
+        return false;
+    }
+    if compact.starts_with('#')
+        && matches!(compact.len(), 4 | 5 | 7 | 9)
+        && compact[1..].bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return false;
+    }
+    if compact.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    true
+}
+
+fn contains_blocked_svg_or_css_payload(compact: &str) -> bool {
+    compact.contains("javascript:")
+        || compact.contains("vbscript:")
+        || compact.contains("data:text/html")
+        || compact.contains("data:application/xhtml")
+        || compact.contains("data:image/svg+xml")
+        || compact.contains("data:text/xml")
+        || compact.contains("data:application/xml")
+        || compact.contains("expression(")
+        || compact.contains("@import")
+        || compact.contains("-moz-binding")
+        || compact.contains("behavior:")
+        || contains_dangerous_css_func(compact)
+        || contains_external_css_url(compact)
+}
+
+/// Unified strict SVG attribute security predicate shared by `vector_scale` and `svg_annotator`.
+pub(crate) fn is_safe_svg_attribute(
+    tag_local_lower: &str,
+    attr_name: &str,
+    attr_value: &str,
+) -> bool {
+    let lower_full = attr_name.to_ascii_lowercase();
+    if lower_full == "xmlns" || lower_full.starts_with("xmlns:") {
+        return true;
+    }
+    let local_attr = local_tag_name(&lower_full);
+    if local_attr.starts_with("on") {
+        return false;
+    }
+    if matches!(
+        local_attr,
+        "base"
+            | "manifest"
+            | "profile"
+            | "srcset"
+            | "poster"
+            | "ping"
+            | "codebase"
+            | "archive"
+            | "longdesc"
+            | "usemap"
+            | "dynsrc"
+            | "lowsrc"
+            | "action"
+            | "formaction"
+    ) {
+        return false;
+    }
+
+    let decoded_once = decode_xml_entities_for_security(attr_value);
+    let decoded_twice = decode_xml_entities_for_security(&decoded_once);
+    let css_cleaned = strip_css_comments(&decode_css_escapes(&strip_css_comments(&decoded_twice)));
+
+    let compact_raw = compact_lowercase_security(&decoded_twice);
+    let compact_css = compact_lowercase_security(&css_cleaned);
+
+    if contains_blocked_svg_or_css_payload(&compact_raw)
+        || contains_blocked_svg_or_css_payload(&compact_css)
+    {
+        return false;
+    }
+
+    if local_attr == "background"
+        && (is_unsafe_background_attr_value(&compact_raw)
+            || is_unsafe_background_attr_value(&compact_css))
+    {
+        return false;
+    }
+
+    if matches!(local_attr, "href" | "src" | "to" | "values" | "from" | "by") {
+        for cand in [&compact_raw, &compact_css] {
+            if cand.starts_with("http:")
+                || cand.starts_with("https:")
+                || cand.starts_with("//")
+                || cand.starts_with("file:")
+                || cand.starts_with("ftp:")
+                || cand.starts_with("\\\\")
+            {
+                return false;
+            }
+        }
+        if matches!(local_attr, "href" | "src")
+            && matches!(
+                tag_local_lower,
+                "pattern" | "lineargradient" | "radialgradient" | "use" | "image" | "feimage"
+            )
+        {
+            // Enforce strict same-document `#id`-only href on all SVG resource-referencing elements.
+            if !is_pure_internal_fragment(&compact_raw) || !is_pure_internal_fragment(&compact_css)
+            {
+                return false;
+            }
+        }
+    }
+
+    true
+}
+
+/// Parses attribute `(name, value)` pairs from an SVG opening tag `<svg ...>` so callers
+/// (such as `svg_annotator`) can seed XML namespace declarations into the fragment sanitizer.
+pub(crate) fn parse_svg_open_tag_attrs(open_tag: &str) -> Vec<(String, String)> {
+    let trimmed = open_tag
+        .trim()
+        .trim_start_matches('<')
+        .trim_end_matches('>')
+        .trim_end_matches('/')
+        .trim();
+    let name_end = trimmed
+        .find(|c: char| c.is_ascii_whitespace())
+        .unwrap_or(trimmed.len());
+    parse_tag_attrs(&trimmed[name_end..])
+}
+
+/// Unified strict SVG fragment sanitizer shared by `vector_scale` and `svg_annotator`.
+#[allow(dead_code)]
+pub(crate) fn sanitize_svg_fragment_strict(inner: &str) -> String {
+    sanitize_svg_fragment_strict_with_root_attrs(inner, &[])
+}
+
+/// Namespace-aware strict SVG fragment sanitizer seeded with root `<svg>` attributes.
+pub(crate) fn sanitize_svg_fragment_strict_with_root_attrs(
+    inner: &str,
+    root_attrs: &[(String, String)],
+) -> String {
+    let mut out = String::with_capacity(inner.len());
+    let bytes = inner.as_bytes();
+    let mut pos = 0usize;
+    let mut skip_depth = 0usize;
+
+    let mut root_default_ns: Option<String> = None;
+    let mut root_prefixes: BTreeMap<String, String> = BTreeMap::new();
+    for (k, v) in root_attrs {
+        if k == "xmlns" {
+            root_default_ns = Some(v.trim().to_string());
+        } else if let Some(pfx) = k.strip_prefix("xmlns:") {
+            root_prefixes.insert(pfx.to_string(), v.trim().to_string());
+        }
+    }
+    let mut ns_stack: Vec<(Option<String>, BTreeMap<String, String>)> =
+        vec![(root_default_ns, root_prefixes)];
+
+    while pos < bytes.len() {
+        let Some(lt_rel) = inner[pos..].find('<') else {
+            if skip_depth == 0 {
+                out.push_str(&inner[pos..]);
+            }
+            break;
+        };
+        if skip_depth == 0 {
+            out.push_str(&inner[pos..pos + lt_rel]);
+        }
+        let tag_start = pos + lt_rel;
+
+        if inner[tag_start..].starts_with("<!--") {
+            if let Some(end_rel) = inner[tag_start + 4..].find("-->") {
+                pos = tag_start + 4 + end_rel + 3;
+                continue;
+            }
+            break;
+        }
+        if inner[tag_start..].starts_with("<![CDATA[") {
+            if let Some(end_rel) = inner[tag_start + 9..].find("]]>") {
+                let cdata_end = tag_start + 9 + end_rel + 3;
+                if skip_depth == 0 {
+                    out.push_str(&inner[tag_start..cdata_end]);
+                }
+                pos = cdata_end;
+                continue;
+            }
+            break;
+        }
+
+        let Some(tag_end) = find_tag_end_in_slice(bytes, tag_start + 1) else {
+            break;
+        };
+        let raw_tag = inner[tag_start + 1..tag_end].trim();
+        pos = tag_end + 1;
+
+        if raw_tag.starts_with('!') || raw_tag.starts_with('?') {
+            continue;
+        }
+
+        let is_closing = raw_tag.starts_with('/');
+        let is_self_closing = !is_closing && raw_tag.ends_with('/');
+
+        if skip_depth > 0 {
+            if is_closing {
+                skip_depth -= 1;
+            } else if !is_self_closing {
+                skip_depth += 1;
+            }
+            continue;
+        }
+
+        if is_closing {
+            if ns_stack.len() > 1 {
+                ns_stack.pop();
+            }
+            out.push('<');
+            out.push_str(raw_tag);
+            out.push('>');
+            continue;
+        }
+
+        let name_src = raw_tag
+            .trim_start_matches('/')
+            .trim_end_matches('/')
+            .trim();
+        let tag_name = name_src
+            .split(|c: char| c.is_ascii_whitespace())
+            .next()
+            .unwrap_or("");
+        let attrs_raw = &name_src[tag_name.len()..];
+        let parsed_attrs = parse_tag_attrs(attrs_raw);
+
+        let (mut cur_default_ns, mut cur_prefixes) = ns_stack
+            .last()
+            .cloned()
+            .unwrap_or_else(|| (None, BTreeMap::new()));
+        for (k, v) in &parsed_attrs {
+            if k == "xmlns" {
+                cur_default_ns = Some(v.trim().to_string());
+            } else if let Some(pfx) = k.strip_prefix("xmlns:") {
+                cur_prefixes.insert(pfx.to_string(), v.trim().to_string());
+            }
+        }
+
+        let (elem_prefix, elem_local) = match tag_name.split_once(':') {
+            Some((p, l)) => (Some(p), l),
+            None => (None, tag_name),
+        };
+        let local_lower = elem_local.to_ascii_lowercase();
+        let is_foreign_ns = match elem_prefix {
+            Some(pfx) => !cur_prefixes
+                .get(pfx)
+                .is_some_and(|uri| is_svg_namespace_uri(uri)),
+            None => cur_default_ns
+                .as_deref()
+                .is_some_and(|uri| !is_svg_namespace_uri(uri)),
+        };
+
+        if is_foreign_ns || is_blocked_svg_element(&local_lower) {
+            if !is_self_closing {
+                skip_depth = 1;
+            }
+            continue;
+        }
+
+        if !is_self_closing {
+            ns_stack.push((cur_default_ns, cur_prefixes));
+        }
+
+        out.push('<');
+        out.push_str(tag_name);
+        for (k, v) in parsed_attrs {
+            if is_safe_svg_attribute(&local_lower, &k, &v) {
+                out.push(' ');
+                out.push_str(&k);
+                out.push_str("=\"");
+                out.push_str(&xml_escape(&v));
+                out.push('"');
+            }
+        }
+        if is_self_closing {
+            out.push_str("/>");
+        } else {
+            out.push('>');
+        }
+    }
+    out
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -2429,5 +3026,164 @@ mod tests {
         assert_eq!(aniso_rep.status, AuditStatus::Warn); // min axis = 381 DPI (in 300..600)
         assert!(aniso_rep.notes.iter().any(|n| n.contains("Anisotropic")));
         assert!(matches!(aniso_rep.to_json(), JsonValue::Object(_)));
+    }
+
+    #[test]
+    fn rt1_vector_scale_sanitizes_svg_xss_smil_and_event_handlers() {
+        let hostile_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 200 100" onload="alert('root')" onclick="pwn()">
+  <script>alert(1)</script>
+  <svg:script>alert(2)</svg:script>
+  <foreignObject width="100" height="50"><div xmlns="http://www.w3.org/1999/xhtml"><p>injected</p></div></foreignObject>
+  <iframe src="https://evil.example/x"/>
+  <object data="https://evil.example/o"></object>
+  <embed src="https://evil.example/e"/>
+  <set attributeName="onmouseover" to="alert(3)"/>
+  <animate attributeName="href" values="javascript:alert(4)"/>
+  <animateTransform attributeName="transform" type="rotate" from="0" to="360"/>
+  <rect x="10" y="10" width="80" height="40" fill="#0072B2" onload="alert(5)" onmouseover="alert(6)"/>
+  <a href="javascript:alert(7)" xlink:href="&#106;avascript:alert(8)"><text x="20" y="35" font-size="12">Safe Label</text></a>
+  <a href="vbscript:msgbox(1)"><rect x="2" y="2" width="4" height="4"/></a>
+  <a xlink:href="data:text/html,&lt;script&gt;alert(9)&lt;/script&gt;"><rect x="6" y="6" width="4" height="4"/></a>
+</svg>"##;
+
+        let scaled = scale_svg_for_medium(hostile_svg, PhysicalMedium::A4Thesis, true)
+            .expect("sanitized scale should succeed");
+        validate_well_formed_xml(&scaled).expect("sanitized SVG must be well-formed XML");
+
+        let lower = scaled.to_ascii_lowercase();
+        assert!(!lower.contains("<script"));
+        assert!(!lower.contains(":script"));
+        assert!(!lower.contains("foreignobject"));
+        assert!(!lower.contains("<iframe"));
+        assert!(!lower.contains("<object"));
+        assert!(!lower.contains("<embed"));
+        assert!(!lower.contains("<set "));
+        assert!(!lower.contains("<animate"));
+        assert!(!lower.contains("onload="));
+        assert!(!lower.contains("onclick="));
+        assert!(!lower.contains("onmouseover="));
+        assert!(!lower.contains("javascript:"));
+        assert!(!lower.contains("vbscript:"));
+        assert!(!lower.contains("data:text/html"));
+        // Safe vector geometry & text remain intact.
+        assert!(scaled.contains("Safe Label"));
+        assert!(scaled.contains("fill=\"#0072B2\""));
+    }
+
+    #[test]
+    fn rt2_vector_scale_blocks_style_css_obfuscation_discard_external_href_and_inf_viewbox() {
+        let hostile_css_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 200 100">
+  <style>@import url("https://evil.example/a.css");</style>
+  <svg:style>body { background: url(https://evil.example/b.png); }</svg:style>
+  <svg:discard begin="0s"/>
+  <animateColor attributeName="fill" from="red" to="blue"/>
+  <animateMotion path="M0,0 L10,10"/>
+  <rect x="10" y="10" width="50" height="20" style="background: url(/*c*/\6a avascript:alert(1));" fill="#0072B2"/>
+  <rect x="10" y="40" width="50" height="20" style="\40 import url(https://evil.example/c.css);"/>
+  <rect x="70" y="10" width="50" height="20" style="background-image: image-set(url('https://evil.example/x.png') 1x);"/>
+  <rect x="70" y="40" width="50" height="20" style="width: exp/**/ression(alert(1));"/>
+  <use href="https://evil.example/sprite.svg#icon"/>
+  <use xlink:href="evil.svg#icon"/>
+  <use href="#safe-local-icon"/>
+  <image href="https://evil.example/track.png" width="10" height="10"/>
+  <image href="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" width="10" height="10"/>
+  <feImage href="http://evil.example/x.png"/>
+  <text x="15" y="25" font-size="10">Clean Text</text>
+</svg>"##;
+
+        let scaled = scale_svg_for_medium(hostile_css_svg, PhysicalMedium::A4Thesis, true)
+            .expect("sanitized scale");
+        validate_well_formed_xml(&scaled).expect("valid xml");
+        let lower = scaled.to_ascii_lowercase();
+        assert!(!lower.contains("<style"));
+        assert!(!lower.contains(":style"));
+        assert!(!lower.contains("discard"));
+        assert!(!lower.contains("animatecolor"));
+        assert!(!lower.contains("animatemotion"));
+        assert!(!lower.contains("evil.example"));
+        assert!(!lower.contains("evil.svg"));
+        assert!(!lower.contains("image-set("));
+        assert!(!lower.contains("expression("));
+        assert!(!lower.contains("data:image/svg+xml"));
+        assert!(!lower.contains("\\6a"));
+        assert!(!lower.contains("\\40"));
+        assert!(scaled.contains("href=\"#safe-local-icon\""));
+        assert!(scaled.contains("Clean Text"));
+
+        // Overflow / infinite / huge viewBox coordinates must be rejected cleanly (zero `inf` output).
+        for bad_svg in [
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1e308 1e308"><rect width="1" height="1"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1e10 100"><rect width="1" height="1"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1e10 0 100 100"><rect width="1" height="1"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1e9 1e9"><rect width="1" height="1"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1e-308 1e-308"><rect width="1" height="1"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="1e308" height="1e308"><rect width="1" height="1"/></svg>"#,
+        ] {
+            let res = scale_svg_for_medium(bad_svg, PhysicalMedium::IsoA0Poster, true);
+            assert!(
+                matches!(res, Err(HeyHoError::InvalidFormat(_))),
+                "expected huge/overflow viewBox SVG to fail cleanly, got {res:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rt3_vector_scale_enforces_id_only_resource_hrefs_presentation_attrs_and_foreign_ns() {
+        let hostile = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 200 100" xml:base="https://evil.test/root/">
+  <defs>
+    <pattern id="p1" href="https://evil.test/p.svg#p"/>
+    <pattern id="p2" xlink:href="evil.svg#p"/>
+    <pattern id="p3" href="#p-ok"/>
+    <linearGradient id="lg1" href="https://evil.test/g.svg#g"/>
+    <linearGradient id="lg2" href="#lg-ok"/>
+    <radialGradient id="rg1" xlink:href="other.svg#r"/>
+    <radialGradient id="rg2" href="#rg-ok"/>
+  </defs>
+  <h:body background="https://evil.test/body.png"><h:img srcset="https://evil.test/img.png 2x"/></h:body>
+  <body xmlns="http://www.w3.org/1999/xhtml" background="https://evil.test/b2.png">bad</body>
+  <g xml:base="https://evil.test/g/" srcset="a.png" poster="b.png" ping="https://evil.test/p">
+    <rect fill="url(evil.svg#g)" stroke="src(https://evil.test/s.svg)" filter="image(https://evil.test/f.png)" clip-path="u/*c*/rl(evil.svg#c)" mask="cross-fade(url(evil.png), white)" marker-end="\75 rl(https://evil.test/m.svg#a)" cursor="url(https://evil.test/c.cur), auto" background="https://evil.test/bg.png" width="40" height="20"/>
+    <rect fill="url(#lg-ok)" stroke="#0072B2" marker-end="url(#hh-arrow)" width="20" height="10"/>
+    <image href="data:image/png;base64,AAAA" width="5" height="5"/>
+    <image href="#img-local" width="5" height="5"/>
+    <feImage href="https://evil.test/fe.png"/>
+    <feImage href="#fe-local"/>
+  </g>
+</svg>"##;
+
+        let scaled = scale_svg_for_medium(hostile, PhysicalMedium::A4Thesis, false)
+            .expect("sanitized scale");
+        validate_well_formed_xml(&scaled).expect("valid xml");
+        let lower = scaled.to_ascii_lowercase();
+        for forbidden in [
+            "evil.test",
+            "evil.svg",
+            "other.svg",
+            "evil.png",
+            "h:body",
+            "<body",
+            "h:img",
+            "xml:base",
+            "srcset=",
+            "poster=",
+            "ping=",
+            "src(",
+            "image(",
+            "cross-fade(",
+            "data:image/png",
+        ] {
+            assert!(
+                !lower.contains(forbidden),
+                "H3 payload '{forbidden}' leaked into vector_scale output:\n{scaled}"
+            );
+        }
+        // Legitimate same-document `#id` references survive intact!
+        assert!(scaled.contains(r##"href="#p-ok""##));
+        assert!(scaled.contains(r##"href="#lg-ok""##));
+        assert!(scaled.contains(r##"href="#rg-ok""##));
+        assert!(scaled.contains(r##"href="#img-local""##));
+        assert!(scaled.contains(r##"href="#fe-local""##));
+        assert!(scaled.contains(r##"fill="url(#lg-ok)""##));
+        assert!(scaled.contains(r##"marker-end="url(#hh-arrow)""##));
     }
 }

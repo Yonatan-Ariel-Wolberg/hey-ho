@@ -4,11 +4,17 @@
  */
 'use strict';
 
-const CACHE_NAME = 'heyho-v7';
+const CACHE_NAME = 'heyho-v9';
 const PRECACHE_URLS = [
   './',
   './index.html',
-  './manifest.json'
+  './manifest.json',
+  './fonts/NotoRashiHebrew-Regular.woff',
+  './fonts/NotoRashiHebrew-Regular.ttf',
+  './fonts/GveretLevin-Regular.woff',
+  './fonts/GveretLevin-Regular.ttf',
+  './fonts/Solitreo-Regular.woff',
+  './fonts/Solitreo-Regular.ttf'
 ];
 
 self.addEventListener('install', (event) => {

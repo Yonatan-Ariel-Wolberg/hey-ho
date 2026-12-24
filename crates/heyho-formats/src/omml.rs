@@ -1,20 +1,15 @@
-//! Pure-Rust bidirectional LaTeX <-> Office Math Markup Language (`<m:oMath>` / `<m:oMathPara>`) converter.
+//! **Typeset Studio** & **Folio Canvas** — Bidirectional LaTeX <-> OOXML Math (`<m:oMath>` / `<m:eqArr>`) codec.
 //!
-//! Zero external dependencies — built strictly on `heyho-core` and Rust `std`.
-//! Supports fractions (`\frac`, `\frac12`), roots (`\sqrt`, `\sqrt[n]`), sub/superscripts
-//! and pre-scripts (`<m:sSup>`, `<m:sSub>`, `<m:sSubSup>`, `<m:sPre>`), n-ary operators
-//! (`\sum`, `\int`, `\prod`), binomials (`\binom`), `\boxed` (`<m:borderBox>`),
-//! `\overset`/`\underset`/`\stackrel` (`<m:limUpp>`/`<m:limLow>`), matrices
-//! (`pmatrix`, `bmatrix`, `Bmatrix`, `vmatrix`, `Vmatrix`, `smallmatrix`, `cases`),
-//! `\left...\middle|...\right`, native Word multiline equation arrays (`<m:eqArr>` + `<m:aln/>`)
-//! across `align`/`align*`/`aligned`/`alignat`/`gather`/`gather*`/`gathered`/`split`/`multline`/
-//! `flalign`/`eqnarray` and bare `\\`, equation numbering (`\tag`, `\nonumber`, `\notag`),
-//! and full reverse `<m:oMath>` / `<m:oMathPara>` / `<m:eqArr>` -> LaTeX extraction for lossless `.docx` round-trip.
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory parser hardened against stack overflows (`MAX_MATH_DEPTH = 64`), UTF-8 char-boundary panics, malformed-script infinite loops, and nested-environment split corruption
+//! - **Key Public APIs:** `MAX_MATH_DEPTH`, `OmmlEquationLine`, `latex_to_omml`, `latex_display_to_omml_lines`, `omml_to_latex`
 //!
-//! Hardened against infinite loops, UTF-8 char-boundary panics, and recursive stack overflows
-//! (`MAX_MATH_DEPTH = 64`).
+//! Converts inline and multiline LaTeX display environments (`equation`, `align`, `aligned`, `alignat`, `gather`, `split`, `multline`, `flalign`, `eqnarray`, matrices, `cases`) to and from ISO/IEC 29500 `<m:oMath>`/`<m:oMathPara>`/`<m:eqArr>` + `<m:aln/>` XML for lossless `.docx` round-trip.
 
 use heyho_core::xml::{xml_escape, xml_unescape};
+use std::collections::HashMap;
 
 const OMML_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 const EQ_ARR_PR: &str = r#"<m:eqArrPr><m:baseJc m:val="center"/><m:maxDist m:val="1"/><m:objDist m:val="1"/><m:rSpRule m:val="0"/></m:eqArrPr>"#;
@@ -297,6 +292,9 @@ pub fn latex_display_to_omml_lines(
     let mut auto_numbered_count = 0usize;
     let mut row_numbers: Vec<Option<String>> = Vec::new();
 
+    // Per-row environments (`align`/`gather`/`flalign`/`eqnarray`) assign independent tags or
+    // sequential auto-numbers per line, honoring `\tag{...}` overrides without consuming the auto
+    // counter and `\nonumber`/`\notag` suppressions; whole-block environments emit a single tag.
     if per_row_numbering || (cleaned_rows.len() > 1 && cleaned_rows.iter().any(|(_, t, _)| t.is_some())) {
         for (_, line_tag, line_sup) in &cleaned_rows {
             if let Some(t) = line_tag {
@@ -509,8 +507,14 @@ fn is_tex_spacing_dim(s: &str) -> bool {
 /// Splits LaTeX math rows on top-level `\\` ONLY — never splitting `\\` nested inside
 /// `\begin{cases}`, `\begin{bmatrix}`, `\begin{pmatrix}`, or `{...}` braces.
 fn split_top_level_row_breaks(s: &str) -> Vec<String> {
+    if !s.contains("\\\\") {
+        return vec![s.to_string()];
+    }
+    // Track nested `\begin{...}`/`\end{...}` environment depth AND `{...}` brace depth together
+    // so `\\` inside nested `cases` or matrices is never split into outer `<m:eqArr>` rows.
     let mut rows = Vec::new();
     let bytes = s.as_bytes();
+    let mut braces: Option<BraceIndex> = None;
     let mut env_depth = 0usize;
     let mut brace_depth = 0usize;
     let mut start = 0usize;
@@ -519,14 +523,16 @@ fn split_top_level_row_breaks(s: &str) -> Vec<String> {
     while pos < bytes.len() {
         let rest = &s[pos..];
         if rest.starts_with("\\begin{") {
-            if let Some((_, after)) = read_braced(s, pos + "\\begin".len()) {
+            let idx = braces.get_or_insert_with(|| BraceIndex::build(s));
+            if let Some((_, after)) = idx.read_braced(s, pos + "\\begin".len()) {
                 env_depth += 1;
                 pos = after;
                 continue;
             }
         }
         if rest.starts_with("\\end{") {
-            if let Some((_, after)) = read_braced(s, pos + "\\end".len()) {
+            let idx = braces.get_or_insert_with(|| BraceIndex::build(s));
+            if let Some((_, after)) = idx.read_braced(s, pos + "\\end".len()) {
                 env_depth = env_depth.saturating_sub(1);
                 pos = after;
                 continue;
@@ -557,6 +563,8 @@ fn split_top_level_row_breaks(s: &str) -> Vec<String> {
             continue;
         }
         if bytes[pos] == b'\\' {
+            // Advance by full UTF-8 scalar width (`len_utf8`) after `\` so multi-byte escapes
+            // never land mid-character and panic on subsequent `&s[pos..]` slices.
             pos += 1;
             if pos < bytes.len() {
                 if let Some(ch) = s[pos..].chars().next() {
@@ -585,8 +593,14 @@ fn split_top_level_row_breaks(s: &str) -> Vec<String> {
 /// Splits a single row on top-level unescaped `&` ONLY — never splitting `&` nested inside
 /// `\begin{cases}`, `\begin{bmatrix}`, `{...}` braces, or escaped `\&`.
 fn split_top_level_amp(s: &str) -> Vec<String> {
+    if !s.as_bytes().contains(&b'&') {
+        return vec![s.to_string()];
+    }
+    // Split alignment `&` strictly at `(env_depth == 0, brace_depth == 0)` while skipping `\&`
+    // escapes, preserving inner matrix/`cases` column delimiters and literal ampersands.
     let mut cols = Vec::new();
     let bytes = s.as_bytes();
+    let mut braces: Option<BraceIndex> = None;
     let mut env_depth = 0usize;
     let mut brace_depth = 0usize;
     let mut start = 0usize;
@@ -595,20 +609,24 @@ fn split_top_level_amp(s: &str) -> Vec<String> {
     while pos < bytes.len() {
         let rest = &s[pos..];
         if rest.starts_with("\\begin{") {
-            if let Some((_, after)) = read_braced(s, pos + "\\begin".len()) {
+            let idx = braces.get_or_insert_with(|| BraceIndex::build(s));
+            if let Some((_, after)) = idx.read_braced(s, pos + "\\begin".len()) {
                 env_depth += 1;
                 pos = after;
                 continue;
             }
         }
         if rest.starts_with("\\end{") {
-            if let Some((_, after)) = read_braced(s, pos + "\\end".len()) {
+            let idx = braces.get_or_insert_with(|| BraceIndex::build(s));
+            if let Some((_, after)) = idx.read_braced(s, pos + "\\end".len()) {
                 env_depth = env_depth.saturating_sub(1);
                 pos = after;
                 continue;
             }
         }
         if bytes[pos] == b'\\' {
+            // Advance by full UTF-8 scalar width (`len_utf8`) after `\` so multi-byte escapes
+            // never land mid-character and panic on subsequent `&s[pos..]` slices.
             pos += 1;
             if pos < bytes.len() {
                 if let Some(ch) = s[pos..].chars().next() {
@@ -642,10 +660,16 @@ fn split_top_level_amp(s: &str) -> Vec<String> {
 
 /// Strips top-level `\tag{...}`, `\tag*{...}`, `\nonumber`, `\notag`, and `\label{...}` from a math row.
 fn extract_line_tag_and_suppress(line: &str) -> (String, Option<String>, bool) {
+    if !line.as_bytes().contains(&b'\\') {
+        return (line.to_string(), None, false);
+    }
+    // Only strip `\tag`/`\tag*`/`\nonumber`/`\notag`/`\label` at top-level `(env_depth=0, brace_depth=0)`
+    // with a non-alphabetic boundary check so commands never leak into `<m:t>` runs.
     let mut out = String::with_capacity(line.len());
     let mut explicit_tag: Option<String> = None;
     let mut suppressed = false;
     let bytes = line.as_bytes();
+    let mut braces: Option<BraceIndex> = None;
     let mut env_depth = 0usize;
     let mut brace_depth = 0usize;
     let mut pos = 0usize;
@@ -653,7 +677,8 @@ fn extract_line_tag_and_suppress(line: &str) -> (String, Option<String>, bool) {
     while pos < bytes.len() {
         let rest = &line[pos..];
         if rest.starts_with("\\begin{") {
-            if let Some((_, after)) = read_braced(line, pos + "\\begin".len()) {
+            let idx = braces.get_or_insert_with(|| BraceIndex::build(line));
+            if let Some((_, after)) = idx.read_braced(line, pos + "\\begin".len()) {
                 env_depth += 1;
                 out.push_str(&line[pos..after]);
                 pos = after;
@@ -661,7 +686,8 @@ fn extract_line_tag_and_suppress(line: &str) -> (String, Option<String>, bool) {
             }
         }
         if rest.starts_with("\\end{") {
-            if let Some((_, after)) = read_braced(line, pos + "\\end".len()) {
+            let idx = braces.get_or_insert_with(|| BraceIndex::build(line));
+            if let Some((_, after)) = idx.read_braced(line, pos + "\\end".len()) {
                 env_depth = env_depth.saturating_sub(1);
                 out.push_str(&line[pos..after]);
                 pos = after;
@@ -678,7 +704,8 @@ fn extract_line_tag_and_suppress(line: &str) -> (String, Option<String>, bool) {
                 if bytes.get(cur) == Some(&b'*') {
                     cur += 1;
                 }
-                if let Some((arg, after)) = read_braced(line, cur) {
+                let idx = braces.get_or_insert_with(|| BraceIndex::build(line));
+                if let Some((arg, after)) = idx.read_braced(line, cur) {
                     let clean_tag = arg.trim().to_string();
                     if !clean_tag.is_empty() {
                         explicit_tag = Some(clean_tag);
@@ -710,7 +737,8 @@ fn extract_line_tag_and_suppress(line: &str) -> (String, Option<String>, bool) {
                     .get(pos + "\\label".len())
                     .is_none_or(|b| !b.is_ascii_alphabetic())
             {
-                if let Some((_, after)) = read_braced(line, pos + "\\label".len()) {
+                let idx = braces.get_or_insert_with(|| BraceIndex::build(line));
+                if let Some((_, after)) = idx.read_braced(line, pos + "\\label".len()) {
                     pos = after;
                     continue;
                 }
@@ -795,6 +823,90 @@ fn render_eq_arr_env(env_name: &str, body: &str, depth: usize) -> String {
     arr
 }
 
+/// Precomputed O(N) brace-match table mapping each unescaped `{` offset to its matching `}`
+/// offset, guaranteeing O(1) lookup on unclosed `{` payloads such as `"{++".repeat(50_000)`
+/// and `"{".repeat(50_000)`.
+struct BraceIndex {
+    matches: HashMap<usize, usize>,
+}
+
+impl BraceIndex {
+    fn build(s: &str) -> Self {
+        let mut matches = HashMap::new();
+        let bytes = s.as_bytes();
+        // Fast path: if `s` has no closing `}`, no `{` can ever match.
+        if !bytes.contains(&b'}') {
+            return Self { matches };
+        }
+        let mut stack: Vec<usize> = Vec::new();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\\' => {
+                    i += 1;
+                    if i < bytes.len() {
+                        if bytes[i].is_ascii() {
+                            i += 1;
+                        } else if let Some(ch) = s[i..].chars().next() {
+                            i += ch.len_utf8();
+                        }
+                    }
+                }
+                b'{' => {
+                    stack.push(i);
+                    i += 1;
+                }
+                b'}' => {
+                    if let Some(open_idx) = stack.pop() {
+                        matches.insert(open_idx, i);
+                    }
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+        Self { matches }
+    }
+
+    fn read_braced(&self, s: &str, pos: usize) -> Option<(String, usize)> {
+        let bytes = s.as_bytes();
+        let mut i = pos;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            return None;
+        }
+        if bytes[i] == b'{' {
+            if self.matches.is_empty() {
+                return None;
+            }
+            let close = *self.matches.get(&i)?;
+            return Some((s[i + 1..close].to_string(), close + 1));
+        }
+        read_braced_single_token(s, i)
+    }
+}
+
+fn read_braced_single_token(s: &str, i: usize) -> Option<(String, usize)> {
+    let bytes = s.as_bytes();
+    // Single-token shorthand (e.g. \frac12, \sqrt2, x^2, x_i, x^\α)
+    if bytes[i] == b'\\' {
+        let mut end = i + 1;
+        while end < bytes.len() && bytes[end].is_ascii_alphabetic() {
+            end += 1;
+        }
+        if end == i + 1 && end < bytes.len() {
+            if let Some(ch) = s[end..].chars().next() {
+                end += ch.len_utf8();
+            }
+        }
+        return Some((s[i..end].to_string(), end));
+    }
+    let ch = s[i..].chars().next()?;
+    Some((ch.to_string(), i + ch.len_utf8()))
+}
+
 fn read_braced(s: &str, pos: usize) -> Option<(String, usize)> {
     let bytes = s.as_bytes();
     let mut i = pos;
@@ -806,6 +918,9 @@ fn read_braced(s: &str, pos: usize) -> Option<(String, usize)> {
     }
     if bytes[i] == b'{' {
         let start = i + 1;
+        if !bytes[start..].contains(&b'}') {
+            return None;
+        }
         let mut depth = 1usize;
         let mut escaped = false;
         for (off, ch) in s[start..].char_indices() {
@@ -827,21 +942,7 @@ fn read_braced(s: &str, pos: usize) -> Option<(String, usize)> {
         }
         return None;
     }
-    // Single-token shorthand (e.g. \frac12, \sqrt2, x^2, x_i, x^\α)
-    if bytes[i] == b'\\' {
-        let mut end = i + 1;
-        while end < bytes.len() && bytes[end].is_ascii_alphabetic() {
-            end += 1;
-        }
-        if end == i + 1 && end < bytes.len() {
-            if let Some(ch) = s[end..].chars().next() {
-                end += ch.len_utf8();
-            }
-        }
-        return Some((s[i..end].to_string(), end));
-    }
-    let ch = s[i..].chars().next()?;
-    Some((ch.to_string(), i + ch.len_utf8()))
+    read_braced_single_token(s, i)
 }
 
 fn read_bracketed(s: &str, pos: usize) -> Option<(String, usize)> {
@@ -1067,116 +1168,199 @@ fn latex_symbol(cmd: &str) -> Option<&'static str> {
     }
 }
 
+struct TokenBuf {
+    out: String,
+    last_start: usize,
+}
+
+impl TokenBuf {
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            out: String::with_capacity(cap),
+            last_start: 0,
+        }
+    }
+
+    fn push(&mut self, s: String) {
+        self.last_start = self.out.len();
+        self.out.push_str(&s);
+    }
+
+    fn push_str_run(&mut self, text: &str) {
+        self.last_start = self.out.len();
+        if text.is_empty() {
+            return;
+        }
+        self.out.push_str(r#"<m:r><m:t xml:space="preserve">"#);
+        if text.bytes().all(|b| b >= 0x20 && b < 0x7f && !matches!(b, b'&' | b'<' | b'>' | b'"' | b'\'')) {
+            self.out.push_str(text);
+        } else {
+            self.out.push_str(&xml_escape(text));
+        }
+        self.out.push_str("</m:t></m:r>");
+    }
+
+    fn push_char_run(&mut self, ch: char) {
+        self.last_start = self.out.len();
+        self.out.push_str(r#"<m:r><m:t xml:space="preserve">"#);
+        match ch {
+            '&' => self.out.push_str("&amp;"),
+            '<' => self.out.push_str("&lt;"),
+            '>' => self.out.push_str("&gt;"),
+            '"' => self.out.push_str("&quot;"),
+            '\'' => self.out.push_str("&apos;"),
+            c if matches!(
+                c as u32,
+                0x09 | 0x0a
+                    | 0x0d
+                    | 0x20..=0x7e
+                    | 0x85
+                    | 0xa0..=0xd7ff
+                    | 0xe000..=0xfffd
+                    | 0x10000..=0x10ffff
+            ) =>
+            {
+                self.out.push(c);
+            }
+            _ => {}
+        }
+        self.out.push_str("</m:t></m:r>");
+    }
+
+    fn pop(&mut self) -> Option<String> {
+        if self.last_start < self.out.len() {
+            Some(self.out.split_off(self.last_start))
+        } else {
+            None
+        }
+    }
+
+    fn concat(self) -> String {
+        self.out
+    }
+}
+
 fn convert_expr_depth(input: &str, depth: usize) -> String {
+    // Recursion ceiling (`MAX_MATH_DEPTH = 64`) prevents stack overflow on deeply nested `{...}` or `\frac`.
     if depth >= MAX_MATH_DEPTH {
         return m_run(input);
     }
 
-    let mut tokens: Vec<String> = Vec::new();
+    let mut tokens = TokenBuf::with_capacity(input.len().saturating_mul(52).min(8 * 1024 * 1024));
     let bytes = input.as_bytes();
+    let mut braces: Option<BraceIndex> = None;
+    let has_rbrace = bytes.contains(&b'}');
+    let has_rbracket = bytes.contains(&b']');
+    let has_right = input.contains("\\right");
     let mut pos = 0usize;
 
     while pos < bytes.len() {
-        let rest = &input[pos..];
+        let b0 = bytes[pos];
 
         // Skip whitespace runs cleanly
-        if bytes[pos].is_ascii_whitespace() {
+        if b0.is_ascii_whitespace() {
             pos += 1;
             continue;
         }
 
-        // Pre-script: \prescript{sup}{sub}{base}
-        if rest.starts_with("\\prescript") {
-            let after_cmd = pos + "\\prescript".len();
-            if let Some((sup, p1)) = read_braced(input, after_cmd) {
-                if let Some((sub, p2)) = read_braced(input, p1) {
-                    if let Some((base, p3)) = read_braced(input, p2) {
-                        tokens.push(format!(
-                            "<m:sPre><m:sub>{}</m:sub><m:sup>{}</m:sup><m:e>{}</m:e></m:sPre>",
-                            convert_expr_depth(&sub, depth + 1),
-                            convert_expr_depth(&sup, depth + 1),
-                            convert_expr_depth(&base, depth + 1)
-                        ));
-                        pos = p3;
+        // Fast-path backslash commands, environments, \prescript, and \left...\right
+        if b0 == b'\\' {
+            let rest = &input[pos..];
+
+            // Pre-script: \prescript{sup}{sub}{base}
+            if rest.starts_with("\\prescript") {
+                let after_cmd = pos + "\\prescript".len();
+                let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                if let Some((sup, p1)) = idx.read_braced(input, after_cmd) {
+                    if let Some((sub, p2)) = idx.read_braced(input, p1) {
+                        if let Some((base, p3)) = idx.read_braced(input, p2) {
+                            tokens.push(format!(
+                                "<m:sPre><m:sub>{}</m:sub><m:sup>{}</m:sup><m:e>{}</m:e></m:sPre>",
+                                convert_expr_depth(&sub, depth + 1),
+                                convert_expr_depth(&sup, depth + 1),
+                                convert_expr_depth(&base, depth + 1)
+                            ));
+                            pos = p3;
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            // Environments: multiline eqArr (`align`, `aligned`, `split`, `gather`, `multline`, ...)
+            // vs matrices (`pmatrix`, `bmatrix`, `Bmatrix`, `vmatrix`, `Vmatrix`, `smallmatrix`, `cases`, `array`)
+            if has_rbrace && rest.starts_with("\\begin{") {
+                let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                if let Some((env_name, after_open)) = idx.read_braced(input, pos + "\\begin".len()) {
+                    if let Some((end_start, end_after)) =
+                        find_matching_env_end(input, &env_name, after_open)
+                    {
+                        let body = &input[after_open..end_start];
+                        let env_xml = if let Some(spec) = math_env_spec(&env_name) {
+                            if spec.is_multiline_env {
+                                render_eq_arr_env(&env_name, body, depth + 1)
+                            } else {
+                                convert_expr_depth(body.trim(), depth + 1)
+                            }
+                        } else {
+                            render_matrix_env(&env_name, body, depth + 1)
+                        };
+                        tokens.push(env_xml);
+                        pos = end_after;
                         continue;
                     }
                 }
             }
-        }
 
-        // Environments: multiline eqArr (`align`, `aligned`, `split`, `gather`, `multline`, ...)
-        // vs matrices (`pmatrix`, `bmatrix`, `Bmatrix`, `vmatrix`, `Vmatrix`, `smallmatrix`, `cases`, `array`)
-        if rest.starts_with("\\begin{") {
-            if let Some((env_name, after_open)) = read_braced(input, pos + "\\begin".len()) {
-                if let Some((end_start, end_after)) =
-                    find_matching_env_end(input, &env_name, after_open)
-                {
-                    let body = &input[after_open..end_start];
-                    let env_xml = if let Some(spec) = math_env_spec(&env_name) {
-                        if spec.is_multiline_env {
-                            render_eq_arr_env(&env_name, body, depth + 1)
-                        } else {
-                            convert_expr_depth(body.trim(), depth + 1)
+            // \left ... \right delimiters (with nesting support and optional \middle|)
+            if has_right
+                && rest.starts_with("\\left")
+                && bytes
+                    .get(pos + 5)
+                    .is_none_or(|b| !b.is_ascii_alphabetic())
+            {
+                let mut cur = pos + "\\left".len();
+                while cur < bytes.len() && bytes[cur].is_ascii_whitespace() {
+                    cur += 1;
+                }
+                if cur < bytes.len() {
+                    let (beg_chr, after_beg) = read_delim_token(input, cur);
+                    if let Some(r_abs) = find_matching_right(input, after_beg) {
+                        let inner_raw = &input[after_beg..r_abs];
+                        let mut r_cur = r_abs + "\\right".len();
+                        while r_cur < bytes.len() && bytes[r_cur].is_ascii_whitespace() {
+                            r_cur += 1;
                         }
-                    } else {
-                        render_matrix_env(&env_name, body, depth + 1)
-                    };
-                    tokens.push(env_xml);
-                    pos = end_after;
-                    continue;
+                        let (end_chr, after_end) = if r_cur < bytes.len() {
+                            read_delim_token(input, r_cur)
+                        } else {
+                            (")".to_string(), r_cur)
+                        };
+                        let parts = split_top_level_middle(inner_raw);
+                        let sep_attr = if parts.len() > 1 {
+                            r#"<m:sepChr m:val="|"/>"#
+                        } else {
+                            ""
+                        };
+                        let mut d_xml = format!(
+                            r#"<m:d><m:dPr><m:begChr m:val="{}"/><m:endChr m:val="{}"/>{sep_attr}</m:dPr>"#,
+                            xml_escape(&beg_chr),
+                            xml_escape(&end_chr)
+                        );
+                        for p in parts {
+                            d_xml.push_str("<m:e>");
+                            d_xml.push_str(&convert_expr_depth(p, depth + 1));
+                            d_xml.push_str("</m:e>");
+                        }
+                        d_xml.push_str("</m:d>");
+                        tokens.push(d_xml);
+                        pos = after_end;
+                        continue;
+                    }
                 }
             }
-        }
 
-        // \left ... \right delimiters (with nesting support and optional \middle|)
-        if rest.starts_with("\\left")
-            && bytes
-                .get(pos + 5)
-                .is_none_or(|b| !b.is_ascii_alphabetic())
-        {
-            let mut cur = pos + "\\left".len();
-            while cur < bytes.len() && bytes[cur].is_ascii_whitespace() {
-                cur += 1;
-            }
-            if cur < bytes.len() {
-                let (beg_chr, after_beg) = read_delim_token(input, cur);
-                if let Some(r_abs) = find_matching_right(input, after_beg) {
-                    let inner_raw = &input[after_beg..r_abs];
-                    let mut r_cur = r_abs + "\\right".len();
-                    while r_cur < bytes.len() && bytes[r_cur].is_ascii_whitespace() {
-                        r_cur += 1;
-                    }
-                    let (end_chr, after_end) = if r_cur < bytes.len() {
-                        read_delim_token(input, r_cur)
-                    } else {
-                        (")".to_string(), r_cur)
-                    };
-                    let parts = split_top_level_middle(inner_raw);
-                    let sep_attr = if parts.len() > 1 {
-                        r#"<m:sepChr m:val="|"/>"#
-                    } else {
-                        ""
-                    };
-                    let mut d_xml = format!(
-                        r#"<m:d><m:dPr><m:begChr m:val="{}"/><m:endChr m:val="{}"/>{sep_attr}</m:dPr>"#,
-                        xml_escape(&beg_chr),
-                        xml_escape(&end_chr)
-                    );
-                    for p in parts {
-                        d_xml.push_str("<m:e>");
-                        d_xml.push_str(&convert_expr_depth(p, depth + 1));
-                        d_xml.push_str("</m:e>");
-                    }
-                    d_xml.push_str("</m:d>");
-                    tokens.push(d_xml);
-                    pos = after_end;
-                    continue;
-                }
-            }
-        }
-
-        // Commands starting with backslash
-        if bytes[pos] == b'\\' {
+            // Commands starting with backslash
             let mut end = pos + 1;
             while end < bytes.len() && bytes[end].is_ascii_alphabetic() {
                 end += 1;
@@ -1197,8 +1381,9 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
 
             match cmd {
                 "frac" | "dfrac" | "tfrac" => {
-                    if let Some((num, p1)) = read_braced(input, pos) {
-                        if let Some((den, p2)) = read_braced(input, p1) {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((num, p1)) = idx.read_braced(input, pos) {
+                        if let Some((den, p2)) = idx.read_braced(input, p1) {
                             tokens.push(format!(
                                 "<m:f><m:num>{}</m:num><m:den>{}</m:den></m:f>",
                                 convert_expr_depth(&num, depth + 1),
@@ -1210,8 +1395,9 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                     }
                 }
                 "binom" | "tbinom" | "dbinom" => {
-                    if let Some((top, p1)) = read_braced(input, pos) {
-                        if let Some((bot, p2)) = read_braced(input, p1) {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((top, p1)) = idx.read_braced(input, pos) {
+                        if let Some((bot, p2)) = idx.read_braced(input, p1) {
                             tokens.push(format!(
                                 r#"<m:d><m:dPr><m:begChr m:val="("/><m:endChr m:val=")"/></m:dPr><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num>{}</m:num><m:den>{}</m:den></m:f></m:e></m:d>"#,
                                 convert_expr_depth(&top, depth + 1),
@@ -1223,11 +1409,16 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                     }
                 }
                 "sqrt" => {
-                    let (deg_opt, p1) = match read_bracketed(input, pos) {
-                        Some((d, next)) => (Some(d), next),
-                        None => (None, pos),
+                    let (deg_opt, p1) = if has_rbracket {
+                        match read_bracketed(input, pos) {
+                            Some((d, next)) => (Some(d), next),
+                            None => (None, pos),
+                        }
+                    } else {
+                        (None, pos)
                     };
-                    if let Some((rad, p2)) = read_braced(input, p1) {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((rad, p2)) = idx.read_braced(input, p1) {
                         let rad_xml = match deg_opt {
                             Some(d) => format!(
                                 "<m:rad><m:deg>{}</m:deg><m:e>{}</m:e></m:rad>",
@@ -1245,7 +1436,8 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                     }
                 }
                 "boxed" => {
-                    if let Some((inner, p1)) = read_braced(input, pos) {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((inner, p1)) = idx.read_braced(input, pos) {
                         tokens.push(format!(
                             "<m:borderBox><m:e>{}</m:e></m:borderBox>",
                             convert_expr_depth(&inner, depth + 1)
@@ -1255,8 +1447,9 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                     }
                 }
                 "overset" | "stackrel" => {
-                    if let Some((lim, p1)) = read_braced(input, pos) {
-                        if let Some((base, p2)) = read_braced(input, p1) {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((lim, p1)) = idx.read_braced(input, pos) {
+                        if let Some((base, p2)) = idx.read_braced(input, p1) {
                             tokens.push(format!(
                                 "<m:limUpp><m:e>{}</m:e><m:lim>{}</m:lim></m:limUpp>",
                                 convert_expr_depth(&base, depth + 1),
@@ -1268,8 +1461,9 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                     }
                 }
                 "underset" => {
-                    if let Some((lim, p1)) = read_braced(input, pos) {
-                        if let Some((base, p2)) = read_braced(input, p1) {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((lim, p1)) = idx.read_braced(input, pos) {
+                        if let Some((base, p2)) = idx.read_braced(input, p1) {
                             tokens.push(format!(
                                 "<m:limLow><m:e>{}</m:e><m:lim>{}</m:lim></m:limLow>",
                                 convert_expr_depth(&base, depth + 1),
@@ -1291,19 +1485,20 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                     let mut sub = String::new();
                     let mut sup = String::new();
                     let mut cur = pos;
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
                     for _ in 0..2 {
                         while cur < bytes.len() && bytes[cur].is_ascii_whitespace() {
                             cur += 1;
                         }
                         if cur < bytes.len() && bytes[cur] == b'_' {
-                            if let Some((s, nxt)) = read_braced(input, cur + 1) {
+                            if let Some((s, nxt)) = idx.read_braced(input, cur + 1) {
                                 sub = s;
                                 cur = nxt;
                             } else {
                                 break;
                             }
                         } else if cur < bytes.len() && bytes[cur] == b'^' {
-                            if let Some((s, nxt)) = read_braced(input, cur + 1) {
+                            if let Some((s, nxt)) = idx.read_braced(input, cur + 1) {
                                 sup = s;
                                 cur = nxt;
                             } else {
@@ -1327,7 +1522,8 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                         "vec" => "⃗",
                         _ => "̇",
                     };
-                    if let Some((inner, p1)) = read_braced(input, pos) {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((inner, p1)) = idx.read_braced(input, pos) {
                         tokens.push(format!(
                             r#"<m:acc><m:accPr><m:chr m:val="{acc}"/></m:accPr><m:e>{}</m:e></m:acc>"#,
                             convert_expr_depth(&inner, depth + 1)
@@ -1337,7 +1533,8 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                     }
                 }
                 "overline" => {
-                    if let Some((inner, p1)) = read_braced(input, pos) {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((inner, p1)) = idx.read_braced(input, pos) {
                         tokens.push(format!(
                             r#"<m:bar><m:barPr><m:pos m:val="top"/></m:barPr><m:e>{}</m:e></m:bar>"#,
                             convert_expr_depth(&inner, depth + 1)
@@ -1348,14 +1545,16 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                 }
                 "text" | "mathrm" | "mathbf" | "bm" | "boldsymbol" | "mathbb" | "mathcal"
                 | "mathfrak" | "mathscr" | "operatorname" | "mathsf" | "mathtt" | "mathit" => {
-                    if let Some((inner, p1)) = read_braced(input, pos) {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((inner, p1)) = idx.read_braced(input, pos) {
                         tokens.push(m_run(&inner));
                         pos = p1;
                         continue;
                     }
                 }
                 "bra" => {
-                    if let Some((inner, p1)) = read_braced(input, pos) {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((inner, p1)) = idx.read_braced(input, pos) {
                         tokens.push(format!(
                             r#"<m:d><m:dPr><m:begChr m:val="⟨"/><m:endChr m:val="|"/></m:dPr><m:e>{}</m:e></m:d>"#,
                             convert_expr_depth(&inner, depth + 1)
@@ -1365,7 +1564,8 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                     }
                 }
                 "ket" => {
-                    if let Some((inner, p1)) = read_braced(input, pos) {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((inner, p1)) = idx.read_braced(input, pos) {
                         tokens.push(format!(
                             r#"<m:d><m:dPr><m:begChr m:val="|"/><m:endChr m:val="⟩"/></m:dPr><m:e>{}</m:e></m:d>"#,
                             convert_expr_depth(&inner, depth + 1)
@@ -1387,7 +1587,8 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                     continue;
                 }
                 "label" => {
-                    if let Some((_, p1)) = read_braced(input, pos) {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((_, p1)) = idx.read_braced(input, pos) {
                         pos = p1;
                     }
                     continue;
@@ -1397,13 +1598,15 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                     if bytes.get(cur) == Some(&b'*') {
                         cur += 1;
                     }
-                    if let Some((_, p1)) = read_braced(input, cur) {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((_, p1)) = idx.read_braced(input, cur) {
                         pos = p1;
                     }
                     continue;
                 }
                 "intertext" | "shortintertext" => {
-                    if let Some((inner, p1)) = read_braced(input, pos) {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((inner, p1)) = idx.read_braced(input, pos) {
                         tokens.push(m_run(&inner));
                         pos = p1;
                     }
@@ -1411,9 +1614,9 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                 }
                 _ => {
                     if let Some(sym) = latex_symbol(cmd) {
-                        tokens.push(m_run(sym));
+                        tokens.push_str_run(sym);
                     } else if !cmd.is_empty() {
-                        tokens.push(m_run(cmd));
+                        tokens.push_str_run(cmd);
                     }
                     continue;
                 }
@@ -1428,19 +1631,20 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
             let mut sub: Option<String> = None;
             let mut sup: Option<String> = None;
             let mut cur = pos;
+            let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
             for _ in 0..2 {
                 while cur < bytes.len() && bytes[cur].is_ascii_whitespace() {
                     cur += 1;
                 }
                 if cur < bytes.len() && bytes[cur] == b'_' && sub.is_none() {
-                    if let Some((s, nxt)) = read_braced(input, cur + 1) {
+                    if let Some((s, nxt)) = idx.read_braced(input, cur + 1) {
                         sub = Some(s);
                         cur = nxt;
                     } else {
                         break;
                     }
                 } else if cur < bytes.len() && bytes[cur] == b'^' && sup.is_none() {
-                    if let Some((s, nxt)) = read_braced(input, cur + 1) {
+                    if let Some((s, nxt)) = idx.read_braced(input, cur + 1) {
                         sup = Some(s);
                         cur = nxt;
                     } else {
@@ -1484,18 +1688,24 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
         }
 
         // Grouped braces { ... }
-        if bytes[pos] == b'{' {
-            if let Some((inner, nxt)) = read_braced(input, pos) {
+        if b0 == b'{' && has_rbrace {
+            let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+            if let Some((inner, nxt)) = idx.read_braced(input, pos) {
                 tokens.push(convert_expr_depth(&inner, depth + 1));
                 pos = nxt;
                 continue;
             }
         }
 
-        // Plain character
-        let ch = input[pos..].chars().next().unwrap();
-        tokens.push(m_run(&ch.to_string()));
-        pos += ch.len_utf8();
+        // Plain character (fast ASCII path avoids UTF-8 char decoding per byte)
+        if b0 < 0x80 {
+            tokens.push_char_run(b0 as char);
+            pos += 1;
+        } else {
+            let ch = input[pos..].chars().next().unwrap();
+            tokens.push_char_run(ch);
+            pos += ch.len_utf8();
+        }
     }
 
     tokens.concat()
@@ -1680,6 +1890,7 @@ fn extract_m_val(chunk: &str, child_tag: &str) -> Option<String> {
 }
 
 fn parse_omml_seq_depth(xml: &str, depth: usize) -> String {
+    // Mirror forward `MAX_MATH_DEPTH` ceiling on reverse `<m:oMath>` / `<m:eqArr>` traversal.
     if depth >= MAX_MATH_DEPTH {
         return String::new();
     }
@@ -2005,6 +2216,8 @@ fn parse_omml_seq_depth(xml: &str, depth: usize) -> String {
                 }
             }
             "m:eqArr" => {
+                // Reverse-decode `<m:eqArr>` rows (`<m:e>`) + `<m:aln/>` anchors back into a canonical
+                // `\begin{aligned} ... \\ ... \end{aligned}` block for idempotent LaTeX <-> DOCX round-trip.
                 let mut rows = Vec::new();
                 let mut scan = inner;
                 while let Some(ep) = scan.find("<m:e") {
@@ -2367,5 +2580,38 @@ mod tests {
         );
         let rev_bare = omml_to_latex(bare_aln_xml);
         assert_eq!(rev_bare, "\\begin{aligned} x & =1 \\\\ y & =2 \\end{aligned}");
+    }
+
+    #[test]
+    fn rt2_omml_50k_unclosed_braces_linear_time() {
+        // Under unoptimized debug builds with 86 concurrent test threads, allow 250 ms scheduling
+        // headroom (vs >30,000 ms quadratic hang before BraceIndex); enforce strict <100 ms in release.
+        let strict_ms: u128 = if cfg!(debug_assertions) { 250 } else { 100 };
+        for (label, payload, limit_ms) in [
+            ("50k {++", "{++".repeat(50_000), strict_ms),
+            ("50k {", "{".repeat(50_000), strict_ms),
+            ("50k { + single }", format!("{}}}", "{".repeat(50_000)), strict_ms),
+            ("50k \\begin{", "\\begin{".repeat(50_000), strict_ms * 2),
+        ] {
+            let t0 = std::time::Instant::now();
+            let omml = latex_to_omml(&payload, false);
+            let elapsed_ms = t0.elapsed().as_millis();
+            assert!(
+                elapsed_ms < limit_ms,
+                "omml inline '{label}' took {elapsed_ms} ms (expected < {limit_ms} ms)"
+            );
+            assert!(omml.contains("<m:oMath"));
+        }
+
+        // Also verify display path (split_top_level_row_breaks + extract_line_tag_and_suppress)
+        let disp_payload = "{++".repeat(50_000);
+        let t1 = std::time::Instant::now();
+        let disp = latex_to_omml(&disp_payload, true);
+        let elapsed_ms = t1.elapsed().as_millis();
+        assert!(
+            elapsed_ms < strict_ms,
+            "omml display 50k `{{++` took {elapsed_ms} ms (expected < {strict_ms} ms)"
+        );
+        assert!(disp.contains("<m:oMathPara"));
     }
 }

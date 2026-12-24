@@ -1,0 +1,203 @@
+name: Cross-OS Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v1.0.0)"
+        required: false
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build & Package (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive_ext: tar.gz
+            bin_name: hey-ho
+            native_test: true
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive_ext: zip
+            bin_name: hey-ho.exe
+            native_test: true
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive_ext: tar.gz
+            bin_name: hey-ho
+            native_test: true
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            archive_ext: tar.gz
+            bin_name: hey-ho
+            native_test: false
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: tag
+        shell: bash
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            REL_TAG="${{ inputs.tag || 'v1.0.0' }}"
+          else
+            REL_TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "value=${REL_TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install Rust stable toolchain (${{ matrix.target }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Run full offline workspace tests (-D warnings)
+        if: matrix.native_test
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test --workspace --offline
+
+      - name: Build release binary (offline, zero external deps)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo build --release --offline --bin hey-ho --target ${{ matrix.target }}
+
+      - name: Smoke-test native release binary
+        if: matrix.native_test
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="./target/${{ matrix.target }}/release/${{ matrix.bin_name }}"
+          "${BIN}" --version
+          "${BIN}" parity --json > /dev/null
+
+      - name: Package Unix release archive (.tar.gz + .sha256)
+        if: matrix.archive_ext == 'tar.gz'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.tag.outputs.value }}"
+          TARGET="${{ matrix.target }}"
+          STAGE="dist/hey-ho-${TAG}-${TARGET}"
+          mkdir -p "${STAGE}" dist/out
+
+          cp "target/${TARGET}/release/hey-ho" "${STAGE}/hey-ho"
+          chmod 0755 "${STAGE}/hey-ho"
+          for f in install.sh install-wizard.sh uninstall.sh uninstall-wizard.sh; do
+            cp "${f}" "${STAGE}/${f}"
+            chmod 0755 "${STAGE}/${f}"
+          done
+          for f in LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md README.md SECURITY.md; do
+            cp "${f}" "${STAGE}/${f}"
+          done
+
+          VER_ARCHIVE="hey-ho-${TAG}-${TARGET}.tar.gz"
+          LATEST_ARCHIVE="hey-ho-${TARGET}.tar.gz"
+          tar -C dist -czf "dist/out/${VER_ARCHIVE}" "hey-ho-${TAG}-${TARGET}"
+          cp "dist/out/${VER_ARCHIVE}" "dist/out/${LATEST_ARCHIVE}"
+
+          (
+            cd dist/out
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "${VER_ARCHIVE}" > "${VER_ARCHIVE}.sha256"
+              sha256sum "${LATEST_ARCHIVE}" > "${LATEST_ARCHIVE}.sha256"
+            else
+              shasum -a 256 "${VER_ARCHIVE}" > "${VER_ARCHIVE}.sha256"
+              shasum -a 256 "${LATEST_ARCHIVE}" > "${LATEST_ARCHIVE}.sha256"
+            fi
+          )
+
+      - name: Package Windows release archive (.zip + .sha256)
+        if: matrix.archive_ext == 'zip'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Tag = "${{ steps.tag.outputs.value }}"
+          $Target = "${{ matrix.target }}"
+          $Stage = "dist\hey-ho-$Tag-$Target"
+          New-Item -ItemType Directory -Force -Path $Stage | Out-Null
+          New-Item -ItemType Directory -Force -Path "dist\out" | Out-Null
+
+          Copy-Item "target\$Target\release\hey-ho.exe" "$Stage\hey-ho.exe"
+          foreach ($f in @("install.ps1", "install-wizard.ps1", "uninstall.ps1", "uninstall-wizard.ps1", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md", "README.md", "SECURITY.md")) {
+            Copy-Item $f "$Stage\$f"
+          }
+
+          $VerArchive = "hey-ho-$Tag-$Target.zip"
+          $LatestArchive = "hey-ho-$Target.zip"
+          Compress-Archive -Path "$Stage\*" -DestinationPath "dist\out\$VerArchive" -Force
+          Copy-Item "dist\out\$VerArchive" "dist\out\$LatestArchive" -Force
+
+          foreach ($arch in @($VerArchive, $LatestArchive)) {
+            $hash = (Get-FileHash -LiteralPath "dist\out\$arch" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $arch" | Set-Content -Encoding ascii -NoNewline "dist\out\$arch.sha256"
+            Add-Content -Encoding ascii "dist\out\$arch.sha256" ""
+          }
+
+      - name: Upload packaged release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/out/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release & SHA256SUMS.txt
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Determine release tag
+        id: tag
+        shell: bash
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            REL_TAG="${{ inputs.tag || 'v1.0.0' }}"
+          else
+            REL_TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "value=${REL_TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Generate and verify SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          LC_ALL=C sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.value }}
+          name: "Hey-Ho ${{ steps.tag.outputs.value }}"
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/*.tar.gz
+            release-assets/*.zip
+            release-assets/*.sha256
+            release-assets/SHA256SUMS.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

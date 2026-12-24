@@ -1,7 +1,12 @@
-//! Pure-Rust `PressForge` — EPUB 3.0/3.3 Standards Validator & Print-on-Demand Cover Calculator
-//! (Paperback & Hardcover Spine/Bleed/Trim/Barcode Geometry + Publication SVG Print Guide).
+//! **PressForge** — EPUB 3.0 / 3.3 standards validator and full-wrap print cover calculator.
 //!
-//! Zero external crates.io dependencies — built strictly on `heyho-core` and Rust `std`.
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strictly read-only in-memory OCF/OPF/XHTML validation via hardened `ZipReader`, root-bounded relative href normalization, finite-dimension geometry guards, and XML-validated SVG output
+//! - **Key Public APIs:** `DEFAULT_BLEED_MM`, `DEFAULT_SAFETY_MARGIN_MM`, `HARDCOVER_WRAP_MM`, `HARDCOVER_BOARD_OVERHANG_MM`, `HARDCOVER_SPINE_ALLOWANCE_MM`, `EpubAuditSeverity`, `EpubAuditIssue`, `EpubAuditReport`, `audit_epub_bytes`, `BindingType`, `CoverPaperStock`, `PrintCoverSpec`, `BarcodeSafeZone`, `PrintCoverDimensions`, `calculate_print_cover`, `render_cover_template_svg`
+//!
+//! Audits `.epub` packages across entry-0 uncompressed `mimetype`, `META-INF/container.xml`, OPF 3.0 metadata/manifest/spine, `nav` TOC, well-formed XHTML, internal link/anchor resolution, and image `alt` accessibility, and computes paperback/hardcover spine, bleed, barcode safe zone, and 300-DPI vector SVG cover guides.
 
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::json::JsonValue;
@@ -268,7 +273,8 @@ pub fn audit_epub_bytes(bytes: &[u8]) -> EpubAuditReport {
             ),
         );
     }
-    // Check raw local header extra-field length == 0 at byte offset 28..30
+    // Check raw ZIP local-file-header extra-field length == 0 at byte offset 28..30; OCF 3.3
+    // forbids extra fields before `mimetype` so the 20-byte ASCII string sits at exact offset 38.
     if bytes.len() >= 38 && &bytes[0..4] == b"PK\x03\x04" {
         let extra_len = u16::from_le_bytes([bytes[28], bytes[29]]);
         if extra_len != 0 {
@@ -892,6 +898,8 @@ fn parent_zip_dir(path: &str) -> &str {
 }
 
 fn resolve_zip_relative_path(base_dir: &str, rel: &str) -> String {
+    // Normalize relative archive hrefs via an in-memory segment stack so `..` components collapse
+    // cleanly within the ZIP root and never escape the archive namespace.
     let raw = if let Some(abs) = rel.strip_prefix('/') {
         abs.to_string()
     } else if base_dir.is_empty() {
@@ -1320,6 +1328,8 @@ pub fn calculate_print_cover(spec: &PrintCoverSpec) -> Result<PrintCoverDimensio
             ),
         };
 
+    // Hardcover casewrap/dust-jacket bindings add rigid binder-board overhang beyond interior trim
+    // and a fixed hinge/board spine allowance on top of `page_count * caliper_mm`.
     let spine_width_mm = f64::from(spec.page_count) * caliper_mm + spine_allowance_mm;
     let panel_w_mm = spec.trim_width_mm + board_overhang_mm;
     let panel_h_mm = spec.trim_height_mm + 2.0 * board_overhang_mm;

@@ -1,8 +1,12 @@
-//! Pure-Rust PDF/A-2b Ghostscript Pre-Flight, KDP/IngramSpark Spine & Trim Calculator,
-//! Local LibreOffice (`soffice`) 1:1 Print Bridge, and Type-3 Bitmap Font Inspector
-//! (including `/FlateDecode` object-stream inspection).
+//! **PressForge** — PDF/A-2b pre-flight, Type-3 bitmap font inspector, spine calculator, and local print bridges.
 //!
-//! Zero external dependencies — built strictly on `heyho-core` and Rust `std`.
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; bounded `/FlateDecode` decompression (256 streams / 8 MiB total / 1 MiB per stream) blocking Zip-Bomb DoS; Ghostscript `-dSAFER` + `--` argument isolation; per-invocation isolated `soffice` temp profile with RFC 8089 `file:///` URI encoding and strict wall-clock timeouts
+//! - **Key Public APIs:** `PaperStock`, `SpineCoverSpec`, `calculate_kdp_spine`, `PdfPreflightReport`, `inspect_pdf_bytes`, `find_ghostscript`, `convert_to_pdfa_2b`, `find_libreoffice`, `render_via_libreoffice_pdf`
+//!
+//! Inspects `.pdf` bytes (including compressed PDF 1.5+ `/FlateDecode` object streams) for header validity, Type-3 bitmap fonts, and PDF/A XMP metadata, computes paperback spine wrap geometry, and drives local `gs` and headless `soffice` converters safely for `.docx`/`.odt`/`.pdf` print verification.
 
 use heyho_core::deflate::inflate_raw;
 use heyho_core::error::{HeyHoError, Result};
@@ -243,6 +247,8 @@ fn scan_pdf_text(text: &str) -> (usize, usize, bool, bool) {
 }
 
 fn extract_flate_streams(bytes: &[u8]) -> Vec<Vec<u8>> {
+    // Bound stream count (256), cumulative inflated output (8 MiB), and per-stream cap (1 MiB)
+    // so adversarial PDF 1.5+ `/FlateDecode` streams cannot exhaust memory during Type-3 font scanning.
     let mut results = Vec::new();
     let mut total_budget = 8 * 1024 * 1024usize;
     let mut pos = 0usize;
@@ -310,6 +316,8 @@ pub fn convert_to_pdfa_2b(input_pdf: &Path, output_pdf: &Path) -> Result<PdfPref
         )
     })?;
     let mut cmd = Command::new(gs);
+    // `-dSAFER` disables Ghostscript file-write/exec operators; `--` terminates option parsing so
+    // an input filename starting with `-` cannot inject arbitrary Ghostscript flags.
     cmd.args([
         "-dSAFER",
         "-dPDFA=2",
@@ -381,6 +389,8 @@ pub fn render_via_libreoffice_pdf(input_doc: &Path, out_dir: &Path) -> Result<Pa
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
+    // Unique per-invocation temp profile prevents concurrent headless `soffice` lock contention
+    // and guarantees zero mutation of the caller's user home profile directory.
     let profile_dir = std::env::temp_dir().join(format!(
         "heyho_lo_profile_{}_{}_{}",
         std::process::id(),

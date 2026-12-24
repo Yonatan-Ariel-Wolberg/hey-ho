@@ -1,6 +1,12 @@
-//! Pure-Rust lossless Markdown <-> LaTeX converter supporting Booktabs tables,
-//! citations, `pdflscape` landscape sections, CriticMarkup, and per-section
-//! page numbering (`\frontmatter`, `\mainmatter`, `\pagenumbering{...}`, `\setcounter{page}{N}`).
+//! **Typeset Studio** & **Folio Canvas** — Lossless Markdown <-> LaTeX `.tex` converter.
+//!
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory conversion guarding against `\end{verbatim}`/`\write18` breakout, sanitizing `\includegraphics` paths and `\label`/`\cite` keys, and preserving escaped `\$` currency vs inline math
+//! - **Key Public APIs:** `markdown_to_latex`, `latex_to_markdown`, `latex_escape`
+//!
+//! Converts between `.md` and publication-grade `.tex` preserving Booktabs tables, citations, `pdflscape` landscape environments, CriticMarkup annotations, hyperlinks/cross-references, and `\frontmatter`/`\mainmatter`/`\pagenumbering` section directives.
 
 use crate::ir::{
     Block, Inline, PageNumberFormat, SectionDirective, SectionOrientation, TocFieldKind,
@@ -74,7 +80,8 @@ pub fn markdown_to_latex(md: &str, standalone: bool) -> String {
                 body.push_str("\n\\end{quote}\n\n");
             }
             Block::CodeBlock { code, .. } => {
-                // Guard against `\end{verbatim}` breakout / `\write18` injection
+                // Guard against `\end{verbatim}` breakout / `\write18` injection by switching to
+                // `lstlisting` and neutralizing any nested `\end{lstlisting}` terminator.
                 if code.contains("\\end{verbatim}") {
                     let safe_code = code.replace("\\end{lstlisting}", "\\end{lstlist\\-ing}");
                     body.push_str("\\begin{lstlisting}\n");
@@ -88,7 +95,7 @@ pub fn markdown_to_latex(md: &str, standalone: bool) -> String {
             }
             Block::MathBlock(expr) => {
                 body.push_str("\\[\n");
-                body.push_str(expr);
+                body.push_str(&sanitize_latex_math(expr));
                 body.push_str("\n\\]\n\n");
             }
             Block::List { ordered, items } => {
@@ -106,7 +113,7 @@ pub fn markdown_to_latex(md: &str, standalone: bool) -> String {
                     if let Some(short) = &table.short_caption {
                         body.push_str(&format!(
                             "\\caption[{}]{{{}}}\n",
-                            latex_escape(short),
+                            escape_latex_opt_brackets(&latex_escape(short)),
                             latex_escape(cap)
                         ));
                     } else {
@@ -151,7 +158,7 @@ pub fn markdown_to_latex(md: &str, standalone: bool) -> String {
                     if let Some(short) = short_caption {
                         body.push_str(&format!(
                             "\\caption[{}]{{{}}}\n",
-                            latex_escape(short),
+                            escape_latex_opt_brackets(&latex_escape(short)),
                             latex_escape(alt)
                         ));
                     } else {
@@ -223,7 +230,9 @@ pub fn latex_to_markdown(tex: &str) -> String {
         tex
     };
 
-    let lines: Vec<&str> = body.lines().collect();
+    // Treat bare `\r` as TeX end-of-line identically to `\n` and `\r\n`.
+    let normalized_body = body.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<&str> = normalized_body.lines().collect();
     let mut out: Vec<String> = Vec::new();
     let mut i = 0usize;
 
@@ -629,10 +638,15 @@ fn skip_optional_brackets(s: &str) -> &str {
     t
 }
 
-fn strip_latex_line_comment(line: &str) -> &str {
+fn strip_latex_line_comment(line: &str) -> String {
+    // Treat both `\n` and bare `\r` as TeX EOL when stripping `%` comments.
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
     let mut escaped = false;
-    for (idx, ch) in line.char_indices() {
+    while let Some(ch) = chars.next() {
         if escaped {
+            out.push('\\');
+            out.push(ch);
             escaped = false;
             continue;
         }
@@ -641,10 +655,27 @@ fn strip_latex_line_comment(line: &str) -> &str {
             continue;
         }
         if ch == '%' {
-            return &line[..idx];
+            while let Some(c) = chars.next() {
+                if c == '\r' {
+                    if chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                    out.push('\n');
+                    break;
+                }
+                if c == '\n' {
+                    out.push('\n');
+                    break;
+                }
+            }
+            continue;
         }
+        out.push(ch);
     }
-    line
+    if escaped {
+        out.push('\\');
+    }
+    out
 }
 
 fn split_unescaped_ampersands(line: &str) -> Vec<String> {
@@ -682,9 +713,22 @@ fn sanitize_latex_key(raw: &str) -> String {
 }
 
 fn sanitize_includegraphics_path(raw: &str) -> String {
+    // Strip control bytes and TeX grouping/command/caret-hex characters so image paths cannot inject TeX macros.
     raw.chars()
-        .filter(|&c| !c.is_control() && !matches!(c, '{' | '}' | '\\' | '%' | '#'))
+        .filter(|&c| !c.is_control() && !matches!(c, '{' | '}' | '\\' | '%' | '#' | '^'))
         .collect()
+}
+
+fn escape_latex_opt_brackets(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '[' => out.push_str("{[}"),
+            ']' => out.push_str("{]}"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn inlines_to_latex(inlines: &[Inline]) -> String {
@@ -701,7 +745,7 @@ fn inlines_to_latex(inlines: &[Inline]) -> String {
                 if let Some(anchor) = trimmed.strip_prefix('#') {
                     out.push_str(&format!(
                         "\\hyperref[{}]{{{}}}",
-                        latex_url_escape(anchor),
+                        escape_latex_opt_brackets(&latex_url_escape(anchor)),
                         latex_escape(text)
                     ));
                 } else if trimmed == text.trim() {
@@ -724,7 +768,7 @@ fn inlines_to_latex(inlines: &[Inline]) -> String {
                     out.push_str(&format!("\\cite{{{}}}", clean.join(",")));
                 }
             }
-            Inline::Math(m) => out.push_str(&format!("${m}$")),
+            Inline::Math(m) => out.push_str(&format!("${}$", sanitize_latex_math(m))),
             Inline::CriticInsert(s) => out.push_str(&format!("\\underline{{{}}}", latex_escape(s))),
             Inline::CriticDelete(s) => out.push_str(&format!("\\sout{{{}}}", latex_escape(s))),
             Inline::CriticSub { old, new } => out.push_str(&format!(
@@ -737,6 +781,579 @@ fn inlines_to_latex(inlines: &[Inline]) -> String {
             }
             Inline::CriticHighlight(s) => out.push_str(&format!("\\emph{{{}}}", latex_escape(s))),
         }
+    }
+    out
+}
+
+/// Strips TeX `%` comments (treating `\r\n`, `\n`, and bare `\r` as TeX EOL) and all ASCII
+/// whitespace so comment-split env names (e.g. `in%\rput`, `min%\nted`) are faithfully reassembled.
+fn strip_tex_comments_and_ws(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if escaped {
+            if !b.is_ascii_whitespace() {
+                out.push('\\');
+                let ch = input[i..].chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
+            } else {
+                i += 1;
+            }
+            escaped = false;
+            continue;
+        }
+        if b == b'\\' {
+            escaped = true;
+            i += 1;
+            continue;
+        }
+        if b == b'%' {
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == b'\r' {
+                i += 1;
+                if i < bytes.len() && bytes[i] == b'\n' {
+                    i += 1;
+                }
+            } else if i < bytes.len() && bytes[i] == b'\n' {
+                i += 1;
+            }
+            while i < bytes.len() && (bytes[i] == b' ' || bytes[i] == b'\t') {
+                i += 1;
+            }
+            continue;
+        }
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    if escaped {
+        out.push('\\');
+    }
+    out
+}
+
+/// Skips TeX whitespace and `%...(\r\n|\n|\r)` comments starting at `start`.
+fn skip_tex_ws_and_comments(s: &str, mut pos: usize) -> usize {
+    let bytes = s.as_bytes();
+    while pos < bytes.len() {
+        if bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        } else if bytes[pos] == b'%' {
+            pos += 1;
+            while pos < bytes.len() && bytes[pos] != b'\n' && bytes[pos] != b'\r' {
+                pos += 1;
+            }
+            if pos < bytes.len() && bytes[pos] == b'\r' {
+                pos += 1;
+                if pos < bytes.len() && bytes[pos] == b'\n' {
+                    pos += 1;
+                }
+            } else if pos < bytes.len() && bytes[pos] == b'\n' {
+                pos += 1;
+            }
+        } else {
+            break;
+        }
+    }
+    pos
+}
+
+/// Reads a balanced `{...}` group while respecting `%...(\r\n|\n|\r)` comments and `\` escapes.
+fn read_tex_braced_arg_comment_aware(s: &str, open_pos: usize) -> Option<(String, usize)> {
+    let bytes = s.as_bytes();
+    if bytes.get(open_pos) != Some(&b'{') {
+        return None;
+    }
+    let start = open_pos + 1;
+    let mut i = start;
+    let mut depth = 1usize;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if escaped {
+            escaped = false;
+            i += s[i..].chars().next().map_or(1, char::len_utf8);
+            continue;
+        }
+        if b == b'\\' {
+            escaped = true;
+            i += 1;
+            continue;
+        }
+        if b == b'%' {
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'{' {
+            depth += 1;
+        } else if b == b'}' {
+            depth -= 1;
+            if depth == 0 {
+                return Some((s[start..i].to_string(), i + 1));
+            }
+        }
+        i += s[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    None
+}
+
+fn is_expl3_colon_cmd(raw_cmd: &str) -> bool {
+    let Some((lhs, rhs)) = raw_cmd.split_once(':') else {
+        return false;
+    };
+    if lhs.is_empty() {
+        return false;
+    }
+    // Any underscore-containing expl3 signature (`foo_bar:Nn`, `__sys_shell:n`, `scan_stop:`) is expl3.
+    if lhs.contains('_') {
+        return true;
+    }
+    // Short kernel expl3 primitives (`\use:c`, `\use:n`, `\exp:w`, etc.) with ASCII arg-spec letters.
+    if !rhs.is_empty() && rhs.bytes().all(|b| b.is_ascii_alphabetic()) {
+        let base = lhs.trim_start_matches('@').to_ascii_lowercase();
+        return matches!(
+            base.as_str(),
+            "use"
+                | "exp"
+                | "cs"
+                | "tl"
+                | "str"
+                | "int"
+                | "fp"
+                | "dim"
+                | "skip"
+                | "box"
+                | "clist"
+                | "seq"
+                | "prop"
+                | "flag"
+                | "regex"
+                | "file"
+                | "iow"
+                | "ior"
+                | "sys"
+                | "lua"
+                | "tex"
+                | "token"
+                | "char"
+                | "cctab"
+                | "group"
+                | "prg"
+                | "bool"
+                | "msg"
+                | "kernel"
+                | "scan"
+                | "peek"
+                | "keys"
+                | "mode"
+                | "pdf"
+                | "l3"
+        );
+    }
+    false
+}
+
+fn is_dangerous_tex_cmd(raw_cmd: &str) -> bool {
+    if is_expl3_colon_cmd(raw_cmd) {
+        return true;
+    }
+    let stripped = raw_cmd.trim_start_matches(['@', '_']).to_ascii_lowercase();
+    matches!(
+        stripped.as_str(),
+        "write"
+            | "write18"
+            | "immediate"
+            | "openin"
+            | "openout"
+            | "closein"
+            | "closeout"
+            | "newwrite"
+            | "newread"
+            | "input"
+            | "include"
+            | "includeonly"
+            | "inputiffileexists"
+            | "iffileexists"
+            | "import"
+            | "subimport"
+            | "includefrom"
+            | "subfile"
+            | "includepdf"
+            | "includepdfmerge"
+            | "includestandalone"
+            | "externaldocument"
+            | "catcode"
+            | "directlua"
+            | "latelua"
+            | "luaexec"
+            | "luafunction"
+            | "luabytecode"
+            | "luabytecodecall"
+            | "luadef"
+            | "luaescapestring"
+            | "luadirect"
+            | "special"
+            | "readline"
+            | "read"
+            | "newhelp"
+            | "csname"
+            | "endcsname"
+            | "expandafter"
+            | "noexpand"
+            | "usename"
+            | "expandargs"
+            | "csuse"
+            | "csdef"
+            | "csgdef"
+            | "csedef"
+            | "csxdef"
+            | "cslet"
+            | "letcs"
+            | "csletcs"
+            | "undef"
+            | "csundef"
+            | "def"
+            | "edef"
+            | "xdef"
+            | "gdef"
+            | "let"
+            | "futurelet"
+            | "toks"
+            | "newcommand"
+            | "renewcommand"
+            | "providecommand"
+            | "newenvironment"
+            | "renewenvironment"
+            | "newenvironmentcopy"
+            | "renewenvironmentcopy"
+            | "declareenvironmentcopy"
+            | "shellescape"
+            | "pdfshellescape"
+            | "pdffilesize"
+            | "pdffiledump"
+            | "pdfmdfivesum"
+            | "pdffilemoddate"
+            | "pdfextension"
+            | "pdffeedback"
+            | "pdfannot"
+            | "pdfcatalog"
+            | "pdfstartlink"
+            | "pdfendlink"
+            | "pdfnames"
+            | "pdfliteral"
+            | "pdftrailer"
+            | "pdfximage"
+            | "pdfrefximage"
+            | "pdfxform"
+            | "pdfrefxform"
+            | "pdfinfo"
+            | "pdfpageattr"
+            | "pdfpagesattr"
+            | "pdfpageresources"
+            | "pdfoutline"
+            | "pdfdest"
+            | "pdfthread"
+            | "usepackage"
+            | "requirepackage"
+            | "requirepackagewithoptions"
+            | "documentclass"
+            | "loadclass"
+            | "loadclasswithoptions"
+            | "catchfiledef"
+            | "catchfileedef"
+            | "catchfilebetweentags"
+            | "providesexplfile"
+            | "providesexplpackage"
+            | "providesexplclass"
+            | "explsyntaxon"
+            | "explsyntaxoff"
+            | "makeatletter"
+            | "verbatiminput"
+            | "bverbatiminput"
+            | "lverbatiminput"
+            | "verbatimtabinput"
+            | "verbatimwrite"
+            | "lstinputlisting"
+            | "listinginput"
+            | "tcbinputlisting"
+            | "tcblisting"
+            | "tcboutputlisting"
+            | "tcbuselibrary"
+            | "tcbset"
+            | "usetikzlibrary"
+            | "usepgfplotslibrary"
+            | "tikzset"
+            | "pgfplotsset"
+            | "pgfkeys"
+            | "pgfqkeys"
+            | "pgfplotstableread"
+            | "pgfplotstabletypeset"
+            | "pgfplotstablesave"
+            | "embedfile"
+            | "attachfile"
+            | "textattachfile"
+            | "dtlloaddb"
+            | "dtlloadrawdb"
+            | "csvreader"
+            | "csvautotabular"
+            | "csvautobooktabular"
+            | "csvloop"
+            | "executemetadata"
+            | "atbegindocument"
+            | "everypar"
+            | "everymath"
+            | "everydisplay"
+            | "everyeof"
+            | "output"
+            | "scantokens"
+            | "pdfprimitive"
+            | "sys_shell_now"
+            | "sys_get_shell"
+            | "iow_open"
+            | "iow_now"
+            | "iow_close"
+            | "ior_open"
+            | "ior_close"
+            | "ior_get"
+            | "file_input"
+    )
+}
+
+fn is_dangerous_latex_env(raw_env: &str) -> bool {
+    let clean = strip_tex_comments_and_ws(raw_env);
+    if clean.is_empty() {
+        return false;
+    }
+    // Block ANY LaTeX2e internal `@`-macro or expl3 `:` command launched via `\begin{...}` / `\end{...}`.
+    if clean.contains('@') || clean.contains(':') {
+        return true;
+    }
+    let base = clean.trim_end_matches('*').to_ascii_lowercase();
+    if matches!(
+        base.as_str(),
+        "filecontents"
+            | "filecontentsdef"
+            | "filecontentsdefmacro"
+            | "verbatimout"
+            | "verbatimwrite"
+            | "minted"
+            | "luacode"
+            | "pycode"
+            | "pyverbatim"
+            | "pyconsole"
+            | "pyblock"
+            | "bashful"
+            | "gnuplot"
+            | "asy"
+            | "asydef"
+            | "sageblock"
+            | "sagesilent"
+            | "sagecommandline"
+            | "perlcode"
+            | "rchunk"
+            | "knitr"
+            | "tcblisting"
+            | "tcboutputlisting"
+    ) {
+        return true;
+    }
+    is_dangerous_tex_cmd(&clean) || is_dangerous_tex_cmd(&base)
+}
+
+fn is_dangerous_pass_options_call(expr: &str, after_cmd: usize) -> bool {
+    let p1 = skip_tex_ws_and_comments(expr, after_cmd);
+    let Some((raw_opts, after_opts)) = read_tex_braced_arg_comment_aware(expr, p1) else {
+        return true;
+    };
+    let p2 = skip_tex_ws_and_comments(expr, after_opts);
+    let Some((raw_pkg, _)) = read_tex_braced_arg_comment_aware(expr, p2) else {
+        return true;
+    };
+    let opts = strip_tex_comments_and_ws(&raw_opts).to_ascii_lowercase();
+    let pkg = strip_tex_comments_and_ws(&raw_pkg).to_ascii_lowercase();
+
+    const DANGEROUS_OPTS: &[&str] = &[
+        "minted",
+        "all",
+        "shell",
+        "shell-escape",
+        "shellescape",
+        "escape",
+        "external",
+        "externalize",
+        "write18",
+        "lua",
+        "python",
+        "pythontex",
+        "pyluatex",
+        "bash",
+        "gnuplot",
+        "asy",
+        "sage",
+        "finalizecache",
+        "frozencache",
+        "systemcall",
+        "system call",
+        "listing",
+        ".code",
+        "pdfliteral",
+        "tcblisting",
+    ];
+    if opts.split(',').any(|tok| {
+        let key = tok.split('=').next().unwrap_or(tok);
+        DANGEROUS_OPTS
+            .iter()
+            .any(|d| key == *d || tok.contains(*d))
+    }) {
+        return true;
+    }
+
+    const DANGEROUS_PKGS: &[&str] = &[
+        "minted",
+        "tcolorbox",
+        "svg",
+        "shellesc",
+        "luacode",
+        "pythontex",
+        "pyluatex",
+        "bashful",
+        "gnuplottex",
+        "asymptote",
+        "sagetex",
+        "perltex",
+        "texosquery",
+        "catchfile",
+        "filecontents",
+        "pgf",
+        "pgfkeys",
+        "tikz",
+        "pgfplots",
+        "standalone",
+        "pdfpages",
+        "embedfile",
+        "attachfile",
+    ];
+    DANGEROUS_PKGS.iter().any(|p| pkg == *p)
+}
+
+/// Scans an optional expl3 command name `[A-Za-z@_]+(:[A-Za-z]*)?` starting at `name_start`.
+fn scan_expl3_cmd_end(bytes: &[u8], name_start: usize) -> usize {
+    let mut j = name_start;
+    while j < bytes.len()
+        && (bytes[j].is_ascii_alphabetic() || bytes[j] == b'@' || bytes[j] == b'_')
+    {
+        j += 1;
+    }
+    if j > name_start && j < bytes.len() && bytes[j] == b':' {
+        j += 1;
+        while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+            j += 1;
+        }
+    }
+    j
+}
+
+/// Neutralizes dangerous TeX/Lua/expl3 execution, macro-definition, `\begin{<primitive>}`
+/// environment launchers, `\PassOptionsToPackage` dangerous options, and file-I/O primitives
+/// plus TeX `^^` caret/hex escapes inside raw LaTeX math expressions (`Inline::Math` and
+/// `Block::MathBlock`) while preserving standard math macros.
+fn sanitize_latex_math(expr: &str) -> String {
+    let normalized = expr.replace("\r\n", "\n").replace('\r', "\n");
+    let expr = normalized.as_str();
+    let bytes = expr.as_bytes();
+    let mut out = String::with_capacity(expr.len());
+    let mut i = 0usize;
+
+    let should_neutralize_at = |name_start: usize| -> Option<usize> {
+        let mut j_std = name_start;
+        while j_std < bytes.len()
+            && (bytes[j_std].is_ascii_alphabetic() || bytes[j_std] == b'@')
+        {
+            j_std += 1;
+        }
+        let j_expl3 = scan_expl3_cmd_end(bytes, name_start);
+
+        if j_expl3 > j_std && is_dangerous_tex_cmd(&expr[name_start..j_expl3]) {
+            return Some(j_expl3);
+        }
+        if j_std > name_start {
+            let cmd = &expr[name_start..j_std];
+            if is_dangerous_tex_cmd(cmd) {
+                return Some(j_std);
+            }
+            let cmd_lower = cmd.to_ascii_lowercase();
+            if matches!(cmd_lower.as_str(), "begin" | "end") {
+                let arg_pos = skip_tex_ws_and_comments(expr, j_std);
+                if let Some((env_raw, _)) = read_tex_braced_arg_comment_aware(expr, arg_pos) {
+                    if is_dangerous_latex_env(&env_raw) {
+                        return Some(j_std);
+                    }
+                }
+            } else if matches!(
+                cmd_lower.as_str(),
+                "passoptionstopackage" | "passoptionstoclass"
+            ) && is_dangerous_pass_options_call(expr, j_std)
+            {
+                return Some(j_std);
+            }
+        }
+        None
+    };
+
+    while i < bytes.len() {
+        // Unconditionally neutralize TeX `^^` hex/caret sequences (including `^^^` / `^^^^`).
+        if bytes[i] == b'^' && i + 1 < bytes.len() && bytes[i + 1] == b'^' {
+            while i < bytes.len() && bytes[i] == b'^' {
+                out.push_str("\\textasciicircum{}");
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'\\' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                out.push_str("\\\\");
+                if should_neutralize_at(i + 2).is_some() {
+                    out.push(' ');
+                }
+                i += 2;
+                continue;
+            }
+            let name_start = i + 1;
+            if let Some(end) = should_neutralize_at(name_start) {
+                out.push_str("\\backslash{}");
+                out.push_str(&expr[name_start..end]);
+                i = end;
+                continue;
+            }
+            let mut j_std = name_start;
+            while j_std < bytes.len()
+                && (bytes[j_std].is_ascii_alphabetic() || bytes[j_std] == b'@')
+            {
+                j_std += 1;
+            }
+            if j_std > name_start {
+                out.push_str(&expr[i..j_std]);
+                i = j_std;
+                continue;
+            }
+        }
+        let ch = expr[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
     }
     out
 }
@@ -757,6 +1374,7 @@ pub fn latex_escape(input: &str) -> String {
             '%' => out.push_str("\\%"),
             '^' => out.push_str("\\textasciicircum{}"),
             '~' => out.push_str("\\textasciitilde{}"),
+            '`' => out.push_str("\\textasciigrave{}"),
             c => out.push(c),
         }
     }
@@ -804,6 +1422,8 @@ pub(crate) fn convert_inline_latex(input: &str) -> String {
 }
 
 fn replace_tilde_outside_urls(s: &str) -> String {
+    // Convert LaTeX non-breaking `~` to space in prose while preserving `~` inside backtick code
+    // spans and balanced `](...)` Markdown link targets (e.g., `https://example.org/~user`).
     let mut out = String::with_capacity(s.len());
     let bytes = s.as_bytes();
     let mut i = 0usize;
@@ -855,6 +1475,8 @@ fn latex_url_escape(url: &str) -> String {
             '{' => out.push_str("\\{"),
             '}' => out.push_str("\\}"),
             '\\' => out.push_str("\\textbackslash{}"),
+            '^' => out.push_str("\\textasciicircum{}"),
+            c if c.is_control() => {}
             c => out.push(c),
         }
     }
@@ -876,6 +1498,8 @@ fn heading_inlines_to_latex(inlines: &[Inline]) -> (String, Option<String>) {
 }
 
 pub(crate) fn read_balanced_braces(s: &str, open_pos: usize) -> Option<(String, usize)> {
+    // Track nested `{...}` depth while skipping backslash-escaped `\{`/`\}` so literal braces
+    // inside headings or macro arguments do not prematurely terminate extraction.
     if !s.get(open_pos..)?.starts_with('{') {
         return None;
     }
@@ -1142,5 +1766,266 @@ mod tests {
         let out_tex = markdown_to_latex(evil_md, false);
         assert!(out_tex.contains("\\includegraphics[width=0.9\\linewidth]{fig_1.png}"));
         assert!(!out_tex.contains("\\begin{verbatim}\n\\end{verbatim}"));
+    }
+
+    #[test]
+    fn rt1_latex_math_neutralizes_dangerous_tex_primitives() {
+        // Red-Team #5: Dangerous TeX execution primitives inside inline `$...$` and display `$$...$$`
+        // math blocks must be neutralized while legitimate math macros remain intact.
+        let md = concat!(
+            "Inline $\\write18{canary} + \\immediate\\openout1=pwn + \\openin1=/etc/passwd + \\input{/etc/passwd} + \\include{evil}$ ",
+            "and $\\catcode`\\@=11 + \\directlua{os.execute('id')} + \\special{ps:evil} + \\readline1 to \\x$.\n\n",
+            "$$\n",
+            "E = mc^2 \\\\\n",
+            "\\write18{display} + \\immediate\\openout2=out + \\input{secret} + x \\in \\mathbb{R} + \\int_0^\\infty f(t)\\,dt\n",
+            "$$\n"
+        );
+        let tex = markdown_to_latex(md, false);
+
+        for forbidden in [
+            "\\write18",
+            "\\immediate",
+            "\\openin",
+            "\\openout",
+            "\\input",
+            "\\include",
+            "\\catcode",
+            "\\directlua",
+            "\\special",
+            "\\readline",
+        ] {
+            assert!(
+                !tex.contains(forbidden),
+                "dangerous TeX primitive '{forbidden}' survived in LaTeX output:\n{tex}"
+            );
+        }
+
+        // Legitimate math macros such as `\in`, `\int`, `\infty`, `\mathbb` MUST remain intact.
+        assert!(tex.contains("E = mc^2"));
+        assert!(tex.contains("x \\in \\mathbb{R}"));
+        assert!(tex.contains("\\int_0^\\infty"));
+    }
+
+    #[test]
+    fn rt2_latex_math_neutralizes_all_dangerous_primitives_and_caret_hex() {
+        let primitives = [
+            "csname",
+            "endcsname",
+            "expandafter",
+            "noexpand",
+            "def",
+            "edef",
+            "xdef",
+            "gdef",
+            "let",
+            "futurelet",
+            "newcommand",
+            "renewcommand",
+            "shellescape",
+            "pdffilesize",
+            "pdffiledump",
+            "pdfmdfivesum",
+            "pdffilemoddate",
+            "pdfextension",
+            "pdffeedback",
+            "usepackage",
+            "requirepackage",
+            "verbatiminput",
+            "lstinputlisting",
+            "AtBeginDocument",
+            "everypar",
+            "output",
+            "scantokens",
+            "pdfprimitive",
+            "InputIfFileExists",
+            "sys_shell_now",
+            "iow_open",
+            "ior_open",
+        ];
+
+        for prim in primitives {
+            let expr = format!("x + \\{prim}{{arg}} + \\\\{prim}{{arg2}}");
+            let sanitized = sanitize_latex_math(&expr);
+            let raw_cmd = format!("\\{prim}");
+            assert!(
+                !sanitized.contains(&raw_cmd),
+                "primitive '{prim}' was not neutralized in: {sanitized}"
+            );
+            assert!(
+                sanitized.contains(&format!("\\backslash{{}}{prim}")),
+                "expected \\backslash{{}}{prim} in: {sanitized}"
+            );
+        }
+
+        // Caret hex escapes (`^^5c`, `^^^^005c`) must be unconditionally neutralized while single `^` survives
+        let caret_expr = r"E = mc^2 + ^^5cwrite18{id} + ^^^^005cinput{/etc/passwd}";
+        let clean = sanitize_latex_math(caret_expr);
+        assert!(!clean.contains("^^"), "caret sequence survived: {clean}");
+        assert!(clean.contains(r"\textasciicircum{}\textasciicircum{}5cwrite18"));
+        assert!(clean.contains("E = mc^2"));
+        assert!(clean.contains(r"x^n") || sanitize_latex_math(r"x^n + \alpha_i") == r"x^n + \alpha_i");
+    }
+
+    #[test]
+    fn rt3_latex_blocks_caret_urls_bracket_breakout_begin_launchers_expl3_and_bare_cr() {
+        // 1. Caret smuggling in \includegraphics and \href / \url / \hyperref
+        let md_caret = "![Plot](^^5cwrite18{id}.png)\n\n[Link](https://example.org/^^5cwrite18)\n\n[Jump](#sec]foo[bar\\write18{id})\n";
+        let tex_caret = markdown_to_latex(md_caret, false);
+        assert!(!tex_caret.contains("^^"), "caret leaked:\n{tex_caret}");
+        assert!(!tex_caret.contains("\\write18"), "write18 leaked:\n{tex_caret}");
+        assert!(
+            !tex_caret.contains("\\hyperref[sec]"),
+            "unescaped ] broke out of \\hyperref[...]:\n{tex_caret}"
+        );
+        assert!(tex_caret.contains("{]}") && tex_caret.contains("{[}"));
+
+        // 2. Bracket breakout in \caption[...] on both tables and figures
+        assert_eq!(
+            escape_latex_opt_brackets(&latex_escape("Short] \\write18{id}[x")),
+            "Short{]} \\textbackslash{}write18\\{id\\}{[}x"
+        );
+
+        // 3. Universal \begin{<primitive>} / \end{...} launcher, comment-split bare \r, expl3 & kernel cmds
+        let payloads = [
+            r"\begin{@@input}{/etc/passwd}\endgroup",
+            r"\begin{input}{/etc/passwd}\endgroup",
+            r"\begin{directlua}{os.execute('id')}\endgroup",
+            r"\begin{pdffiledump}offset 0 length 10 {/etc/passwd}\endgroup",
+            r"\begin{sys_shell_now:n}{id}\endgroup",
+            r"\begin{file_input:n}{/etc/passwd}\endgroup",
+            r"\begin{filecontents*}{pwn.txt}hi\end{filecontents*}",
+            r"\begin{filecontentsdef*}{\x}hi\end{filecontentsdef*}",
+            r"\begin{VerbatimOut*}{pwn.txt}hi\end{VerbatimOut*}",
+            r"\begin{verbatimwrite*}{pwn.txt}hi\end{verbatimwrite*}",
+            r"\begin{minted*}{python}1\end{minted*}",
+            r"\begin{luacode*}os.execute('id')\end{luacode*}",
+            r"\begin{pycode*}import os\end{pycode*}",
+            r"\begin{bashful*}id\end{bashful*}",
+            r"\begin{gnuplot*}plot x\end{gnuplot*}",
+            r"\begin{asy*}draw((0,0)--(1,1));\end{asy*}",
+            r"\begin{sageblock*}1+1\end{sageblock*}",
+            "\\begin{in%\rput}{/etc/passwd}\\endgroup",
+            "\\begin{min%\rted}{python}1\\end{min%\rted}",
+            r"\CatchFileDef{\x}{/etc/passwd}{}",
+            r"\CatchFileEdef{\x}{/etc/passwd}{}",
+            r"\LoadClass{article}",
+            r"\LoadClassWithOptions{article}",
+            r"\UseName{write}18{id}",
+            r"\csuse{write}18{id}",
+            r"\ProvidesExplPackage{p}{2026}{1}{d}",
+            r"\ProvidesExplFile{p}{2026}{1}{d}",
+            r"\ProvidesExplClass{p}{2026}{1}{d}",
+            r"\ExplSyntaxOn",
+            r"\foo_bar:Nn\x{y}",
+            r"\exp_args:Nc\use:c{write}",
+            r"\tl_rescan:nn{}{\write18{id}}",
+            r"\PassOptionsToPackage{minted}{tcolorbox}",
+            "\\PassOptionsToPackage{min%\rted}{tcolorbox}",
+            r"\PassOptionsToPackage{all}{tcolorbox}",
+        ];
+        for p in payloads {
+            let clean = sanitize_latex_math(p);
+            assert!(
+                clean.contains("\\backslash{}"),
+                "expected payload to be neutralized: {p:?} -> {clean:?}"
+            );
+            assert!(
+                !clean.contains("\\begin{") || clean.starts_with("\\backslash{}begin"),
+                "raw \\begin{{ survived for {p:?} -> {clean:?}"
+            );
+        }
+
+        // Benign math environments & notation remain intact!
+        let benign = r"\begin{aligned} E &= mc^2 \\ \phi: \mathbb{R} \to \mathbb{R}, \alpha_i \in \mathbb{N} \end{aligned}";
+        assert_eq!(sanitize_latex_math(benign), benign);
+
+        // 4. Bare \r treated as TeX EOL in comment stripping
+        assert_eq!(
+            strip_latex_line_comment("hello % comment\rworld"),
+            "hello \nworld"
+        );
+        let cr_tex = "\\begin{document}\n\\section{First}% comment\r\\section{Second}\n\\end{document}\n";
+        let cr_md = latex_to_markdown(cr_tex);
+        assert!(cr_md.contains("# First"));
+        assert!(cr_md.contains("# Second"));
+    }
+
+    #[test]
+    fn rt11_latex_blocks_newhelp_lua_pdf_tcblisting_documentclass_and_key_engines() {
+        let rt11_primitives = [
+            "newhelp",
+            "luafunction",
+            "luabytecode",
+            "luabytecodecall",
+            "luadef",
+            "luaescapestring",
+            "pdfannot",
+            "pdfcatalog",
+            "pdfstartlink",
+            "pdfendlink",
+            "pdfnames",
+            "pdfliteral",
+            "pdftrailer",
+            "pdfximage",
+            "pdfrefximage",
+            "pdfxform",
+            "pdfrefxform",
+            "pdfinfo",
+            "pdfpageattr",
+            "pdfpagesattr",
+            "pdfpageresources",
+            "pdfoutline",
+            "pdfdest",
+            "pdfthread",
+            "tcblisting",
+            "pgfkeys",
+            "pgfqkeys",
+            "tcbset",
+            "documentclass",
+        ];
+
+        for prim in rt11_primitives {
+            let expr = format!("y + \\{prim}{{arg}} + \\begin{{{prim}}}{{arg2}}");
+            let clean = sanitize_latex_math(&expr);
+            assert!(
+                !clean.contains(&format!("\\{prim}")),
+                "RT11 primitive '\\{prim}' leaked in: {clean}"
+            );
+            assert!(
+                !clean.contains(&format!("\\begin{{{prim}}}")),
+                "RT11 env launcher '\\begin{{{prim}}}' leaked in: {clean}"
+            );
+        }
+
+        let targeted_payloads = [
+            r"\newhelp\myhelp{evil}",
+            r"\pdfcatalog{/OpenAction << /S /JavaScript /JS (app.alert(1)) >>}",
+            r"\pdfannot{/Subtype /Link /A << /S /Launch /F (sh) >>}",
+            r"\documentclass[minted]{article}",
+            r"\documentclass[shell-escape]{standalone}",
+            r"\pgfkeys{/evil/.code=\write18{id}}",
+            r"\pgfqkeys{/tcb}{listing engine=minted}",
+            r"\tcbset{listing engine=minted, minted options={}}",
+            r"\begin{tcblisting}{listing engine=minted}print(1)\end{tcblisting}",
+            r"\begin{tcblisting*}{listing engine=minted}print(1)\end{tcblisting*}",
+            r"\tcblisting*{listing engine=minted}",
+            r"\PassOptionsToClass{minted}{article}",
+            r"\PassOptionsToPackage{externalize}{tikz}",
+        ];
+        for p in targeted_payloads {
+            let clean = sanitize_latex_math(p);
+            assert!(
+                clean.contains("\\backslash{}"),
+                "RT11 payload not neutralized: {p:?} -> {clean:?}"
+            );
+            assert!(
+                !clean.contains("\\begin{tcblisting"),
+                "tcblisting env leaked: {clean:?}"
+            );
+        }
+
+        // Legitimate math remains untouched
+        let ok_math = r"\sum_{i=1}^{n} \alpha_i x_i = \int_0^1 f(t)\,dt";
+        assert_eq!(sanitize_latex_math(ok_math), ok_math);
     }
 }

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **VectorPlot**, **FlowSketch**, and **MetricBoard** — Pure-Rust Multi-Panel
-//! Publication Vector Plotting, Native Smart Diagrams, and Self-Contained
-//! Offline Interactive HTML Dashboards.
+//! **VectorPlot**, **FlowSketch** & **MetricBoard** — Multi-Panel Plots, Native Diagrams & Zero-CDN Offline Dashboards.
 //!
-//! Zero external crates.io dependencies and zero external CDN assets.
-//! Every SVG emitted by **VectorPlot** and **FlowSketch** uses the
-//! colorblind-safe Okabe-Ito publication palette, strict XML/XSS escaping,
-//! and vector typography suitable for infinite-zoom magnification.
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; zero external CDN URLs or network fetches; strict `xml_escape` XSS sanitization across all SVG/HTML labels and attributes; finite-value and strictly-positive `log10` axis validation.
+//! - **Key Public APIs:** `VectorPlot`, `PlotSeries`, `PanelChartKind`, `PlotPanel`, `MultiPanelFigure`, `FlowSketch`, `DiagramKind`, `SmartDiagram`, `MetricBoard`, `KpiTrend`, `KpiCard`, `DashboardPlot`, `DashboardDiagram`, `DashboardTable`, `ReactiveDashboard`
+//!
+//! Composes 11-type multi-panel Okabe-Ito **VectorPlot** figures, 7-family native **FlowSketch**
+//! diagrams, and self-contained offline **MetricBoard** HTML5 dashboards with live client-side
+//! cross-filtering and sortable **TabulaPress** tables.
 
 use crate::charts::OKABE_ITO_PALETTE;
 use crate::table_exporter::{to_html as export_table_html, PublicationTable, TableFormatSpec};
@@ -307,6 +310,7 @@ impl MultiPanelFigure {
     }
 }
 
+// Enforce finite coordinates and strictly positive domain on `log10` axes before layout.
 fn transform_coord(val: f64, is_log: bool, axis: &str) -> Result<f64> {
     if !val.is_finite() {
         return Err(HeyHoError::InvalidFormat(format!(
@@ -979,6 +983,8 @@ fn render_single_panel(
                 let n = vals.len() as f64;
                 let mean = vals.iter().sum::<f64>() / n;
                 let std = (vals.iter().map(|&v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0).max(1.0)).sqrt();
+                // Silverman's rule-of-thumb Gaussian KDE bandwidth (`1.06 * s * n^{-1/5}`) with
+                // a range floor so constant or tightly clustered samples still render a smooth violin.
                 let bw = (1.06 * std * n.powf(-0.2)).max((vals[vals.len() - 1] - vals[0]) * 0.1).max(1e-3);
 
                 let grid_n = 28usize;
@@ -2395,7 +2401,8 @@ impl ReactiveDashboard {
             ));
         }
 
-        // Pure offline vanilla JS for live cross-filtering & column sorting.
+        // Inline zero-CDN vanilla JS reads `dataset` attributes written via `xml_escape`
+        // for offline category cross-filtering, full-text search, and numeric/lexical sorting.
         html.push_str("<script>\n");
         html.push_str(
             "(function(){\n\

@@ -1,7 +1,15 @@
-//! Pure-Rust CSL 1.0.2 Citation Style Engine (6 Built-In Styles),
-//! PDF Highlight / Annotation Text Extractor, and Local `tesseract` OCR Hook.
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **CiteVault** & **PageLens** — CSL 1.0.2 Formatter, PDF Highlight Extractor & Local OCR Adapter.
 //!
-//! Zero external dependencies — built strictly on `heyho-core` and Rust `std`.
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; bounded 4 MiB per-stream `inflate_raw` cap defeating PDF FlateDecode zip bombs; strict `xml_escape` on CSL XML; ASCII language-code allowlist, `./-` flag-injection guard, 60 s timeout, and 16 MiB cap on optional local `tesseract`.
+//! - **Key Public APIs:** `BUILTIN_CSL_STYLES`, `format_in_text_citation`, `builtin_csl_xml`, `extract_pdf_highlights`, `highlights_to_markdown`, `find_tesseract`, `run_local_ocr`, `render_csl_bundle_json`
+//!
+//! Formats offline CSL 1.0.2 in-text citations and XML style headers across 6 built-in styles,
+//! extracts plaintext and FlateDecode-compressed PDF `/Contents` highlights (including UTF-16BE
+//! hex strings), and provides a hardened optional local `tesseract` OCR hook.
 
 use crate::bibtex::{parse_bibtex, Citation, CitationStyle};
 use heyho_core::deflate::inflate_raw;
@@ -121,7 +129,8 @@ pub fn extract_pdf_highlights(pdf_bytes: &[u8]) -> Vec<String> {
         };
         let s_end = s_start + end_rel;
         let stream_data = &pdf_bytes[s_start..s_end];
-        // Zlib wrapper has 2-byte header (0x78 ...) followed by raw DEFLATE payload.
+        // Check zlib CM=8 (DEFLATE) header byte, skip the 2-byte zlib header, and bound
+        // decompression to 4 MiB per stream so hostile PDFs cannot trigger memory exhaustion.
         if stream_data.len() > 6 && (stream_data[0] & 0x0f) == 8 {
             if let Ok(inflated) = inflate_raw(&stream_data[2..], 4 * 1024 * 1024) {
                 let inflated_text = String::from_utf8_lossy(&inflated);
@@ -254,6 +263,7 @@ fn decode_pdf_hex_string(raw: &str) -> Option<String> {
         let lo = (pair[1] as char).to_digit(16)?;
         bytes.push(((hi << 4) | lo) as u8);
     }
+    // PDF hex strings beginning with `0xFE 0xFF` encode big-endian UTF-16BE text (ISO 32000).
     if bytes.starts_with(&[0xfe, 0xff]) {
         let units: Vec<u16> = bytes[2..]
             .chunks_exact(2)
@@ -298,6 +308,8 @@ pub fn run_local_ocr(image_path: &Path, lang: &str) -> Result<String> {
             "invalid tesseract language specifier '{lang}'"
         )));
     }
+    // Prefix paths starting with `-` using `./` so `tesseract` cannot misinterpret a
+    // filename as a CLI option flag; pair with strict ASCII `[A-Za-z0-9_+]` language check.
     let safe_image_path = if image_path.to_string_lossy().starts_with('-') {
         PathBuf::from(".").join(image_path)
     } else {

@@ -1,20 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **CiteVault** — Direct Reference Library Importer & 7-Style CSL Engine.
+//! **CiteVault** — Read-Only Snapshot Reference-DB Importer, Deterministic Deduplicator & 7-Style CSL Engine.
 //!
-//! Zero external crates.io dependencies — built strictly on `heyho-core` and Rust `std`.
-//! Provides:
-//! - Isolated read-only snapshot importer for external Zotero (v6/v7/v8 `zotero.sqlite`)
-//!   and legacy Mendeley SQLite databases: validates the 16-byte SQLite header, copies the
-//!   source database to an isolated temporary snapshot (so live reference-manager databases
-//!   are NEVER locked or modified), and queries strictly via read-only `sqlite3` CLI with
-//!   explicit `Command::arg(...)` arrays, `?mode=ro&immutable=1` URI encoding, and bounded
-//!   timeouts (zero shell interpolation).
-//! - Direct pure-Rust importers for `.bib` (BibTeX), `.ris` (RIS), and `.json` (CSL-JSON)
-//!   exports that operate with zero external binaries.
-//! - Deterministic DOI / PMID / normalized Title+Year deduplication with richest-metadata
-//!   record merging.
-//! - Full bibliography & in-text formatter across all 7 major academic styles:
-//!   `Harvard`, `Apa7`, `Vancouver`, `Ieee`, `Chicago`, `Nature`, and `Mla`.
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; verifies 16-byte SQLite magic header and clones external databases into an RAII temp snapshot so live DBs are never locked or mutated; queries strictly via `sqlite3 -readonly` + percent-encoded `file:...?mode=ro&immutable=1` URI, zero shell interpolation, 30 s timeout, and 32 MiB output cap.
+//! - **Key Public APIs:** `LibrarySourceKind`, `CiteVaultStyle`, `AuthorName`, `CiteVaultRecord`, `normalize_doi`, `normalize_pmid`, `extract_year`, `MergedDuplicate`, `DeduplicationReport`, `deduplicate_records`, `CiteVaultImporter`, `import_bibtex_str`, `import_ris_str`, `import_csl_json_str`, `export_records_bibtex`, `export_records_csl_json`, `format_in_text`, `format_reference`, `format_bibliography`
+//!
+//! Imports external Zotero v6/v7/v8 (`zotero.sqlite`) and legacy Mendeley SQLite libraries via
+//! isolated snapshots plus pure-Rust `.bib`/`.ris`/CSL-JSON feeds, deduplicates by DOI/PMID/Title+Year
+//! with richest-field merge, and formats 7 styles (`Harvard`, `Apa7`, `Vancouver`, `Ieee`, `Chicago`, `Nature`, `Mla`).
 
 use crate::bibtex::{
     clean_mendeley_bibtex, parse_bibtex, parse_csl_json, parse_ris, to_bibtex, to_csl_json,
@@ -484,6 +479,9 @@ pub fn deduplicate_records(records: &[CiteVaultRecord]) -> DeduplicationReport {
             String::new()
         };
 
+        // Deterministic 3-tier match hierarchy (DOI -> PMID -> normalized Title+Year):
+        // when a duplicate hits, merge richer fields into the canonical record and backfill
+        // secondary DOI/PMID lookup tables so transitive duplicates collapse cleanly.
         let existing = if !doi_k.is_empty() && doi_index.contains_key(&doi_k) {
             Some((doi_index[&doi_k], format!("DOI:{doi_k}")))
         } else if !pmid_k.is_empty() && pmid_index.contains_key(&pmid_k) {
@@ -594,6 +592,8 @@ impl IsolatedSnapshot {
     /// Copies `source_db` into a unique private temp folder after verifying the 16-byte
     /// SQLite 3 header so the live database is NEVER opened in place or locked.
     fn create(source_db: &Path) -> Result<Self> {
+        // Copy the source DB into a PID+timestamp+sequence-unique RAII directory after magic-byte
+        // validation so active external reference managers never experience SQLite write locks.
         verify_sqlite_header(source_db)?;
         let ts = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -891,6 +891,8 @@ impl CiteVaultImporter {
         Ok(records)
     }
 
+    // Execute hardcoded read-only queries against the isolated snapshot using percent-encoded
+    // `file:...?mode=ro&immutable=1` URI, `-readonly`, explicit `Command::arg` array, and 30 s/32 MiB caps.
     fn query_snapshot(&self, snap_db: &Path, sql: &str) -> Result<CsvTable> {
         let canon = fs::canonicalize(snap_db)?;
         let uri = encode_sqlite_ro_uri(&canon);
@@ -1282,6 +1284,8 @@ pub fn format_reference(
 /// author-date / MLA styles and preserving citation order for numeric styles.
 #[must_use]
 pub fn format_bibliography(records: &[CiteVaultRecord], style: CiteVaultStyle) -> Vec<String> {
+    // Numeric styles (`Vancouver`, `Ieee`, `Nature`) preserve appearance order; author-date
+    // and MLA styles sort deterministically by first-author surname, year, and title.
     let mut ordered: Vec<&CiteVaultRecord> = records.iter().collect();
     if !style.is_numeric() {
         ordered.sort_by(|a, b| {

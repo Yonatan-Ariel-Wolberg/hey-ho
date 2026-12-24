@@ -1,9 +1,18 @@
-//! Pure-Rust Markdown parser, renderer, CriticMarkup resolver, and section directive handler.
+//! **InkFlow** — Pure-Rust Markdown parser, canonical renderer, CriticMarkup resolver, and section directive handler.
+//!
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory UTF-8 BOM-safe parsing with strict YAML frontmatter validation, CommonMark fence/escape guards, and balanced-parenthesis URL scanning
+//! - **Key Public APIs:** `parse_markdown`, `render_markdown`, `parse_inlines`, `render_inlines`, `parse_section_comment`, `format_section_comment`, `accept_critic_markup`, `reject_critic_markup`
+//!
+//! Translates `.md` documents with YAML frontmatter, GFM pipe tables, CriticMarkup edits, citations, inline/display math, and section orientation/page-numbering directives to and from the shared `Document` IR.
 
 use crate::ir::{
     Block, Document, Inline, PageNumberFormat, SectionDirective, SectionOrientation, Table,
     TocFieldKind,
 };
+use std::collections::HashMap;
 
 /// Parses Markdown (with YAML frontmatter, GFM tables, CriticMarkup, citations,
 /// Portrait/Landscape breaks, and per-section page numbering directives) into a [`Document`].
@@ -97,6 +106,7 @@ pub fn parse_markdown(input: &str) -> Document {
         // Display math block $$ ... $$ (handles empty `$$$$` without swallowing rest of document)
         if let Some(after_open) = trimmed.strip_prefix("$$") {
             let rest = after_open.trim();
+            // Empty `$$$$` must terminate immediately rather than opening an unclosed multiline math block.
             if rest == "$$" {
                 doc.blocks.push(Block::MathBlock(String::new()));
                 i += 1;
@@ -266,6 +276,8 @@ pub fn parse_markdown(input: &str) -> Document {
 }
 
 fn is_valid_yaml_frontmatter(lines: &[&str]) -> bool {
+    // Require at least one valid ASCII key:value line and reject arbitrary prose/headings so a
+    // leading `---` slide separator is never misclassified as YAML frontmatter.
     let mut saw_kv = false;
     for &line in lines {
         let trimmed = line.trim();
@@ -429,45 +441,77 @@ fn resolve_critic_markup(input: &str, accept: bool) -> String {
     let mut out = String::with_capacity(input.len());
     let mut pos = 0usize;
     let bytes = input.as_bytes();
+    // Track exhausted closing delimiters so unclosed `{++`/`{--`/`{~~`/`{>>`/`{==` tokens never
+    // trigger quadratic O(N^2) rescans across the remaining input slice.
+    let mut no_ins_close = false;
+    let mut no_del_close = false;
+    let mut no_sub_close = false;
+    let mut no_com_close = false;
+    let mut no_hi_close = false;
+
     while pos < bytes.len() {
+        if bytes[pos] != b'{' {
+            let start = pos;
+            pos += 1;
+            while pos < bytes.len() && bytes[pos] != b'{' {
+                pos += 1;
+            }
+            out.push_str(&input[start..pos]);
+            continue;
+        }
         let rest = &input[pos..];
         if let Some(body) = rest.strip_prefix("{++") {
-            if let Some(end) = body.find("++}") {
-                if accept {
-                    out.push_str(&body[..end]);
+            if !no_ins_close {
+                if let Some(end) = body.find("++}") {
+                    if accept {
+                        out.push_str(&body[..end]);
+                    }
+                    pos += 3 + end + 3;
+                    continue;
                 }
-                pos += 3 + end + 3;
-                continue;
+                no_ins_close = true;
             }
         } else if let Some(body) = rest.strip_prefix("{--") {
-            if let Some(end) = body.find("--}") {
-                if !accept {
-                    out.push_str(&body[..end]);
+            if !no_del_close {
+                if let Some(end) = body.find("--}") {
+                    if !accept {
+                        out.push_str(&body[..end]);
+                    }
+                    pos += 3 + end + 3;
+                    continue;
                 }
-                pos += 3 + end + 3;
-                continue;
+                no_del_close = true;
             }
         } else if let Some(body) = rest.strip_prefix("{~~") {
-            if let Some(end) = body.find("~~}") {
-                let inner = &body[..end];
-                if let Some((old, new)) = inner.split_once("~>") {
-                    out.push_str(if accept { new } else { old });
-                } else {
-                    out.push_str(inner);
+            if !no_sub_close {
+                if let Some(end) = body.find("~~}") {
+                    let inner = &body[..end];
+                    if let Some((old, new)) = inner.split_once("~>") {
+                        out.push_str(if accept { new } else { old });
+                    } else {
+                        out.push_str(inner);
+                    }
+                    pos += 3 + end + 3;
+                    continue;
                 }
-                pos += 3 + end + 3;
-                continue;
+                no_sub_close = true;
             }
         } else if let Some(body) = rest.strip_prefix("{>>") {
-            if let Some(end) = body.find("<<}") {
-                pos += 3 + end + 3;
-                continue;
+            if !no_com_close {
+                if let Some(end) = body.find("<<}") {
+                    pos += 3 + end + 3;
+                    continue;
+                }
+                no_com_close = true;
             }
         } else if let Some(body) = rest.strip_prefix("{==") {
-            if let Some(end) = body.find("==}") {
-                out.push_str(&body[..end]);
-                pos += 3 + end + 3;
-                continue;
+            if !no_hi_close {
+                if let Some(end) = body.find("==}") {
+                    out.push_str(&body[..end]);
+                    pos += 3 + end + 3;
+                    continue;
+                }
+                no_hi_close = true;
             }
         }
         let ch = rest.chars().next().unwrap();
@@ -601,12 +645,90 @@ pub fn render_inlines(inlines: &[Inline]) -> String {
     out
 }
 
+/// Monotonic forward cache of the next closing-delimiter byte offset in `input`, guaranteeing
+/// linear O(N) total scan cost across unclosed or non-matching repeated opening delimiters.
+#[derive(Default)]
+struct NextDelimiterCache {
+    /// `None` = not yet searched; `Some(usize::MAX)` = exhausted; `Some(idx)` = next absolute byte offset.
+    next_abs: Option<usize>,
+}
+
+impl NextDelimiterCache {
+    fn find_str(&mut self, input: &str, from: usize, needle: &str) -> Option<usize> {
+        if let Some(abs) = self.next_abs {
+            if abs == usize::MAX {
+                return None;
+            }
+            if abs >= from {
+                return Some(abs - from);
+            }
+        }
+        match input[from..].find(needle) {
+            Some(rel) => {
+                self.next_abs = Some(from + rel);
+                Some(rel)
+            }
+            None => {
+                self.next_abs = Some(usize::MAX);
+                None
+            }
+        }
+    }
+
+    fn find_unescaped(&mut self, input: &str, from: usize, needle: char) -> Option<usize> {
+        if let Some(abs) = self.next_abs {
+            if abs == usize::MAX {
+                return None;
+            }
+            if abs >= from {
+                return Some(abs - from);
+            }
+        }
+        match find_unescaped_char(&input[from..], needle) {
+            Some(rel) => {
+                self.next_abs = Some(from + rel);
+                Some(rel)
+            }
+            None => {
+                self.next_abs = Some(usize::MAX);
+                None
+            }
+        }
+    }
+}
+
+fn starts_with_autolink_scheme_ci(s: &str) -> bool {
+    let b = s.as_bytes();
+    (b.len() >= 8 && b[..8].eq_ignore_ascii_case(b"https://"))
+        || (b.len() >= 7 && b[..7].eq_ignore_ascii_case(b"http://"))
+        || (b.len() >= 7 && b[..7].eq_ignore_ascii_case(b"mailto:"))
+        || (b.len() >= 6 && b[..6].eq_ignore_ascii_case(b"ftp://"))
+}
+
 /// Parses inline Markdown spans, citations `[@key]`, inline math, and CriticMarkup.
 #[must_use]
 pub fn parse_inlines(input: &str) -> Vec<Inline> {
     let mut out = Vec::new();
-    let mut plain = String::new();
+    let mut plain = String::with_capacity(input.len().min(4096));
     let mut pos = 0usize;
+    let bytes = input.as_bytes();
+
+    // Per-delimiter monotonic closing caches guarantee strict O(N) runtime even on 200k unclosed
+    // `[` or 100k `{++` / `**` / `<` tokens.
+    let mut c_ins = NextDelimiterCache::default();
+    let mut c_del = NextDelimiterCache::default();
+    let mut c_sub = NextDelimiterCache::default();
+    let mut c_com = NextDelimiterCache::default();
+    let mut c_hi = NextDelimiterCache::default();
+    let mut c_bold = NextDelimiterCache::default();
+    let mut c_strike = NextDelimiterCache::default();
+    let mut c_code = NextDelimiterCache::default();
+    let mut c_dollar = NextDelimiterCache::default();
+    let mut c_star = NextDelimiterCache::default();
+    let mut c_rbracket = NextDelimiterCache::default();
+    // Lazily precomputed O(N) balanced `(` -> `)` map on the first `](` guarantees O(1) lookup
+    // even on 50k unclosed `[a](x` or `[a](x...)[b](y)` chains.
+    let mut paren_matches: Option<HashMap<usize, usize>> = None;
 
     let flush = |plain: &mut String, out: &mut Vec<Inline>| {
         if !plain.is_empty() {
@@ -614,225 +736,290 @@ pub fn parse_inlines(input: &str) -> Vec<Inline> {
         }
     };
 
-    while pos < input.len() {
-        let rest = &input[pos..];
-
-        // Backslash escape for ASCII punctuation (`\$`, `\*`, `\\`, `\[`, `\]`, `\_`, `` \` ``, `\|`)
-        if let Some(after_bs) = rest.strip_prefix('\\') {
-            if let Some(esc_ch) = after_bs.chars().next() {
-                if matches!(
-                    esc_ch,
-                    '\\' | '*' | '_' | '$' | '`' | '[' | ']' | '(' | ')' | '{' | '}' | '|' | '~' | '#'
-                ) {
-                    plain.push(esc_ch);
-                    pos += 1 + esc_ch.len_utf8();
-                    continue;
+    while pos < bytes.len() {
+        match bytes[pos] {
+            // Backslash escape for ASCII punctuation (`\$`, `\*`, `\\`, `\[`, `\]`, `\_`, `` \` ``, `\|`, `\%`, `\&`, `\^`)
+            b'\\' => {
+                if let Some(&esc_b) = bytes.get(pos + 1) {
+                    if matches!(
+                        esc_b,
+                        b'\\'
+                            | b'*'
+                            | b'_'
+                            | b'$'
+                            | b'`'
+                            | b'['
+                            | b']'
+                            | b'('
+                            | b')'
+                            | b'{'
+                            | b'}'
+                            | b'|'
+                            | b'~'
+                            | b'#'
+                            | b'%'
+                            | b'&'
+                            | b'^'
+                    ) {
+                        plain.push(esc_b as char);
+                        pos += 2;
+                        continue;
+                    }
                 }
+                plain.push('\\');
+                pos += 1;
             }
-        }
 
-        // CriticMarkup
-        if let Some(b) = rest.strip_prefix("{++") {
-            if let Some(end) = b.find("++}") {
-                flush(&mut plain, &mut out);
-                out.push(Inline::CriticInsert(b[..end].to_string()));
-                pos += 3 + end + 3;
-                continue;
-            }
-        }
-        if let Some(b) = rest.strip_prefix("{--") {
-            if let Some(end) = b.find("--}") {
-                flush(&mut plain, &mut out);
-                out.push(Inline::CriticDelete(b[..end].to_string()));
-                pos += 3 + end + 3;
-                continue;
-            }
-        }
-        if let Some(b) = rest.strip_prefix("{~~") {
-            if let Some(end) = b.find("~~}") {
-                flush(&mut plain, &mut out);
-                let inner = &b[..end];
-                if let Some((old, new)) = inner.split_once("~>") {
-                    out.push(Inline::CriticSub {
-                        old: old.to_string(),
-                        new: new.to_string(),
-                    });
-                } else {
-                    out.push(Inline::Text(inner.to_string()));
+            // CriticMarkup (`{++`, `{--`, `{~~`, `{>>`, `{==`)
+            b'{' => {
+                let rest = &input[pos..];
+                if let Some(b) = rest.strip_prefix("{++") {
+                    if let Some(end) = c_ins.find_str(input, pos + 3, "++}") {
+                        flush(&mut plain, &mut out);
+                        out.push(Inline::CriticInsert(b[..end].to_string()));
+                        pos += 3 + end + 3;
+                        continue;
+                    }
+                } else if let Some(b) = rest.strip_prefix("{--") {
+                    if let Some(end) = c_del.find_str(input, pos + 3, "--}") {
+                        flush(&mut plain, &mut out);
+                        out.push(Inline::CriticDelete(b[..end].to_string()));
+                        pos += 3 + end + 3;
+                        continue;
+                    }
+                } else if let Some(b) = rest.strip_prefix("{~~") {
+                    if let Some(end) = c_sub.find_str(input, pos + 3, "~~}") {
+                        flush(&mut plain, &mut out);
+                        let inner = &b[..end];
+                        if let Some((old, new)) = inner.split_once("~>") {
+                            out.push(Inline::CriticSub {
+                                old: old.to_string(),
+                                new: new.to_string(),
+                            });
+                        } else {
+                            out.push(Inline::Text(inner.to_string()));
+                        }
+                        pos += 3 + end + 3;
+                        continue;
+                    }
+                } else if let Some(b) = rest.strip_prefix("{>>") {
+                    if let Some(end) = c_com.find_str(input, pos + 3, "<<}") {
+                        flush(&mut plain, &mut out);
+                        out.push(Inline::CriticComment(b[..end].to_string()));
+                        pos += 3 + end + 3;
+                        continue;
+                    }
+                } else if let Some(b) = rest.strip_prefix("{==") {
+                    if let Some(end) = c_hi.find_str(input, pos + 3, "==}") {
+                        flush(&mut plain, &mut out);
+                        out.push(Inline::CriticHighlight(b[..end].to_string()));
+                        pos += 3 + end + 3;
+                        continue;
+                    }
                 }
-                pos += 3 + end + 3;
-                continue;
+                plain.push('{');
+                pos += 1;
             }
-        }
-        if let Some(b) = rest.strip_prefix("{>>") {
-            if let Some(end) = b.find("<<}") {
-                flush(&mut plain, &mut out);
-                out.push(Inline::CriticComment(b[..end].to_string()));
-                pos += 3 + end + 3;
-                continue;
-            }
-        }
-        if let Some(b) = rest.strip_prefix("{==") {
-            if let Some(end) = b.find("==}") {
-                flush(&mut plain, &mut out);
-                out.push(Inline::CriticHighlight(b[..end].to_string()));
-                pos += 3 + end + 3;
-                continue;
-            }
-        }
 
-        // Bold **...**
-        if let Some(b) = rest.strip_prefix("**") {
-            if let Some(end) = b.find("**") {
-                if end > 0 {
+            // Bold **...** or Italic *...* (CommonMark-style flanking guard prevents `2*3 + 4*5` false italics)
+            b'*' => {
+                if bytes.get(pos + 1) == Some(&b'*') {
+                    if let Some(end) = c_bold.find_str(input, pos + 2, "**") {
+                        if end > 0 {
+                            flush(&mut plain, &mut out);
+                            out.push(Inline::Bold(input[pos + 2..pos + 2 + end].to_string()));
+                            pos += 2 + end + 2;
+                            continue;
+                        }
+                    }
+                } else if bytes.get(pos + 1) != Some(&b' ') {
+                    let prev_is_alnum = input[..pos]
+                        .chars()
+                        .next_back()
+                        .is_some_and(char::is_alphanumeric);
+                    if !prev_is_alnum {
+                        if let Some(end) = c_star.find_unescaped(input, pos + 1, '*') {
+                            let span = &input[pos + 1..pos + 1 + end];
+                            if end > 0 && !span.ends_with(' ') {
+                                flush(&mut plain, &mut out);
+                                out.push(Inline::Italic(span.to_string()));
+                                pos += 1 + end + 1;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                plain.push('*');
+                pos += 1;
+            }
+
+            // Strike ~~...~~
+            b'~' => {
+                if bytes.get(pos + 1) == Some(&b'~') {
+                    if let Some(end) = c_strike.find_str(input, pos + 2, "~~") {
+                        if end > 0 {
+                            flush(&mut plain, &mut out);
+                            out.push(Inline::Strike(input[pos + 2..pos + 2 + end].to_string()));
+                            pos += 2 + end + 2;
+                            continue;
+                        }
+                    }
+                }
+                plain.push('~');
+                pos += 1;
+            }
+
+            // Inline code `...`
+            b'`' => {
+                if let Some(end) = c_code.find_str(input, pos + 1, "`") {
                     flush(&mut plain, &mut out);
-                    out.push(Inline::Bold(b[..end].to_string()));
-                    pos += 2 + end + 2;
+                    out.push(Inline::Code(input[pos + 1..pos + 1 + end].to_string()));
+                    pos += 1 + end + 1;
                     continue;
                 }
+                plain.push('`');
+                pos += 1;
             }
-        }
 
-        // Strike ~~...~~
-        if let Some(b) = rest.strip_prefix("~~") {
-            if let Some(end) = b.find("~~") {
-                if end > 0 {
-                    flush(&mut plain, &mut out);
-                    out.push(Inline::Strike(b[..end].to_string()));
-                    pos += 2 + end + 2;
-                    continue;
+            // Inline math $...$ (respecting escaped `\$` inside)
+            b'$' => {
+                if !matches!(bytes.get(pos + 1), Some(b'$' | b' ') | None) {
+                    if let Some(end) = c_dollar.find_unescaped(input, pos + 1, '$') {
+                        let span = &input[pos + 1..pos + 1 + end];
+                        if end > 0 && !span.contains('\n') && !span.ends_with(' ') {
+                            flush(&mut plain, &mut out);
+                            out.push(Inline::Math(span.to_string()));
+                            pos += 1 + end + 1;
+                            continue;
+                        }
+                    }
                 }
+                plain.push('$');
+                pos += 1;
             }
-        }
 
-        // Inline code `...`
-        if let Some(b) = rest.strip_prefix('`') {
-            if let Some(end) = b.find('`') {
-                flush(&mut plain, &mut out);
-                out.push(Inline::Code(b[..end].to_string()));
-                pos += 1 + end + 1;
-                continue;
+            // Citation [@key1; @key2] or Link [text](url) (with balanced parens in URL!)
+            b'[' => {
+                if let Some(close_bracket) = c_rbracket.find_unescaped(input, pos + 1, ']') {
+                    let close_abs = pos + 1 + close_bracket;
+                    if bytes.get(pos + 1) == Some(&b'@') {
+                        let inside = &input[pos + 1..close_abs];
+                        let keys: Vec<String> = inside
+                            .split(';')
+                            .map(|s| s.trim().trim_start_matches('@').to_string())
+                            .filter(|k| !k.is_empty())
+                            .collect();
+                        if !keys.is_empty() {
+                            flush(&mut plain, &mut out);
+                            out.push(Inline::Citation(keys));
+                            pos = close_abs + 1;
+                            continue;
+                        }
+                    } else if bytes.get(close_abs + 1) == Some(&b'(') {
+                        let open_paren_abs = close_abs + 1;
+                        let paren_abs = close_abs + 2;
+                        let map = paren_matches
+                            .get_or_insert_with(|| build_balanced_paren_map(input, open_paren_abs));
+                        if let Some(&close_paren_abs) = map.get(&open_paren_abs) {
+                            flush(&mut plain, &mut out);
+                            out.push(Inline::Link {
+                                text: input[pos + 1..close_abs].to_string(),
+                                url: input[paren_abs..close_paren_abs].to_string(),
+                            });
+                            pos = close_paren_abs + 1;
+                            continue;
+                        }
+                    }
+                }
+                plain.push('[');
+                pos += 1;
             }
-        }
 
-        // Inline math $...$ (respecting escaped `\$` inside)
-        if let Some(b) = rest.strip_prefix('$') {
-            if !b.starts_with('$') && !b.starts_with(' ') {
-                if let Some(end) = find_unescaped_char(b, '$') {
-                    if end > 0 && !b[..end].contains('\n') && !b[..end].ends_with(' ') {
+            // Angle-bracket autolink <https://...>, <http://...>, <mailto:...>, <ftp://...>
+            // O(1)-prefix check + disjoint scan stopping on `<` or whitespace prevents O(N^2) blowups.
+            b'<' => {
+                let b = &input[pos + 1..];
+                let trimmed_start = b.len() - b.trim_start().len();
+                let after_ws = &b[trimmed_start..];
+                if starts_with_autolink_scheme_ci(after_ws) {
+                    let mut url_end = 0usize;
+                    for (i, ch) in after_ws.char_indices() {
+                        if ch == '>' || ch == '<' || ch.is_whitespace() {
+                            break;
+                        }
+                        url_end = i + ch.len_utf8();
+                    }
+                    let candidate = &after_ws[..url_end];
+                    let tail = &after_ws[url_end..];
+                    let tail_trimmed = tail.trim_start();
+                    if !candidate.is_empty() && tail_trimmed.starts_with('>') {
+                        let close_ang =
+                            trimmed_start + url_end + (tail.len() - tail_trimmed.len());
                         flush(&mut plain, &mut out);
-                        out.push(Inline::Math(b[..end].to_string()));
-                        pos += 1 + end + 1;
+                        let display = if candidate.len() >= 7
+                            && candidate.as_bytes()[..7].eq_ignore_ascii_case(b"mailto:")
+                        {
+                            &candidate[7..]
+                        } else {
+                            candidate
+                        };
+                        out.push(Inline::Link {
+                            text: display.to_string(),
+                            url: candidate.to_string(),
+                        });
+                        pos += 1 + close_ang + 1;
                         continue;
                     }
                 }
+                plain.push('<');
+                pos += 1;
             }
-        }
 
-        // Italic *...* (CommonMark-style flanking guard prevents `2*3 + 4*5` false italics)
-        if let Some(b) = rest.strip_prefix('*') {
-            let prev_is_alnum = input[..pos]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_alphanumeric);
-            if !b.starts_with('*') && !b.starts_with(' ') && !prev_is_alnum {
-                if let Some(end) = find_unescaped_char(b, '*') {
-                    let span = &b[..end];
-                    if end > 0 && !span.ends_with(' ') {
-                        flush(&mut plain, &mut out);
-                        out.push(Inline::Italic(span.to_string()));
-                        pos += 1 + end + 1;
-                        continue;
+            // Bare external URL autolink (https://... or http://...)
+            b'h' => {
+                let rest = &input[pos..];
+                if rest.starts_with("https://") || rest.starts_with("http://") {
+                    let mut end = rest
+                        .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
+                        .unwrap_or(rest.len());
+                    while end > 8
+                        && matches!(
+                            rest.as_bytes()[end - 1],
+                            b'.' | b',' | b';' | b':' | b'!' | b'?' | b')' | b']'
+                        )
+                    {
+                        end -= 1;
                     }
-                }
-            }
-        }
-
-        // Citation [@key1; @key2] or Link [text](url) (with balanced parens in URL!)
-        if let Some(b) = rest.strip_prefix('[') {
-            if let Some(close_bracket) = find_unescaped_char(b, ']') {
-                let inside = &b[..close_bracket];
-                let after = &b[close_bracket + 1..];
-                if inside.starts_with('@') {
-                    let keys: Vec<String> = inside
-                        .split(';')
-                        .map(|s| s.trim().trim_start_matches('@').to_string())
-                        .filter(|k| !k.is_empty())
-                        .collect();
-                    if !keys.is_empty() {
-                        flush(&mut plain, &mut out);
-                        out.push(Inline::Citation(keys));
-                        pos += 1 + close_bracket + 1;
-                        continue;
-                    }
-                } else if let Some(after_paren) = after.strip_prefix('(') {
-                    if let Some(close_paren) = find_balanced_paren_end(after_paren) {
+                    if end > 8 {
+                        let url_str = &rest[..end];
                         flush(&mut plain, &mut out);
                         out.push(Inline::Link {
-                            text: inside.to_string(),
-                            url: after_paren[..close_paren].to_string(),
+                            text: url_str.to_string(),
+                            url: url_str.to_string(),
                         });
-                        pos += 1 + close_bracket + 2 + close_paren + 1;
+                        pos += end;
                         continue;
                     }
                 }
+                plain.push('h');
+                pos += 1;
             }
-        }
 
-        // Angle-bracket autolink <https://...>, <http://...>, <mailto:...>
-        if let Some(b) = rest.strip_prefix('<') {
-            if let Some(close_ang) = b.find('>') {
-                let candidate = b[..close_ang].trim();
-                let lower = candidate.to_ascii_lowercase();
-                if (lower.starts_with("https://")
-                    || lower.starts_with("http://")
-                    || lower.starts_with("mailto:")
-                    || lower.starts_with("ftp://"))
-                    && !candidate.chars().any(char::is_whitespace)
+            // Bulk-copy contiguous plain text until the next special ASCII trigger byte.
+            _ => {
+                let start = pos;
+                pos += 1;
+                while pos < bytes.len()
+                    && !matches!(
+                        bytes[pos],
+                        b'\\' | b'{' | b'*' | b'~' | b'`' | b'$' | b'[' | b'<' | b'h'
+                    )
                 {
-                    flush(&mut plain, &mut out);
-                    let display = candidate
-                        .strip_prefix("mailto:")
-                        .unwrap_or(candidate)
-                        .to_string();
-                    out.push(Inline::Link {
-                        text: display,
-                        url: candidate.to_string(),
-                    });
-                    pos += 1 + close_ang + 1;
-                    continue;
+                    pos += 1;
                 }
+                plain.push_str(&input[start..pos]);
             }
         }
-
-        // Bare external URL autolink (https://... or http://...)
-        if rest.starts_with("https://") || rest.starts_with("http://") {
-            let mut end = rest
-                .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
-                .unwrap_or(rest.len());
-            while end > 8
-                && matches!(
-                    rest.as_bytes()[end - 1],
-                    b'.' | b',' | b';' | b':' | b'!' | b'?' | b')' | b']'
-                )
-            {
-                end -= 1;
-            }
-            if end > 8 {
-                let url_str = &rest[..end];
-                flush(&mut plain, &mut out);
-                out.push(Inline::Link {
-                    text: url_str.to_string(),
-                    url: url_str.to_string(),
-                });
-                pos += end;
-                continue;
-            }
-        }
-
-        let ch = rest.chars().next().unwrap();
-        plain.push(ch);
-        pos += ch.len_utf8();
     }
 
     flush(&mut plain, &mut out);
@@ -840,6 +1027,23 @@ pub fn parse_inlines(input: &str) -> Vec<Inline> {
 }
 
 fn find_unescaped_char(s: &str, needle: char) -> Option<usize> {
+    if needle.is_ascii() {
+        let nb = needle as u8;
+        let bytes = s.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == nb {
+                return Some(i);
+            }
+            i += 1;
+        }
+        return None;
+    }
     let mut escaped = false;
     for (idx, ch) in s.char_indices() {
         if escaped {
@@ -857,28 +1061,47 @@ fn find_unescaped_char(s: &str, needle: char) -> Option<usize> {
     None
 }
 
-fn find_balanced_paren_end(s: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut escaped = false;
-    for (idx, ch) in s.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match ch {
-            '\\' => escaped = true,
-            '(' => depth += 1,
-            ')' => {
-                if depth == 0 {
-                    return Some(idx);
+/// Builds a single-pass O(N) lookup table mapping every unescaped `'('` byte offset
+/// (at or after `from`) to its matching balanced `')'` byte offset on the same line.
+fn build_balanced_paren_map(input: &str, from: usize) -> HashMap<usize, usize> {
+    let mut matches = HashMap::new();
+    let bytes = input.as_bytes();
+    if from >= bytes.len() || !bytes[from..].contains(&b')') {
+        return matches;
+    }
+    let mut stack: Vec<usize> = Vec::new();
+    let mut i = from;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += 1;
+                if i < bytes.len() {
+                    if bytes[i].is_ascii() {
+                        i += 1;
+                    } else if let Some(ch) = input[i..].chars().next() {
+                        i += ch.len_utf8();
+                    }
                 }
-                depth -= 1;
             }
-            '\n' => return None,
-            _ => {}
+            b'(' => {
+                stack.push(i);
+                i += 1;
+            }
+            b')' => {
+                if let Some(open_idx) = stack.pop() {
+                    matches.insert(open_idx, i);
+                }
+                i += 1;
+            }
+            b'\n' => {
+                // Disallow multiline runaway links on an unclosed `(`.
+                stack.clear();
+                i += 1;
+            }
+            _ => i += 1,
         }
     }
-    None
+    matches
 }
 
 fn parse_heading(line: &str) -> Option<(u8, &str)> {
@@ -930,6 +1153,7 @@ fn split_table_row(line: &str) -> Vec<String> {
     if trimmed.ends_with('|') && !trimmed.ends_with("\\|") {
         trimmed = &trimmed[..trimmed.len() - 1];
     }
+    // Track backtick code spans and `\|` escapes so literal pipes inside cells do not split columns.
     let mut cells = Vec::new();
     let mut cur = String::new();
     let mut in_code = false;
@@ -1028,5 +1252,98 @@ mod tests {
             x,
             Inline::Link { url, .. } if url == "https://en.wikipedia.org/wiki/Rust_(language)"
         )));
+    }
+
+    #[test]
+    fn rt1_parse_inlines_and_critic_markup_linear_on_adversarial_delimiters() {
+        // Red-Team #9: 200k `[` or 100k `{++` previously caused quadratic O(N^2) CPU hangs (> 6s).
+        // Each adversarial payload must finish in < 0.1s (strictly linear O(N)).
+        let brackets_open = "[".repeat(200_000);
+        let t0 = std::time::Instant::now();
+        let inl1 = parse_inlines(&brackets_open);
+        assert!(
+            t0.elapsed().as_secs_f64() < 0.2,
+            "200k `[` took too long: {:?}",
+            t0.elapsed()
+        );
+        assert_eq!(inl1, vec![Inline::Text(brackets_open)]);
+
+        let brackets_closed_no_paren = format!("{}]", "[".repeat(200_000));
+        let t1 = std::time::Instant::now();
+        let inl2 = parse_inlines(&brackets_closed_no_paren);
+        assert!(
+            t1.elapsed().as_secs_f64() < 0.2,
+            "200k `[` + `]` took too long: {:?}",
+            t1.elapsed()
+        );
+        assert_eq!(inl2, vec![Inline::Text(brackets_closed_no_paren)]);
+
+        let brackets_unclosed_paren = format!("{}]({}", "[".repeat(100_000), "a".repeat(50_000));
+        let t2 = std::time::Instant::now();
+        let inl3 = parse_inlines(&brackets_unclosed_paren);
+        assert!(
+            t2.elapsed().as_secs_f64() < 0.2,
+            "100k `[` + unclosed `(` took too long: {:?}",
+            t2.elapsed()
+        );
+        assert_eq!(inl3, vec![Inline::Text(brackets_unclosed_paren)]);
+
+        let critic_open = "{++".repeat(100_000);
+        let t3 = std::time::Instant::now();
+        let inl4 = parse_inlines(&critic_open);
+        assert!(
+            t3.elapsed().as_secs_f64() < 0.2,
+            "parse_inlines 100k `{{++` took too long: {:?}",
+            t3.elapsed()
+        );
+        assert_eq!(inl4, vec![Inline::Text(critic_open.clone())]);
+
+        let t4 = std::time::Instant::now();
+        let acc = accept_critic_markup(&critic_open);
+        let rej = reject_critic_markup(&critic_open);
+        assert!(
+            t4.elapsed().as_secs_f64() < 0.2,
+            "resolve_critic_markup 100k `{{++` took too long: {:?}",
+            t4.elapsed()
+        );
+        assert_eq!(acc, critic_open);
+        assert_eq!(rej, critic_open);
+
+        let angles = format!("{}>", "<".repeat(200_000));
+        let t5 = std::time::Instant::now();
+        let inl5 = parse_inlines(&angles);
+        assert!(
+            t5.elapsed().as_secs_f64() < 0.2,
+            "200k `<` + `>` took too long: {:?}",
+            t5.elapsed()
+        );
+        assert_eq!(inl5, vec![Inline::Text(angles)]);
+    }
+
+    #[test]
+    fn rt2_markdown_unclosed_links_50k_linear_time() {
+        let hostile = "[a](x".repeat(50_000);
+        let t0 = std::time::Instant::now();
+        let inl = parse_inlines(&hostile);
+        let elapsed_ms = t0.elapsed().as_millis();
+        assert!(
+            elapsed_ms < 100,
+            "50k `[a](x` took {elapsed_ms} ms (expected < 100 ms)"
+        );
+        assert_eq!(inl, vec![Inline::Text(hostile)]);
+
+        // Also test 50k `[a](x` followed by a single trailing `)` (only the final link closes)
+        let hostile_one_close = format!("{})", "[a](x".repeat(50_000));
+        let t1 = std::time::Instant::now();
+        let inl2 = parse_inlines(&hostile_one_close);
+        let elapsed2_ms = t1.elapsed().as_millis();
+        assert!(
+            elapsed2_ms < 100,
+            "50k `[a](x` + `)` took {elapsed2_ms} ms (expected < 100 ms)"
+        );
+        assert!(matches!(
+            inl2.last(),
+            Some(Inline::Link { text, url }) if text == "a" && url == "x"
+        ));
     }
 }

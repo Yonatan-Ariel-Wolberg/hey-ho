@@ -1,11 +1,12 @@
-//! Pure-Rust document interchange, publishing exporters/importers, Overleaf dual-engine
-//! thesis compiler (`Typeset Studio` / `Folio Canvas`), screenplay & slide compilers
-//! (`SceneScript` / `SlideCraft`), 32+ template & mail-merge engine (`FormCast`),
-//! EPUB 3 auditor & print cover calculator (`PressForge`), universal multi-format reader,
-//! and OpenXML parity auditing.
+//! **`heyho-formats` Umbrella** (Folio Canvas, Typeset Studio, InkFlow, QuillBinder, SlideCraft, PressForge, SceneScript, FormCast, GridCalc, PageLens, PolyMorph) — Pure-Rust document interchange, multi-format publishing, and structural parity auditing.
 //!
-//! Zero external crates.io dependencies — built strictly on `heyho-core` and Rust `std`.
-//! Dual-licensed `MIT OR Apache-2.0`.
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; verify-before-overwrite atomic archive writes; hardened ZIP/XML validation blocking Zip-Slip, Zip-Bomb, XXE, and malformed parts before any output is persisted
+//! - **Key Public APIs:** `audit`, `docx`, `epub`, `epub_audit`, `fountain_quarto`, `html`, `ir`, `latex`, `markdown`, `odt`, `ole2`, `omml`, `overleaf`, `pdf_native`, `pdf_toolkit`, `pptx`, `preflight`, `scrivener`, `templates`, `typst`, `universal_import`, `xlsx`, `validate_xml_archive_bytes`, `write_verified_archive_file`
+//!
+//! Exports and imports `.md`, `.html`, `.tex`, `.typ`, `.zip`, `.docx`, `.odt`, `.pptx`, `.xlsx`, `.epub`, `.pdf`, `.scriv`, `.rtf`, `.fountain`, `.qmd`, and `.doc`/`.dot` compatibility formats, alongside 50 built-in templates across 6 categories and dual-engine parity auditing.
 
 #![forbid(unsafe_code)]
 
@@ -28,6 +29,7 @@ pub mod pptx;
 pub mod preflight;
 pub mod scrivener;
 pub mod templates;
+pub mod typst;
 pub mod universal_import;
 pub mod xlsx;
 
@@ -41,6 +43,7 @@ use std::path::Path;
 /// archive buffer via hardened [`ZipReader`] and [`validate_well_formed_xml`].
 /// Returns the number of verified XML entries, or an error if ANY part is malformed.
 pub fn validate_xml_archive_bytes(bytes: &[u8]) -> Result<usize> {
+    // Hardened ZipReader enforces CRC-32, Zip-Slip, and Zip-Bomb checks before any XML part is scanned.
     let zr = ZipReader::from_bytes(bytes)?;
     let mut checked = 0usize;
     for entry in zr.entries() {
@@ -51,6 +54,7 @@ pub fn validate_xml_archive_bytes(bytes: &[u8]) -> Result<usize> {
             || lower.ends_with(".opf")
             || lower.ends_with(".svg")
         {
+            // Reject invalid UTF-8 or unbalanced/malformed XML across every package XML-family entry.
             let text = std::str::from_utf8(&entry.data).map_err(|_| {
                 HeyHoError::InvalidFormat(format!("archive entry '{}' is not valid UTF-8", entry.name))
             })?;
@@ -66,6 +70,7 @@ pub fn validate_xml_archive_bytes(bytes: &[u8]) -> Result<usize> {
 /// Verify-before-overwrite archive writer: validates all ZIP/XML parts BEFORE atomically
 /// replacing `out_path`, guaranteeing an existing document is never clobbered by invalid XML.
 pub fn write_verified_archive_file(out_path: &Path, bytes: &[u8]) -> Result<usize> {
+    // Validation runs strictly in memory before atomic_write_bytes touches the target path.
     let checked = validate_xml_archive_bytes(bytes)?;
     atomic_write_bytes(out_path, bytes)?;
     Ok(checked)
@@ -80,6 +85,7 @@ pub(crate) fn find_matching_xml_close(
 ) -> Option<(usize, usize)> {
     let open_prefix = format!("<{tag}");
     let close_tag = format!("</{tag}>");
+    // Caller already consumed the opening `<tag ...>`; scan until nesting depth drops to 0.
     let mut depth = 1usize;
     let mut pos = after_open_gt;
     let bytes = xml.as_bytes();
@@ -91,6 +97,7 @@ pub(crate) fn find_matching_xml_close(
             (Some(o), Some(c)) if o < c => {
                 let abs = pos + o;
                 let after = abs + open_prefix.len();
+                // Require an XML name delimiter so prefix-sharing tags (e.g. `<w:pPr>` for `<w:p>`) do not increment depth.
                 let is_tag = matches!(
                     bytes.get(after),
                     Some(b'>' | b' ' | b'/' | b'\t' | b'\n' | b'\r')
@@ -98,6 +105,7 @@ pub(crate) fn find_matching_xml_close(
                 if is_tag {
                     if let Some(gt_rel) = xml[abs..].find('>') {
                         let gt_abs = abs + gt_rel;
+                        // Self-closing `<tag .../>` opens and closes immediately and must not raise depth.
                         if bytes.get(gt_abs.saturating_sub(1)) != Some(&b'/') {
                             depth += 1;
                         }

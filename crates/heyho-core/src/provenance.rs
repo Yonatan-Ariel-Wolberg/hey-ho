@@ -1,10 +1,20 @@
-#![forbid(unsafe_code)]
-//! **ProofSeal** — Cryptographic tamper-evident build provenance ledger.
+//! **`ProofSeal`** — Tamper-Evident Cryptographic Build Provenance Hash-Chain Ledger.
 //!
-//! SHA-256 fingerprints every build input file and output artifact, records tool version,
-//! command, and UTC epoch, chains receipts via `prev_receipt_sha256 -> receipt_sha256`,
-//! persists atomically via [`atomic_write`], and detects any 1-byte post-build tampering
-//! in either the ledger chain or on-disk artifacts.
+//! - **Crate / Layer:** `heyho-core` (Reproducibility & Integrity Verification Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Module-level `#![forbid(unsafe_code)]`; all verified workspace
+//!   paths are jailed via `safe_join`, persisted atomically via `atomic_write`, and length-prefixed
+//!   prior to SHA-256 hashing to defeat concatenation collisions.
+//! - **Key Public APIs:** `ProofSeal`, `ProofSealLedger`, `GENESIS_PREV_HASH`, `ArtifactFingerprint`,
+//!   `BuildReceipt`, `TamperKind`, `TamperFinding`, `ReceiptVerification`, `LedgerVerification`,
+//!   `verify_receipt`, `verify_ledger_chain`.
+//!
+//! Fingerprints every build input and output artifact via streaming SHA-256, chains receipts via
+//! `prev_receipt_sha256 -> receipt_sha256`, and detects any 1-byte post-build tampering in the
+//! ledger chain or on-disk artifacts.
+
+#![forbid(unsafe_code)]
 
 use crate::error::{HeyHoError, Result};
 use crate::fs_safe::{atomic_write, safe_join};
@@ -140,6 +150,8 @@ impl BuildReceipt {
     /// (excluding [`Self::receipt_sha256`] itself).
     #[must_use]
     pub fn compute_receipt_hash(&self) -> String {
+        // Every string and vector length is explicitly framed as a big-endian `u64` prefix before
+        // its bytes so shifting characters across adjacent fields can never yield the same digest.
         let mut h = Sha256::new();
         hash_str(&mut h, &self.schema);
         hash_str(&mut h, &self.receipt_id);

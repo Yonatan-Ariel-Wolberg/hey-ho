@@ -1,16 +1,17 @@
-//! Pure-Rust **LocalMuse** 66-Skill Unified Offline AI Catalogue (Suites A–K, including
-//! 14 Fiction, Screenplay & Narrative-Craft skills + 5 Domain-Specialist Document-Type skills),
-//! Hierarchical Map-Reduce Whole-Manuscript Analyzer, and Jailed Per-Project
-//! `<project>/ai_skills/*.md` Custom Skill Loader.
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **LocalMuse** — 68-Skill Catalogue (Suites A–K), Always-On Auto-Skill Router, 4-Layer AI Forensics & C2PA v2.5 Provenance Engine, Map-Reduce Analyser & Custom Skill Loader.
 //!
-//! Strictly rootless and air-gap safe:
-//! - Zero external crates.io dependencies (`heyho-core` + Rust `std` + sibling modules only).
-//! - Zero shell or subprocess execution; strictly text-in / text-out analysis.
-//! - Zero network access beyond loopback `127.0.0.1:11434` via `OllamaClient`
-//!   (16 GB RAM-safe open-weight tiers: `smollm2:1.7b`, `phi4-mini`, `mistral:7b-instruct`).
-//! - Rich deterministic pure-Rust Zero-LLM offline analyzers for every suite and skill.
-//! - Custom project skills strictly jailed to `<project_root>/ai_skills/*.md` via
-//!   `heyho_core::fs_safe::safe_join`, refusing symlinks and files exceeding 64 KiB.
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; zero shell or subprocess execution; strictly text-in/text-out (plus bounded read-only C2PA header probing); optional local loopback LLM interoperability (`127.0.0.1:11434`) only; custom `<project>/ai_skills/*.md` skills double-jailed via `safe_join` refusing symlinks, non-regular files, and files `> 64 KiB`.
+//! - **Key Public APIs:** `MAX_CUSTOM_SKILL_BYTES`, `MAX_CUSTOM_SKILLS`, `SuiteDescriptor`, `AI_SKILL_SUITES`, `AiSkillSpec`, `OFFLINE_AI_SKILLS`, `get_skill`, `skills_by_suite`, `list_suites`, `CustomAiSkill`, `load_custom_skills`, `load_custom_skill_by_rel_path`, `parse_custom_skill_markdown`, `SkillRunResult`, `chunk_manuscript`, `run_offline_skill`, `run_custom_skill`, `run_skill_with_project`, `MAX_AUTO_ROUTE_PROMPT_TOKENS`, `RoutedSkillMatch`, `AutoRoutedSkillResult`, `route_relevant_skills`, `run_auto_routed_skill`, `AI_FORENSICS_BASELINE_DATE`, `AI_FORENSICS_TEMPORAL_NOTICE`, `SHORT_TEXT_ABSTENTION_MIN_WORDS`, `MAX_C2PA_PROBE_BYTES`, `C2paProbeReport`, `probe_c2pa_provenance`, `probe_c2pa_file`, `WatermarkFinding`, `AiSignatureFinding`, `AiSignatureWatermarkReport`, `scan_ai_signatures_and_watermarks`, `humanise_text_critic_markup`
+//!
+//! Houses all 68 built-in **LocalMuse** skills across 11 suites (A–K), deterministic pure-Rust
+//! Zero-LLM analysers for every skill (including the 24-December-2026 4-Layer AI Forensics
+//! engine, pure-Rust C2PA v2.5 provenance probe, short-text abstention gate, Unicode obfuscation
+//! hygiene, and UK-English CriticMarkup humaniser rewrites), a `<5 ms` Always-On Auto-Skill
+//! Router capped at `<= 450` system-prompt tokens, and hierarchical Map-Reduce chunking.
 
 use crate::linter::{lint_text, LintConfig, SpellingLocale};
 use crate::ollama::OllamaClient;
@@ -36,7 +37,7 @@ pub struct SuiteDescriptor {
     pub skill_count: usize,
 }
 
-/// Complete 11-suite catalogue overview (Suites A–K, 66 built-in skills total).
+/// Complete 11-suite catalogue overview (Suites A–K, 68 built-in skills total).
 pub const AI_SKILL_SUITES: [SuiteDescriptor; 11] = [
     SuiteDescriptor {
         code: "Suite A",
@@ -50,8 +51,8 @@ pub const AI_SKILL_SUITES: [SuiteDescriptor; 11] = [
     },
     SuiteDescriptor {
         code: "Suite C",
-        title: "Academic Prose, Clarity, Style & Humanization",
-        skill_count: 6,
+        title: "Academic Prose, Clarity, Style & Humanisation",
+        skill_count: 8,
     },
     SuiteDescriptor {
         code: "Suite D",
@@ -95,7 +96,7 @@ pub const AI_SKILL_SUITES: [SuiteDescriptor; 11] = [
     },
 ];
 
-/// Descriptor for one of the 66 built-in LocalMuse offline AI skills.
+/// Descriptor for one of the 68 built-in LocalMuse offline AI skills.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AiSkillSpec {
     pub id: &'static str,
@@ -122,10 +123,11 @@ impl AiSkillSpec {
     }
 }
 
-/// Complete 66-Skill Unified LocalMuse Catalogue (Suites A–K), preserving all 15 legacy
-/// `hey-ho` skill IDs verbatim, all 46 core domain/data/fiction craft skills, and 5
-/// domain-specialist document-type coaches.
-pub const OFFLINE_AI_SKILLS: [AiSkillSpec; 66] = [
+/// Complete 68-Skill Unified LocalMuse Catalogue (Suites A–K), preserving all 15 legacy
+/// `hey-ho` skill IDs verbatim, all 48 core domain/data/clarity/forensics/fiction craft skills
+/// (including `ai_signature_watermark_auditor` and `ai_provenance_c2pa_and_forensics_playbook`),
+/// and 5 domain-specialist document-type coaches.
+pub const OFFLINE_AI_SKILLS: [AiSkillSpec; 68] = [
     // =========================================================================
     // Suite A — App Mastery, Onboarding & Troubleshooting (6)
     // =========================================================================
@@ -217,7 +219,7 @@ pub const OFFLINE_AI_SKILLS: [AiSkillSpec; 66] = [
         system_prompt: "Synthesize chapter summaries into a coherent thesis-wide or book-wide executive narrative, key findings digest, and gap report.",
     },
     // =========================================================================
-    // Suite C — Academic Prose, Clarity, Style & Humanization (6)
+    // Suite C — Academic Prose, Clarity, Style & Humanisation (8)
     // =========================================================================
     AiSkillSpec {
         id: "plain_english",
@@ -228,10 +230,24 @@ pub const OFFLINE_AI_SKILLS: [AiSkillSpec; 66] = [
     },
     AiSkillSpec {
         id: "de_ai_humanize",
-        name: "De-AI / Anti-Slop Humanizer",
+        name: "De-AI / Anti-Slop Humaniser",
         suite: "Suite C",
         category: "Clarity",
-        system_prompt: "Remove stock AI transitions, inflated claims, excessive em-dashes, and formulaic contrast constructions while preserving the author's natural voice.",
+        system_prompt: "Clean invisible Unicode obfuscation characters, leaked workflow cruft, RLHF buzzword clusters (>=2 distinct lemmas; never flag isolated single words), negative parallelism, rule-of-three triplets, and grandiose closers with UK-English (en-GB default) CriticMarkup rewrites preserving 100% of verified numbers, citations, and equations. Explicitly demote isolated em-dashes to advisory Historical Indicator (2022-Sep 2026) and never claim to remove key-gated statistical text watermarks (SynthID-Text, Claude global watermark, OpenAI textGrain).",
+    },
+    AiSkillSpec {
+        id: "ai_signature_watermark_auditor",
+        name: "AI Signature & Watermark Auditor",
+        suite: "Suite C",
+        category: "Clarity",
+        system_prompt: "Perform a 24-December-2026 4-layer deterministic forensic audit: enforce short-text abstention (<60 words), separate Layer 2 Unicode obfuscation hygiene from key-gated statistical text watermarks (SynthID-Text, Claude, textGrain), surface Layer 3 leaked workflow cruft/malformed DOIs and RLHF clusters (>=2 distinct lemmas) while demoting isolated em-dashes to Historical Indicator (weight 0.0), and report Layer 4 fairness & mathematical bounds (Garland Mar 2026, Sadasivan TMLR 2025, base rate fallacy). Frame strictly as clarity and provenance hygiene, never as a 100% AI authorship detector.",
+    },
+    AiSkillSpec {
+        id: "ai_provenance_c2pa_and_forensics_playbook",
+        name: "AI Provenance, C2PA v2.5 & Forensics Playbook",
+        suite: "Suite C",
+        category: "Forensics",
+        system_prompt: "Deliver the 24-December-2026 4-layer AI provenance & forensics playbook: probe C2PA v2.5 Content Credentials (JUMBF/CBOR/COSE/X.509/ML-DSA, digitalSourceType, soft bindings), curate the commercial-safe MIT/Apache-2.0 vs non-commercial (CC-BY-NC/TruFor) open-source detector & watermark directory, execute the 5-step verification playbook, and triage text/image/video/audio evidence with ChronoDiff Git drafting history.",
     },
     AiSkillSpec {
         id: "conciseness_and_bloat_trimmer",
@@ -636,6 +652,18 @@ const SKILL_ALIASES: &[(&str, &str)] = &[
     ("screenplay_coach", "scenescript_screenplay_formatter_coach"),
     ("popia_review", "popia_phi_review"),
     ("humanize", "de_ai_humanize"),
+    ("humanise", "de_ai_humanize"),
+    ("humaniser", "de_ai_humanize"),
+    ("anti_slop_humaniser", "de_ai_humanize"),
+    ("watermark_auditor", "ai_signature_watermark_auditor"),
+    ("ai_watermark_auditor", "ai_signature_watermark_auditor"),
+    ("ai_signature_auditor", "ai_signature_watermark_auditor"),
+    ("c2pa", "ai_provenance_c2pa_and_forensics_playbook"),
+    ("c2pa_probe", "ai_provenance_c2pa_and_forensics_playbook"),
+    ("c2pa_playbook", "ai_provenance_c2pa_and_forensics_playbook"),
+    ("ai_forensics_playbook", "ai_provenance_c2pa_and_forensics_playbook"),
+    ("ai_provenance_playbook", "ai_provenance_c2pa_and_forensics_playbook"),
+    ("forensics_playbook", "ai_provenance_c2pa_and_forensics_playbook"),
     ("reviewer2", "reviewer2_critique"),
     ("viva", "viva_interrogator"),
     ("epub_preflight", "pressforge_epub_and_print_preflight"),
@@ -669,7 +697,7 @@ const SKILL_ALIASES: &[(&str, &str)] = &[
     ("verse_rhythm_coach", "stageplay_poetry_and_prose_rhythm_coach"),
 ];
 
-/// Looks up one of the 66 built-in skills by canonical ID or backwards-compatible alias.
+/// Looks up one of the 68 built-in skills by canonical ID or backwards-compatible alias.
 ///
 /// Normalization trims whitespace, lowercases ASCII, and maps hyphens (`-`) to underscores (`_`).
 #[must_use]
@@ -830,7 +858,9 @@ pub fn load_custom_skill_by_rel_path(
         ));
     }
 
-    // Double-jail via safe_join against both project_root and ai_skills/
+    // Double-jail via `safe_join` against both `project_root` and `ai_skills/`, then use
+    // `symlink_metadata` + bounded `File::take(MAX_CUSTOM_SKILL_BYTES + 1)` to defeat both
+    // symlink traversal and TOCTOU file-growth beyond the 64 KiB cap.
     let rel_from_project = format!("ai_skills/{trimmed}");
     let _checked_proj = safe_join(project_root, &rel_from_project)?;
     let file_path = safe_join(&skills_dir, trimmed)?;
@@ -1135,6 +1165,9 @@ fn split_oversized_block(block: &str, cap: usize) -> Vec<&str> {
                 .next()
                 .map_or(remaining.len(), char::len_utf8);
         }
+        // Back off to a valid UTF-8 boundary, then prefer splitting on newline, sentence end,
+        // or whitespace in the trailing two-thirds of the window (`pos >= cut / 3`) so chunks
+        // never fragment mid-word or degenerate into tiny slivers.
         let search_window = &remaining[..cut];
         let nice_cut = search_window
             .rfind('\n')
@@ -1170,6 +1203,8 @@ fn run_ollama_map_reduce(
         let resp = ol.generate(model, &prompt, Some(system_prompt))?;
         partials.push(resp);
     }
+    // Hierarchical tree-reduction collapses partial chunk outputs in ~3,500-char batches
+    // until a single synthesis remains, capped at 8 rounds to prevent runaway loops.
     let mut current = partials;
     let mut round = 0usize;
     while current.len() > 1 && round < 8 {
@@ -1462,8 +1497,88 @@ const SKILL_ROUTING_RULES: &[SkillRouteRule] = &[
     },
     SkillRouteRule {
         id: "de_ai_humanize",
-        prompt_terms: &["humanize", "humanise", "ai slop", "sounds like ai", "de-ai", "cliche", "em-dash", "natural voice"],
+        prompt_terms: &["humanize", "humanise", "humaniser", "anti-slop", "ai slop", "sounds like ai", "de-ai", "cliche", "em-dash", "natural voice", "watermark"],
         doc_signals: &["delve", "tapestry", "it is worth noting", "pivotal", "—"],
+    },
+    SkillRouteRule {
+        id: "ai_signature_watermark_auditor",
+        prompt_terms: &[
+            "watermark",
+            "watermarks",
+            "ai signature",
+            "ai signatures",
+            "zero-width",
+            "zero width",
+            "zwsp",
+            "homoglyph",
+            "homoglyphs",
+            "hidden character",
+            "invisible character",
+            "stylometric",
+            "burstiness",
+            "ai tell",
+            "ai tells",
+            "humanise",
+            "humaniser",
+            "check for ai",
+            "ai forensics",
+            "abstention",
+            "ppl-ai-file-upload",
+        ],
+        doc_signals: &[
+            "\u{200b}",
+            "\u{200c}",
+            "\u{200d}",
+            "\u{2060}",
+            "\u{00ad}",
+            "\u{202f}",
+            "\u{feff}",
+            "ppl-ai-file-upload",
+            "delve",
+            "tapestry",
+            "underscores",
+            "moreover,",
+            "furthermore,",
+            "additionally,",
+            "ultimately, this underscores",
+        ],
+    },
+    SkillRouteRule {
+        id: "ai_provenance_c2pa_and_forensics_playbook",
+        prompt_terms: &[
+            "c2pa",
+            "content credentials",
+            "provenance",
+            "synthid",
+            "textgrain",
+            "ml-dsa",
+            "soft-binding",
+            "jumbf",
+            "deepfake",
+            "audioseal",
+            "videoseal",
+            "pixelseal",
+            "binoculars",
+            "fast-detectgpt",
+            "desklib",
+            "demamba",
+            "aasist",
+            "trufor",
+            "forensics playbook",
+            "verification playbook",
+            "open-source detector",
+            "commercial-safe detector",
+            "chronodiff",
+        ],
+        doc_signals: &[
+            "c2pa",
+            "trainedalgorithmicmedia",
+            "digitalsourcetype",
+            "synthid",
+            "textgrain",
+            "c2pa.actions",
+            "c2pa.soft-binding",
+        ],
     },
     SkillRouteRule {
         id: "conciseness_and_bloat_trimmer",
@@ -1472,7 +1587,7 @@ const SKILL_ROUTING_RULES: &[SkillRouteRule] = &[
     },
     SkillRouteRule {
         id: "grammar_gb_us",
-        prompt_terms: &["grammar", "spelling", "british", "american", "en-gb", "en-us", "south african", "styleguard", "punctuation"],
+        prompt_terms: &["grammar", "spelling", "british", "american", "indian english", "australian english", "south african", "en-gb", "en-us", "en-in", "en-au", "en-za", "styleguard", "punctuation"],
         doc_signals: &["styleguard", "analyze", "analyse", "color", "colour"],
     },
     SkillRouteRule {
@@ -1976,7 +2091,8 @@ pub fn route_relevant_skills(
         && !has_bib_doc
         && is_likely_verse_text(doc_text);
 
-    // 1. Score all 66 built-in LocalMuse skills
+    // 1. Score all 66 built-in LocalMuse skills deterministically with tiered weights:
+    // direct ID (+24) / alias (+20) > prompt keyword (+12) > structural doc cue (+4..+18) > doc signal (+5).
     for spec in &OFFLINE_AI_SKILLS {
         let mut score: u32 = 0;
         let mut signals: Vec<String> = Vec::new();
@@ -2325,6 +2441,8 @@ fn extract_custom_routing_terms(cs: &CustomAiSkill) -> Vec<String> {
     terms
 }
 
+// Conservative upper-bound token estimator (`max(ceil(bytes/4), ceil(words*4/3))`) used
+// to keep combined auto-routed prompts strictly within `MAX_AUTO_ROUTE_PROMPT_TOKENS` (450).
 fn estimate_tokens(text: &str) -> usize {
     if text.is_empty() {
         return 0;
@@ -2444,6 +2562,8 @@ fn run_deterministic_builtin_analyzer(
         // Suite C
         "plain_english" => analyze_plain_english(text, &report),
         "de_ai_humanize" => analyze_de_ai_humanize(text),
+        "ai_signature_watermark_auditor" => analyze_ai_signature_watermark(text),
+        "ai_provenance_c2pa_and_forensics_playbook" => analyze_ai_provenance_c2pa_playbook(text),
         "conciseness_and_bloat_trimmer" => analyze_conciseness_bloat(text),
         "grammar_gb_us" => analyze_grammar_gb_us(text),
         "readability_and_cognitive_load_coach" => analyze_readability_cognitive_load(text, &report),
@@ -3014,63 +3134,2776 @@ fn analyze_plain_english(text: &str, report: &crate::linter::LintReport) -> Vec<
     out
 }
 
-fn analyze_de_ai_humanize(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let lower = text.to_ascii_lowercase();
-    const AI_TELLS: &[&str] = &[
-        "delve",
-        "delves",
-        "delving",
-        "tapestry",
-        "testament",
-        "pivotal",
-        "paramount",
-        "underscores",
-        "underscore",
-        "multifaceted",
-        "intricate",
-        "realm",
-        "beacon",
-        "seamless",
-        "seamlessly",
-        "meticulous",
-        "meticulously",
-        "it is worth noting",
-        "it is important to note",
-        "not only",
-        "in today's rapidly",
-        "game-changer",
-        "groundbreaking",
-        "holistic approach",
+// =============================================================================
+// 24-December-2026 4-Layer AI Forensics, C2PA v2.5 Probe & Humaniser Engine
+// =============================================================================
+
+/// Authoritative knowledge baseline date for the 4-layer AI forensics & C2PA v2.5 engine.
+pub const AI_FORENSICS_BASELINE_DATE: &str = "2026-12-24";
+
+/// Mandatory temporal validity notice emitted on every AI forensics and C2PA provenance report.
+pub const AI_FORENSICS_TEMPORAL_NOTICE: &str = "Forensic baseline valid as of 24 December 2026 — AI generation, watermarking, and detection evolve rapidly; recalibrate thresholds locally.";
+
+/// Minimum word count required before computing stylometric scores (Short-Text Abstention Gate).
+pub const SHORT_TEXT_ABSTENTION_MIN_WORDS: usize = 60;
+
+/// Maximum bytes scanned per asset during pure-Rust C2PA v2.5 structural probing (bounded, zero ReDoS).
+pub const MAX_C2PA_PROBE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Layer 2 myth-busting distinction separating key-gated statistical watermarks from Unicode hygiene.
+pub const LAYER2_KEY_GATED_MYTH_NOTICE: &str = "Layer 2 Distinction: Production key-gated statistical text watermarks (Google Gemini SynthID-Text, Anthropic Claude global watermark, OpenAI textGrain KL-OT) modify token sampling and NEVER insert invisible Unicode characters; third-party detectors cannot read them without private provider keys. Invisible Unicode ZWS/homoglyph scanning is strictly unicode_obfuscation_hygiene.";
+
+/// Layer 1 Asymmetry #1 provenance notice for C2PA Content Credentials probes.
+pub const C2PA_ASYMMETRY_NOTICE: &str = "Layer 1 Asymmetry #1: Absence of a C2PA manifest or active watermark NEVER demonstrates human origin ('no provenance signal found' != verified human; mainstream social platforms routinely strip C2PA manifests on upload). Structural markers require full X.509/ML-DSA Trust List & SHA-256 hard-binding validation via c2patool / c2pa-rs.";
+
+/// Honest scope framing for 4-layer AI forensics, stylometric clarity, and Unicode hygiene audits.
+pub const AI_WATERMARK_AUDIT_DISCLAIMER: &str = "Stylometric clarity, Unicode obfuscation hygiene, and 4-layer provenance triage audit only (forensic baseline valid as of 24 December 2026 — AI generation, watermarking, and detection evolve rapidly; recalibrate thresholds locally) — never a 100% or definitive AI-authorship detector.";
+
+/// Pure-Rust bounded C2PA v2.5 Content Credentials structural probe report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct C2paProbeReport {
+    pub filename: String,
+    pub detected_format: String,
+    pub bytes_scanned: usize,
+    pub scan_capped: bool,
+    pub c2pa_manifest_detected: bool,
+    pub sidecar_checked: bool,
+    pub sidecar_found: bool,
+    pub sidecar_path: Option<String>,
+    pub spec_version_hint: String,
+    pub container_markers: Vec<String>,
+    pub assertions_found: Vec<String>,
+    pub digital_source_types: Vec<String>,
+    pub crypto_markers: Vec<String>,
+    pub provenance_status: String,
+    pub asymmetry_notice: String,
+    pub knowledge_baseline_date: String,
+    pub temporal_validity_notice: String,
+}
+
+impl C2paProbeReport {
+    /// Serialises this C2PA v2.5 probe report to [`JsonValue`].
+    #[must_use]
+    pub fn to_json(&self) -> JsonValue {
+        let mut m = BTreeMap::new();
+        m.insert("filename".into(), JsonValue::String(self.filename.clone()));
+        m.insert(
+            "detected_format".into(),
+            JsonValue::String(self.detected_format.clone()),
+        );
+        m.insert(
+            "bytes_scanned".into(),
+            JsonValue::Number(self.bytes_scanned as f64),
+        );
+        m.insert("scan_capped".into(), JsonValue::Bool(self.scan_capped));
+        m.insert(
+            "c2pa_manifest_detected".into(),
+            JsonValue::Bool(self.c2pa_manifest_detected),
+        );
+        m.insert(
+            "sidecar_checked".into(),
+            JsonValue::Bool(self.sidecar_checked),
+        );
+        m.insert("sidecar_found".into(), JsonValue::Bool(self.sidecar_found));
+        m.insert(
+            "sidecar_path".into(),
+            match &self.sidecar_path {
+                Some(p) => JsonValue::String(p.clone()),
+                None => JsonValue::Null,
+            },
+        );
+        m.insert(
+            "spec_version_hint".into(),
+            JsonValue::String(self.spec_version_hint.clone()),
+        );
+        m.insert(
+            "container_markers".into(),
+            JsonValue::Array(
+                self.container_markers
+                    .iter()
+                    .map(|s| JsonValue::String(s.clone()))
+                    .collect(),
+            ),
+        );
+        m.insert(
+            "assertions_found".into(),
+            JsonValue::Array(
+                self.assertions_found
+                    .iter()
+                    .map(|s| JsonValue::String(s.clone()))
+                    .collect(),
+            ),
+        );
+        m.insert(
+            "digital_source_types".into(),
+            JsonValue::Array(
+                self.digital_source_types
+                    .iter()
+                    .map(|s| JsonValue::String(s.clone()))
+                    .collect(),
+            ),
+        );
+        m.insert(
+            "crypto_markers".into(),
+            JsonValue::Array(
+                self.crypto_markers
+                    .iter()
+                    .map(|s| JsonValue::String(s.clone()))
+                    .collect(),
+            ),
+        );
+        m.insert(
+            "provenance_status".into(),
+            JsonValue::String(self.provenance_status.clone()),
+        );
+        m.insert(
+            "asymmetry_notice".into(),
+            JsonValue::String(self.asymmetry_notice.clone()),
+        );
+        m.insert(
+            "knowledge_baseline_date".into(),
+            JsonValue::String(self.knowledge_baseline_date.clone()),
+        );
+        m.insert(
+            "temporal_validity_notice".into(),
+            JsonValue::String(self.temporal_validity_notice.clone()),
+        );
+        JsonValue::Object(m)
+    }
+
+    /// Renders a concise Markdown summary of this C2PA v2.5 structural provenance probe.
+    #[must_use]
+    pub fn to_markdown(&self) -> String {
+        let mut out = format!(
+            "## C2PA v2.5 Content Credentials Provenance Probe\n\n\
+             > {} (Baseline: `{}`)\n\n\
+             - **Asset**: `{}` ({} bytes scanned{})\n\
+             - **Detected Format**: `{}` | **Spec Hint**: `{}`\n\
+             - **Provenance Status**: `{}` (Manifest markers detected: `{}`)\n\
+             - **Sidecar `.c2pa`**: checked=`{}`, found=`{}`{}\n\
+             - **Container Markers**: {}\n\
+             - **Assertions**: {}\n\
+             - **digitalSourceType**: {}\n\
+             - **Crypto / Signing Markers**: {}\n\
+             - **Asymmetry Rule**: {}\n",
+            self.temporal_validity_notice,
+            self.knowledge_baseline_date,
+            self.filename,
+            self.bytes_scanned,
+            if self.scan_capped { ", capped at 16 MiB" } else { "" },
+            self.detected_format,
+            self.spec_version_hint,
+            self.provenance_status,
+            self.c2pa_manifest_detected,
+            self.sidecar_checked,
+            self.sidecar_found,
+            self.sidecar_path
+                .as_deref()
+                .map(|p| format!(" (`{p}`)"))
+                .unwrap_or_default(),
+            if self.container_markers.is_empty() {
+                "none".to_string()
+            } else {
+                self.container_markers.join(", ")
+            },
+            if self.assertions_found.is_empty() {
+                "none".to_string()
+            } else {
+                self.assertions_found.join(", ")
+            },
+            if self.digital_source_types.is_empty() {
+                "none".to_string()
+            } else {
+                self.digital_source_types.join(", ")
+            },
+            if self.crypto_markers.is_empty() {
+                "none".to_string()
+            } else {
+                self.crypto_markers.join(", ")
+            },
+            self.asymmetry_notice,
+        );
+        if !self.c2pa_manifest_detected {
+            out.push_str(
+                "\n- **Operational Action (Step 1)**: Recorded strictly as `no_provenance_signal_found` — NEVER as verified human. Request earliest original file before social-platform re-encoding.\n",
+            );
+        } else {
+            out.push_str(
+                "\n- **Operational Action (Step 1)**: Verify complete X.509/ML-DSA Trust List chain, OCSP/CRL status, and SHA-256 hard bindings locally using `c2patool` (`contentauth/c2pa-rs`, MIT OR Apache-2.0).\n",
+            );
+        }
+        out
+    }
+}
+
+fn contains_ascii_icase(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return false;
+    }
+    let first_lo = needle[0].to_ascii_lowercase();
+    let first_hi = needle[0].to_ascii_uppercase();
+    let end = haystack.len() - needle.len();
+    let mut i = 0usize;
+    while i <= end {
+        let b = haystack[i];
+        if b == first_lo || b == first_hi {
+            let mut ok = true;
+            for j in 1..needle.len() {
+                if !haystack[i + j].eq_ignore_ascii_case(&needle[j]) {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return false;
+    }
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+const C2PA_PAT_JUMB: u32 = 1 << 0;
+const C2PA_PAT_C2PA: u32 = 1 << 1;
+const C2PA_PAT_APP_C2PA: u32 = 1 << 2;
+const C2PA_PAT_DIGITAL_SOURCE_TYPE: u32 = 1 << 3;
+const C2PA_PAT_ACTIONS_V2: u32 = 1 << 4;
+const C2PA_PAT_ACTIONS: u32 = 1 << 5;
+const C2PA_PAT_INGREDIENT: u32 = 1 << 6;
+const C2PA_PAT_HASH_DATA: u32 = 1 << 7;
+const C2PA_PAT_SOFT_BINDING: u32 = 1 << 8;
+const C2PA_PAT_CLAIM: u32 = 1 << 9;
+const C2PA_PAT_SIGNATURE: u32 = 1 << 10;
+const C2PA_PAT_COMPOSITE_ALGO: u32 = 1 << 11;
+const C2PA_PAT_TRAINED_MEDIA: u32 = 1 << 12;
+const C2PA_PAT_DIGITAL_CAPTURE: u32 = 1 << 13;
+const C2PA_PAT_TRAINED_DATA: u32 = 1 << 14;
+const C2PA_PAT_ALGO_MEDIA: u32 = 1 << 15;
+const C2PA_PAT_ML_DSA: u32 = 1 << 16;
+const C2PA_PAT_MLDSA: u32 = 1 << 17;
+const C2PA_PAT_FIPS_204: u32 = 1 << 18;
+const C2PA_PAT_COSE: u32 = 1 << 19;
+const C2PA_PAT_COSE_SIGN1: u32 = 1 << 20;
+const C2PA_PAT_ES256: u32 = 1 << 21;
+const C2PA_PAT_PS256: u32 = 1 << 22;
+const C2PA_PAT_ED25519: u32 = 1 << 23;
+const C2PA_PAT_X5CHAIN: u32 = 1 << 24;
+const C2PA_PAT_X509: u32 = 1 << 25;
+const C2PA_PAT_BEGIN_CERT: u32 = 1 << 26;
+const C2PA_PAT_CBOR: u32 = 1 << 27;
+const C2PA_PAT_TST_TOKENS: u32 = 1 << 28;
+const C2PA_PAT_RTIMESTAMP: u32 = 1 << 29;
+const C2PA_PAT_RFC_3161: u32 = 1 << 30;
+
+/// Single-pass O(N) multi-pattern scanner over up to `MAX_C2PA_PROBE_BYTES` (eliminates 31x
+/// redundant linear buffer passes and prevents CPU-amplification DoS on 16 MiB+ assets).
+fn scan_c2pa_pattern_mask(scan: &[u8]) -> u32 {
+    const PATS: [(&[u8], bool); 31] = [
+        (b"jumb", true),
+        (b"c2pa", false),
+        (b"application/c2pa", false),
+        (b"digitalSourceType", false),
+        (b"c2pa.actions.v2", false),
+        (b"c2pa.actions", false),
+        (b"c2pa.ingredient", false),
+        (b"c2pa.hash.data", false),
+        (b"c2pa.soft-binding", false),
+        (b"c2pa.claim", false),
+        (b"c2pa.signature", false),
+        (b"compositeWithTrainedAlgorithmicMedia", false),
+        (b"trainedAlgorithmicMedia", false),
+        (b"digitalCapture", false),
+        (b"trainedAlgorithmicData", false),
+        (b"algorithmicMedia", false),
+        (b"ML-DSA", false),
+        (b"MLDSA", false),
+        (b"FIPS 204", false),
+        (b"COSE", false),
+        (b"cose_sign1", false),
+        (b"ES256", false),
+        (b"PS256", false),
+        (b"Ed25519", false),
+        (b"x5chain", false),
+        (b"X.509", false),
+        (b"BEGIN CERTIFICATE", false),
+        (b"CBOR", false),
+        (b"tstTokens", false),
+        (b"rTimestamp", false),
+        (b"RFC 3161", false),
     ];
-    let mut hits = Vec::new();
-    for &tell in AI_TELLS {
-        if contains_word_phrase(&lower, tell) {
-            hits.push(tell);
+    let mut table = [0u32; 256];
+    for (idx, &(pat, case_sensitive)) in PATS.iter().enumerate() {
+        let bit = 1u32 << idx;
+        if case_sensitive {
+            table[pat[0] as usize] |= bit;
+        } else {
+            table[pat[0].to_ascii_lowercase() as usize] |= bit;
+            table[pat[0].to_ascii_uppercase() as usize] |= bit;
         }
     }
-    if !hits.is_empty() {
-        out.push(format!(
-            "- [de_ai] Detected {} AI-slop cliché(s): {}",
-            hits.len(),
-            hits.into_iter().take(10).collect::<Vec<_>>().join(", ")
+    let all_mask: u32 = (1u32 << 31) - 1;
+    let mut found: u32 = 0;
+    let len = scan.len();
+    for (i, &b) in scan.iter().enumerate() {
+        let mut cand = table[b as usize] & !found;
+        if cand == 0 {
+            continue;
+        }
+        while cand != 0 {
+            let idx = cand.trailing_zeros() as usize;
+            cand &= cand - 1;
+            let (pat, case_sensitive) = PATS[idx];
+            if i + pat.len() <= len {
+                let slice = &scan[i..i + pat.len()];
+                let matched = if case_sensitive {
+                    slice == pat
+                } else {
+                    slice.eq_ignore_ascii_case(pat)
+                };
+                if matched {
+                    found |= 1u32 << idx;
+                    if found == all_mask {
+                        return found;
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+fn detect_c2pa_asset_format(bytes: &[u8], filename: &str) -> &'static str {
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if ext == "c2pa" {
+        return "c2pa_sidecar";
+    }
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") || ext == "png" {
+        return "png";
+    }
+    if bytes.starts_with(&[0xFF, 0xD8]) || matches!(ext.as_str(), "jpg" | "jpeg" | "jpe") {
+        return "jpeg";
+    }
+    if (bytes.len() >= 12 && &bytes[4..8] == b"ftyp")
+        || matches!(
+            ext.as_str(),
+            "mp4" | "mov" | "m4a" | "m4v" | "avif" | "heic" | "heif" | "jxl"
+        )
+    {
+        return "isobmff_mp4_mov";
+    }
+    if bytes.starts_with(b"%PDF-") || ext == "pdf" {
+        return "pdf";
+    }
+    match ext.as_str() {
+        "html" | "htm" | "xhtml" => "html",
+        "md" | "markdown" => "markdown",
+        "yml" | "yaml" => "yaml",
+        "onnx" | "safetensors" | "parquet" | "warc" | "vtt" | "srt" => "c2pa_v25_extended_format",
+        _ => "unknown",
+    }
+}
+
+fn scan_c2pa_markers_into(
+    scan: &[u8],
+    detected_format: &str,
+    containers: &mut BTreeSet<String>,
+    assertions: &mut BTreeSet<String>,
+    source_types: &mut BTreeSet<String>,
+    crypto: &mut BTreeSet<String>,
+) {
+    let mask = scan_c2pa_pattern_mask(scan);
+
+    // 1. Format-aware bounded structural container walkers (strictly O(N), capped iterations)
+    match detected_format {
+        "png" if scan.starts_with(b"\x89PNG\r\n\x1a\n") => {
+            let mut pos = 8usize;
+            let mut chunks = 0usize;
+            while pos + 12 <= scan.len() && chunks < 4096 {
+                let len = u32::from_be_bytes([
+                    scan[pos],
+                    scan[pos + 1],
+                    scan[pos + 2],
+                    scan[pos + 3],
+                ]) as usize;
+                let ctype = &scan[pos + 4..pos + 8];
+                let data_start = pos + 8;
+                let Some(data_end) = data_start.checked_add(len) else {
+                    break;
+                };
+                let slice_end = data_end.min(scan.len());
+                if ctype == b"caBX" {
+                    containers.insert("PNG caBX chunk (C2PA JUMBF)".into());
+                } else if matches!(ctype, b"iTXt" | b"tEXt" | b"zTXt")
+                    && (contains_ascii_icase(&scan[data_start..slice_end], b"c2pa")
+                        || contains_bytes(&scan[data_start..slice_end], b"jumb"))
+                {
+                    containers.insert("PNG text chunk carrying C2PA/JUMBF marker".into());
+                }
+                let Some(next_pos) = data_end.checked_add(4) else {
+                    break;
+                };
+                if next_pos <= pos || next_pos > scan.len() {
+                    break;
+                }
+                pos = next_pos;
+                chunks += 1;
+            }
+        }
+        "jpeg" if scan.starts_with(&[0xFF, 0xD8]) => {
+            let mut pos = 2usize;
+            let mut segs = 0usize;
+            while pos + 4 <= scan.len() && segs < 4096 {
+                if scan[pos] != 0xFF {
+                    pos += 1;
+                    continue;
+                }
+                while pos < scan.len() && scan[pos] == 0xFF {
+                    pos += 1;
+                }
+                if pos >= scan.len() {
+                    break;
+                }
+                let marker = scan[pos];
+                pos += 1;
+                if marker == 0xD9 || marker == 0xDA {
+                    break;
+                }
+                if (0xD0..=0xD8).contains(&marker) || marker == 0x01 {
+                    segs += 1;
+                    continue;
+                }
+                if pos + 2 > scan.len() {
+                    break;
+                }
+                let seg_len = u16::from_be_bytes([scan[pos], scan[pos + 1]]) as usize;
+                if seg_len < 2 {
+                    break;
+                }
+                let payload_start = pos + 2;
+                let Some(next_pos) = pos.checked_add(seg_len) else {
+                    break;
+                };
+                let payload_end = next_pos.min(scan.len());
+                let payload = &scan[payload_start..payload_end];
+                if marker == 0xEB {
+                    // APP11 (0xFFEB): standard C2PA JUMBF segment in JPEG
+                    if payload.starts_with(b"JP")
+                        || contains_bytes(payload, b"jumb")
+                        || contains_ascii_icase(payload, b"c2pa")
+                    {
+                        containers.insert("JPEG APP11 (0xFFEB) JUMBF/C2PA segment".into());
+                    }
+                } else if marker == 0xE1
+                    && (contains_ascii_icase(payload, b"c2pa")
+                        || contains_ascii_icase(payload, b"digitalSourceType"))
+                {
+                    containers.insert("JPEG APP1 XMP C2PA/IPTC provenance marker".into());
+                }
+                if next_pos <= pos || next_pos > scan.len() {
+                    break;
+                }
+                pos = next_pos;
+                segs += 1;
+            }
+        }
+        "isobmff_mp4_mov" => {
+            // C2PA JUMBF UUID: d8fec3d6-1b0e-483c-9297-5828877ec481
+            const C2PA_UUID: [u8; 16] = [
+                0xd8, 0xfe, 0xc3, 0xd6, 0x1b, 0x0e, 0x48, 0x3c, 0x92, 0x97, 0x58, 0x28, 0x87,
+                0x7e, 0xc4, 0x81,
+            ];
+            let mut pos = 0usize;
+            let mut boxes = 0usize;
+            while pos + 8 <= scan.len() && boxes < 4096 {
+                let raw_size = u32::from_be_bytes([
+                    scan[pos],
+                    scan[pos + 1],
+                    scan[pos + 2],
+                    scan[pos + 3],
+                ]) as u64;
+                let btype = &scan[pos + 4..pos + 8];
+                let (header_len, box_size) = if raw_size == 1 {
+                    if pos + 16 > scan.len() {
+                        break;
+                    }
+                    let ext_sz = u64::from_be_bytes([
+                        scan[pos + 8],
+                        scan[pos + 9],
+                        scan[pos + 10],
+                        scan[pos + 11],
+                        scan[pos + 12],
+                        scan[pos + 13],
+                        scan[pos + 14],
+                        scan[pos + 15],
+                    ]);
+                    (16usize, ext_sz)
+                } else if raw_size == 0 {
+                    (8usize, (scan.len() - pos) as u64)
+                } else {
+                    (8usize, raw_size)
+                };
+                if box_size < header_len as u64 {
+                    break;
+                }
+                let payload_start = pos + header_len;
+                let box_end = (pos as u64).saturating_add(box_size).min(scan.len() as u64) as usize;
+                let payload = &scan[payload_start..box_end];
+                if btype == b"uuid" {
+                    if payload.starts_with(&C2PA_UUID)
+                        || contains_ascii_icase(payload, b"c2pa")
+                        || contains_bytes(payload, b"jumb")
+                    {
+                        containers.insert("ISO BMFF uuid box (C2PA JUMBF)".into());
+                    }
+                } else if btype == b"jumb" {
+                    containers.insert("ISO BMFF jumb superbox".into());
+                }
+                if box_end <= pos {
+                    break;
+                }
+                pos = box_end;
+                boxes += 1;
+            }
+        }
+        "pdf" => {
+            if mask
+                & (C2PA_PAT_JUMB
+                    | C2PA_PAT_APP_C2PA
+                    | C2PA_PAT_ACTIONS
+                    | C2PA_PAT_HASH_DATA
+                    | C2PA_PAT_CLAIM)
+                != 0
+            {
+                containers.insert("PDF embedded C2PA / JUMBF stream".into());
+            }
+        }
+        "html" | "markdown" | "yaml" => {
+            if mask
+                & (C2PA_PAT_C2PA
+                    | C2PA_PAT_ACTIONS
+                    | C2PA_PAT_DIGITAL_SOURCE_TYPE
+                    | C2PA_PAT_JUMB)
+                != 0
+            {
+                containers.insert(format!(
+                    "C2PA v2.4+ embedded {} provenance marker",
+                    detected_format.to_ascii_uppercase()
+                ));
+            }
+        }
+        "c2pa_sidecar" => {
+            if mask & (C2PA_PAT_JUMB | C2PA_PAT_C2PA | C2PA_PAT_DIGITAL_SOURCE_TYPE) != 0 {
+                containers.insert("Standalone .c2pa sidecar JUMBF manifest".into());
+            }
+        }
+        "c2pa_v25_extended_format" => {
+            if mask & (C2PA_PAT_JUMB | C2PA_PAT_C2PA | C2PA_PAT_DIGITAL_SOURCE_TYPE) != 0 {
+                containers.insert("C2PA v2.5 extended asset provenance marker".into());
+            }
+        }
+        _ => {}
+    }
+
+    // Generic JUMBF superbox marker fallback (ISO/IEC 19566-5)
+    if (mask & C2PA_PAT_JUMB) != 0 && (mask & C2PA_PAT_C2PA) != 0 {
+        containers.insert("ISO/IEC 19566-5 JUMBF C2PA superbox".into());
+    }
+
+    // 2. C2PA Assertions (exact bounded single-pass ASCII scan, zero regex / zero ReDoS)
+    for &(bit, label) in &[
+        (C2PA_PAT_ACTIONS_V2, "c2pa.actions.v2"),
+        (C2PA_PAT_ACTIONS, "c2pa.actions"),
+        (C2PA_PAT_INGREDIENT, "c2pa.ingredient"),
+        (C2PA_PAT_HASH_DATA, "c2pa.hash.data"),
+        (C2PA_PAT_SOFT_BINDING, "c2pa.soft-binding"),
+        (C2PA_PAT_CLAIM, "c2pa.claim"),
+        (C2PA_PAT_SIGNATURE, "c2pa.signature"),
+    ] {
+        if (mask & bit) != 0 {
+            assertions.insert(label.into());
+        }
+    }
+
+    // 3. IPTC / C2PA digitalSourceType classifications
+    for &(bit, label) in &[
+        (
+            C2PA_PAT_COMPOSITE_ALGO,
+            "compositeWithTrainedAlgorithmicMedia",
+        ),
+        (C2PA_PAT_TRAINED_MEDIA, "trainedAlgorithmicMedia"),
+        (C2PA_PAT_DIGITAL_CAPTURE, "digitalCapture"),
+        (C2PA_PAT_TRAINED_DATA, "trainedAlgorithmicData"),
+        (C2PA_PAT_ALGO_MEDIA, "algorithmicMedia"),
+    ] {
+        if (mask & bit) != 0 {
+            source_types.insert(label.into());
+        }
+    }
+
+    // 4. Cryptographic / Signature markers (C2PA v2.5 ML-DSA, COSE, X.509, CBOR, RFC 3161)
+    if mask & (C2PA_PAT_ML_DSA | C2PA_PAT_MLDSA | C2PA_PAT_FIPS_204) != 0 {
+        crypto.insert("ML-DSA (NIST FIPS 204 / C2PA v2.5)".into());
+    }
+    if mask
+        & (C2PA_PAT_COSE | C2PA_PAT_COSE_SIGN1 | C2PA_PAT_ES256 | C2PA_PAT_PS256 | C2PA_PAT_ED25519)
+        != 0
+    {
+        crypto.insert("COSE (RFC 9052)".into());
+    }
+    if mask & (C2PA_PAT_X5CHAIN | C2PA_PAT_X509 | C2PA_PAT_BEGIN_CERT | C2PA_PAT_SIGNATURE) != 0 {
+        crypto.insert("X.509 (RFC 5280)".into());
+    }
+    if mask & (C2PA_PAT_CBOR | C2PA_PAT_JUMB) != 0 {
+        crypto.insert("CBOR / JUMBF (RFC 8949 / ISO 19566-5)".into());
+    }
+    if mask & (C2PA_PAT_TST_TOKENS | C2PA_PAT_RTIMESTAMP | C2PA_PAT_RFC_3161) != 0 {
+        crypto.insert("RFC 3161 Trusted Timestamp".into());
+    }
+}
+
+fn finalize_c2pa_probe(
+    filename: String,
+    detected_format: String,
+    bytes_scanned: usize,
+    scan_capped: bool,
+    sidecar_checked: bool,
+    sidecar_found: bool,
+    sidecar_path: Option<String>,
+    containers: BTreeSet<String>,
+    assertions: BTreeSet<String>,
+    source_types: BTreeSet<String>,
+    crypto: BTreeSet<String>,
+) -> C2paProbeReport {
+    let c2pa_manifest_detected =
+        !containers.is_empty() || !assertions.is_empty() || !source_types.is_empty();
+    let has_mldsa = crypto.iter().any(|c| c.contains("ML-DSA"));
+    let spec_version_hint = if !c2pa_manifest_detected {
+        "none".to_string()
+    } else if has_mldsa || detected_format == "c2pa_v25_extended_format" {
+        "C2PA v2.5 (Oct 2026 — ML-DSA / extended formats)".to_string()
+    } else if matches!(detected_format.as_str(), "html" | "markdown" | "yaml") {
+        "C2PA v2.4+ (Apr/Oct 2026 — HTML/Markdown/YAML)".to_string()
+    } else if assertions.contains("c2pa.actions.v2") || assertions.contains("c2pa.soft-binding") {
+        "C2PA v2.x Content Credentials (JUMBF)".to_string()
+    } else {
+        "C2PA JUMBF / metadata markers detected".to_string()
+    };
+    let provenance_status = if c2pa_manifest_detected {
+        "manifest_markers_present_unverified_trust_list".to_string()
+    } else {
+        "no_provenance_signal_found".to_string()
+    };
+
+    C2paProbeReport {
+        filename,
+        detected_format,
+        bytes_scanned,
+        scan_capped,
+        c2pa_manifest_detected,
+        sidecar_checked,
+        sidecar_found,
+        sidecar_path,
+        spec_version_hint,
+        container_markers: containers.into_iter().collect(),
+        assertions_found: assertions.into_iter().collect(),
+        digital_source_types: source_types.into_iter().collect(),
+        crypto_markers: crypto.into_iter().collect(),
+        provenance_status,
+        asymmetry_notice: C2PA_ASYMMETRY_NOTICE.to_string(),
+        knowledge_baseline_date: AI_FORENSICS_BASELINE_DATE.to_string(),
+        temporal_validity_notice: AI_FORENSICS_TEMPORAL_NOTICE.to_string(),
+    }
+}
+
+/// Pure-Rust, bounded, zero-ReDoS structural probe for C2PA v2.5 Content Credentials across
+/// PNG (`caBX`), JPEG (`APP11`), ISO BMFF (`uuid`/`jumb`), PDF, HTML, Markdown, YAML, and
+/// `.c2pa` sidecar bytes.
+#[must_use]
+pub fn probe_c2pa_provenance(bytes: &[u8], filename: &str) -> C2paProbeReport {
+    let scan_capped = bytes.len() > MAX_C2PA_PROBE_BYTES;
+    let scan = if scan_capped {
+        &bytes[..MAX_C2PA_PROBE_BYTES]
+    } else {
+        bytes
+    };
+    let detected_format = detect_c2pa_asset_format(scan, filename);
+    let mut containers = BTreeSet::new();
+    let mut assertions = BTreeSet::new();
+    let mut source_types = BTreeSet::new();
+    let mut crypto = BTreeSet::new();
+    scan_c2pa_markers_into(
+        scan,
+        detected_format,
+        &mut containers,
+        &mut assertions,
+        &mut source_types,
+        &mut crypto,
+    );
+    finalize_c2pa_probe(
+        filename.to_string(),
+        detected_format.to_string(),
+        scan.len(),
+        scan_capped,
+        false,
+        false,
+        None,
+        containers,
+        assertions,
+        source_types,
+        crypto,
+    )
+}
+
+/// Pure-Rust bounded C2PA v2.5 provenance file probe that inspects both `path` and any adjacent
+/// non-symlink `<path>.c2pa` sidecar manifest.
+pub fn probe_c2pa_file(path: &Path) -> Result<C2paProbeReport> {
+    let raw_str = path.to_string_lossy();
+    if raw_str.contains('\0') || raw_str.chars().any(char::is_control) {
+        return Err(HeyHoError::SecurityViolation(
+            "C2PA probe path contains disallowed NUL or control characters".into(),
         ));
     }
-    if lower.contains("not ") && lower.contains(", but ") {
+    let meta = fs::metadata(path).map_err(|_| {
+        HeyHoError::NotFound(format!("C2PA probe target not found: {}", path.display()))
+    })?;
+    if meta.is_dir() {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "C2PA probe expects a file, not a directory: {}",
+            path.display()
+        )));
+    }
+    if !meta.is_file() {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "C2PA probe refuses non-regular file (FIFO/socket/device): {}",
+            path.display()
+        )));
+    }
+    let canon_target = fs::canonicalize(path)?;
+
+    let mut buf = Vec::new();
+    let file = File::open(&canon_target)?;
+    file.take((MAX_C2PA_PROBE_BYTES as u64) + 1)
+        .read_to_end(&mut buf)?;
+    let scan_capped = buf.len() > MAX_C2PA_PROBE_BYTES;
+    if scan_capped {
+        buf.truncate(MAX_C2PA_PROBE_BYTES);
+    }
+
+    let filename = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("asset")
+        .to_string();
+    let detected_format = detect_c2pa_asset_format(&buf, &filename);
+    let mut containers = BTreeSet::new();
+    let mut assertions = BTreeSet::new();
+    let mut source_types = BTreeSet::new();
+    let mut crypto = BTreeSet::new();
+    scan_c2pa_markers_into(
+        &buf,
+        detected_format,
+        &mut containers,
+        &mut assertions,
+        &mut source_types,
+        &mut crypto,
+    );
+
+    // Check adjacent `<path>.c2pa` sidecar — strictly refusing symlinks and parent-dir escapes
+    let mut sidecar_os = path.as_os_str().to_os_string();
+    sidecar_os.push(".c2pa");
+    let sidecar_candidate = std::path::PathBuf::from(sidecar_os);
+    let mut sidecar_found = false;
+    let mut sidecar_path = None;
+    let mut bytes_scanned = buf.len();
+    if let Ok(smeta) = fs::symlink_metadata(&sidecar_candidate) {
+        if !smeta.file_type().is_symlink() && smeta.file_type().is_file() {
+            let same_parent = match (
+                canon_target.parent(),
+                fs::canonicalize(&sidecar_candidate).ok().and_then(|p| p.parent().map(Path::to_path_buf)),
+            ) {
+                (Some(tp), Some(sp)) => tp == sp.as_path(),
+                _ => false,
+            };
+            if same_parent {
+                let mut sbuf = Vec::new();
+                if let Ok(sf) = File::open(&sidecar_candidate) {
+                    let _ = sf
+                        .take((MAX_C2PA_PROBE_BYTES as u64) + 1)
+                        .read_to_end(&mut sbuf);
+                    if sbuf.len() > MAX_C2PA_PROBE_BYTES {
+                        sbuf.truncate(MAX_C2PA_PROBE_BYTES);
+                    }
+                    bytes_scanned = bytes_scanned.saturating_add(sbuf.len());
+                    sidecar_found = true;
+                    sidecar_path = Some(
+                        sidecar_candidate
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("asset.c2pa")
+                            .to_string(),
+                    );
+                    containers.insert("Adjacent <path>.c2pa sidecar manifest".into());
+                    scan_c2pa_markers_into(
+                        &sbuf,
+                        "c2pa_sidecar",
+                        &mut containers,
+                        &mut assertions,
+                        &mut source_types,
+                        &mut crypto,
+                    );
+                }
+            }
+        }
+    }
+
+    Ok(finalize_c2pa_probe(
+        filename,
+        detected_format.to_string(),
+        bytes_scanned,
+        scan_capped,
+        true,
+        sidecar_found,
+        sidecar_path,
+        containers,
+        assertions,
+        source_types,
+        crypto,
+    ))
+}
+
+/// One invisible Unicode obfuscation character or confusable homoglyph detected in prose.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WatermarkFinding {
+    pub line: usize,
+    pub column: usize,
+    pub codepoint: String,
+    pub kind: String,
+    pub description: String,
+    pub replacement: String,
+    pub context: String,
+}
+
+impl WatermarkFinding {
+    /// Serialises this Unicode obfuscation hygiene finding to [`JsonValue`].
+    #[must_use]
+    pub fn to_json(&self) -> JsonValue {
+        let mut m = BTreeMap::new();
+        m.insert("line".into(), JsonValue::Number(self.line as f64));
+        m.insert("column".into(), JsonValue::Number(self.column as f64));
+        m.insert("codepoint".into(), JsonValue::String(self.codepoint.clone()));
+        m.insert("kind".into(), JsonValue::String(self.kind.clone()));
+        m.insert(
+            "description".into(),
+            JsonValue::String(self.description.clone()),
+        );
+        m.insert(
+            "replacement".into(),
+            JsonValue::String(self.replacement.clone()),
+        );
+        m.insert("context".into(), JsonValue::String(self.context.clone()));
+        JsonValue::Object(m)
+    }
+}
+
+/// One 4-layer forensic, Unicode hygiene, epistemic cruft, or stylometric clarity finding
+/// paired with a concrete CriticMarkup humaniser rewrite.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiSignatureFinding {
+    pub axis: String,
+    pub line: usize,
+    pub excerpt: String,
+    pub detail: String,
+    pub original_span: String,
+    pub suggested_rewrite: String,
+    pub critic_markup: String,
+}
+
+impl AiSignatureFinding {
+    /// Serialises this AI-signature finding to [`JsonValue`].
+    #[must_use]
+    pub fn to_json(&self) -> JsonValue {
+        let mut m = BTreeMap::new();
+        m.insert("axis".into(), JsonValue::String(self.axis.clone()));
+        m.insert("line".into(), JsonValue::Number(self.line as f64));
+        m.insert("excerpt".into(), JsonValue::String(self.excerpt.clone()));
+        m.insert("detail".into(), JsonValue::String(self.detail.clone()));
+        m.insert(
+            "original_span".into(),
+            JsonValue::String(self.original_span.clone()),
+        );
+        m.insert(
+            "suggested_rewrite".into(),
+            JsonValue::String(self.suggested_rewrite.clone()),
+        );
+        m.insert(
+            "critic_markup".into(),
+            JsonValue::String(self.critic_markup.clone()),
+        );
+        JsonValue::Object(m)
+    }
+}
+
+/// Complete deterministic 24-December-2026 4-Layer AI Forensics report from
+/// [`scan_ai_signatures_and_watermarks`].
+#[derive(Clone, Debug)]
+pub struct AiSignatureWatermarkReport {
+    pub knowledge_baseline_date: String,
+    pub temporal_validity_notice: String,
+    pub word_count: usize,
+    pub abstained: bool,
+    pub abstention_reason: Option<String>,
+    pub unicode_obfuscation_hygiene_note: String,
+    pub watermarks: Vec<WatermarkFinding>,
+    pub watermark_count: usize,
+    pub cleaned_text: String,
+    pub sentence_count: usize,
+    pub sentence_length_cv: Option<f64>,
+    pub low_burstiness_flagged: bool,
+    pub rlhf_distinct_lemma_count: usize,
+    pub rlhf_lemmas_found: Vec<String>,
+    pub epistemic_cruft_findings: Vec<AiSignatureFinding>,
+    pub historical_indicators: Vec<AiSignatureFinding>,
+    pub stylometric_score: Option<f64>,
+    pub signature_findings: Vec<AiSignatureFinding>,
+    pub axes_triggered: Vec<String>,
+    pub critic_markup_rewrites: Vec<String>,
+    pub fairness_and_bounds: Vec<String>,
+    pub honest_disclaimer: String,
+}
+
+impl AiSignatureWatermarkReport {
+    /// Serialises the complete 4-layer forensics & Unicode hygiene report to [`JsonValue`].
+    #[must_use]
+    pub fn to_json(&self) -> JsonValue {
+        let mut root = BTreeMap::new();
+        root.insert(
+            "knowledge_baseline_date".into(),
+            JsonValue::String(self.knowledge_baseline_date.clone()),
+        );
+        root.insert(
+            "temporal_validity_notice".into(),
+            JsonValue::String(self.temporal_validity_notice.clone()),
+        );
+        root.insert(
+            "word_count".into(),
+            JsonValue::Number(self.word_count as f64),
+        );
+        root.insert("abstained".into(), JsonValue::Bool(self.abstained));
+        root.insert(
+            "abstention_reason".into(),
+            match &self.abstention_reason {
+                Some(r) => JsonValue::String(r.clone()),
+                None => JsonValue::Null,
+            },
+        );
+        root.insert(
+            "unicode_obfuscation_hygiene_note".into(),
+            JsonValue::String(self.unicode_obfuscation_hygiene_note.clone()),
+        );
+        root.insert(
+            "watermark_count".into(),
+            JsonValue::Number(self.watermark_count as f64),
+        );
+        root.insert(
+            "watermarks".into(),
+            JsonValue::Array(self.watermarks.iter().map(WatermarkFinding::to_json).collect()),
+        );
+        root.insert(
+            "cleaned_text".into(),
+            JsonValue::String(self.cleaned_text.clone()),
+        );
+        root.insert(
+            "sentence_count".into(),
+            JsonValue::Number(self.sentence_count as f64),
+        );
+        root.insert(
+            "sentence_length_cv".into(),
+            match self.sentence_length_cv {
+                Some(cv) => JsonValue::Number(cv),
+                None => JsonValue::Null,
+            },
+        );
+        root.insert(
+            "low_burstiness_flagged".into(),
+            JsonValue::Bool(self.low_burstiness_flagged),
+        );
+        root.insert(
+            "rlhf_distinct_lemma_count".into(),
+            JsonValue::Number(self.rlhf_distinct_lemma_count as f64),
+        );
+        root.insert(
+            "rlhf_lemmas_found".into(),
+            JsonValue::Array(
+                self.rlhf_lemmas_found
+                    .iter()
+                    .map(|l| JsonValue::String(l.clone()))
+                    .collect(),
+            ),
+        );
+        root.insert(
+            "epistemic_cruft_findings".into(),
+            JsonValue::Array(
+                self.epistemic_cruft_findings
+                    .iter()
+                    .map(AiSignatureFinding::to_json)
+                    .collect(),
+            ),
+        );
+        root.insert(
+            "historical_indicators".into(),
+            JsonValue::Array(
+                self.historical_indicators
+                    .iter()
+                    .map(AiSignatureFinding::to_json)
+                    .collect(),
+            ),
+        );
+        root.insert(
+            "stylometric_score".into(),
+            match self.stylometric_score {
+                Some(s) => JsonValue::Number(s),
+                None => JsonValue::Null,
+            },
+        );
+        root.insert(
+            "axes_triggered".into(),
+            JsonValue::Array(
+                self.axes_triggered
+                    .iter()
+                    .map(|a| JsonValue::String(a.clone()))
+                    .collect(),
+            ),
+        );
+        root.insert(
+            "signature_findings".into(),
+            JsonValue::Array(
+                self.signature_findings
+                    .iter()
+                    .map(AiSignatureFinding::to_json)
+                    .collect(),
+            ),
+        );
+        root.insert(
+            "critic_markup_rewrites".into(),
+            JsonValue::Array(
+                self.critic_markup_rewrites
+                    .iter()
+                    .map(|c| JsonValue::String(c.clone()))
+                    .collect(),
+            ),
+        );
+        root.insert(
+            "fairness_and_bounds".into(),
+            JsonValue::Array(
+                self.fairness_and_bounds
+                    .iter()
+                    .map(|f| JsonValue::String(f.clone()))
+                    .collect(),
+            ),
+        );
+        root.insert(
+            "honest_disclaimer".into(),
+            JsonValue::String(self.honest_disclaimer.clone()),
+        );
+        JsonValue::Object(root)
+    }
+
+    /// Renders a concise Markdown report with 24-Dec-2026 baseline, abstention gate,
+    /// Layer 2 myth-busting notice, Layer 3 findings, historical indicators, and Layer 4 bounds.
+    #[must_use]
+    pub fn to_markdown(&self) -> String {
+        let cv_label = self
+            .sentence_length_cv
+            .map(|cv| format!("{cv:.2}"))
+            .unwrap_or_else(|| {
+                if self.abstained {
+                    "abstained (<60 words)".to_string()
+                } else {
+                    "n/a (<4 sentences)".to_string()
+                }
+            });
+        let score_label = self
+            .stylometric_score
+            .map(|s| format!("{s:.3} (clarity/template burden index, NOT AI probability)"))
+            .unwrap_or_else(|| "ABSTAINED (word_count < 60)".to_string());
+        let mut out = format!(
+            "## 4-Layer AI Forensics & Unicode Obfuscation Hygiene Audit\n\n\
+             > **Baseline `{}`**: {}\n>\n> {}\n\n\
+             - **Short-Text Abstention Gate**: `{}` ({} words; min {} words for stylometric scoring)\n\
+             - **Layer 2 (`unicode_obfuscation_hygiene`)**: {} invisible Unicode / confusable homoglyph character(s)\n\
+             - **Layer 2 Note**: {}\n\
+             - **Layer 3 High-Signal Epistemic / Workflow Cruft**: {} finding(s)\n\
+             - **Layer 3 Stylometric Burden Score**: {}\n\
+             - **Sentences Analysed**: {} | **Burstiness CV**: {} | **RLHF Distinct Lemmas**: {} (cluster gate >= 2)\n\
+             - **Triggered Axes**: {}\n\
+             - **Historical Indicators (weight 0.0 / advisory-only)**: {}\n\
+             - **CriticMarkup Humaniser Rewrites**: {}\n",
+            self.knowledge_baseline_date,
+            self.temporal_validity_notice,
+            self.honest_disclaimer,
+            if self.abstained { "ABSTAINED" } else { "ACTIVE" },
+            self.word_count,
+            SHORT_TEXT_ABSTENTION_MIN_WORDS,
+            self.watermark_count,
+            self.unicode_obfuscation_hygiene_note,
+            self.epistemic_cruft_findings.len(),
+            score_label,
+            self.sentence_count,
+            cv_label,
+            self.rlhf_distinct_lemma_count,
+            if self.axes_triggered.is_empty() {
+                "none".to_string()
+            } else {
+                self.axes_triggered.join(", ")
+            },
+            self.historical_indicators.len(),
+            self.critic_markup_rewrites.len(),
+        );
+        if let Some(ref reason) = self.abstention_reason {
+            out.push_str(&format!("\n### Short-Text Abstention Notice\n- {reason}\n"));
+        }
+        if !self.watermarks.is_empty() {
+            out.push_str("\n### Layer 2: Unicode Obfuscation Hygiene (Invisible Characters & Homoglyphs)\n");
+            for w in self.watermarks.iter().take(20) {
+                out.push_str(&format!(
+                    "- Line {}, Col {}: `{}` ({}) — {}\n",
+                    w.line, w.column, w.codepoint, w.kind, w.description
+                ));
+            }
+        }
+        if !self.epistemic_cruft_findings.is_empty() {
+            out.push_str("\n### Layer 3 (High-Signal): Epistemic & Workflow Cruft\n");
+            for f in self.epistemic_cruft_findings.iter().take(20) {
+                out.push_str(&format!(
+                    "- Line {} [{}]: {} -> `{}`\n",
+                    f.line, f.axis, f.detail, f.critic_markup
+                ));
+            }
+        }
+        if !self.signature_findings.is_empty() {
+            out.push_str("\n### Layer 3: Weighted Findings & Paired CriticMarkup Rewrites\n");
+            for f in self.signature_findings.iter().take(25) {
+                out.push_str(&format!(
+                    "- Line {} [{}]: {} -> `{}`\n",
+                    f.line, f.axis, f.detail, f.critic_markup
+                ));
+            }
+        }
+        if !self.historical_indicators.is_empty() {
+            out.push_str("\n### Advisory Historical Indicators (Weight 0.0 — Not Scored)\n");
+            for h in &self.historical_indicators {
+                out.push_str(&format!("- Line {} [{}]: {}\n", h.line, h.axis, h.detail));
+            }
+        }
+        if !self.fairness_and_bounds.is_empty() {
+            out.push_str("\n### Layer 4: Fairness, Provenance Asymmetries & Mathematical Bounds\n");
+            for b in &self.fairness_and_bounds {
+                out.push_str(&format!("- {b}\n"));
+            }
+        }
+        out
+    }
+}
+
+fn invisible_watermark_info(ch: char) -> Option<(&'static str, &'static str, &'static str, &'static str)> {
+    match ch {
+        '\u{200B}' => Some(("U+200B", "zero_width_space", "Zero-Width Space (ZWSP)", "")),
+        '\u{200C}' => Some((
+            "U+200C",
+            "zero_width_non_joiner",
+            "Zero-Width Non-Joiner (ZWNJ)",
+            "",
+        )),
+        '\u{200D}' => Some(("U+200D", "zero_width_joiner", "Zero-Width Joiner (ZWJ)", "")),
+        '\u{2060}' => Some(("U+2060", "word_joiner", "Word Joiner (WJ)", "")),
+        '\u{00AD}' => Some(("U+00AD", "soft_hyphen", "Soft Hyphen (SHY)", "")),
+        '\u{202F}' => Some((
+            "U+202F",
+            "narrow_no_break_space",
+            "Narrow No-Break Space (NNBSP)",
+            " ",
+        )),
+        '\u{FEFF}' => Some((
+            "U+FEFF",
+            "stray_bom",
+            "Stray Byte Order Mark / ZWNBSP (BOM)",
+            "",
+        )),
+        _ => None,
+    }
+}
+
+fn confusable_homoglyph_to_latin(ch: char) -> Option<(char, &'static str)> {
+    match ch {
+        // Cyrillic lowercase lookalikes
+        '\u{0430}' => Some(('a', "Cyrillic")),
+        '\u{0435}' => Some(('e', "Cyrillic")),
+        '\u{043E}' => Some(('o', "Cyrillic")),
+        '\u{0440}' => Some(('p', "Cyrillic")),
+        '\u{0441}' => Some(('c', "Cyrillic")),
+        '\u{0443}' => Some(('y', "Cyrillic")),
+        '\u{0445}' => Some(('x', "Cyrillic")),
+        '\u{0456}' => Some(('i', "Cyrillic")),
+        '\u{0455}' => Some(('s', "Cyrillic")),
+        '\u{0458}' => Some(('j', "Cyrillic")),
+        // Cyrillic uppercase lookalikes
+        '\u{0410}' => Some(('A', "Cyrillic")),
+        '\u{0412}' => Some(('B', "Cyrillic")),
+        '\u{0415}' => Some(('E', "Cyrillic")),
+        '\u{041A}' => Some(('K', "Cyrillic")),
+        '\u{041C}' => Some(('M', "Cyrillic")),
+        '\u{041D}' => Some(('H', "Cyrillic")),
+        '\u{041E}' => Some(('O', "Cyrillic")),
+        '\u{0420}' => Some(('P', "Cyrillic")),
+        '\u{0421}' => Some(('C', "Cyrillic")),
+        '\u{0422}' => Some(('T', "Cyrillic")),
+        '\u{0425}' => Some(('X', "Cyrillic")),
+        '\u{0406}' => Some(('I', "Cyrillic")),
+        '\u{0405}' => Some(('S', "Cyrillic")),
+        '\u{0408}' => Some(('J', "Cyrillic")),
+        // Greek lookalikes when embedded inside Latin words
+        '\u{0391}' => Some(('A', "Greek")),
+        '\u{0392}' => Some(('B', "Greek")),
+        '\u{0395}' => Some(('E', "Greek")),
+        '\u{0396}' => Some(('Z', "Greek")),
+        '\u{0397}' => Some(('H', "Greek")),
+        '\u{0399}' => Some(('I', "Greek")),
+        '\u{039A}' => Some(('K', "Greek")),
+        '\u{039C}' => Some(('M', "Greek")),
+        '\u{039D}' => Some(('N', "Greek")),
+        '\u{039F}' => Some(('O', "Greek")),
+        '\u{03A1}' => Some(('P', "Greek")),
+        '\u{03A4}' => Some(('T', "Greek")),
+        '\u{03A7}' => Some(('X', "Greek")),
+        '\u{03BF}' => Some(('o', "Greek")),
+        '\u{03BD}' => Some(('v', "Greek")),
+        '\u{03B1}' => Some(('a', "Greek")),
+        _ => None,
+    }
+}
+
+fn match_case_replacement(original: &str, replacement: &str) -> String {
+    if original
+        .chars()
+        .all(|c| !c.is_alphabetic() || c.is_ascii_uppercase())
+        && original.chars().any(|c| c.is_ascii_uppercase())
+    {
+        return replacement.to_ascii_uppercase();
+    }
+    if original
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_uppercase())
+    {
+        let mut chs = replacement.chars();
+        match chs.next() {
+            Some(first) => format!("{}{}", first.to_ascii_uppercase(), chs.as_str()),
+            None => String::new(),
+        }
+    } else {
+        replacement.to_string()
+    }
+}
+
+fn split_sentences_with_line_numbers(text: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut start_line = 1usize;
+    let mut cur_line = 1usize;
+    let chars: Vec<char> = text.chars().collect();
+
+    for (i, &ch) in chars.iter().enumerate() {
+        if ch == '\n' {
+            // Blank line closes paragraph sentence cleanly
+            let prev_nl = i > 0 && chars[i - 1] == '\n';
+            if prev_nl {
+                let t = cur.trim().to_string();
+                if !t.is_empty() {
+                    out.push((start_line, t));
+                    cur.clear();
+                }
+            } else {
+                cur.push(' ');
+            }
+            cur_line += 1;
+            continue;
+        }
+        if cur.trim().is_empty() && !ch.is_whitespace() {
+            start_line = cur_line;
+        }
+        cur.push(ch);
+        let is_term = matches!(ch, '.' | '!' | '?');
+        let next_is_boundary = chars
+            .get(i + 1)
+            .map(|c| c.is_whitespace())
+            .unwrap_or(true);
+        if is_term && next_is_boundary {
+            let trimmed = cur.trim();
+            let last_tok = trimmed.split_whitespace().last().unwrap_or("");
+            let is_num_list = last_tok
+                .strip_suffix('.')
+                .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+            let is_abbrev = is_num_list
+                || matches!(
+                    last_tok,
+                    "e.g." | "i.e." | "al." | "Dr." | "Prof." | "Mr." | "Mrs." | "Ms." | "vs."
+                        | "Eq." | "Tab." | "Fig." | "Ref." | "No."
+                );
+            if !is_abbrev && !trimmed.is_empty() {
+                out.push((start_line, trimmed.to_string()));
+                cur.clear();
+            }
+        }
+    }
+    let tail = cur.trim().to_string();
+    if !tail.is_empty() {
+        out.push((start_line, tail));
+    }
+    out
+}
+
+fn find_whole_word_ascii(haystack_lower: &str, needle_lower: &str, from: usize) -> Option<usize> {
+    let mut start = from;
+    while start < haystack_lower.len() {
+        let rel = haystack_lower[start..].find(needle_lower)?;
+        let pos = start + rel;
+        let end = pos + needle_lower.len();
+        let before_ok = haystack_lower[..pos]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric());
+        let after_ok = haystack_lower[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric());
+        if before_ok && after_ok {
+            return Some(pos);
+        }
+        let step = haystack_lower[pos..]
+            .chars()
+            .next()
+            .map_or(1, char::len_utf8);
+        start = pos + step;
+    }
+    None
+}
+
+fn capitalize_first_ascii(s: &str) -> String {
+    let mut chs = s.chars();
+    match chs.next() {
+        Some(c) => format!("{}{}", c.to_ascii_uppercase(), chs.as_str()),
+        None => String::new(),
+    }
+}
+
+fn push_signature_finding(
+    findings: &mut Vec<AiSignatureFinding>,
+    axes_seen: &mut BTreeSet<String>,
+    axis: &str,
+    line: usize,
+    excerpt: String,
+    detail: String,
+    original_span: String,
+    suggested_rewrite: String,
+) {
+    let critic_markup = format!("{{--{original_span}--}}{{++{suggested_rewrite}++}}");
+    axes_seen.insert(axis.to_string());
+    findings.push(AiSignatureFinding {
+        axis: axis.to_string(),
+        line,
+        excerpt,
+        detail,
+        original_span,
+        suggested_rewrite,
+        critic_markup,
+    });
+}
+
+fn layer4_fairness_and_bounds() -> Vec<String> {
+    vec![
+        "Provenance Asymmetry #1: Absence of a C2PA manifest or active watermark NEVER proves human origin (platforms routinely strip manifests; local/open-weight models carry no mark).".into(),
+        "Provenance Asymmetry #2: Presence of a statistical text watermark indicates model processing (including proofreading, translation, or summarising), NOT sole AI authorship.".into(),
+        "Provenance Asymmetry #3: Production text watermarks (Google Gemini SynthID-Text, Anthropic Claude global watermark, OpenAI textGrain) are cryptographically key-gated and unreadable by third-party passive detectors.".into(),
+        "EFL/ESL, Neurodivergent & Formal-Prose Disparity (Liang et al., Patterns 2023): Passive text detectors impose structurally higher false-positive rates on non-native English learners, neurodivergent authors, formal technical/legal prose, and memorized historical classics (e.g. Declaration of Independence 97.93% on ZeroGPT).".into(),
+        "Mathematical Bounds — Garland (Mar 2026, arXiv:2603.20254): Under an individual FPR cap alpha_0, text-only detection power is bounded by beta(phi) <= alpha_0 + delta* (where delta* is TV distance to the nearest human writer). Sadasivan et al. (TMLR 2025): single-sample AUROC <= 1/2 + TV(M, H) - TV(M, H)^2 / 2; Chakraborty et al. (ICML 2024): required length grows quadratically as distributions converge.".into(),
+        "Base Rate Fallacy (Jisc 2025 & Dec 2026 Repeat-Flag Audit): Even a 1% FPR across 480,000 institutional submissions generates 4,800 false flags/year, and 97.8% of repeat false flags cluster on the same 12% of predictable honest writers.".into(),
+    ]
+}
+
+fn rlhf_excess_lemma(word: &str) -> Option<(&'static str, &'static str)> {
+    match word {
+        "delve" => Some(("delve", "examine")),
+        "delves" => Some(("delve", "examines")),
+        "delving" => Some(("delve", "examining")),
+        "delved" => Some(("delve", "examined")),
+        "underscore" => Some(("underscore", "confirm")),
+        "underscores" => Some(("underscore", "confirms")),
+        "underscoring" => Some(("underscore", "confirming")),
+        "underscored" => Some(("underscore", "confirmed")),
+        "showcase" => Some(("showcase", "present")),
+        "showcases" => Some(("showcase", "presents")),
+        "showcasing" => Some(("showcase", "presenting")),
+        "showcased" => Some(("showcase", "presented")),
+        "tapestry" => Some(("tapestry", "structure")),
+        "pivotal" => Some(("pivotal", "central")),
+        "meticulous" => Some(("meticulous", "careful")),
+        "meticulously" => Some(("meticulous", "carefully")),
+        "intricate" => Some(("intricate", "complex")),
+        "intricately" => Some(("intricate", "intricately")),
+        "commendable" => Some(("commendable", "notable")),
+        "multifaceted" => Some(("multifaceted", "varied")),
+        "testament" => Some(("testament", "evidence")),
+        "foster" => Some(("foster", "support")),
+        "fosters" => Some(("foster", "supports")),
+        "fostering" => Some(("foster", "supporting")),
+        "fostered" => Some(("foster", "supported")),
+        "landscape" => Some(("landscape", "field")),
+        "realm" => Some(("realm", "domain")),
+        "embark" => Some(("embark", "begin")),
+        "embarks" => Some(("embark", "begins")),
+        "embarking" => Some(("embark", "beginning")),
+        "embarked" => Some(("embark", "begun")),
+        "seamless" => Some(("seamless", "direct")),
+        "seamlessly" => Some(("seamless", "directly")),
+        "paramount" => Some(("paramount", "essential")),
+        "groundbreaking" => Some(("groundbreaking", "novel")),
+        "beacon" => Some(("beacon", "example")),
+        "crucial" => Some(("crucial", "key")),
+        "bolster" => Some(("bolster", "strengthen")),
+        "bolsters" => Some(("bolster", "strengthens")),
+        "bolstering" => Some(("bolster", "strengthening")),
+        "bolstered" => Some(("bolster", "strengthened")),
+        "nuanced" => Some(("nuanced", "detailed")),
+        "vibrant" => Some(("vibrant", "active")),
+        _ => None,
+    }
+}
+
+fn scan_epistemic_workflow_cruft(cleaned_lines: &[String]) -> Vec<AiSignatureFinding> {
+    let mut findings = Vec::new();
+    let mut dummy_axes = BTreeSet::new();
+
+    const LEAKED_URL_PATTERNS: &[(&str, &str)] = &[
+        (
+            "ppl-ai-file-upload",
+            "Leaked Perplexity S3 upload URL artefact ('ppl-ai-file-upload'); replace with primary verified source URL.",
+        ),
+        (
+            "oaiusercontent",
+            "Leaked ChatGPT/OpenAI temporary asset URL ('oaiusercontent'); replace with archived local or primary citation.",
+        ),
+        (
+            "chatgpt.com/share",
+            "Leaked chatbot share link ('chatgpt.com/share'); verify primary scholarly record.",
+        ),
+        (
+            "claude.ai/chat",
+            "Leaked chatbot session link ('claude.ai/chat'); verify primary scholarly record.",
+        ),
+    ];
+
+    const ASSISTANT_PREAMBLES: &[&str] = &[
+        "as an ai language model",
+        "as a large language model",
+        "certainly! here is",
+        "sure! here is",
+        "here is a revised version",
+        "here's a revised version",
+        "i'd be happy to help",
+        "i hope this helps",
+        "let me know if you'd like",
+        "ignore previous instructions",
+        "my knowledge cutoff",
+    ];
+
+    const ORPHAN_STUBS: &[&str] = &[
+        "[citation needed]",
+        "turn0search",
+        "oaicite",
+        ":contentreference[",
+        "†source】",
+        "[@todo]",
+        "[insert citation]",
+        "[ref needed]",
+    ];
+
+    for (idx, line) in cleaned_lines.iter().enumerate() {
+        let line_no = idx + 1;
+        let lower = line.to_ascii_lowercase();
+
+        for &(pat, msg) in LEAKED_URL_PATTERNS {
+            if let Some(pos) = lower.find(pat) {
+                let end = (pos + pat.len()).min(line.len());
+                let orig = line[pos..end].to_string();
+                push_signature_finding(
+                    &mut findings,
+                    &mut dummy_axes,
+                    "epistemic_workflow_cruft",
+                    line_no,
+                    line.chars().take(90).collect(),
+                    format!("Layer 3 High-Signal Workflow Cruft (line {line_no}): {msg}"),
+                    orig,
+                    "[VERIFY_PRIMARY_SOURCE]".into(),
+                );
+            }
+        }
+
+        for &preamble in ASSISTANT_PREAMBLES {
+            if let Some(pos) = lower.find(preamble) {
+                let orig = line[pos..pos + preamble.len()].to_string();
+                push_signature_finding(
+                    &mut findings,
+                    &mut dummy_axes,
+                    "epistemic_workflow_cruft",
+                    line_no,
+                    line.chars().take(90).collect(),
+                    format!(
+                        "Layer 3 High-Signal Leaked Assistant Preamble ('{orig}') on line {line_no}; remove conversational residue."
+                    ),
+                    orig,
+                    String::new(),
+                );
+                break;
+            }
+        }
+
+        for &stub in ORPHAN_STUBS {
+            if let Some(pos) = lower.find(stub) {
+                let end = (pos + stub.len()).min(line.len());
+                let orig = line[pos..end].to_string();
+                push_signature_finding(
+                    &mut findings,
+                    &mut dummy_axes,
+                    "epistemic_workflow_cruft",
+                    line_no,
+                    line.chars().take(90).collect(),
+                    format!(
+                        "Layer 3 High-Signal Orphaned Citation / Tool Stub ('{orig}') on line {line_no}; verify against primary records."
+                    ),
+                    orig,
+                    "[VERIFY_CITATION]".into(),
+                );
+                break;
+            }
+        }
+
+        // Malformed / placeholder DOI verification (Zhao et al., May 2026, arXiv:2605.07723:
+        // 146,932 hallucinated citations in 2025 across 2.5M papers).
+        // Hoist `line_has_doi` outside the loop so 50 KB `"10.10.10..."` payloads stay strictly O(N).
+        let line_has_doi = lower.contains("doi");
+        let mut search_from = 0usize;
+        while let Some(rel) = lower[search_from..].find("10.") {
+            let pos = search_from + rel;
+            let prev_ok = pos == 0
+                || matches!(
+                    lower.as_bytes()[pos - 1],
+                    b' ' | b'\t' | b'/' | b':' | b'(' | b'[' | b'{' | b'"' | b'\''
+                );
+            let context_has_doi = line_has_doi
+                || lower[..pos].ends_with("doi.org/")
+                || lower[..pos].ends_with("doi:")
+                || lower[..pos].ends_with("doi: ");
+            if prev_ok && context_has_doi {
+                let tail = &line[pos..];
+                let token: String = tail
+                    .chars()
+                    .take_while(|c| !c.is_whitespace() && !matches!(c, ')' | ']' | '}' | '"' | '\'' | ',' | ';'))
+                    .collect();
+                let tok_lower = token.to_ascii_lowercase();
+                let after_10 = tok_lower.strip_prefix("10.").unwrap_or("");
+                let (reg, suffix_opt) = match after_10.split_once('/') {
+                    Some((r, s)) => (r, Some(s)),
+                    None => (after_10, None),
+                };
+                let is_placeholder = matches!(reg, "1234" | "0000" | "9999" | "xxxx" | "abcd")
+                    || suffix_opt.is_some_and(|s| {
+                        s.is_empty()
+                            || s.contains("xxxx")
+                            || s.contains("placeholder")
+                            || s.contains("fake")
+                            || s.contains("todo")
+                            || s.len() < 3
+                    })
+                    || (suffix_opt.is_some()
+                        && (reg.len() < 4 || !reg.chars().all(|c| c.is_ascii_digit())));
+                let is_truncated = suffix_opt.is_none()
+                    && (lower[..pos].ends_with("doi.org/") || lower[..pos].ends_with("doi:") || lower[..pos].ends_with("doi: "));
+                if is_placeholder || is_truncated {
+                    push_signature_finding(
+                        &mut findings,
+                        &mut dummy_axes,
+                        "epistemic_workflow_cruft",
+                        line_no,
+                        line.chars().take(90).collect(),
+                        format!(
+                            "Layer 3 High-Signal Malformed/Placeholder DOI ('{token}') on line {line_no} — verify against Crossref/DOI primary record (Zhao et al., May 2026, arXiv:2605.07723: 146,932 hallucinated citations in 2025)."
+                        ),
+                        token,
+                        "[VERIFY_DOI]".into(),
+                    );
+                    break;
+                }
+            }
+            search_from = pos + 3;
+        }
+    }
+
+    findings
+}
+
+fn scan_historical_em_dashes(cleaned_lines: &[String]) -> Vec<AiSignatureFinding> {
+    let total_em_dashes: usize = cleaned_lines
+        .iter()
+        .map(|l| l.matches('—').count() + l.matches(" -- ").count())
+        .sum();
+    if total_em_dashes == 0 {
+        return Vec::new();
+    }
+    let first_line = cleaned_lines
+        .iter()
+        .position(|l| l.contains('—') || l.contains(" -- "))
+        .map(|i| i + 1)
+        .unwrap_or(1);
+    let excerpt = cleaned_lines
+        .get(first_line.saturating_sub(1))
+        .map(|l| l.chars().take(80).collect())
+        .unwrap_or_default();
+    vec![AiSignatureFinding {
+        axis: "historical_indicator_em_dash".to_string(),
+        line: first_line,
+        excerpt,
+        detail: format!(
+            "Historical Indicator (2022–Sep 2026, weight 0.0 / advisory-only): Detected {total_em_dashes} em-dash occurrence(s). Per Wikipedia Nov 2026 Historical Indicators and the Nov 2026 avoid-ai-writing audit (13.5% human paragraphs vs 1.3% LLM paragraphs), isolated em-dashes are NOT scored as an AI signal."
+        ),
+        original_span: String::new(),
+        suggested_rewrite: String::new(),
+        critic_markup: String::new(),
+    }]
+}
+
+/// Strips Markdown fenced code blocks (```` ```...``` ````) and HTML comments (`<!-- ... -->`)
+/// in strictly O(N) time so hidden comment padding or code listings cannot bypass the `<60`-word
+/// short-text abstention gate or distort prose stylometrics.
+fn strip_non_prose_for_forensics(text: &str) -> String {
+    let mut without_fences = String::with_capacity(text.len());
+    let mut in_fence = false;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            without_fences.push('\n');
+            continue;
+        }
+        if !in_fence {
+            without_fences.push_str(line);
+        }
+        without_fences.push('\n');
+    }
+
+    // Strip HTML comments `<!-- ... -->` linearly
+    let mut out = String::with_capacity(without_fences.len());
+    let mut pos = 0usize;
+    while pos < without_fences.len() {
+        if let Some(rel) = without_fences[pos..].find("<!--") {
+            let start = pos + rel;
+            out.push_str(&without_fences[pos..start]);
+            if let Some(end_rel) = without_fences[start + 4..].find("-->") {
+                pos = start + 4 + end_rel + 3;
+                out.push(' ');
+            } else {
+                // Unclosed HTML comment: drop remainder from prose word count
+                break;
+            }
+        } else {
+            out.push_str(&without_fences[pos..]);
+            break;
+        }
+    }
+    out
+}
+
+/// Deterministic, strictly O(N) pure-Rust 24-December-2026 4-Layer AI Forensics scanner:
+/// - Enforces the mandatory Short-Text Abstention Gate (`word_count < 60` -> `abstained: true`),
+/// - Separates Layer 2 `unicode_obfuscation_hygiene` from key-gated statistical text watermarks
+///   (Google Gemini SynthID-Text, Anthropic Claude global watermark, OpenAI textGrain),
+/// - Prioritises Layer 3 high-signal epistemic/workflow cruft & malformed DOIs (always active),
+/// - Gates RLHF excess words strictly on clusters (`>= 2` distinct Kobak 2025 / Juzek & Ward 2025
+///   lemmas; never flagging a single isolated word like `delve` or `crucial`),
+/// - Demotes isolated em-dashes to Historical Indicator (2022–Sep 2026, weight 0.0 / advisory-only),
+/// - Emits Layer 4 fairness & mathematical bounds (Garland Mar 2026, Sadasivan TMLR 2025,
+///   Chakraborty ICML 2024, Jisc 2025 base rate fallacy).
+#[must_use]
+pub fn scan_ai_signatures_and_watermarks(text: &str) -> AiSignatureWatermarkReport {
+    let mut watermarks: Vec<WatermarkFinding> = Vec::new();
+    let mut signature_findings: Vec<AiSignatureFinding> = Vec::new();
+    let mut axes_seen: BTreeSet<String> = BTreeSet::new();
+
+    // -------------------------------------------------------------------------
+    // Layer 2: Unicode Obfuscation Hygiene (ALWAYS RUNS — even on <60 words)
+    // -------------------------------------------------------------------------
+    let normalized_newlines = text.replace("\r\n", "\n");
+    let trailing_newline = normalized_newlines.ends_with('\n');
+    let raw_lines: Vec<&str> = normalized_newlines.lines().collect();
+    let mut cleaned_lines: Vec<String> = Vec::with_capacity(raw_lines.len());
+
+    for (line_idx, raw_line) in raw_lines.iter().enumerate() {
+        let line_no = line_idx + 1;
+        let mut line_had_watermark = false;
+        let mut pass1: Vec<(char, usize)> = Vec::with_capacity(raw_line.len());
+
+        for (char_idx, ch) in raw_line.chars().enumerate() {
+            let col = char_idx + 1;
+            if let Some((cp, kind, desc, repl)) = invisible_watermark_info(ch) {
+                line_had_watermark = true;
+                watermarks.push(WatermarkFinding {
+                    line: line_no,
+                    column: col,
+                    codepoint: cp.to_string(),
+                    kind: kind.to_string(),
+                    description: desc.to_string(),
+                    replacement: repl.to_string(),
+                    context: raw_line.chars().take(60).collect(),
+                });
+                for rc in repl.chars() {
+                    pass1.push((rc, col));
+                }
+            } else {
+                pass1.push((ch, col));
+            }
+        }
+
+        // Second linear pass on `pass1`: detect Cyrillic/Greek confusable homoglyphs ONLY when
+        // embedded inside mixed-script Latin tokens (preserving legitimate Cyrillic/Greek text).
+        let mut cleaned_line = String::with_capacity(raw_line.len());
+        let mut i = 0usize;
+        while i < pass1.len() {
+            if pass1[i].0.is_alphabetic() {
+                let start = i;
+                let mut has_ascii_latin = false;
+                let mut has_confusable = false;
+                while i < pass1.len() && pass1[i].0.is_alphabetic() {
+                    let c = pass1[i].0;
+                    if c.is_ascii_alphabetic() {
+                        has_ascii_latin = true;
+                    } else if confusable_homoglyph_to_latin(c).is_some() {
+                        has_confusable = true;
+                    }
+                    i += 1;
+                }
+                if has_ascii_latin && has_confusable {
+                    let raw_word: String = pass1[start..i].iter().map(|(c, _)| *c).collect();
+                    let mut fixed_word = String::with_capacity(raw_word.len());
+                    for &(c, orig_col) in &pass1[start..i] {
+                        if let Some((latin_ch, script)) = confusable_homoglyph_to_latin(c) {
+                            line_had_watermark = true;
+                            watermarks.push(WatermarkFinding {
+                                line: line_no,
+                                column: orig_col,
+                                codepoint: format!("U+{:04X}", c as u32),
+                                kind: "confusable_homoglyph".to_string(),
+                                description: format!(
+                                    "{script} confusable homoglyph '{c}' inside Latin word '{raw_word}' (expected '{latin_ch}')"
+                                ),
+                                replacement: latin_ch.to_string(),
+                                context: raw_word.clone(),
+                            });
+                            fixed_word.push(latin_ch);
+                        } else {
+                            fixed_word.push(c);
+                        }
+                    }
+                    cleaned_line.push_str(&fixed_word);
+                } else {
+                    for &(c, _) in &pass1[start..i] {
+                        cleaned_line.push(c);
+                    }
+                }
+            } else {
+                cleaned_line.push(pass1[i].0);
+                i += 1;
+            }
+        }
+
+        if line_had_watermark && *raw_line != cleaned_line {
+            push_signature_finding(
+                &mut signature_findings,
+                &mut axes_seen,
+                "unicode_obfuscation_hygiene",
+                line_no,
+                cleaned_line.chars().take(80).collect(),
+                format!(
+                    "Layer 2 Unicode obfuscation / confusable homoglyph cleaned on line {line_no} (strictly unicode_obfuscation_hygiene; not a key-gated statistical watermark)."
+                ),
+                (*raw_line).to_string(),
+                cleaned_line.clone(),
+            );
+        }
+        cleaned_lines.push(cleaned_line);
+    }
+
+    let mut cleaned_text = cleaned_lines.join("\n");
+    if trailing_newline {
+        cleaned_text.push('\n');
+    }
+
+    // -------------------------------------------------------------------------
+    // Layer 3a: High-Signal Epistemic & Workflow Cruft (ALWAYS RUNS)
+    // -------------------------------------------------------------------------
+    let epistemic_cruft_findings = scan_epistemic_workflow_cruft(&cleaned_lines);
+    for ef in &epistemic_cruft_findings {
+        axes_seen.insert(ef.axis.clone());
+        signature_findings.push(ef.clone());
+    }
+
+    // Advisory-only Historical Indicator (2022-Sep 2026, weight 0.0) for isolated em-dashes
+    let historical_indicators = scan_historical_em_dashes(&cleaned_lines);
+
+    // Count cleaned PROSE words & sentences (stripping fenced code blocks & HTML comments
+    // so hidden comment/code padding cannot bypass the <60-word Short-Text Abstention Gate)
+    let prose_only = strip_non_prose_for_forensics(&cleaned_text);
+    let all_words = extract_lower_words(&prose_only);
+    let word_count = all_words.len();
+    let sentences = split_sentences_with_line_numbers(&prose_only);
+    let sentence_count = sentences.len();
+
+    // Count distinct RLHF lemmas (for transparency even before cluster gate)
+    let mut rlhf_lemma_hits: BTreeMap<&'static str, Vec<(usize, String, String)>> = BTreeMap::new();
+    for (line_idx, line) in cleaned_lines.iter().enumerate() {
+        let line_no = line_idx + 1;
+        let lower_line = line.to_ascii_lowercase();
+        let is_landscape_directive = lower_line.contains("\\begin{landscape}")
+            || lower_line.contains("\\end{landscape}")
+            || lower_line.contains("section:landscape");
+        let bytes = lower_line.as_bytes();
+        let mut pos = 0usize;
+        let mut seen_on_line: HashSet<&'static str> = HashSet::new();
+        while pos < bytes.len() {
+            if bytes[pos].is_ascii_alphabetic() {
+                let start = pos;
+                while pos < bytes.len() && bytes[pos].is_ascii_alphabetic() {
+                    pos += 1;
+                }
+                let word = &lower_line[start..pos];
+                if word == "landscape" && is_landscape_directive {
+                    continue;
+                }
+                if let Some((lemma, repl)) = rlhf_excess_lemma(word) {
+                    if seen_on_line.insert(lemma) {
+                        let orig = line[start..pos].to_string();
+                        let sugg = match_case_replacement(&orig, repl);
+                        rlhf_lemma_hits
+                            .entry(lemma)
+                            .or_default()
+                            .push((line_no, orig, sugg));
+                    }
+                }
+            } else {
+                pos += 1;
+            }
+        }
+    }
+    let rlhf_distinct_lemma_count = rlhf_lemma_hits.len();
+    let rlhf_lemmas_found: Vec<String> = rlhf_lemma_hits.keys().map(|k| (*k).to_string()).collect();
+
+    // -------------------------------------------------------------------------
+    // Mandatory Short-Text Abstention Gate (word_count < 60)
+    // Citing Sadasivan TMLR 2025, Chakraborty ICML 2024, UChicago BFI Aug 2025
+    // -------------------------------------------------------------------------
+    let abstained = word_count < SHORT_TEXT_ABSTENTION_MIN_WORDS;
+    let abstention_reason = if abstained {
+        Some(format!(
+            "Short-Text Abstention Gate triggered ({word_count} words < {SHORT_TEXT_ABSTENTION_MIN_WORDS} minimum): stylometric score skipped because short-passage detection destabilises across models (Sadasivan et al., TMLR 2025; Chakraborty et al., ICML 2024; UChicago BFI, Aug 2025). Layer 2 Unicode/homoglyph hygiene and Layer 3 high-signal epistemic/workflow cruft checks still ran."
+        ))
+    } else {
+        None
+    };
+
+    let mut sentence_length_cv = None;
+    let mut low_burstiness_flagged = false;
+    let mut weighted_signal_points = 0.0f64;
+
+    if !abstained {
+        // ---------------------------------------------------------------------
+        // Layer 3b: RLHF Excess-Word CLUSTERS (>= 2 distinct lemmas ONLY)
+        // NEVER flag a single isolated word like `delve` or `crucial`
+        // (Russell et al., ACL 2025: 31% expert FP rate on single buzzwords!)
+        // ---------------------------------------------------------------------
+        if rlhf_distinct_lemma_count >= 2 {
+            weighted_signal_points += (rlhf_distinct_lemma_count as f64 * 0.14).min(0.42);
+            for (lemma, hits) in &rlhf_lemma_hits {
+                for (line_no, orig, sugg) in hits.iter().take(2) {
+                    push_signature_finding(
+                        &mut signature_findings,
+                        &mut axes_seen,
+                        "rlhf_excess_cluster",
+                        *line_no,
+                        orig.clone(),
+                        format!(
+                            "RLHF excess-vocabulary cluster ({rlhf_distinct_lemma_count} distinct Kobak 2025 / Juzek & Ward 2025 lemmas; lemma '{lemma}' on line {line_no})."
+                        ),
+                        orig.clone(),
+                        sugg.clone(),
+                    );
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Layer 3c: Low Sentence-Length Burstiness & Grammatical Compression /
+        //           Register Flattening (Dentella et al., Aug 2025, arXiv:2508.16385)
+        // ---------------------------------------------------------------------
+        let substantial_sentences: Vec<(usize, &str, usize)> = sentences
+            .iter()
+            .map(|(ln, s)| (*ln, s.as_str(), extract_lower_words(s).len()))
+            .filter(|(_, _, wc)| *wc >= 3)
+            .collect();
+
+        if substantial_sentences.len() >= 4 {
+            let n = substantial_sentences.len() as f64;
+            let mean = substantial_sentences
+                .iter()
+                .map(|(_, _, w)| *w as f64)
+                .sum::<f64>()
+                / n;
+            if mean > 0.0 {
+                let var = substantial_sentences
+                    .iter()
+                    .map(|(_, _, w)| {
+                        let d = *w as f64 - mean;
+                        d * d
+                    })
+                    .sum::<f64>()
+                    / n;
+                let cv = var.sqrt() / mean;
+                let cv_rounded = (cv * 1000.0).round() / 1000.0;
+                sentence_length_cv = Some(cv_rounded);
+                if cv < 0.25 {
+                    low_burstiness_flagged = true;
+                    weighted_signal_points += 0.18;
+                    if let Some(&(ln, target_sent, wc)) =
+                        substantial_sentences.iter().max_by_key(|(_, _, w)| *w)
+                    {
+                        let lower_s = target_sent.to_ascii_lowercase();
+                        let varied = if let Some(split_pos) =
+                            [", and ", ", while ", ", which ", "; "]
+                                .iter()
+                                .filter_map(|&sep| lower_s.find(sep).map(|p| (p, sep.len())))
+                                .next()
+                        {
+                            let left = target_sent[..split_pos.0].trim_end();
+                            let right = capitalize_first_ascii(
+                                target_sent[split_pos.0 + split_pos.1..].trim_start(),
+                            );
+                            format!("{left}. {right}")
+                        } else {
+                            let toks: Vec<&str> = target_sent.split_whitespace().collect();
+                            let mid = (toks.len() / 2).max(2);
+                            let left = toks[..mid].join(" ").trim_end_matches(',').to_string();
+                            let right = capitalize_first_ascii(&toks[mid..].join(" "));
+                            format!("{left}. {right}")
+                        };
+                        push_signature_finding(
+                            &mut signature_findings,
+                            &mut axes_seen,
+                            "low_burstiness",
+                            ln,
+                            target_sent.chars().take(80).collect(),
+                            format!(
+                                "Low sentence-length burstiness (CV = {cv:.2} < 0.25 across {} sentences; mean {mean:.1} words, longest {wc} words).",
+                                substantial_sentences.len()
+                            ),
+                            target_sent.to_string(),
+                            varied,
+                        );
+                    }
+                }
+            }
+        }
+
+        // Grammatical compression & register flattening (Dentella Aug 2025):
+        // high nominalisation density + dense phrasal "and" coordination
+        let nom_count = all_words
+            .iter()
+            .filter(|w| {
+                w.len() >= 8
+                    && (w.ends_with("tion")
+                        || w.ends_with("sion")
+                        || w.ends_with("ment")
+                        || w.ends_with("ity")
+                        || w.ends_with("ance")
+                        || w.ends_with("ence"))
+            })
+            .count();
+        let and_count = all_words.iter().filter(|w| w.as_str() == "and").count();
+        let nom_pct = (nom_count as f64) * 100.0 / (word_count.max(1) as f64);
+        let and_pct = (and_count as f64) * 100.0 / (word_count.max(1) as f64);
+        if (nom_count >= 7 && nom_pct >= 11.0) || (and_count >= 5 && and_pct >= 5.5 && nom_count >= 5)
+        {
+            weighted_signal_points += 0.12;
+            let sample_ln = sentences.first().map(|(l, _)| *l).unwrap_or(1);
+            let sample_ex = sentences
+                .first()
+                .map(|(_, s)| s.chars().take(80).collect())
+                .unwrap_or_default();
+            push_signature_finding(
+                &mut signature_findings,
+                &mut axes_seen,
+                "grammatical_compression_register",
+                sample_ln,
+                sample_ex,
+                format!(
+                    "Grammatical compression & flat informational register (Dentella et al., Aug 2025): {nom_count} nominalisations ({nom_pct:.1}%) and {and_count} phrasal 'and' coordinations ({and_pct:.1}%). Vary register and convert stacked nominalisations to concrete active verbs."
+                ),
+                String::new(),
+                String::new(),
+            );
+        }
+
+        // ---------------------------------------------------------------------
+        // Layer 3d: Syntactic Templates (Negative Parallelism, Rule-of-Three,
+        //           Sycophancy, Throat-Clearing & Participial Tails)
+        // ---------------------------------------------------------------------
+        let mut synth_hits = 0usize;
+        for (line_no, sent) in &sentences {
+            let lower_s = sent.to_ascii_lowercase();
+
+            // 4a. Negative parallelism ("it's not just X, it's Y", "not about X, about Y", "not only X, but also Y")
+            let mut hit_neg_par = false;
+            for opener in [
+                "it's not just ",
+                "it is not just ",
+                "it's not about ",
+                "it is not about ",
+                "not only ",
+                "not just ",
+                "not merely ",
+            ] {
+                if let Some(pos) = find_whole_word_ascii(&lower_s, opener.trim(), 0) {
+                    let x_start = pos + opener.len();
+                    if x_start < sent.len() {
+                        let tail = &lower_s[x_start..];
+                        let pivot = [
+                            ", but also ",
+                            " but also ",
+                            ", but ",
+                            ", it's about ",
+                            ", it is about ",
+                            ", it's ",
+                            ", it is ",
+                        ]
+                        .iter()
+                        .filter_map(|&sep| tail.find(sep).map(|rel| (rel, sep.len())))
+                        .min_by_key(|(rel, _)| *rel);
+                        if let Some((rel, sep_len)) = pivot {
+                            let x_end = x_start + rel;
+                            let y_start = x_end + sep_len;
+                            if x_end > x_start && x_end - x_start <= 140 && y_start < sent.len() {
+                                let y_raw = sent[y_start..].trim_end_matches(['.', '!', '?']);
+                                let y_end = y_start + y_raw.len();
+                                let orig_span = sent[pos..y_end].to_string();
+                                let x_clean = sent[x_start..x_end].trim();
+                                let y_clean = y_raw.trim();
+                                let prefix = if sent[pos..]
+                                    .chars()
+                                    .next()
+                                    .is_some_and(|c| c.is_ascii_uppercase())
+                                {
+                                    "Both"
+                                } else {
+                                    "both"
+                                };
+                                let rewritten = format!("{prefix} {x_clean} and {y_clean}");
+                                push_signature_finding(
+                                    &mut signature_findings,
+                                    &mut axes_seen,
+                                    "syntactic_template",
+                                    *line_no,
+                                    orig_span.chars().take(80).collect(),
+                                    format!(
+                                        "Negative parallelism / 'not X, but Y' contrast template on line {line_no}."
+                                    ),
+                                    orig_span,
+                                    rewritten,
+                                );
+                                synth_hits += 1;
+                                hit_neg_par = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = hit_neg_par;
+
+            // 4b. Rule-of-three puffery triplets
+            const RULE_OF_THREE_TRIPLETS: &[(&str, &str)] = &[
+                ("innovative, transformative, and groundbreaking", "novel"),
+                ("comprehensive, robust, and seamless", "thorough"),
+                ("fast, reliable, and scalable", "efficient"),
+                ("accurate, efficient, and scalable", "accurate and efficient"),
+                ("clear, concise, and compelling", "clear"),
+                ("dynamic, versatile, and intuitive", "flexible"),
+                ("seamless, intuitive, and powerful", "practical"),
+                ("meticulous, intricate, and commendable", "thorough"),
+            ];
+            for &(triplet, repl) in RULE_OF_THREE_TRIPLETS {
+                if let Some(pos) = lower_s.find(triplet) {
+                    let orig = sent[pos..pos + triplet.len()].to_string();
+                    let sugg = match_case_replacement(&orig, repl);
+                    push_signature_finding(
+                        &mut signature_findings,
+                        &mut axes_seen,
+                        "syntactic_template",
+                        *line_no,
+                        orig.clone(),
+                        format!("Rule-of-three puffery triplet ('{orig}') on line {line_no}."),
+                        orig,
+                        sugg,
+                    );
+                    synth_hits += 1;
+                    break;
+                }
+            }
+
+            // 4c. Sycophancy & performative hedging templates (Sharma et al., ICLR 2024)
+            const SYCOPHANCY_TEMPLATES: &[&str] = &[
+                "you raise a great point",
+                "that's a brilliant observation",
+                "that is a brilliant observation",
+                "what an insightful question",
+                "you are absolutely right",
+                "great question!",
+                "excellent point!",
+            ];
+            for &syc in SYCOPHANCY_TEMPLATES {
+                if let Some(pos) = lower_s.find(syc) {
+                    let orig = sent[pos..pos + syc.len()].to_string();
+                    push_signature_finding(
+                        &mut signature_findings,
+                        &mut axes_seen,
+                        "syntactic_template",
+                        *line_no,
+                        orig.clone(),
+                        format!(
+                            "Sycophancy / performative validation template ('{orig}') on line {line_no} (Sharma et al., ICLR 2024)."
+                        ),
+                        orig,
+                        String::new(),
+                    );
+                    synth_hits += 1;
+                    break;
+                }
+            }
+
+            // 4d. Throat-clearing ("it is worth noting (that)", "it is important to note (that)")
+            for throat in [
+                "it is worth noting that ",
+                "it is important to note that ",
+                "it should be noted that ",
+                "it is worth noting, ",
+                "it is important to note, ",
+            ] {
+                if let Some(pos) = lower_s.find(throat) {
+                    let after_idx = pos + throat.len();
+                    let next_word = sent[after_idx..].split_whitespace().next().unwrap_or("");
+                    let orig_span = format!("{}{}", &sent[pos..after_idx], next_word);
+                    let suggested = if pos == 0 {
+                        capitalize_first_ascii(next_word)
+                    } else {
+                        next_word.to_string()
+                    };
+                    push_signature_finding(
+                        &mut signature_findings,
+                        &mut axes_seen,
+                        "syntactic_template",
+                        *line_no,
+                        orig_span.clone(),
+                        format!("Throat-clearing AI filler opener on line {line_no}."),
+                        orig_span,
+                        suggested,
+                    );
+                    synth_hits += 1;
+                    break;
+                }
+            }
+
+            // 4e. Participial tail clauses (", highlighting/underscoring/demonstrating/showcasing the...")
+            if lower_s.contains(", ") {
+                const PARTICIPIAL_TAILS: &[(&str, &str)] = &[
+                    (", highlighting the ", ". This shows the "),
+                    (", underscoring the ", ". This confirms the "),
+                    (", demonstrating the ", ". This demonstrates the "),
+                    (", showcasing the ", ". This presents the "),
+                    (", reflecting the ", ". This reflects the "),
+                    (", illustrating the ", ". This illustrates the "),
+                    (", ensuring the ", ". This ensures the "),
+                    (", thereby enabling ", ". This enables "),
+                    (", paving the way for ", ". This prepares for "),
+                    (", highlighting ", ". This shows "),
+                    (", underscoring ", ". This confirms "),
+                    (", demonstrating ", ". This demonstrates "),
+                    (", showcasing ", ". This presents "),
+                ];
+                for &(pat, repl) in PARTICIPIAL_TAILS {
+                    if let Some(pos) = lower_s.find(pat) {
+                        let orig_span = sent[pos..pos + pat.len()].trim_end().to_string();
+                        let sugg = repl.trim_end().to_string();
+                        push_signature_finding(
+                            &mut signature_findings,
+                            &mut axes_seen,
+                            "syntactic_template",
+                            *line_no,
+                            sent[pos..].chars().take(80).collect(),
+                            format!("Participial tail clause ('{orig_span}') on line {line_no}."),
+                            orig_span,
+                            sugg,
+                        );
+                        synth_hits += 1;
+                        break;
+                    }
+                }
+            }
+        }
+        if synth_hits > 0 {
+            weighted_signal_points += (synth_hits as f64 * 0.08).min(0.28);
+        }
+
+        // ---------------------------------------------------------------------
+        // Layer 3e: Stacked "Moreover/Furthermore/Additionally" Paragraph Openers
+        // ---------------------------------------------------------------------
+        const STACKED_OPENERS: &[&str] = &[
+            "moreover, ",
+            "furthermore, ",
+            "additionally, ",
+            "in addition, ",
+            "consequently, ",
+            "importantly, ",
+            "notably, ",
+        ];
+        let mut opener_hits: Vec<(usize, String, String)> = Vec::new();
+        for (line_idx, line) in cleaned_lines.iter().enumerate() {
+            let line_no = line_idx + 1;
+            let trimmed = line.trim_start();
+            let lower_t = trimmed.to_ascii_lowercase();
+            for &op in STACKED_OPENERS {
+                if lower_t.starts_with(op) {
+                    let after = &trimmed[op.len()..];
+                    let next_word = after.split_whitespace().next().unwrap_or("");
+                    let orig = format!("{}{}", &trimmed[..op.len()], next_word);
+                    let sugg = capitalize_first_ascii(next_word);
+                    opener_hits.push((line_no, orig, sugg));
+                    break;
+                }
+            }
+        }
+        if opener_hits.len() >= 2 {
+            weighted_signal_points += 0.12;
+            let total = opener_hits.len();
+            for (line_no, orig, sugg) in opener_hits {
+                push_signature_finding(
+                    &mut signature_findings,
+                    &mut axes_seen,
+                    "stacked_transition_openers",
+                    line_no,
+                    orig.clone(),
+                    format!(
+                        "Stacked mechanical transition opener on line {line_no} ({total} transition-led paragraphs/lines)."
+                    ),
+                    orig,
+                    sugg,
+                );
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Layer 3f: Bold-Lead-In Listicle Overuse (Em-Dashes strictly weight 0.0!)
+        // ---------------------------------------------------------------------
+        let mut bold_leadin_lines: Vec<(usize, String, String)> = Vec::new();
+        for (line_idx, line) in cleaned_lines.iter().enumerate() {
+            let trimmed = line.trim();
+            let prefix = if trimmed.starts_with("- **") {
+                Some("- ")
+            } else if trimmed.starts_with("* **") {
+                Some("* ")
+            } else if trimmed.starts_with("**") {
+                Some("")
+            } else {
+                None
+            };
+            if let Some(pfx) = prefix {
+                let after_open = &trimmed[pfx.len() + 2..];
+                if let Some(close_rel) = after_open.find("**") {
+                    let label = &after_open[..close_rel];
+                    let after_close = &after_open[close_rel + 2..];
+                    let is_lead_in = !label.is_empty()
+                        && label.len() <= 50
+                        && (label.ends_with(':') || after_close.starts_with(':'));
+                    if is_lead_in {
+                        let orig = format!("{pfx}**{label}**");
+                        let sugg = format!("{pfx}{label}");
+                        bold_leadin_lines.push((line_idx + 1, orig, sugg));
+                    }
+                }
+            }
+        }
+        if bold_leadin_lines.len() >= 3 {
+            weighted_signal_points += 0.10;
+            let total_bl = bold_leadin_lines.len();
+            for (line_no, orig, sugg) in bold_leadin_lines.into_iter().take(6) {
+                push_signature_finding(
+                    &mut signature_findings,
+                    &mut axes_seen,
+                    "bold_listicle_overuse",
+                    line_no,
+                    orig.clone(),
+                    format!(
+                        "Bold-lead-in listicle overuse ({total_bl} bold-lead-in lines; line {line_no})."
+                    ),
+                    orig,
+                    sugg,
+                );
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Layer 3g: Generic / Grandiose Wrap-Up Closers
+        // ---------------------------------------------------------------------
+        const GENERIC_CLOSER_PATTERNS: &[(&str, &str)] = &[
+            ("ultimately, this underscores", "These results confirm"),
+            ("ultimately, these findings underscore", "These findings confirm"),
+            ("ultimately, this demonstrates", "These results show"),
+            ("ultimately, this highlights", "These results show"),
+            ("in summary, this underscores", "These results confirm"),
+            ("in conclusion, this underscores", "These results confirm"),
+            ("overall, this underscores", "These results confirm"),
+            ("taken together, these findings underscore", "These findings confirm"),
+            ("taken together, this underscores", "These results confirm"),
+            ("together, these findings highlight", "These findings show"),
+            ("in essence, this underscores", "These results confirm"),
+            ("as such, this serves as a testament to", "This provides evidence of"),
+            ("stands as a testament to", "provides evidence of"),
+            ("beacon of hope and inspiration", "notable example"),
+            ("paves the way for future", "enables further"),
+            ("opens new avenues for", "supports further"),
+            ("represents a significant step forward", "improves on prior methods"),
+            ("marks a pivotal step", "advances"),
+        ];
+        let mut closer_hits = 0usize;
+        for (line_no, sent) in &sentences {
+            let lower_s = sent.to_ascii_lowercase();
+            let mut matched_closer = false;
+            for &(pat, repl) in GENERIC_CLOSER_PATTERNS {
+                if let Some(pos) = lower_s.find(pat) {
+                    let orig = sent[pos..pos + pat.len()].to_string();
+                    let sugg = if pos == 0 {
+                        repl.to_string()
+                    } else {
+                        match_case_replacement(&orig, repl)
+                    };
+                    push_signature_finding(
+                        &mut signature_findings,
+                        &mut axes_seen,
+                        "generic_closer",
+                        *line_no,
+                        sent.chars().take(80).collect(),
+                        format!("Generic or grandiose AI wrap-up closer on line {line_no}."),
+                        orig,
+                        sugg,
+                    );
+                    matched_closer = true;
+                    closer_hits += 1;
+                    break;
+                }
+            }
+            if !matched_closer {
+                let has_wrap_opener = [
+                    "ultimately,",
+                    "overall,",
+                    "in summary,",
+                    "in conclusion,",
+                    "taken together,",
+                ]
+                .iter()
+                .any(|o| lower_s.starts_with(o));
+                let has_wrap_verb = [
+                    "underscore",
+                    "highlight",
+                    "testament",
+                    "pivotal",
+                    "avenues",
+                    "step forward",
+                ]
+                .iter()
+                .any(|v| lower_s.contains(v));
+                if has_wrap_opener && has_wrap_verb {
+                    if let Some(comma) = sent.find(',') {
+                        let orig = sent[..=comma].to_string();
+                        push_signature_finding(
+                            &mut signature_findings,
+                            &mut axes_seen,
+                            "generic_closer",
+                            *line_no,
+                            sent.chars().take(80).collect(),
+                            format!("Generic one-line wrap-up closer on line {line_no}."),
+                            orig,
+                            "In practice,".to_string(),
+                        );
+                        closer_hits += 1;
+                    }
+                }
+            }
+        }
+        if closer_hits > 0 {
+            weighted_signal_points += (closer_hits as f64 * 0.12).min(0.24);
+        }
+    }
+
+    let stylometric_score = if abstained {
+        None
+    } else {
+        // Strictly capped in [0.0, 1.0]; historical_indicators carry 0.0 weight.
+        let clamped = weighted_signal_points.min(1.0);
+        Some((clamped * 1000.0).round() / 1000.0)
+    };
+
+    let watermark_count = watermarks.len();
+    let axes_triggered: Vec<String> = axes_seen.into_iter().collect();
+    let critic_markup_rewrites: Vec<String> = signature_findings
+        .iter()
+        .filter(|f| !f.original_span.is_empty() && f.original_span != f.suggested_rewrite)
+        .map(|f| f.critic_markup.clone())
+        .collect();
+
+    AiSignatureWatermarkReport {
+        knowledge_baseline_date: AI_FORENSICS_BASELINE_DATE.to_string(),
+        temporal_validity_notice: AI_FORENSICS_TEMPORAL_NOTICE.to_string(),
+        word_count,
+        abstained,
+        abstention_reason,
+        unicode_obfuscation_hygiene_note: LAYER2_KEY_GATED_MYTH_NOTICE.to_string(),
+        watermarks,
+        watermark_count,
+        cleaned_text,
+        sentence_count,
+        sentence_length_cv,
+        low_burstiness_flagged,
+        rlhf_distinct_lemma_count,
+        rlhf_lemmas_found,
+        epistemic_cruft_findings,
+        historical_indicators,
+        stylometric_score,
+        signature_findings,
+        axes_triggered,
+        critic_markup_rewrites,
+        fairness_and_bounds: layer4_fairness_and_bounds(),
+        honest_disclaimer: AI_WATERMARK_AUDIT_DISCLAIMER.to_string(),
+    }
+}
+
+/// Applies non-destructive CriticMarkup humaniser rewrites (UK English `en-GB` default or
+/// selected regional English variant) strictly preserving verified numbers, citations, and
+/// equations, honouring the `>= 2` RLHF lemma cluster rule, and never claiming to remove
+/// key-gated statistical text watermarks.
+#[must_use]
+pub fn humanise_text_critic_markup(
+    text: &str,
+    locale: SpellingLocale,
+    apply_directly: bool,
+) -> (String, usize) {
+    let report = scan_ai_signatures_and_watermarks(text);
+    let mut out = report.cleaned_text.clone();
+    let mut applied = 0usize;
+
+    // 1. Apply weighted stylometric findings (excluding Unicode hygiene already cleaned & non-span notes)
+    for sig in &report.signature_findings {
+        if matches!(
+            sig.axis.as_str(),
+            "unicode_obfuscation_hygiene" | "invisible_watermark" | "epistemic_workflow_cruft"
+        ) || sig.original_span.is_empty()
+            || sig.original_span == sig.suggested_rewrite
+        {
+            continue;
+        }
+        if let Some(pos) = out.find(&sig.original_span) {
+            let replacement = if apply_directly {
+                sig.suggested_rewrite.as_str()
+            } else {
+                sig.critic_markup.as_str()
+            };
+            out.replace_range(pos..pos + sig.original_span.len(), replacement);
+            applied += 1;
+        }
+    }
+
+    // 2. Pair with regional English spelling standardisation (UK en-GB default or selected variant)
+    //    preserving numbers, equations, and citations.
+    const COMMONWEALTH_PAIRS: &[(&str, &str)] = &[
+        ("color", "colour"),
+        ("colors", "colours"),
+        ("center", "centre"),
+        ("centers", "centres"),
+        ("analyze", "analyse"),
+        ("analyzes", "analyses"),
+        ("analyzed", "analysed"),
+        ("analyzing", "analysing"),
+        ("summarize", "summarise"),
+        ("summarizes", "summarises"),
+        ("summarized", "summarised"),
+        ("summarizing", "summarising"),
+        ("optimize", "optimise"),
+        ("optimizes", "optimises"),
+        ("optimized", "optimised"),
+        ("optimizing", "optimising"),
+        ("optimization", "optimisation"),
+        ("customize", "customise"),
+        ("visualize", "visualise"),
+        ("visualization", "visualisation"),
+        ("organize", "organise"),
+        ("organization", "organisation"),
+        ("humanizer", "humaniser"),
+        ("humanize", "humanise"),
+        ("humanized", "humanised"),
+        ("humanizing", "humanising"),
+        ("normalization", "normalisation"),
+        ("prioritization", "prioritisation"),
+        ("rigor", "rigour"),
+        ("catalog", "catalogue"),
+    ];
+    let to_commonwealth = !matches!(locale, SpellingLocale::EnUs);
+    let pairs: Vec<(&str, &str)> = COMMONWEALTH_PAIRS
+        .iter()
+        .map(|&(us, uk)| if to_commonwealth { (us, uk) } else { (uk, us) })
+        .collect();
+
+    for (src_w, dst_w) in pairs {
+        let lower_now = out.to_ascii_lowercase();
+        if let Some(pos) = find_whole_word_ascii(&lower_now, src_w, 0) {
+            // Skip inside CriticMarkup delimiters or inline math / citations
+            let prefix = &out[..pos];
+            let inside_critic = prefix.matches("{--").count() > prefix.matches("--}").count()
+                || prefix.matches("{++").count() > prefix.matches("++}").count();
+            let inside_math = prefix.matches('$').count() % 2 == 1;
+            if inside_critic || inside_math {
+                continue;
+            }
+            let orig = out[pos..pos + src_w.len()].to_string();
+            let sugg = match_case_replacement(&orig, dst_w);
+            let repl = if apply_directly {
+                sugg
+            } else {
+                format!("{{--{orig}--}}{{++{sugg}++}}")
+            };
+            out.replace_range(pos..pos + orig.len(), &repl);
+            applied += 1;
+        }
+    }
+
+    (out, applied)
+}
+
+fn analyze_ai_signature_watermark(text: &str) -> Vec<String> {
+    let report = scan_ai_signatures_and_watermarks(text);
+    let mut out = vec![
+        format!(
+            "- [baseline] {} ({})",
+            report.knowledge_baseline_date, report.temporal_validity_notice
+        ),
+        format!("- [scope] {}", report.honest_disclaimer),
+        format!("- [layer2_distinction] {}", report.unicode_obfuscation_hygiene_note),
+    ];
+    if report.abstained {
+        if let Some(ref reason) = report.abstention_reason {
+            out.push(format!("- [abstention] {reason}"));
+        }
+    }
+    if report.watermark_count > 0 {
+        out.push(format!(
+            "- [unicode_obfuscation_hygiene] Detected {} invisible Unicode / confusable homoglyph character(s); 1-click cleaned string generated.",
+            report.watermark_count
+        ));
+        for wm in report.watermarks.iter().take(6) {
+            out.push(format!(
+                "- [watermark_loc] Line {}, Col {}: {} ({}) — {}",
+                wm.line, wm.column, wm.codepoint, wm.kind, wm.description
+            ));
+        }
+    } else {
         out.push(
-            "- [de_ai] Detected 'not X, but Y' contrast framing; vary sentence structure to avoid formulaic rhythm."
+            "- [unicode_obfuscation_hygiene] Zero invisible Unicode obfuscation characters or confusable homoglyphs detected."
                 .into(),
         );
     }
-    let em_dashes = text.matches('—').count() + text.matches(" -- ").count();
-    let word_count = extract_lower_words(text).len().max(1);
-    if em_dashes >= 3 && (em_dashes * 100 / word_count) >= 2 {
+    if !report.epistemic_cruft_findings.is_empty() {
+        for ef in report.epistemic_cruft_findings.iter().take(6) {
+            out.push(format!(
+                "- [epistemic_workflow_cruft] Line {}: {}",
+                ef.line, ef.detail
+            ));
+        }
+    }
+    if let Some(cv) = report.sentence_length_cv {
         out.push(format!(
-            "- [de_ai] Heavy em-dash density ({em_dashes} em-dashes in {word_count} words); replace some with periods or commas."
+            "- [burstiness] Sentence-length CV = {cv:.2} across {} sentences ({}).",
+            report.sentence_count,
+            if report.low_burstiness_flagged {
+                "LOW burstiness flagged (< 0.25)"
+            } else {
+                "healthy natural cadence"
+            }
         ));
     }
-    if out.is_empty() {
-        out.push("- [de_ai] Clean natural cadence: zero stock AI clichés or formulaic contrast tells detected.".into());
+    for sig in report.signature_findings.iter().take(10) {
+        if sig.axis == "epistemic_workflow_cruft" {
+            continue;
+        }
+        out.push(format!(
+            "- [{}] Line {}: {} | CriticMarkup: {}",
+            sig.axis, sig.line, sig.detail, sig.critic_markup
+        ));
+    }
+    for hist in &report.historical_indicators {
+        out.push(format!(
+            "- [historical_indicator_weight_0] Line {}: {}",
+            hist.line, hist.detail
+        ));
+    }
+    for bound in report.fairness_and_bounds.iter().take(3) {
+        out.push(format!("- [layer4_bound] {bound}"));
+    }
+    if report.signature_findings.is_empty() && report.watermark_count == 0 {
+        out.push(
+            "- [clarity] Clean natural prose with zero detected Unicode obfuscation, leaked workflow cruft, or multi-lemma RLHF clusters."
+                .into(),
+        );
+    }
+    out
+}
+
+fn analyze_de_ai_humanize(text: &str) -> Vec<String> {
+    let report = scan_ai_signatures_and_watermarks(text);
+    let mut out = vec![
+        format!(
+            "- [de_ai_baseline] Baseline {} — UK English (en-GB) default CriticMarkup Humaniser preserving 100% of verified numbers, citations, and equations.",
+            report.knowledge_baseline_date
+        ),
+        "- [de_ai_watermark_honesty] Cleaning invisible Unicode obfuscation and tightening prose NEVER removes or claims to remove key-gated statistical text watermarks (Google Gemini SynthID-Text, Anthropic Claude global watermark, OpenAI textGrain)."
+            .into(),
+    ];
+    let lower = report.cleaned_text.to_ascii_lowercase();
+
+    if report.abstained {
+        out.push(format!(
+            "- [de_ai_abstention] Stylometric scoring abstained ({} words < {} min); Unicode hygiene, leaked cruft, and explicit cluster/template clarity polishing remain active.",
+            report.word_count, SHORT_TEXT_ABSTENTION_MIN_WORDS
+        ));
+    }
+
+    if report.watermark_count > 0 {
+        out.push(format!(
+            "- [de_ai_watermark] Stripped {} invisible Unicode obfuscation / confusable homoglyph character(s).",
+            report.watermark_count
+        ));
+    }
+
+    if !report.epistemic_cruft_findings.is_empty() {
+        out.push(format!(
+            "- [de_ai_cruft] Flagged {} leaked workflow/epistemic cruft artefact(s) for verification.",
+            report.epistemic_cruft_findings.len()
+        ));
+    }
+
+    // Strict cluster rule (>= 2 distinct RLHF lemmas; NEVER flag single isolated `delve`/`crucial`)
+    if report.rlhf_distinct_lemma_count >= 2 {
+        out.push(format!(
+            "- [de_ai] Detected RLHF excess-vocabulary cluster ({} distinct lemmas: {}); replace with concrete domain verbs/nouns.",
+            report.rlhf_distinct_lemma_count,
+            report.rlhf_lemmas_found.iter().take(10).cloned().collect::<Vec<_>>().join(", ")
+        ));
+    } else if report.rlhf_distinct_lemma_count == 1 {
+        out.push(format!(
+            "- [de_ai_cluster_guard] Single isolated lemma ('{}') NOT flagged (Russell et al., ACL 2025: 31% expert FP rate on single words; cluster threshold >= 2 distinct lemmas).",
+            report.rlhf_lemmas_found[0]
+        ));
+    }
+
+    if lower.contains("not ") && (lower.contains(", but ") || lower.contains(", it's ") || lower.contains(", it is ")) {
+        out.push(
+            "- [de_ai] Detected negative parallelism ('not X, but Y') contrast framing; vary sentence structure to avoid formulaic rhythm."
+                .into(),
+        );
+    }
+
+    for hist in &report.historical_indicators {
+        out.push(format!(
+            "- [de_ai_historical] {} (kept untouched unless author explicitly edits).",
+            hist.detail
+        ));
+    }
+
+    for sig in report.signature_findings.iter().take(6) {
+        if !sig.critic_markup.is_empty() {
+            out.push(format!(
+                "- [humaniser_patch] Line {} [{}]: {}",
+                sig.line, sig.axis, sig.critic_markup
+            ));
+        }
+    }
+
+    let (_, cm_count) = humanise_text_critic_markup(text, SpellingLocale::EnGb, false);
+    out.push(format!(
+        "- [de_ai_summary] Prepared {cm_count} reversible UK-English CriticMarkup edit(s) preserving numbers, citations, and equations."
+    ));
+    out
+}
+
+fn analyze_ai_provenance_c2pa_playbook(text: &str) -> Vec<String> {
+    let wm = scan_ai_signatures_and_watermarks(text);
+    let c2pa = probe_c2pa_provenance(text.as_bytes(), "active_draft.md");
+    let mut out = vec![
+        format!(
+            "- [baseline] {} — {}",
+            AI_FORENSICS_BASELINE_DATE, AI_FORENSICS_TEMPORAL_NOTICE
+        ),
+        format!(
+            "- [c2pa_v25_probe] Active text C2PA v2.4/v2.5 marker probe: status='{}', markers={}, assertions={}, digitalSourceType={}. {}",
+            c2pa.provenance_status,
+            c2pa.container_markers.len(),
+            c2pa.assertions_found.len(),
+            c2pa.digital_source_types.len(),
+            c2pa.asymmetry_notice
+        ),
+        format!(
+            "- [text_forensics_triage] Words={}, abstained={}, Unicode hygiene hits={}, epistemic cruft={}, RLHF distinct lemmas={} (cluster >= 2), historical em-dash advisories={}.",
+            wm.word_count,
+            wm.abstained,
+            wm.watermark_count,
+            wm.epistemic_cruft_findings.len(),
+            wm.rlhf_distinct_lemma_count,
+            wm.historical_indicators.len()
+        ),
+        "- [oss_active_provenance_commercial_safe] MIT/Apache-2.0 Active Provenance Toolkits: c2pa-rs / c2patool / c2pa-python (MIT OR Apache-2.0, C2PA v2.5 JUMBF/COSE/X.509/ML-DSA), google-deepmind/synthid-text (Apache-2.0), openai/textgrain (Apache-2.0; excludes OpenAI's private ChatGPT key), THU-BPM/MarkLLM (Apache-2.0), Meta AudioSeal (MIT, 1/16,000 s localised speech), Meta VideoSeal/PixelSeal/ChunkySeal (MIT, 256-1,024 bit). NON-COMMERCIAL FLAG: facebookresearch/stable_signature (CC-BY-NC).".into(),
+        "- [oss_passive_text_commercial_safe] Commercial-Safe Open-Source Passive Text Detectors: Desklib v1.01 (MIT, DeBERTa-v3-large), Tylo (Apache-2.0 code), Fast-DetectGPT (MIT, Llama3-8B pair), IBM RADAR (Apache-2.0), DETree (MIT, human-AI collaborative), MAGE Longformer (Apache-2.0), ModernBERT AI-Text Detector (Apache-2.0, 8,192 tokens), GigaCheck (Apache-2.0, character-span), SeqXGPT (Apache-2.0). CAVEATS: Binoculars (BSD-3-Clause, README notes academic use), Ghostbuster (license unresolved #6), SuperAnnotate (custom SAIPL); avoid uncalibrated 2023 RoBERTa baselines (30.6%-77.8% human FPR).".into(),
+        "- [oss_passive_media_commercial_safe] Commercial-Safe Passive Image/Video/Audio Detectors: Community Forensics (MIT, ~4,800 models), UnivFD (MIT), SAFE (Apache-2.0), AEROBLADE (MIT), DeMamba (Apache-2.0, 1M-video GenVideo), PwTF-DVD (MIT), AASIST / AASIST-L (MIT), W2V2-AASIST (MIT). NON-COMMERCIAL FLAGS (DO NOT USE COMMERCIALLY): TruFor (GRIP-UNINA non-profit/informational only) and DeepfakeBench weights (CC BY-NC 4.0).".into(),
+        "- [playbook_step1] Step 1 — Acquire Earliest Original & Check Active Provenance First: Run `hey-ho c2pa-probe <asset>` / `c2patool` (Trust List, digitalSourceType, full ingredient chain) and synthid.com for media. Record missing marks strictly as 'no provenance signal found', NEVER 'verified human'.".into(),
+        "- [playbook_step2] Step 2 — Isolate Provenance Rails from Passive Forensic Classifiers: Never feed watermark/metadata signals into passive classifier features (RobustSora 2026 showed watermark stripping drops shortcut-overfit video detectors 11-14 pp).".into(),
+        "- [playbook_step3] Step 3 — Calibrate Locally & Abstain on Short Text: Measure FPR on in-domain human samples including EFL/ESL, neurodivergent, and technical prose; enforce short-text abstention (<60 words / 50-100 tokens) and diverse ensembles.".into(),
+        "- [playbook_step4] Step 4 — Anchor Human Review in Verifiable Evidence & ChronoDiff: Verify DOIs, author-title pairs, and quotes against primary records (Zhao et al. May 2026: 146,932 hallucinated citations); inspect timestamped drafting history via ChronoDiff local Git logs (`hey-ho diff` / ChronoDiff Studio) instead of single-feature clichés or isolated em-dashes.".into(),
+        "- [playbook_step5] Step 5 — Pair Transparent AI Governance with Realistic Limits: With ~89% of late-2025 full-text biomedical preprints showing AI-assisted vocabulary (Holzwarth et al., Aug 2026) and Garland's Mar 2026 bound beta(phi) <= alpha_0 + delta*, rely on explicit disclosure, process logs, and human accountability rather than probabilistic score cutoffs.".into(),
+        "- [multimodal_human_ai_triage] Multimodal Triage: Text (untrained 52-57% vs frequent LLM-user expert panel 99.7%; watch 31% single-buzzword FP); Images (watch AI hyperrealism — untrained 48.2% on StyleGAN2 faces, rated 7.7% more trustworthy); Video (check >10 s object permanence, gravity, rPPG, lip-sync; crowd 74-86%); Audio (watch liar's dividend — genuine speech accuracy fell to 64.1% in 2026; pair W2V2-AASIST with AudioSeal).".into(),
+    ];
+    for bound in &wm.fairness_and_bounds {
+        out.push(format!("- [fairness_bound] {bound}"));
     }
     out
 }
@@ -3145,12 +5978,12 @@ fn analyze_grammar_gb_us(text: &str) -> Vec<String> {
         },
     );
     let mut out = vec![format!(
-        "- [locale] Dialect audit -> US forms flagged under en-GB: {} | GB forms flagged under en-US: {}.",
+        "- [locale] Regional English audit (default en-GB; supports en-GB, en-US, en-IN, en-AU, en-ZA) -> US forms flagged under Commonwealth (en-GB/IN/AU/ZA): {} | Commonwealth forms flagged under en-US: {}.",
         gb_rep.spelling_issue_count, us_rep.spelling_issue_count
     )];
     if gb_rep.spelling_issue_count > 0 && us_rep.spelling_issue_count > 0 {
         out.push(
-            "- [locale] MIXED en-GB and en-US spellings detected in the same manuscript; lock one dialect in StyleGuard."
+            "- [locale] MIXED Commonwealth (en-GB/IN/AU/ZA) and en-US spellings detected in the same manuscript; lock one dialect in StyleGuard."
                 .into(),
         );
     }
@@ -6403,12 +9236,12 @@ mod tests {
     }
 
     #[test]
-    fn sixty_six_skills_eleven_suites_and_all_fifteen_legacy_ids_intact() {
-        assert_eq!(OFFLINE_AI_SKILLS.len(), 66);
+    fn sixty_eight_skills_eleven_suites_and_all_fifteen_legacy_ids_intact() {
+        assert_eq!(OFFLINE_AI_SKILLS.len(), 68);
         assert_eq!(AI_SKILL_SUITES.len(), 11);
         assert_eq!(
             AI_SKILL_SUITES.iter().map(|s| s.skill_count).sum::<usize>(),
-            66
+            68
         );
 
         // Unique non-empty canonical IDs and exact per-suite counts
@@ -6991,5 +9824,440 @@ mod tests {
             "stageplay_poetry_and_prose_rhythm_coach",
             "expected stageplay/poetry coach #1 on poetry, got {route_66_poem:?}"
         );
+    }
+
+    #[test]
+    fn ai_signature_watermark_auditor_and_uk_humaniser_detect_all_layers_and_clean_watermarks() {
+        // 1. Verify 67th & 68th skill registration and UK-English Humaniser display name
+        let wm_spec = get_skill("ai_signature_watermark_auditor")
+            .expect("ai_signature_watermark_auditor must exist");
+        assert_eq!(wm_spec.suite, "Suite C");
+        assert_eq!(wm_spec.category, "Clarity");
+        assert!(wm_spec.system_prompt.contains("never as a 100% AI authorship detector"));
+
+        let pb_spec = get_skill("ai_provenance_c2pa_and_forensics_playbook")
+            .expect("68th skill ai_provenance_c2pa_and_forensics_playbook must exist");
+        assert_eq!(pb_spec.suite, "Suite C");
+        assert_eq!(pb_spec.category, "Forensics");
+        assert_eq!(
+            get_skill("c2pa_playbook").unwrap().id,
+            "ai_provenance_c2pa_and_forensics_playbook"
+        );
+
+        let hum_spec = get_skill("de_ai_humanize").expect("de_ai_humanize must exist");
+        assert_eq!(hum_spec.name, "De-AI / Anti-Slop Humaniser");
+        assert_eq!(get_skill("humaniser").unwrap().id, "de_ai_humanize");
+        assert_eq!(
+            get_skill("watermark_auditor").unwrap().id,
+            "ai_signature_watermark_auditor"
+        );
+
+        // 2. Short-Text Abstention Gate (< 60 words): abstained=true, stylometric_score=None,
+        //    BUT Layer 2 Unicode/homoglyph hygiene + Layer 3 leaked cruft & malformed DOI STILL run!
+        let short_watermarked = concat!(
+            "\u{FEFF}Calibrated d\u{0430}ta\u{200B}pipeline achieves 94.2%\u{202F}recall (https://example.org/ppl-ai-file-upload/doc.pdf, doi: 10.1234/fake).\n",
+            "Hidden\u{200C}joiner\u{200D}and\u{2060}soft\u{00AD}hyphen check with α = 0.05 and Привет.\n"
+        );
+        let wm_rep = scan_ai_signatures_and_watermarks(short_watermarked);
+        assert_eq!(wm_rep.knowledge_baseline_date, "2026-12-24");
+        assert!(wm_rep.temporal_validity_notice.contains("24 December 2026"));
+        assert!(wm_rep.abstained, "short text (<60 words) must trigger abstention gate");
+        assert!(wm_rep.stylometric_score.is_none());
+        let abst_reason = wm_rep.abstention_reason.as_deref().unwrap_or("");
+        assert!(abst_reason.contains("Sadasivan"));
+        assert!(abst_reason.contains("Chakraborty"));
+        assert!(abst_reason.contains("UChicago BFI"));
+        assert!(wm_rep
+            .unicode_obfuscation_hygiene_note
+            .contains("SynthID-Text"));
+        assert!(wm_rep
+            .unicode_obfuscation_hygiene_note
+            .contains("textGrain"));
+        assert!(wm_rep
+            .unicode_obfuscation_hygiene_note
+            .contains("unicode_obfuscation_hygiene"));
+        assert_eq!(wm_rep.watermark_count, 8);
+        assert!(
+            wm_rep.epistemic_cruft_findings.len() >= 2,
+            "expected leaked ppl-ai-file-upload + malformed DOI even when abstained"
+        );
+        let cps: Vec<&str> = wm_rep.watermarks.iter().map(|w| w.codepoint.as_str()).collect();
+        for expected_cp in [
+            "U+FEFF", "U+0430", "U+200B", "U+202F", "U+200C", "U+200D", "U+2060", "U+00AD",
+        ] {
+            assert!(
+                cps.contains(&expected_cp),
+                "missing watermark codepoint {expected_cp} in {cps:?}"
+            );
+        }
+        assert_eq!(wm_rep.watermarks[0].line, 1);
+        assert_eq!(wm_rep.watermarks[0].column, 1);
+        assert!(wm_rep.cleaned_text.starts_with("Calibrated datapipeline achieves 94.2% recall"));
+        assert!(wm_rep.cleaned_text.contains("Hiddenjoinerandsofthyphen check with α = 0.05 and Привет."));
+        assert!(!wm_rep.cleaned_text.contains('\u{200B}'));
+        assert!(!wm_rep.cleaned_text.contains('\u{202F}'));
+        assert!(!wm_rep.cleaned_text.contains('\u{FEFF}'));
+        assert!(!wm_rep.cleaned_text.contains('\u{0430}'));
+
+        // 3. Single isolated RLHF word (`delve` or `crucial`) + isolated em-dash MUST NEVER be flagged!
+        let single_word_and_emdash_doc = concat!(
+            "Our laboratory team evaluated five hundred clinical exome records across South Africa — carefully recording deletion counts and allele frequencies for every sample. ",
+            "We delve into the sequencing metrics directly because cohort variance determines sensitivity across rare coding exons in routine hospital diagnostics. ",
+            "Two independent analysts reviewed each breakpoint call, checked BAM coverage depth against control baselines, and logged exact concordance tables without any automated template phrasing.\n"
+        );
+        let single_rep = scan_ai_signatures_and_watermarks(single_word_and_emdash_doc);
+        assert!(!single_rep.abstained, "doc has >= 60 words");
+        assert_eq!(single_rep.rlhf_distinct_lemma_count, 1);
+        assert!(
+            !single_rep
+                .axes_triggered
+                .iter()
+                .any(|a| a == "rlhf_excess_cluster"),
+            "single isolated 'delve' MUST NOT trigger rlhf_excess_cluster: {:?}",
+            single_rep.axes_triggered
+        );
+        assert_eq!(single_rep.historical_indicators.len(), 1);
+        assert_eq!(
+            single_rep.historical_indicators[0].axis,
+            "historical_indicator_em_dash"
+        );
+        assert!(single_rep.historical_indicators[0]
+            .detail
+            .contains("13.5% human"));
+        assert!(
+            !single_rep
+                .signature_findings
+                .iter()
+                .any(|f| f.axis.contains("em_dash")),
+            "isolated em-dash must NEVER enter weighted signature_findings"
+        );
+        assert_eq!(single_rep.stylometric_score, Some(0.0));
+
+        // 4. Full 4-Layer detection (>= 60 words): RLHF cluster (>=2 lemmas), negative parallelism,
+        //    rule-of-three, sycophancy, stacked transitions, bold listicles, generic closers,
+        //    historical em-dash demotion, & Layer 4 fairness/bounds
+        let full_4layer_doc = concat!(
+            "\u{200B}It is worth noting that our GRCh38 d\u{0430}ta model delves into a pivotal tapestry, underscoring the 94.2% recall across 505 exomes [@wolberg2026].\n",
+            "Moreover, CatBoost is not only fast at 12.4 ms, but also reproducible across cohorts [@smith2025].\n",
+            "Furthermore, our pipeline — calibrated on 505 samples — evaluates every exon cleanly without cloud calls, offering an innovative, transformative, and groundbreaking workflow.\n",
+            "Additionally, researchers embark on meticulous workflows to foster multifaceted genomic insight in this realm. You raise a great point about calibration.\n",
+            "- **Precision:** 95.1% on balanced cohorts.\n",
+            "- **Recall:** 94.2% on verified deletions.\n",
+            "- **Calibration:** Brier score 0.031 overall.\n",
+            "Ultimately, this underscores the transformative value of our 94.2% GRCh38 ensemble [@wolberg2026].\n"
+        );
+        let full_rep = scan_ai_signatures_and_watermarks(full_4layer_doc);
+        assert!(!full_rep.abstained);
+        assert!(full_rep.stylometric_score.unwrap() > 0.0);
+        for axis in [
+            "unicode_obfuscation_hygiene",
+            "rlhf_excess_cluster",
+            "syntactic_template",
+            "stacked_transition_openers",
+            "bold_listicle_overuse",
+            "generic_closer",
+        ] {
+            assert!(
+                full_rep.axes_triggered.iter().any(|a| a == axis),
+                "expected axis '{axis}' in {:?}",
+                full_rep.axes_triggered
+            );
+        }
+        assert!(full_rep.rlhf_distinct_lemma_count >= 5);
+        assert_eq!(full_rep.historical_indicators.len(), 1);
+        assert!(full_rep.honest_disclaimer.contains("never a 100%"));
+        assert!(full_rep.fairness_and_bounds.iter().any(|b| b.contains("beta(phi) <= alpha_0 + delta*")));
+        assert!(full_rep.fairness_and_bounds.iter().any(|b| b.contains("4,800 false flags/year")));
+        assert!(!full_rep.critic_markup_rewrites.is_empty());
+        assert!(full_rep
+            .critic_markup_rewrites
+            .iter()
+            .all(|cm| cm.contains("{--") && cm.contains("--}{++") && cm.contains("++}")));
+        let contrast_fix = full_rep
+            .signature_findings
+            .iter()
+            .find(|f| f.axis == "syntactic_template" && f.detail.contains("not X, but Y"))
+            .expect("contrast template finding expected");
+        assert!(contrast_fix.suggested_rewrite.contains("12.4 ms"));
+        assert!(contrast_fix.suggested_rewrite.contains("[@smith2025]"));
+
+        // 5. Low sentence-length burstiness (CV < 0.25 over >= 5 uniform sentences, >= 60 words)
+        let flat_doc = concat!(
+            "Our genomic pipeline evaluated five hundred exome samples across twelve clinical cohorts cleanly. ",
+            "Each caller produced discrete deletion intervals with calibrated confidence scores across every batch. ",
+            "The ensemble merged overlapping calls using reciprocal boundary rules without external cloud calls. ",
+            "Final validation confirmed high clinical recall across every single benchmarked reference variant set. ",
+            "Every diagnostic summary remained fully reproducible under strict offline institutional governance rules today."
+        );
+        let flat_rep = scan_ai_signatures_and_watermarks(flat_doc);
+        assert!(!flat_rep.abstained);
+        assert!(flat_rep.low_burstiness_flagged);
+        assert!(flat_rep.sentence_length_cv.unwrap() < 0.25);
+        assert!(flat_rep.axes_triggered.iter().any(|a| a == "low_burstiness"));
+
+        // 6. Skill execution & Auto-Router routing (both 67th and 68th skills)
+        let run_wm = run_offline_skill(
+            "ai_signature_watermark_auditor",
+            full_4layer_doc,
+            "smollm2:1.7b",
+            None,
+        )
+        .unwrap();
+        assert!(run_wm.output.contains("AI Signature & Watermark Auditor"));
+        assert!(run_wm.output.contains("2026-12-24"));
+        assert!(run_wm.output.contains("U+200B"));
+        assert!(run_wm.output.contains("CriticMarkup:"));
+
+        let run_pb = run_offline_skill(
+            "ai_provenance_c2pa_and_forensics_playbook",
+            full_4layer_doc,
+            "smollm2:1.7b",
+            None,
+        )
+        .unwrap();
+        assert!(run_pb.output.contains("c2pa-rs"));
+        assert!(run_pb.output.contains("TruFor"));
+        assert!(run_pb.output.contains("CC BY-NC"));
+        assert!(run_pb.output.contains("ChronoDiff"));
+        assert!(run_pb.output.contains("Step 1"));
+        assert!(run_pb.output.contains("Step 5"));
+
+        let routed = route_relevant_skills(
+            "check for AI watermarks and humanise this draft",
+            full_4layer_doc,
+            3,
+            &[],
+        );
+        let routed_ids: Vec<&str> = routed.iter().map(|m| m.skill_id.as_str()).collect();
+        assert!(
+            routed_ids.contains(&"ai_signature_watermark_auditor"),
+            "expected ai_signature_watermark_auditor in {routed_ids:?}"
+        );
+        assert!(
+            routed_ids.contains(&"de_ai_humanize"),
+            "expected de_ai_humanize in {routed_ids:?}"
+        );
+
+        let routed_c2pa = route_relevant_skills(
+            "Verify C2PA Content Credentials, SynthID, and open-source deepfake detector licenses",
+            full_4layer_doc,
+            3,
+            &[],
+        );
+        assert_eq!(
+            routed_c2pa[0].skill_id,
+            "ai_provenance_c2pa_and_forensics_playbook",
+            "expected C2PA playbook #1, got {routed_c2pa:?}"
+        );
+
+        // 7. Linear-time O(N) performance on 50 KB input (< 250 ms)
+        let large_text = full_4layer_doc.repeat(70);
+        assert!(large_text.len() >= 45_000);
+        let t0 = std::time::Instant::now();
+        let big_rep = scan_ai_signatures_and_watermarks(&large_text);
+        assert!(big_rep.watermark_count >= 140);
+        assert!(
+            t0.elapsed().as_millis() < 250,
+            "watermark/signature scan took {} ms on {} bytes",
+            t0.elapsed().as_millis(),
+            large_text.len()
+        );
+    }
+
+    #[test]
+    fn c2pa_v25_provenance_probe_covers_png_jpeg_isobmff_pdf_md_sidecar_and_asymmetry() {
+        // 1. Synthetic PNG with caBX chunk + c2pa.actions.v2 + trainedAlgorithmicMedia + ML-DSA + COSE
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let cabx_payload = b"jumb c2pa.actions.v2 c2pa.hash.data trainedAlgorithmicMedia ML-DSA COSE x5chain";
+        png.extend_from_slice(&(cabx_payload.len() as u32).to_be_bytes());
+        png.extend_from_slice(b"caBX");
+        png.extend_from_slice(cabx_payload);
+        png.extend_from_slice(&[0u8; 4]);
+        let r_png = probe_c2pa_provenance(&png, "figure1.png");
+        assert!(r_png.c2pa_manifest_detected);
+        assert_eq!(r_png.detected_format, "png");
+        assert_eq!(r_png.knowledge_baseline_date, "2026-12-24");
+        assert!(r_png.container_markers.iter().any(|m| m.contains("caBX")));
+        assert!(r_png.assertions_found.iter().any(|a| a == "c2pa.actions.v2"));
+        assert!(r_png.assertions_found.iter().any(|a| a == "c2pa.hash.data"));
+        assert!(r_png
+            .digital_source_types
+            .iter()
+            .any(|d| d == "trainedAlgorithmicMedia"));
+        assert!(r_png.crypto_markers.iter().any(|c| c.contains("ML-DSA")));
+        assert!(r_png.crypto_markers.iter().any(|c| c.contains("COSE")));
+        assert!(r_png.crypto_markers.iter().any(|c| c.contains("X.509")));
+        assert!(r_png.spec_version_hint.contains("C2PA v2.5"));
+
+        // 2. Synthetic JPEG with APP11 (0xFFEB) + c2pa.soft-binding + compositeWithTrainedAlgorithmicMedia
+        let app11_body = b"JP\x00\x00jumb c2pa.actions c2pa.soft-binding compositeWithTrainedAlgorithmicMedia";
+        let mut jpg = vec![0xFF, 0xD8, 0xFF, 0xEB];
+        jpg.extend_from_slice(&((app11_body.len() + 2) as u16).to_be_bytes());
+        jpg.extend_from_slice(app11_body);
+        jpg.extend_from_slice(&[0xFF, 0xD9]);
+        let r_jpg = probe_c2pa_provenance(&jpg, "photo.jpg");
+        assert!(r_jpg.c2pa_manifest_detected);
+        assert_eq!(r_jpg.detected_format, "jpeg");
+        assert!(r_jpg.container_markers.iter().any(|m| m.contains("APP11")));
+        assert!(r_jpg.assertions_found.iter().any(|a| a == "c2pa.soft-binding"));
+        assert!(r_jpg
+            .digital_source_types
+            .iter()
+            .any(|d| d == "compositeWithTrainedAlgorithmicMedia"));
+
+        // 3. Synthetic ISO BMFF (MP4) with ftyp + uuid box carrying C2PA JUMBF UUID + digitalCapture
+        let mut mp4 = Vec::new();
+        mp4.extend_from_slice(&16u32.to_be_bytes());
+        mp4.extend_from_slice(b"ftypisom\x00\x00\x02\x00");
+        let mut uuid_payload = vec![
+            0xd8, 0xfe, 0xc3, 0xd6, 0x1b, 0x0e, 0x48, 0x3c, 0x92, 0x97, 0x58, 0x28, 0x87, 0x7e,
+            0xc4, 0x81,
+        ];
+        uuid_payload.extend_from_slice(b"jumb c2pa.ingredient digitalCapture");
+        mp4.extend_from_slice(&((uuid_payload.len() + 8) as u32).to_be_bytes());
+        mp4.extend_from_slice(b"uuid");
+        mp4.extend_from_slice(&uuid_payload);
+        let r_mp4 = probe_c2pa_provenance(&mp4, "clip.mp4");
+        assert!(r_mp4.c2pa_manifest_detected);
+        assert_eq!(r_mp4.detected_format, "isobmff_mp4_mov");
+        assert!(r_mp4.container_markers.iter().any(|m| m.contains("uuid")));
+        assert!(r_mp4.assertions_found.iter().any(|a| a == "c2pa.ingredient"));
+        assert!(r_mp4
+            .digital_source_types
+            .iter()
+            .any(|d| d == "digitalCapture"));
+
+        // 4. Embedded Markdown / YAML / PDF C2PA v2.4+ markers
+        let md_c2pa = b"---\nc2pa.actions: edited\ndigitalSourceType: digitalCapture\n---\n# Draft\n";
+        let r_md = probe_c2pa_provenance(md_c2pa, "draft.md");
+        assert!(r_md.c2pa_manifest_detected);
+        assert!(r_md.spec_version_hint.contains("C2PA v2.4+"));
+
+        // 5. File probe with adjacent `<path>.c2pa` sidecar + clean file asymmetry
+        let dir = make_temp_project("c2pa_probe");
+        let clean_png = dir.join("clean.png");
+        fs::write(&clean_png, b"\x89PNG\r\n\x1a\n\x00\x00\x00\x00IEND\xaeB`\x82").unwrap();
+        let r_clean = probe_c2pa_file(&clean_png).unwrap();
+        assert!(!r_clean.c2pa_manifest_detected);
+        assert_eq!(r_clean.provenance_status, "no_provenance_signal_found");
+        assert!(r_clean.asymmetry_notice.contains("NEVER demonstrates human origin"));
+
+        // Add `<path>.c2pa` sidecar
+        let sidecar = dir.join("clean.png.c2pa");
+        fs::write(&sidecar, b"jumb c2pa.actions c2pa.hash.data trainedAlgorithmicMedia ML-DSA").unwrap();
+        let r_side = probe_c2pa_file(&clean_png).unwrap();
+        assert!(r_side.sidecar_checked);
+        assert!(r_side.sidecar_found);
+        assert_eq!(r_side.sidecar_path.as_deref(), Some("clean.png.c2pa"));
+        assert!(r_side.c2pa_manifest_detected);
+        assert!(r_side.crypto_markers.iter().any(|c| c.contains("ML-DSA")));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rt4_c2pa_and_watermark_adversarial_security_suite() {
+        // 1. C2PA 50 MB bomb: capped strictly at MAX_C2PA_PROBE_BYTES (16 MiB), completes fast without OOM
+        let mut bomb50 = vec![0u8; 50 * 1024 * 1024];
+        bomb50[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        let t_bomb = std::time::Instant::now();
+        let r_bomb = probe_c2pa_provenance(&bomb50, "bomb50mb.png");
+        assert!(r_bomb.scan_capped);
+        assert_eq!(r_bomb.bytes_scanned, MAX_C2PA_PROBE_BYTES);
+        assert!(t_bomb.elapsed().as_millis() < 2_000);
+
+        // 2. Polyglot ZIP + JPEG + PNG headers + crafted 0-length / u32::MAX / u64::MAX JUMBF boxes
+        let mut polyglot = Vec::new();
+        polyglot.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        polyglot.extend_from_slice(&u32::MAX.to_be_bytes()); // integer overflow PNG chunk len
+        polyglot.extend_from_slice(b"caBX");
+        polyglot.extend_from_slice(b"PK\x03\x04\xFF\xD8\xFF\xEB\x00\x00jumb");
+        let r_poly = probe_c2pa_provenance(&polyglot, "polyglot.png");
+        assert!(r_poly.bytes_scanned == polyglot.len());
+
+        // ISO BMFF hostile boxes: size=0, size=1 with ext_size=u64::MAX, size=4 (<8), self-loop
+        let mut bmff_evil = Vec::new();
+        bmff_evil.extend_from_slice(&12u32.to_be_bytes());
+        bmff_evil.extend_from_slice(b"ftypisom");
+        // Box with size=1 and 64-bit ext_size = u64::MAX
+        bmff_evil.extend_from_slice(&1u32.to_be_bytes());
+        bmff_evil.extend_from_slice(b"uuid");
+        bmff_evil.extend_from_slice(&u64::MAX.to_be_bytes());
+        // Box with size=0 and size=4
+        bmff_evil.extend_from_slice(&0u32.to_be_bytes());
+        bmff_evil.extend_from_slice(b"jumb");
+        bmff_evil.extend_from_slice(&4u32.to_be_bytes());
+        bmff_evil.extend_from_slice(b"jumb");
+        let r_bmff = probe_c2pa_provenance(&bmff_evil, "evil.mp4");
+        assert_eq!(r_bmff.detected_format, "isobmff_mp4_mov");
+
+        // JPEG crafted 0-length / 1-length segment (seg_len < 2 must break cleanly!)
+        let jpg_evil = vec![0xFF, 0xD8, 0xFF, 0xEB, 0x00, 0x00, 0xFF, 0xEB, 0x00, 0x01, 0xFF, 0xD9];
+        let r_jpg_evil = probe_c2pa_provenance(&jpg_evil, "evil.jpg");
+        assert_eq!(r_jpg_evil.detected_format, "jpeg");
+
+        // 3. Symlink escape on `.c2pa` sidecar MUST NOT be followed + NUL/control path rejected
+        assert!(matches!(
+            probe_c2pa_file(Path::new("bad\0path.png")),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        #[cfg(unix)]
+        {
+            let dir = make_temp_project("rt4_c2pa_symlink");
+            let outside = make_temp_project("rt4_c2pa_outside");
+            let secret_sidecar = outside.join("secret.c2pa");
+            fs::write(&secret_sidecar, b"jumb c2pa.actions trainedAlgorithmicMedia ML-DSA").unwrap();
+            let img = dir.join("clean.png");
+            fs::write(&img, b"\x89PNG\r\n\x1a\n\x00\x00\x00\x00IEND\xaeB`\x82").unwrap();
+            std::os::unix::fs::symlink(&secret_sidecar, dir.join("clean.png.c2pa")).unwrap();
+
+            let rep = probe_c2pa_file(&img).unwrap();
+            assert!(!rep.sidecar_found, "symlink .c2pa sidecar MUST NOT be followed!");
+            assert!(!rep.c2pa_manifest_detected);
+            let _ = fs::remove_dir_all(&dir);
+            let _ = fs::remove_dir_all(&outside);
+        }
+
+        // 4. 50 KB ReDoS / quadratic payloads on scan_ai_signatures_and_watermarks stay strictly O(N) (<200 ms)
+        for hostile_payload in [
+            "10.".repeat(17_000),
+            format!("doi {}", "10.1000/abc ".repeat(4_500)),
+            "[oaicite:".repeat(5_500),
+            "not only ".to_string() + &"a ".repeat(25_000),
+            "- **".to_string() + &"x".repeat(50_000),
+        ] {
+            let t0 = std::time::Instant::now();
+            let _ = scan_ai_signatures_and_watermarks(&hostile_payload);
+            assert!(
+                t0.elapsed().as_millis() < 250,
+                "50KB payload exceeded 250ms linear bound: {} ms",
+                t0.elapsed().as_millis()
+            );
+        }
+
+        // 5. <60-word abstention bypass attempts (HTML comment padding, fenced code padding, bare numbers)
+        let comment_bypass = format!(
+            "Short delve tapestry note. <!-- {} -->",
+            "padding ".repeat(80)
+        );
+        let r_comm = scan_ai_signatures_and_watermarks(&comment_bypass);
+        assert!(r_comm.abstained, "HTML comment padding MUST NOT bypass <60-word abstention");
+        assert!(r_comm.stylometric_score.is_none());
+
+        let code_bypass = format!(
+            "Short delve tapestry note.\n```rust\n{}\n```\n",
+            "let value = compute(); ".repeat(60)
+        );
+        let r_code = scan_ai_signatures_and_watermarks(&code_bypass);
+        assert!(r_code.abstained, "fenced code block MUST NOT bypass <60-word abstention");
+        assert!(r_code.stylometric_score.is_none());
+
+        let num_bypass = format!(
+            "Short delve tapestry note. {}",
+            (0..80).map(|n| n.to_string()).collect::<Vec<_>>().join(" ")
+        );
+        let r_num = scan_ai_signatures_and_watermarks(&num_bypass);
+        assert!(r_num.abstained, "bare numbers MUST NOT bypass <60-word abstention");
+        assert!(r_num.stylometric_score.is_none());
     }
 }

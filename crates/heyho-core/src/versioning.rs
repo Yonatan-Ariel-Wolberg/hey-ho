@@ -1,5 +1,16 @@
-//! Rolling SHA-256 snapshot versioning, crash-recovery write journal, and
-//! Crash-Safe Multi-File Write-Ahead Transaction Journal (`WalTransaction` + `recover_incomplete_wal`).
+//! **`SafeLedger` & `ChronoDiff` Versioning** — Rolling SHA-256 Snapshots & Multi-File WAL Crash Recovery.
+//!
+//! - **Crate / Layer:** `heyho-core` (Crash-Safety & Transaction Journal Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Zero `unsafe` code; all WAL targets and backup paths are
+//!   jailed via `safe_join`, every pre-mutation backup is SHA-256 verified before rollback, and
+//!   orphan `.tmp.*` sweeping ignores symlinks and `.git`.
+//! - **Key Public APIs:** `WAL_JOURNAL_REL`, `WAL_BACKUPS_REL`, `SnapshotMeta`, `SnapshotStore`,
+//!   `JournalEntry`, `RecoveryJournal`, `WalRecoveryReport`, `WalTransaction`, `recover_incomplete_wal`.
+//!
+//! Implements atomic multi-file Write-Ahead Logging (`IN_PROGRESS` -> apply -> `COMMITTED` -> cleanup)
+//! with deterministic startup crash recovery, plus rolling per-item SHA-256 snapshots.
 
 use crate::error::{HeyHoError, Result};
 use crate::fs_safe::{atomic_write, atomic_write_bytes, safe_join};
@@ -432,6 +443,8 @@ impl WalTransaction {
         let backup_dir = safe_join(&self.project_root, &backup_dir_rel)?;
         fs::create_dir_all(&backup_dir)?;
 
+        // SafeLedger WAL Write-Ahead Invariant: persist every pre-mutation backup and record its
+        // SHA-256 in `.heyho/journal.wal.json` (`state = "IN_PROGRESS"`) BEFORE touching any live target.
         let mut json_entries = Vec::with_capacity(self.ops.len());
         for (idx, staged) in self.ops.iter().enumerate() {
             let target_path = safe_join(&self.project_root, &staged.rel_path)?;
@@ -521,7 +534,9 @@ impl WalTransaction {
             }
         }
 
-        // Transition journal state atomically to COMMITTED before cleanup.
+        // Transition journal state atomically to COMMITTED before cleanup: if power fails after
+        // this atomic write, startup recovery sees `COMMITTED` and finishes removing backups
+        // instead of erroneously rolling back a completed transaction.
         let journal_path = self.project_root.join(WAL_JOURNAL_REL);
         let mut committed = BTreeMap::new();
         committed.insert("schema".into(), JsonValue::String("heyho-wal-v1".into()));
@@ -614,7 +629,10 @@ pub fn recover_incomplete_wal(project_root: &Path) -> Result<WalRecoveryReport> 
         .and_then(JsonValue::as_array)
         .ok_or_else(|| HeyHoError::InvalidFormat("WAL journal missing 'entries' array".into()))?;
 
-    // First verify ALL backup snapshots pass SHA-256 integrity BEFORE rolling back any file.
+    // SafeLedger Two-Phase Recovery Invariant:
+    // Pass 1 verifies EVERY pre-mutation backup snapshot's SHA-256 digest in memory BEFORE
+    // mutating any workspace file, ensuring a corrupted backup aborts loudly rather than leaving
+    // a half-rolled-back project.
     let mut verified_restores: Vec<(String, bool, Option<Vec<u8>>)> = Vec::with_capacity(entries.len());
     for entry in entries {
         let rel_path = entry
@@ -662,7 +680,8 @@ pub fn recover_incomplete_wal(project_root: &Path) -> Result<WalRecoveryReport> 
         }
     }
 
-    // Apply verified rollback in reverse order.
+    // Pass 2 replays verified rollback in reverse staging order so dependencies among multi-file
+    // edits unwind symmetrically (restoring pre-existing files atomically and unlinking newly created ones).
     for (rel_path, existed, backup_bytes) in verified_restores.into_iter().rev() {
         let target_path = safe_join(project_root, &rel_path)?;
         if existed {

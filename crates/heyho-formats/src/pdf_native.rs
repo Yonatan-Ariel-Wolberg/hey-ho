@@ -1,23 +1,24 @@
-//! `PressForge` / `Typeset Studio` Native Zero-TeX Multi-Page `%PDF-1.4` Writer.
+//! **PressForge** & **Typeset Studio** — Zero-TeX native multi-page `%PDF-1.4` writer.
 //!
-//! Emits standards-compliant `%PDF-1.4` documents using the PDF Standard Type-1 base fonts
-//! (`/Helvetica`, `/Helvetica-Bold`, `/Helvetica-Oblique`, `/Courier`) with exact byte-offset
-//! `xref` tables, `%%EOF`, multi-page layout, wrapped styled paragraphs, H1–H4 headings,
-//! bullet/ordered lists, 10 pt monospace code blocks, Booktabs ruled tables with repeating
-//! headers across page breaks, Roman (`i, ii, ...`) vs Arabic (`1, 2, ...`) section page
-//! numbering (both page footers and `/PageLabels`), and clickable `/Outlines` bookmark trees
-//! (`/Dest [page /XYZ]`) — requiring ZERO external `pdflatex` installation!
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; zero external binary dependency (`pdflatex` not required), atomic file output via `atomic_write_bytes`, strict 20-byte `xref` offset table, and Standard Type-1 base fonts (0 Type-3 bitmap fonts)
+//! - **Key Public APIs:** `document_to_native_pdf_bytes`, `markdown_to_native_pdf_bytes`, `write_native_pdf`, `svg_to_vector_pdf_bytes`, `svg_to_png_bytes`
 //!
-//! Zero external crates.io dependencies — built strictly on `heyho-core` and Rust `std`.
-//! Dual-licensed `MIT OR Apache-2.0`.
+//! Renders `Document` IR or Markdown directly into multi-page `%PDF-1.4` files with wrapped typography, 10 pt `/Courier` code blocks, Booktabs ruled tables with repeating continuation headers, Roman/Arabic section `/PageLabels` and footers, and hierarchical `/Outlines` bookmark trees, AND converts SVG vector graphics directly into native `%PDF-1.4` (0 Type-3 fonts) and exact-DPI lossless PNG (`pHYs` chunk + pure-Rust zlib/DEFLATE + CRC32).
 
 use crate::ir::{
     Block, Document, Inline, PageNumberFormat, SectionDirective, SectionOrientation, Table,
     TocFieldKind,
 };
 use crate::markdown::parse_markdown;
-use heyho_core::error::Result;
+use heyho_core::crc32::crc32;
+use heyho_core::deflate::deflate_raw;
+use heyho_core::error::{HeyHoError, Result};
 use heyho_core::fs_safe::atomic_write_bytes;
+use heyho_core::xml::{validate_well_formed_xml, xml_unescape};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -1175,7 +1176,8 @@ impl PdfLayoutEngine {
             }
         }
 
-        // Exact byte-offset xref table (strict 20-byte entries per PDF 1.4 §3.4.3)
+        // Exact byte-offset xref table (strict 20-byte entries per PDF 1.4 §3.4.3):
+        // 10-digit zero-padded byte offset + SP + 5-digit gen + SP + 'n'/'f' + SP + LF = 20 bytes.
         let xref_offset = pdf.len();
         let xref_hdr = format!("xref\n0 {}\n", total_objects + 1);
         pdf.extend_from_slice(xref_hdr.as_bytes());
@@ -1211,6 +1213,8 @@ struct OutlineTree {
 }
 
 fn build_outline_hierarchy(items: &[OutlineItem], root_obj_id: usize) -> OutlineTree {
+    // Monotonic heading-level stack builds parent/child links in O(N), followed by a bottom-up
+    // pass computing each outline node's open-descendant `/Count` and doubly linked `/Prev`/`/Next` siblings.
     let n = items.len();
     let item_obj_id = |idx: usize| -> usize { root_obj_id + 1 + idx };
 
@@ -1290,6 +1294,8 @@ fn build_outline_hierarchy(items: &[OutlineItem], root_obj_id: usize) -> Outline
 }
 
 fn build_page_labels_nums(pages: &[RenderedPage]) -> String {
+    // Emit a new `/PageLabels` range entry only whenever the numbering style changes or the
+    // page counter resets (non-contiguous `cur_num != prev + 1`), keeping the `/Nums` tree minimal.
     let mut entries: Vec<String> = Vec::new();
     let mut prev: Option<(PageNumberFormat, u32)> = None;
 
@@ -1829,6 +1835,2216 @@ pub fn write_native_pdf(doc: &Document, out_path: &Path) -> Result<()> {
     atomic_write_bytes(out_path, &bytes)
 }
 
+// ===========================================================================
+// Pure-Rust SVG -> Native Vector PDF 1.4 (0 Type-3 Fonts) & Lossless DPI PNG
+// ===========================================================================
+
+const SVG_MAX_PNG_PIXELS: u64 = 40_000_000;
+const MAX_SVG_VIEWBOX_EXTENT: f64 = 100_000.0;
+const MAX_SVG_PAGE_PT: f64 = 14_400.0;
+const MAX_SVG_COORD_ABS: f64 = 1_000_000.0;
+const MAX_SVG_FONT_SIZE: f64 = 10_000.0;
+const MAX_SVG_PRIMITIVES: usize = 200_000;
+const MAX_DASH_STEPS_PER_SEG: usize = 4_096;
+
+/// 2D affine matrix `[a, b, c, d, e, f]` mapping `(x, y)` -> `(a*x + c*y + e, b*x + d*y + f)`.
+#[derive(Clone, Copy, Debug)]
+struct Affine2D {
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    e: f64,
+    f: f64,
+}
+
+impl Affine2D {
+    const fn identity() -> Self {
+        Self {
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 1.0,
+            e: 0.0,
+            f: 0.0,
+        }
+    }
+
+    fn translate(tx: f64, ty: f64) -> Self {
+        Self {
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 1.0,
+            e: tx,
+            f: ty,
+        }
+    }
+
+    fn scale(sx: f64, sy: f64) -> Self {
+        Self {
+            a: sx,
+            b: 0.0,
+            c: 0.0,
+            d: sy,
+            e: 0.0,
+            f: 0.0,
+        }
+    }
+
+    fn rotate_deg(deg: f64) -> Self {
+        let rad = deg.to_radians();
+        let (sin, cos) = rad.sin_cos();
+        Self {
+            a: cos,
+            b: sin,
+            c: -sin,
+            d: cos,
+            e: 0.0,
+            f: 0.0,
+        }
+    }
+
+    fn multiply(self, rhs: Self) -> Self {
+        Self {
+            a: self.a * rhs.a + self.c * rhs.b,
+            b: self.b * rhs.a + self.d * rhs.b,
+            c: self.a * rhs.c + self.c * rhs.d,
+            d: self.b * rhs.c + self.d * rhs.d,
+            e: self.a * rhs.e + self.c * rhs.f + self.e,
+            f: self.b * rhs.e + self.d * rhs.f + self.f,
+        }
+    }
+
+    fn apply(self, x: f64, y: f64) -> (f64, f64) {
+        (
+            self.a * x + self.c * y + self.e,
+            self.b * x + self.d * y + self.f,
+        )
+    }
+
+    fn avg_scale(self) -> f64 {
+        let sx = self.a.hypot(self.b);
+        let sy = self.c.hypot(self.d);
+        ((sx + sy) * 0.5).max(1e-6)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SvgTextAnchor {
+    Start,
+    Middle,
+    End,
+}
+
+#[derive(Clone, Debug)]
+struct SvgStyle {
+    fill: Option<(u8, u8, u8)>,
+    stroke: Option<(u8, u8, u8)>,
+    stroke_width: f64,
+    stroke_dasharray: Vec<f64>,
+    fill_opacity: f64,
+    stroke_opacity: f64,
+    opacity: f64,
+    font_size: f64,
+    font_bold: bool,
+    font_italic: bool,
+    font_mono: bool,
+    text_anchor: SvgTextAnchor,
+}
+
+impl Default for SvgStyle {
+    fn default() -> Self {
+        Self {
+            fill: Some((0, 0, 0)),
+            stroke: None,
+            stroke_width: 1.0,
+            stroke_dasharray: Vec::new(),
+            fill_opacity: 1.0,
+            stroke_opacity: 1.0,
+            opacity: 1.0,
+            font_size: 12.0,
+            font_bold: false,
+            font_italic: false,
+            font_mono: false,
+            text_anchor: SvgTextAnchor::Start,
+        }
+    }
+}
+
+impl SvgStyle {
+    fn eff_fill_alpha(&self) -> f64 {
+        (self.fill_opacity * self.opacity).clamp(0.0, 1.0)
+    }
+
+    fn eff_stroke_alpha(&self) -> f64 {
+        (self.stroke_opacity * self.opacity).clamp(0.0, 1.0)
+    }
+
+    fn pdf_font(&self) -> PdfFont {
+        if self.font_mono {
+            PdfFont::Courier
+        } else if self.font_bold {
+            PdfFont::HelveticaBold
+        } else if self.font_italic {
+            PdfFont::HelveticaOblique
+        } else {
+            PdfFont::Helvetica
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum PathOp {
+    MoveTo(f64, f64),
+    LineTo(f64, f64),
+    CubicTo(f64, f64, f64, f64, f64, f64),
+    Close,
+}
+
+#[derive(Clone, Debug)]
+enum SvgPrimitive {
+    Path {
+        ops: Vec<PathOp>,
+        style: SvgStyle,
+        transform: Affine2D,
+    },
+    Text {
+        x: f64,
+        y: f64,
+        content: String,
+        style: SvgStyle,
+        transform: Affine2D,
+    },
+}
+
+struct SvgScene {
+    page_w_pt: f64,
+    page_h_pt: f64,
+    primitives: Vec<SvgPrimitive>,
+}
+
+fn parse_svg_length_pt(raw: &str) -> Option<f64> {
+    let t = raw.trim();
+    if t.is_empty() || t.ends_with('%') {
+        return None;
+    }
+    let (num_str, factor) = if let Some(v) = t.strip_suffix("mm") {
+        (v, 72.0 / 25.4)
+    } else if let Some(v) = t.strip_suffix("cm") {
+        (v, 72.0 / 2.54)
+    } else if let Some(v) = t.strip_suffix("in") {
+        (v, 72.0)
+    } else if let Some(v) = t.strip_suffix("pt") {
+        (v, 1.0)
+    } else if let Some(v) = t.strip_suffix("pc") {
+        (v, 12.0)
+    } else if let Some(v) = t.strip_suffix("px") {
+        (v, 0.75)
+    } else {
+        (t, 0.75)
+    };
+    let v = num_str.trim().parse::<f64>().ok()?;
+    if v.is_finite() && v > 0.0 {
+        Some(v * factor)
+    } else {
+        None
+    }
+}
+
+fn parse_svg_number(raw: &str) -> Option<f64> {
+    let t = raw
+        .trim()
+        .trim_end_matches("px")
+        .trim_end_matches("pt")
+        .trim_end_matches("em")
+        .trim();
+    let v = t.parse::<f64>().ok()?;
+    v.is_finite().then_some(v)
+}
+
+fn parse_svg_numbers(raw: &str) -> Vec<f64> {
+    let mut out = Vec::new();
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len()
+            && !matches!(bytes[i], b'0'..=b'9' | b'+' | b'-' | b'.')
+        {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let start = i;
+        if matches!(bytes[i], b'+' | b'-') {
+            i += 1;
+        }
+        let mut has_dot = false;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'0'..=b'9' => i += 1,
+                b'.' if !has_dot => {
+                    has_dot = true;
+                    i += 1;
+                }
+                b'e' | b'E' => {
+                    i += 1;
+                    if i < bytes.len() && matches!(bytes[i], b'+' | b'-') {
+                        i += 1;
+                    }
+                }
+                _ => break,
+            }
+        }
+        if let Ok(v) = raw[start..i].parse::<f64>() {
+            if v.is_finite() {
+                out.push(v);
+            }
+        }
+    }
+    out
+}
+
+fn parse_svg_color(raw: &str) -> Option<(Option<(u8, u8, u8)>, Option<f64>)> {
+    let t = raw.trim().to_ascii_lowercase();
+    if t.is_empty() || t == "inherit" {
+        return None;
+    }
+    if t == "none" || t == "transparent" {
+        return Some((None, None));
+    }
+    if let Some(hex) = t.strip_prefix('#') {
+        if hex.len() == 3 {
+            let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
+            let g = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
+            let b = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
+            return Some((Some((r, g, b)), None));
+        }
+        if hex.len() >= 6 {
+            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            let a = if hex.len() == 8 {
+                u8::from_str_radix(&hex[6..8], 16)
+                    .ok()
+                    .map(|av| f64::from(av) / 255.0)
+            } else {
+                None
+            };
+            return Some((Some((r, g, b)), a));
+        }
+    }
+    if t.starts_with("rgb(") || t.starts_with("rgba(") {
+        let nums = parse_svg_numbers(&t);
+        if nums.len() >= 3 {
+            let r = nums[0].round().clamp(0.0, 255.0) as u8;
+            let g = nums[1].round().clamp(0.0, 255.0) as u8;
+            let b = nums[2].round().clamp(0.0, 255.0) as u8;
+            let a = nums.get(3).copied().map(|av| av.clamp(0.0, 1.0));
+            return Some((Some((r, g, b)), a));
+        }
+    }
+    let named = match t.as_str() {
+        "white" => (255, 255, 255),
+        "black" => (0, 0, 0),
+        "red" => (220, 38, 38),
+        "green" => (22, 163, 74),
+        "blue" => (37, 99, 235),
+        "navy" => (30, 58, 138),
+        "teal" => (13, 148, 136),
+        "orange" => (234, 88, 12),
+        "yellow" => (234, 179, 8),
+        "purple" => (147, 51, 234),
+        "gray" | "grey" => (128, 128, 128),
+        "lightgray" | "lightgrey" => (211, 211, 211),
+        "darkgray" | "darkgrey" => (100, 100, 100),
+        "silver" => (192, 192, 192),
+        _ => return None,
+    };
+    Some((Some(named), None))
+}
+
+fn parse_svg_transform(raw: &str) -> Affine2D {
+    let mut mat = Affine2D::identity();
+    let mut pos = 0usize;
+    while pos < raw.len() {
+        let Some(lp_rel) = raw[pos..].find('(') else {
+            break;
+        };
+        let lp = pos + lp_rel;
+        let name = raw[pos..lp]
+            .trim()
+            .trim_start_matches(',')
+            .trim()
+            .to_ascii_lowercase();
+        let Some(rp_rel) = raw[lp + 1..].find(')') else {
+            break;
+        };
+        let rp = lp + 1 + rp_rel;
+        let args = parse_svg_numbers(&raw[lp + 1..rp]);
+        let step = match name.as_str() {
+            "translate" => {
+                let tx = args.first().copied().unwrap_or(0.0);
+                let ty = args.get(1).copied().unwrap_or(0.0);
+                Affine2D::translate(tx, ty)
+            }
+            "scale" => {
+                let sx = args.first().copied().unwrap_or(1.0);
+                let sy = args.get(1).copied().unwrap_or(sx);
+                Affine2D::scale(sx, sy)
+            }
+            "rotate" => {
+                let deg = args.first().copied().unwrap_or(0.0);
+                if args.len() >= 3 {
+                    let cx = args[1];
+                    let cy = args[2];
+                    Affine2D::translate(cx, cy)
+                        .multiply(Affine2D::rotate_deg(deg))
+                        .multiply(Affine2D::translate(-cx, -cy))
+                } else {
+                    Affine2D::rotate_deg(deg)
+                }
+            }
+            "matrix" if args.len() >= 6 => Affine2D {
+                a: args[0],
+                b: args[1],
+                c: args[2],
+                d: args[3],
+                e: args[4],
+                f: args[5],
+            },
+            "skewx" => {
+                let t = args.first().copied().unwrap_or(0.0).to_radians().tan();
+                Affine2D {
+                    a: 1.0,
+                    b: 0.0,
+                    c: t,
+                    d: 1.0,
+                    e: 0.0,
+                    f: 0.0,
+                }
+            }
+            "skewy" => {
+                let t = args.first().copied().unwrap_or(0.0).to_radians().tan();
+                Affine2D {
+                    a: 1.0,
+                    b: t,
+                    c: 0.0,
+                    d: 1.0,
+                    e: 0.0,
+                    f: 0.0,
+                }
+            }
+            _ => Affine2D::identity(),
+        };
+        mat = mat.multiply(step);
+        pos = rp + 1;
+    }
+    mat
+}
+
+fn parse_xml_attributes(tag_body: &str) -> BTreeMap<String, String> {
+    let mut attrs = BTreeMap::new();
+    let bytes = tag_body.as_bytes();
+    let mut i = 0usize;
+    // Skip element tag name
+    while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'/' && bytes[i] != b'>'
+    {
+        i += 1;
+    }
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] == b'>' {
+            break;
+        }
+        let k_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'>'
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+        let key = tag_body[k_start..i].to_ascii_lowercase();
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let quote = bytes[i];
+        let val = if quote == b'"' || quote == b'\'' {
+            i += 1;
+            let v_start = i;
+            while i < bytes.len() && bytes[i] != quote {
+                i += 1;
+            }
+            let raw_v = &tag_body[v_start..i];
+            if i < bytes.len() {
+                i += 1;
+            }
+            xml_unescape(raw_v)
+        } else {
+            let v_start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                i += 1;
+            }
+            xml_unescape(&tag_body[v_start..i])
+        };
+        if !key.is_empty() {
+            attrs.insert(key, val);
+        }
+    }
+    attrs
+}
+
+fn apply_style_attrs(parent: &SvgStyle, attrs: &BTreeMap<String, String>) -> SvgStyle {
+    let mut st = parent.clone();
+    // Apply XML presentation attributes first, then inline `style="..."` overrides.
+    let apply_prop = |st: &mut SvgStyle, k: &str, v: &str| match k {
+        "fill" => {
+            if let Some((col, alpha)) = parse_svg_color(v) {
+                st.fill = col;
+                if let Some(a) = alpha {
+                    st.fill_opacity = a;
+                }
+            }
+        }
+        "stroke" => {
+            if let Some((col, alpha)) = parse_svg_color(v) {
+                st.stroke = col;
+                if let Some(a) = alpha {
+                    st.stroke_opacity = a;
+                }
+            }
+        }
+        "stroke-width" => {
+            if let Some(w) = parse_svg_number(v) {
+                st.stroke_width = w.max(0.0);
+            }
+        }
+        "stroke-dasharray" => {
+            let trimmed = v.trim();
+            if trimmed.eq_ignore_ascii_case("none") || trimmed.is_empty() {
+                st.stroke_dasharray.clear();
+            } else {
+                st.stroke_dasharray = parse_svg_numbers(trimmed)
+                    .into_iter()
+                    .filter(|&d| d > 0.0)
+                    .collect();
+            }
+        }
+        "fill-opacity" => {
+            if let Some(a) = parse_svg_number(v) {
+                st.fill_opacity = a.clamp(0.0, 1.0);
+            }
+        }
+        "stroke-opacity" => {
+            if let Some(a) = parse_svg_number(v) {
+                st.stroke_opacity = a.clamp(0.0, 1.0);
+            }
+        }
+        "opacity" => {
+            if let Some(a) = parse_svg_number(v) {
+                st.opacity = (st.opacity * a).clamp(0.0, 1.0);
+            }
+        }
+        "font-size" => {
+            if let Some(fs) = parse_svg_number(v) {
+                if fs > 0.0 {
+                    st.font_size = fs;
+                }
+            }
+        }
+        "font-weight" => {
+            let wl = v.trim().to_ascii_lowercase();
+            st.font_bold = wl == "bold"
+                || wl == "bolder"
+                || wl.parse::<u32>().is_ok_and(|n| n >= 600);
+        }
+        "font-style" => {
+            let sl = v.trim().to_ascii_lowercase();
+            st.font_italic = sl == "italic" || sl == "oblique";
+        }
+        "font-family" => {
+            let fl = v.to_ascii_lowercase();
+            st.font_mono = fl.contains("mono") || fl.contains("courier") || fl.contains("consolas");
+        }
+        "text-anchor" => match v.trim().to_ascii_lowercase().as_str() {
+            "middle" => st.text_anchor = SvgTextAnchor::Middle,
+            "end" => st.text_anchor = SvgTextAnchor::End,
+            "start" => st.text_anchor = SvgTextAnchor::Start,
+            _ => {}
+        },
+        _ => {}
+    };
+
+    for (k, v) in attrs {
+        if k != "style" {
+            apply_prop(&mut st, k, v);
+        }
+    }
+    if let Some(style_str) = attrs.get("style") {
+        for decl in style_str.split(';') {
+            if let Some((k, v)) = decl.split_once(':') {
+                apply_prop(&mut st, &k.trim().to_ascii_lowercase(), v.trim());
+            }
+        }
+    }
+    st
+}
+
+fn rect_path_ops(x: f64, y: f64, w: f64, h: f64, rx: f64, ry: f64) -> Vec<PathOp> {
+    if w <= 0.0 || h <= 0.0 {
+        return Vec::new();
+    }
+    let rx = rx.max(0.0).min(w * 0.5);
+    let ry = ry.max(0.0).min(h * 0.5);
+    if rx < 1e-4 || ry < 1e-4 {
+        return vec![
+            PathOp::MoveTo(x, y),
+            PathOp::LineTo(x + w, y),
+            PathOp::LineTo(x + w, y + h),
+            PathOp::LineTo(x, y + h),
+            PathOp::Close,
+        ];
+    }
+    let k = 0.552_284_749_8;
+    let kx = rx * k;
+    let ky = ry * k;
+    vec![
+        PathOp::MoveTo(x + rx, y),
+        PathOp::LineTo(x + w - rx, y),
+        PathOp::CubicTo(x + w - rx + kx, y, x + w, y + ry - ky, x + w, y + ry),
+        PathOp::LineTo(x + w, y + h - ry),
+        PathOp::CubicTo(
+            x + w,
+            y + h - ry + ky,
+            x + w - rx + kx,
+            y + h,
+            x + w - rx,
+            y + h,
+        ),
+        PathOp::LineTo(x + rx, y + h),
+        PathOp::CubicTo(x + rx - kx, y + h, x, y + h - ry + ky, x, y + h - ry),
+        PathOp::LineTo(x, y + ry),
+        PathOp::CubicTo(x, y + ry - ky, x + rx - kx, y, x + rx, y),
+        PathOp::Close,
+    ]
+}
+
+fn ellipse_path_ops(cx: f64, cy: f64, rx: f64, ry: f64) -> Vec<PathOp> {
+    if rx <= 0.0 || ry <= 0.0 {
+        return Vec::new();
+    }
+    let k = 0.552_284_749_8;
+    let kx = rx * k;
+    let ky = ry * k;
+    vec![
+        PathOp::MoveTo(cx + rx, cy),
+        PathOp::CubicTo(cx + rx, cy + ky, cx + kx, cy + ry, cx, cy + ry),
+        PathOp::CubicTo(cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cy),
+        PathOp::CubicTo(cx - rx, cy - ky, cx - kx, cy - ry, cx, cy - ry),
+        PathOp::CubicTo(cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy),
+        PathOp::Close,
+    ]
+}
+
+fn parse_svg_path_data(d: &str) -> Vec<PathOp> {
+    let mut ops = Vec::new();
+    let bytes = d.as_bytes();
+    let mut i = 0usize;
+    let mut cmd: u8 = 0;
+    let mut cx = 0.0f64;
+    let mut cy = 0.0f64;
+    let mut sx = 0.0f64;
+    let mut sy = 0.0f64;
+    let mut last_ctrl: Option<(f64, f64)> = None;
+    let mut prev_cmd: u8 = 0;
+
+    let skip_sep = |bytes: &[u8], i: &mut usize| {
+        while *i < bytes.len()
+            && (bytes[*i].is_ascii_whitespace() || bytes[*i] == b',')
+        {
+            *i += 1;
+        }
+    };
+    let read_num = |d: &str, bytes: &[u8], i: &mut usize| -> Option<f64> {
+        skip_sep(bytes, i);
+        if *i >= bytes.len() {
+            return None;
+        }
+        let start = *i;
+        if matches!(bytes[*i], b'+' | b'-') {
+            *i += 1;
+        }
+        let mut has_dot = false;
+        let mut has_digit = false;
+        while *i < bytes.len() {
+            match bytes[*i] {
+                b'0'..=b'9' => {
+                    has_digit = true;
+                    *i += 1;
+                }
+                b'.' if !has_dot => {
+                    has_dot = true;
+                    *i += 1;
+                }
+                b'e' | b'E' if has_digit => {
+                    *i += 1;
+                    if *i < bytes.len() && matches!(bytes[*i], b'+' | b'-') {
+                        *i += 1;
+                    }
+                }
+                _ => break,
+            }
+        }
+        if !has_digit {
+            *i = start;
+            return None;
+        }
+        d[start..*i].parse::<f64>().ok().filter(|v| v.is_finite())
+    };
+    let read_flag = |bytes: &[u8], i: &mut usize| -> Option<f64> {
+        skip_sep(bytes, i);
+        if *i < bytes.len() && (bytes[*i] == b'0' || bytes[*i] == b'1') {
+            let v = if bytes[*i] == b'1' { 1.0 } else { 0.0 };
+            *i += 1;
+            Some(v)
+        } else {
+            None
+        }
+    };
+
+    while i < bytes.len() {
+        skip_sep(bytes, &mut i);
+        if i >= bytes.len() {
+            break;
+        }
+        if bytes[i].is_ascii_alphabetic() {
+            cmd = bytes[i];
+            i += 1;
+        } else if cmd == 0 {
+            break;
+        }
+
+        match cmd {
+            b'M' | b'm' => {
+                let Some(x) = read_num(d, bytes, &mut i) else { break };
+                let Some(y) = read_num(d, bytes, &mut i) else { break };
+                if cmd == b'm' {
+                    cx += x;
+                    cy += y;
+                } else {
+                    cx = x;
+                    cy = y;
+                }
+                sx = cx;
+                sy = cy;
+                ops.push(PathOp::MoveTo(cx, cy));
+                last_ctrl = None;
+                prev_cmd = cmd;
+                // Subsequent coordinate pairs after M/m are implicit L/l
+                cmd = if cmd == b'm' { b'l' } else { b'L' };
+            }
+            b'L' | b'l' => {
+                let Some(x) = read_num(d, bytes, &mut i) else { break };
+                let Some(y) = read_num(d, bytes, &mut i) else { break };
+                if cmd == b'l' {
+                    cx += x;
+                    cy += y;
+                } else {
+                    cx = x;
+                    cy = y;
+                }
+                ops.push(PathOp::LineTo(cx, cy));
+                last_ctrl = None;
+                prev_cmd = cmd;
+            }
+            b'H' | b'h' => {
+                let Some(x) = read_num(d, bytes, &mut i) else { break };
+                cx = if cmd == b'h' { cx + x } else { x };
+                ops.push(PathOp::LineTo(cx, cy));
+                last_ctrl = None;
+                prev_cmd = cmd;
+            }
+            b'V' | b'v' => {
+                let Some(y) = read_num(d, bytes, &mut i) else { break };
+                cy = if cmd == b'v' { cy + y } else { y };
+                ops.push(PathOp::LineTo(cx, cy));
+                last_ctrl = None;
+                prev_cmd = cmd;
+            }
+            b'C' | b'c' => {
+                let (Some(x1), Some(y1), Some(x2), Some(y2), Some(x), Some(y)) = (
+                    read_num(d, bytes, &mut i),
+                    read_num(d, bytes, &mut i),
+                    read_num(d, bytes, &mut i),
+                    read_num(d, bytes, &mut i),
+                    read_num(d, bytes, &mut i),
+                    read_num(d, bytes, &mut i),
+                ) else {
+                    break;
+                };
+                let (ax1, ay1, ax2, ay2, ax, ay) = if cmd == b'c' {
+                    (cx + x1, cy + y1, cx + x2, cy + y2, cx + x, cy + y)
+                } else {
+                    (x1, y1, x2, y2, x, y)
+                };
+                ops.push(PathOp::CubicTo(ax1, ay1, ax2, ay2, ax, ay));
+                last_ctrl = Some((ax2, ay2));
+                cx = ax;
+                cy = ay;
+                prev_cmd = cmd;
+            }
+            b'S' | b's' => {
+                let (Some(x2), Some(y2), Some(x), Some(y)) = (
+                    read_num(d, bytes, &mut i),
+                    read_num(d, bytes, &mut i),
+                    read_num(d, bytes, &mut i),
+                    read_num(d, bytes, &mut i),
+                ) else {
+                    break;
+                };
+                let (ax1, ay1) = match (prev_cmd, last_ctrl) {
+                    (b'C' | b'c' | b'S' | b's', Some((lx, ly))) => (2.0 * cx - lx, 2.0 * cy - ly),
+                    _ => (cx, cy),
+                };
+                let (ax2, ay2, ax, ay) = if cmd == b's' {
+                    (cx + x2, cy + y2, cx + x, cy + y)
+                } else {
+                    (x2, y2, x, y)
+                };
+                ops.push(PathOp::CubicTo(ax1, ay1, ax2, ay2, ax, ay));
+                last_ctrl = Some((ax2, ay2));
+                cx = ax;
+                cy = ay;
+                prev_cmd = cmd;
+            }
+            b'Q' | b'q' => {
+                let (Some(qx), Some(qy), Some(x), Some(y)) = (
+                    read_num(d, bytes, &mut i),
+                    read_num(d, bytes, &mut i),
+                    read_num(d, bytes, &mut i),
+                    read_num(d, bytes, &mut i),
+                ) else {
+                    break;
+                };
+                let (aqx, aqy, ax, ay) = if cmd == b'q' {
+                    (cx + qx, cy + qy, cx + x, cy + y)
+                } else {
+                    (qx, qy, x, y)
+                };
+                // Degree-elevate quadratic Bezier to exact cubic Bezier
+                let c1x = cx + (2.0 / 3.0) * (aqx - cx);
+                let c1y = cy + (2.0 / 3.0) * (aqy - cy);
+                let c2x = ax + (2.0 / 3.0) * (aqx - ax);
+                let c2y = ay + (2.0 / 3.0) * (aqy - ay);
+                ops.push(PathOp::CubicTo(c1x, c1y, c2x, c2y, ax, ay));
+                last_ctrl = Some((aqx, aqy));
+                cx = ax;
+                cy = ay;
+                prev_cmd = cmd;
+            }
+            b'T' | b't' => {
+                let (Some(x), Some(y)) = (read_num(d, bytes, &mut i), read_num(d, bytes, &mut i))
+                else {
+                    break;
+                };
+                let (aqx, aqy) = match (prev_cmd, last_ctrl) {
+                    (b'Q' | b'q' | b'T' | b't', Some((lx, ly))) => (2.0 * cx - lx, 2.0 * cy - ly),
+                    _ => (cx, cy),
+                };
+                let (ax, ay) = if cmd == b't' { (cx + x, cy + y) } else { (x, y) };
+                let c1x = cx + (2.0 / 3.0) * (aqx - cx);
+                let c1y = cy + (2.0 / 3.0) * (aqy - cy);
+                let c2x = ax + (2.0 / 3.0) * (aqx - ax);
+                let c2y = ay + (2.0 / 3.0) * (aqy - ay);
+                ops.push(PathOp::CubicTo(c1x, c1y, c2x, c2y, ax, ay));
+                last_ctrl = Some((aqx, aqy));
+                cx = ax;
+                cy = ay;
+                prev_cmd = cmd;
+            }
+            b'A' | b'a' => {
+                let (Some(rx), Some(ry), Some(rot), Some(large), Some(sweep), Some(x), Some(y)) = (
+                    read_num(d, bytes, &mut i),
+                    read_num(d, bytes, &mut i),
+                    read_num(d, bytes, &mut i),
+                    read_flag(bytes, &mut i),
+                    read_flag(bytes, &mut i),
+                    read_num(d, bytes, &mut i),
+                    read_num(d, bytes, &mut i),
+                ) else {
+                    break;
+                };
+                let (ax, ay) = if cmd == b'a' { (cx + x, cy + y) } else { (x, y) };
+                append_arc_as_cubics(
+                    &mut ops,
+                    cx,
+                    cy,
+                    rx.abs(),
+                    ry.abs(),
+                    rot,
+                    large > 0.5,
+                    sweep > 0.5,
+                    ax,
+                    ay,
+                );
+                cx = ax;
+                cy = ay;
+                last_ctrl = None;
+                prev_cmd = cmd;
+            }
+            b'Z' | b'z' => {
+                ops.push(PathOp::Close);
+                cx = sx;
+                cy = sy;
+                last_ctrl = None;
+                prev_cmd = cmd;
+                cmd = 0;
+            }
+            _ => break,
+        }
+    }
+    ops
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_arc_as_cubics(
+    ops: &mut Vec<PathOp>,
+    x1: f64,
+    y1: f64,
+    mut rx: f64,
+    mut ry: f64,
+    phi_deg: f64,
+    large_arc: bool,
+    sweep: bool,
+    x2: f64,
+    y2: f64,
+) {
+    if (x1 - x2).abs() < 1e-6 && (y1 - y2).abs() < 1e-6 {
+        return;
+    }
+    if rx < 1e-6 || ry < 1e-6 {
+        ops.push(PathOp::LineTo(x2, y2));
+        return;
+    }
+    let phi = phi_deg.to_radians();
+    let (sin_p, cos_p) = phi.sin_cos();
+    let dx2 = (x1 - x2) * 0.5;
+    let dy2 = (y1 - y2) * 0.5;
+    let x1p = cos_p * dx2 + sin_p * dy2;
+    let y1p = -sin_p * dx2 + cos_p * dy2;
+    let lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+    if lam > 1.0 {
+        let s = lam.sqrt();
+        rx *= s;
+        ry *= s;
+    }
+    let rx2 = rx * rx;
+    let ry2 = ry * ry;
+    let num = (rx2 * ry2 - rx2 * y1p * y1p - ry2 * x1p * x1p).max(0.0);
+    let den = (rx2 * y1p * y1p + ry2 * x1p * x1p).max(1e-12);
+    let sign = if large_arc == sweep { -1.0 } else { 1.0 };
+    let coef = sign * (num / den).sqrt();
+    let cxp = coef * (rx * y1p / ry);
+    let cyp = coef * (-ry * x1p / rx);
+    let cx = cos_p * cxp - sin_p * cyp + (x1 + x2) * 0.5;
+    let cy = sin_p * cxp + cos_p * cyp + (y1 + y2) * 0.5;
+
+    let vec_angle = |ux: f64, uy: f64, vx: f64, vy: f64| -> f64 {
+        let dot = ux * vx + uy * vy;
+        let len = (ux * ux + uy * uy).sqrt() * (vx * vx + vy * vy).sqrt();
+        let ang = (dot / len.max(1e-12)).clamp(-1.0, 1.0).acos();
+        if ux * vy - uy * vx < 0.0 { -ang } else { ang }
+    };
+    let theta1 = vec_angle(1.0, 0.0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+    let mut dtheta = vec_angle(
+        (x1p - cxp) / rx,
+        (y1p - cyp) / ry,
+        (-x1p - cxp) / rx,
+        (-y1p - cyp) / ry,
+    );
+    if !sweep && dtheta > 0.0 {
+        dtheta -= std::f64::consts::TAU;
+    } else if sweep && dtheta < 0.0 {
+        dtheta += std::f64::consts::TAU;
+    }
+
+    let segs = ((dtheta.abs() / (std::f64::consts::FRAC_PI_2)).ceil() as usize).max(1);
+    let delta = dtheta / segs as f64;
+    let alpha = (4.0 / 3.0) * (delta * 0.25).tan();
+    for s in 0..segs {
+        let t1 = theta1 + s as f64 * delta;
+        let t2 = t1 + delta;
+        let (s1, c1) = t1.sin_cos();
+        let (s2, c2) = t2.sin_cos();
+        let map_pt = |px: f64, py: f64| -> (f64, f64) {
+            (
+                cx + cos_p * rx * px - sin_p * ry * py,
+                cy + sin_p * rx * px + cos_p * ry * py,
+            )
+        };
+        let (cp1x, cp1y) = map_pt(c1 - alpha * s1, s1 + alpha * c1);
+        let (cp2x, cp2y) = map_pt(c2 + alpha * s2, s2 - alpha * c2);
+        let (ex, ey) = if s + 1 == segs {
+            (x2, y2)
+        } else {
+            map_pt(c2, s2)
+        };
+        ops.push(PathOp::CubicTo(cp1x, cp1y, cp2x, cp2y, ex, ey));
+    }
+}
+
+fn strip_inner_xml_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    xml_unescape(&out)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn parse_svg_scene(svg: &str) -> Result<SvgScene> {
+    heyho_core::zip::reject_xml_dtd_and_entities(svg.as_bytes(), "svg")?;
+    validate_well_formed_xml(svg)
+        .map_err(|e| HeyHoError::InvalidFormat(format!("invalid SVG XML: {e}")))?;
+
+    let mut page_w_pt = 420.0_f64;
+    let mut page_h_pt = 255.0_f64;
+    let mut saw_svg = false;
+
+    let mut style_stack: Vec<SvgStyle> = vec![SvgStyle::default()];
+    let mut transform_stack: Vec<Affine2D> = vec![Affine2D::identity()];
+    let mut skip_depth: usize = 0;
+    let mut primitives: Vec<SvgPrimitive> = Vec::new();
+
+    let mut pos = 0usize;
+    let bytes = svg.as_bytes();
+    while pos < bytes.len() {
+        let Some(lt_rel) = svg[pos..].find('<') else {
+            break;
+        };
+        let lt = pos + lt_rel;
+        if svg[lt..].starts_with("<!--") {
+            pos = svg[lt + 4..]
+                .find("-->")
+                .map(|e| lt + 4 + e + 3)
+                .unwrap_or(svg.len());
+            continue;
+        }
+        if svg[lt..].starts_with("<?") {
+            pos = svg[lt + 2..]
+                .find("?>")
+                .map(|e| lt + 2 + e + 2)
+                .unwrap_or(svg.len());
+            continue;
+        }
+        let Some(gt_rel) = svg[lt..].find('>') else {
+            break;
+        };
+        let gt = lt + gt_rel;
+        let tag_inner = svg[lt + 1..gt].trim();
+        pos = gt + 1;
+
+        if tag_inner.is_empty() {
+            continue;
+        }
+        if let Some(closing) = tag_inner.strip_prefix('/') {
+            let name = closing
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .rsplit(':')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if skip_depth > 0 {
+                if matches!(
+                    name.as_str(),
+                    "defs" | "style" | "script" | "title" | "desc" | "metadata" | "clippath" | "mask" | "marker" | "lineargradient" | "radialgradient"
+                ) {
+                    skip_depth = skip_depth.saturating_sub(1);
+                }
+                continue;
+            }
+            if matches!(name.as_str(), "g" | "svg" | "a") {
+                if style_stack.len() > 1 {
+                    style_stack.pop();
+                }
+                if transform_stack.len() > 1 {
+                    transform_stack.pop();
+                }
+            }
+            continue;
+        }
+
+        let self_closing = tag_inner.ends_with('/');
+        let raw_name = tag_inner
+            .split(|c: char| c.is_ascii_whitespace() || c == '/')
+            .next()
+            .unwrap_or("");
+        let name = raw_name
+            .rsplit(':')
+            .next()
+            .unwrap_or(raw_name)
+            .to_ascii_lowercase();
+
+        if matches!(
+            name.as_str(),
+            "defs" | "style" | "script" | "title" | "desc" | "metadata" | "clippath" | "mask" | "marker" | "lineargradient" | "radialgradient"
+        ) {
+            if !self_closing {
+                skip_depth += 1;
+            }
+            continue;
+        }
+        if skip_depth > 0 {
+            continue;
+        }
+
+        let attrs = parse_xml_attributes(tag_inner);
+        let parent_style = style_stack.last().cloned().unwrap_or_default();
+        let cur_style = apply_style_attrs(&parent_style, &attrs);
+        let parent_tf = transform_stack
+            .last()
+            .copied()
+            .unwrap_or_else(Affine2D::identity);
+        let elem_tf = attrs
+            .get("transform")
+            .map(|t| parse_svg_transform(t))
+            .unwrap_or_else(Affine2D::identity);
+        let cur_tf = parent_tf.multiply(elem_tf);
+
+        if name == "svg" {
+            if !saw_svg {
+                saw_svg = true;
+                let vb = match attrs.get("viewbox") {
+                    Some(raw_vb) => {
+                        let nums = parse_svg_numbers(raw_vb);
+                        if nums.len() != 4 || !nums.iter().all(|v| v.is_finite()) {
+                            return Err(HeyHoError::InvalidFormat(
+                                "SVG viewBox must contain 4 finite numbers".into(),
+                            ));
+                        }
+                        if nums[2] <= 0.0
+                            || nums[3] <= 0.0
+                            || nums[2] > MAX_SVG_VIEWBOX_EXTENT
+                            || nums[3] > MAX_SVG_VIEWBOX_EXTENT
+                            || nums[0].abs() > MAX_SVG_COORD_ABS
+                            || nums[1].abs() > MAX_SVG_COORD_ABS
+                        {
+                            return Err(HeyHoError::SecurityViolation(format!(
+                                "SVG viewBox dimensions ({}x{}) outside safe bounds (0..={MAX_SVG_VIEWBOX_EXTENT})",
+                                nums[2], nums[3]
+                            )));
+                        }
+                        Some(nums)
+                    }
+                    None => None,
+                };
+                let w_pt = match attrs.get("width") {
+                    Some(raw_w) if !raw_w.trim().ends_with('%') && !raw_w.trim().is_empty() => {
+                        let w = parse_svg_length_pt(raw_w).ok_or_else(|| {
+                            HeyHoError::InvalidFormat(format!("invalid SVG width '{raw_w}'"))
+                        })?;
+                        if w > MAX_SVG_PAGE_PT {
+                            return Err(HeyHoError::SecurityViolation(format!(
+                                "SVG width ({w:.1} pt) exceeds safe maximum ({MAX_SVG_PAGE_PT} pt)"
+                            )));
+                        }
+                        Some(w)
+                    }
+                    _ => None,
+                };
+                let h_pt = match attrs.get("height") {
+                    Some(raw_h) if !raw_h.trim().ends_with('%') && !raw_h.trim().is_empty() => {
+                        let h = parse_svg_length_pt(raw_h).ok_or_else(|| {
+                            HeyHoError::InvalidFormat(format!("invalid SVG height '{raw_h}'"))
+                        })?;
+                        if h > MAX_SVG_PAGE_PT {
+                            return Err(HeyHoError::SecurityViolation(format!(
+                                "SVG height ({h:.1} pt) exceeds safe maximum ({MAX_SVG_PAGE_PT} pt)"
+                            )));
+                        }
+                        Some(h)
+                    }
+                    _ => None,
+                };
+                let root_transform = match (w_pt, h_pt, vb) {
+                    (Some(w), Some(h), Some(v)) => {
+                        page_w_pt = w;
+                        page_h_pt = h;
+                        let sx = w / v[2];
+                        let sy = h / v[3];
+                        Affine2D::scale(sx, sy).multiply(Affine2D::translate(-v[0], -v[1]))
+                    }
+                    (Some(w), Some(h), None) => {
+                        page_w_pt = w;
+                        page_h_pt = h;
+                        Affine2D::scale(0.75, 0.75)
+                    }
+                    (_, _, Some(v)) => {
+                        let vw_pt = v[2] * 0.75;
+                        let vh_pt = v[3] * 0.75;
+                        if vw_pt > MAX_SVG_PAGE_PT || vh_pt > MAX_SVG_PAGE_PT {
+                            return Err(HeyHoError::SecurityViolation(format!(
+                                "SVG viewBox physical size ({vw_pt:.1}x{vh_pt:.1} pt) exceeds safe maximum ({MAX_SVG_PAGE_PT} pt)"
+                            )));
+                        }
+                        page_w_pt = vw_pt;
+                        page_h_pt = vh_pt;
+                        Affine2D::scale(0.75, 0.75).multiply(Affine2D::translate(-v[0], -v[1]))
+                    }
+                    _ => Affine2D::scale(0.75, 0.75),
+                };
+                if !self_closing {
+                    style_stack.push(cur_style);
+                    transform_stack.push(root_transform);
+                }
+            } else if !self_closing {
+                let nx = attrs.get("x").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let ny = attrs.get("y").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                style_stack.push(cur_style);
+                transform_stack.push(cur_tf.multiply(Affine2D::translate(nx, ny)));
+            }
+            continue;
+        }
+
+        if primitives.len() >= MAX_SVG_PRIMITIVES {
+            return Err(HeyHoError::SecurityViolation(format!(
+                "SVG primitive count exceeded safe maximum ({MAX_SVG_PRIMITIVES})"
+            )));
+        }
+        if !cur_style.font_size.is_finite() || cur_style.font_size > MAX_SVG_FONT_SIZE {
+            return Err(HeyHoError::SecurityViolation(format!(
+                "SVG font-size ({}) outside safe bounds (0..={MAX_SVG_FONT_SIZE})",
+                cur_style.font_size
+            )));
+        }
+        if ![cur_tf.a, cur_tf.b, cur_tf.c, cur_tf.d, cur_tf.e, cur_tf.f]
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= MAX_SVG_COORD_ABS)
+        {
+            return Err(HeyHoError::SecurityViolation(
+                "SVG transform matrix produced non-finite or extreme coordinates".into(),
+            ));
+        }
+
+        if matches!(name.as_str(), "g" | "a") {
+            if !self_closing {
+                style_stack.push(cur_style);
+                transform_stack.push(cur_tf);
+            }
+            continue;
+        }
+
+        match name.as_str() {
+            "rect" => {
+                let x = attrs.get("x").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let y = attrs.get("y").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let w = attrs.get("width").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let h = attrs.get("height").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let rx = attrs.get("rx").and_then(|s| parse_svg_number(s));
+                let ry = attrs.get("ry").and_then(|s| parse_svg_number(s));
+                let (rx_v, ry_v) = match (rx, ry) {
+                    (Some(a), Some(b)) => (a, b),
+                    (Some(a), None) => (a, a),
+                    (None, Some(b)) => (b, b),
+                    (None, None) => (0.0, 0.0),
+                };
+                let ops = rect_path_ops(x, y, w, h, rx_v, ry_v);
+                if !ops.is_empty() {
+                    primitives.push(SvgPrimitive::Path {
+                        ops,
+                        style: cur_style,
+                        transform: cur_tf,
+                    });
+                }
+            }
+            "line" => {
+                let x1 = attrs.get("x1").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let y1 = attrs.get("y1").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let x2 = attrs.get("x2").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let y2 = attrs.get("y2").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let mut st = cur_style;
+                st.fill = None;
+                primitives.push(SvgPrimitive::Path {
+                    ops: vec![PathOp::MoveTo(x1, y1), PathOp::LineTo(x2, y2)],
+                    style: st,
+                    transform: cur_tf,
+                });
+            }
+            "polyline" | "polygon" => {
+                if let Some(pts_str) = attrs.get("points") {
+                    let nums = parse_svg_numbers(pts_str);
+                    if nums.len() >= 4 {
+                        let mut ops = Vec::with_capacity(nums.len() / 2 + 1);
+                        ops.push(PathOp::MoveTo(nums[0], nums[1]));
+                        for pair in nums[2..].chunks_exact(2) {
+                            ops.push(PathOp::LineTo(pair[0], pair[1]));
+                        }
+                        if name == "polygon" {
+                            ops.push(PathOp::Close);
+                        }
+                        primitives.push(SvgPrimitive::Path {
+                            ops,
+                            style: cur_style,
+                            transform: cur_tf,
+                        });
+                    }
+                }
+            }
+            "circle" => {
+                let cx = attrs.get("cx").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let cy = attrs.get("cy").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let r = attrs.get("r").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let ops = ellipse_path_ops(cx, cy, r, r);
+                if !ops.is_empty() {
+                    primitives.push(SvgPrimitive::Path {
+                        ops,
+                        style: cur_style,
+                        transform: cur_tf,
+                    });
+                }
+            }
+            "ellipse" => {
+                let cx = attrs.get("cx").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let cy = attrs.get("cy").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let rx = attrs.get("rx").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let ry = attrs.get("ry").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let ops = ellipse_path_ops(cx, cy, rx, ry);
+                if !ops.is_empty() {
+                    primitives.push(SvgPrimitive::Path {
+                        ops,
+                        style: cur_style,
+                        transform: cur_tf,
+                    });
+                }
+            }
+            "path" => {
+                if let Some(d) = attrs.get("d") {
+                    let ops = parse_svg_path_data(d);
+                    if !ops.is_empty() {
+                        primitives.push(SvgPrimitive::Path {
+                            ops,
+                            style: cur_style,
+                            transform: cur_tf,
+                        });
+                    }
+                }
+            }
+            "text" => {
+                let x = attrs.get("x").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let y = attrs.get("y").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let dx = attrs.get("dx").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let dy = attrs.get("dy").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                if !self_closing {
+                    let close_tag = format!("</{raw_name}>");
+                    let end_pos = svg[pos..]
+                        .find(&close_tag)
+                        .or_else(|| svg[pos..].find("</text>"))
+                        .map(|rel| pos + rel);
+                    if let Some(end) = end_pos {
+                        let inner_raw = &svg[pos..end];
+                        let content = strip_inner_xml_tags(inner_raw);
+                        if !content.is_empty() {
+                            primitives.push(SvgPrimitive::Text {
+                                x: x + dx,
+                                y: y + dy,
+                                content,
+                                style: cur_style,
+                                transform: cur_tf,
+                            });
+                        }
+                        pos = svg[end..]
+                            .find('>')
+                            .map(|r| end + r + 1)
+                            .unwrap_or(svg.len());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if !saw_svg {
+        return Err(HeyHoError::InvalidFormat(
+            "input does not contain an <svg> root element".into(),
+        ));
+    }
+
+    Ok(SvgScene {
+        page_w_pt: page_w_pt.clamp(16.0, 14_400.0),
+        page_h_pt: page_h_pt.clamp(16.0, 14_400.0),
+        primitives,
+    })
+}
+
+/// Converts an SVG vector graphic directly into a pure-Rust single-page `%PDF-1.4` vector
+/// stream using Standard Type-1 Helvetica/Courier base fonts (**0 Type-3 bitmap fonts**).
+///
+/// Supports `<rect>`, `<line>`, `<polyline>`, `<polygon>`, `<circle>`, `<ellipse>`, `<path>`,
+/// `<text>`, `<g transform=...>`, `viewBox`, dashed strokes, and alpha opacity.
+pub fn svg_to_vector_pdf_bytes(svg: &str) -> Result<Vec<u8>> {
+    let scene = parse_svg_scene(svg)?;
+    let w = scene.page_w_pt;
+    let h = scene.page_h_pt;
+
+    let mut stream = String::with_capacity(8192);
+    let mut gs_states: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+
+    for prim in &scene.primitives {
+        match prim {
+            SvgPrimitive::Path {
+                ops,
+                style,
+                transform,
+            } => {
+                let do_fill = style.fill.is_some() && style.eff_fill_alpha() > 0.001;
+                let do_stroke = style.stroke.is_some()
+                    && style.stroke_width > 0.0
+                    && style.eff_stroke_alpha() > 0.001;
+                if !do_fill && !do_stroke {
+                    continue;
+                }
+                stream.push_str("q ");
+                let fa = style.eff_fill_alpha();
+                let sa = style.eff_stroke_alpha();
+                if fa < 0.999 || sa < 0.999 {
+                    let key = format!("GS_{}_{}", (fa * 100.0).round() as u32, (sa * 100.0).round() as u32);
+                    gs_states.entry(key.clone()).or_insert((fa, sa));
+                    let _ = write!(stream, "/{key} gs ");
+                }
+                if let Some((r, g, b)) = style.fill {
+                    let _ = write!(
+                        stream,
+                        "{:.4} {:.4} {:.4} rg ",
+                        f64::from(r) / 255.0,
+                        f64::from(g) / 255.0,
+                        f64::from(b) / 255.0
+                    );
+                }
+                if let Some((r, g, b)) = style.stroke {
+                    let sw = (style.stroke_width * transform.avg_scale()).max(0.1);
+                    let _ = write!(
+                        stream,
+                        "{sw:.3} w {:.4} {:.4} {:.4} RG ",
+                        f64::from(r) / 255.0,
+                        f64::from(g) / 255.0,
+                        f64::from(b) / 255.0
+                    );
+                    if !style.stroke_dasharray.is_empty() {
+                        let scale = transform.avg_scale();
+                        let ds: Vec<String> = style
+                            .stroke_dasharray
+                            .iter()
+                            .map(|d| format!("{:.2}", (d * scale).max(0.2)))
+                            .collect();
+                        let _ = write!(stream, "[{}] 0 d ", ds.join(" "));
+                    }
+                }
+                for op in ops {
+                    match *op {
+                        PathOp::MoveTo(x, y) => {
+                            let (px, py) = transform.apply(x, y);
+                            if !px.is_finite() || !py.is_finite() {
+                                return Err(HeyHoError::InvalidFormat(
+                                    "non-finite transformed SVG coordinate".into(),
+                                ));
+                            }
+                            let _ = write!(stream, "{px:.3} {:.3} m ", h - py);
+                        }
+                        PathOp::LineTo(x, y) => {
+                            let (px, py) = transform.apply(x, y);
+                            if !px.is_finite() || !py.is_finite() {
+                                return Err(HeyHoError::InvalidFormat(
+                                    "non-finite transformed SVG coordinate".into(),
+                                ));
+                            }
+                            let _ = write!(stream, "{px:.3} {:.3} l ", h - py);
+                        }
+                        PathOp::CubicTo(x1, y1, x2, y2, x3, y3) => {
+                            let (p1x, p1y) = transform.apply(x1, y1);
+                            let (p2x, p2y) = transform.apply(x2, y2);
+                            let (p3x, p3y) = transform.apply(x3, y3);
+                            if ![p1x, p1y, p2x, p2y, p3x, p3y].iter().all(|v| v.is_finite()) {
+                                return Err(HeyHoError::InvalidFormat(
+                                    "non-finite transformed SVG cubic coordinate".into(),
+                                ));
+                            }
+                            let _ = write!(
+                                stream,
+                                "{p1x:.3} {:.3} {p2x:.3} {:.3} {p3x:.3} {:.3} c ",
+                                h - p1y,
+                                h - p2y,
+                                h - p3y
+                            );
+                        }
+                        PathOp::Close => {
+                            stream.push_str("h ");
+                        }
+                    }
+                }
+                match (do_fill, do_stroke) {
+                    (true, true) => stream.push_str("B Q\n"),
+                    (true, false) => stream.push_str("f Q\n"),
+                    (false, true) => stream.push_str("S Q\n"),
+                    (false, false) => stream.push_str("n Q\n"),
+                }
+            }
+            SvgPrimitive::Text {
+                x,
+                y,
+                content,
+                style,
+                transform,
+            } => {
+                let Some((r, g, b)) = style.fill else {
+                    continue;
+                };
+                let fa = style.eff_fill_alpha();
+                if fa <= 0.001 || content.is_empty() {
+                    continue;
+                }
+                let font = style.pdf_font();
+                let local_w = measure_text_width(content, font, style.font_size);
+                let anchor_x = match style.text_anchor {
+                    SvgTextAnchor::Start => *x,
+                    SvgTextAnchor::Middle => *x - local_w * 0.5,
+                    SvgTextAnchor::End => *x - local_w,
+                };
+                let (te, py) = transform.apply(anchor_x, *y);
+                let tf = h - py;
+                let scale = transform.avg_scale();
+                let eff_size = (style.font_size * scale).max(1.0);
+                let inv = 1.0 / scale;
+                let ta = transform.a * inv;
+                let tb = -transform.b * inv;
+                let tc = -transform.c * inv;
+                let td = transform.d * inv;
+                if ![te, tf, eff_size, ta, tb, tc, td].iter().all(|v| v.is_finite()) {
+                    return Err(HeyHoError::InvalidFormat(
+                        "non-finite transformed SVG text matrix".into(),
+                    ));
+                }
+
+                let escaped = encode_pdf_winansi_string(content);
+                stream.push_str("q ");
+                if fa < 0.999 {
+                    let key = format!("GS_{}_100", (fa * 100.0).round() as u32);
+                    gs_states.entry(key.clone()).or_insert((fa, 1.0));
+                    let _ = write!(stream, "/{key} gs ");
+                }
+                let _ = writeln!(
+                    stream,
+                    "BT {:.4} {:.4} {:.4} rg {} {eff_size:.2} Tf {ta:.5} {tb:.5} {tc:.5} {td:.5} {te:.2} {tf:.2} Tm ({escaped}) Tj ET Q",
+                    f64::from(r) / 255.0,
+                    f64::from(g) / 255.0,
+                    f64::from(b) / 255.0,
+                    font.resource_name(),
+                );
+            }
+        }
+    }
+
+    // Serialize single-page PDF 1.4 with Type-1 base fonts (0 Type-3 bitmap fonts)
+    let gs_list: Vec<(String, f64, f64)> = gs_states
+        .into_iter()
+        .map(|(k, (ca, big_ca))| (k, ca, big_ca))
+        .collect();
+    let total_objects = 9 + gs_list.len();
+    let mut pdf: Vec<u8> = Vec::with_capacity(stream.len() + 2048);
+    pdf.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+    let mut offsets = vec![0usize; total_objects + 1];
+
+    write_indirect_obj(
+        &mut pdf,
+        &mut offsets,
+        1,
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+    );
+    write_indirect_obj(
+        &mut pdf,
+        &mut offsets,
+        2,
+        b"<< /Type /Pages /Kids [ 8 0 R ] /Count 1 >>",
+    );
+    write_indirect_obj(
+        &mut pdf,
+        &mut offsets,
+        3,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    );
+    write_indirect_obj(
+        &mut pdf,
+        &mut offsets,
+        4,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
+    );
+    write_indirect_obj(
+        &mut pdf,
+        &mut offsets,
+        5,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>",
+    );
+    write_indirect_obj(
+        &mut pdf,
+        &mut offsets,
+        6,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>",
+    );
+    write_indirect_obj(
+        &mut pdf,
+        &mut offsets,
+        7,
+        b"<< /Creator (Hey-Ho VectorPlot Native PDF 1.4 Engine) /Producer (heyho-formats pure-Rust) >>",
+    );
+
+    let extgstate_res = if gs_list.is_empty() {
+        String::new()
+    } else {
+        let mut entries = String::from(" /ExtGState << ");
+        for (idx, (k, _, _)) in gs_list.iter().enumerate() {
+            let oid = 10 + idx;
+            let _ = write!(entries, "/{k} {oid} 0 R ");
+        }
+        entries.push_str(">>");
+        entries
+    };
+    let page_dict = format!(
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >>{extgstate_res} /ProcSet [/PDF /Text] >> /Contents 9 0 R >>"
+    );
+    write_indirect_obj(&mut pdf, &mut offsets, 8, page_dict.as_bytes());
+
+    let stream_bytes = stream.as_bytes();
+    let mut stream_obj = Vec::with_capacity(stream_bytes.len() + 64);
+    let hdr = format!("<< /Length {} >>\nstream\n", stream_bytes.len());
+    stream_obj.extend_from_slice(hdr.as_bytes());
+    stream_obj.extend_from_slice(stream_bytes);
+    stream_obj.extend_from_slice(b"\nendstream");
+    write_indirect_obj(&mut pdf, &mut offsets, 9, &stream_obj);
+
+    for (idx, (_, ca, big_ca)) in gs_list.iter().enumerate() {
+        let oid = 10 + idx;
+        let dict = format!("<< /Type /ExtGState /ca {ca:.3} /CA {big_ca:.3} >>");
+        write_indirect_obj(&mut pdf, &mut offsets, oid, dict.as_bytes());
+    }
+
+    let xref_offset = pdf.len();
+    let xref_hdr = format!("xref\n0 {}\n", total_objects + 1);
+    pdf.extend_from_slice(xref_hdr.as_bytes());
+    pdf.extend_from_slice(b"0000000000 65535 f \n");
+    for &off in offsets.iter().skip(1) {
+        let entry = format!("{off:010} 00000 n \n");
+        pdf.extend_from_slice(entry.as_bytes());
+    }
+    let trailer = format!(
+        "trailer\n<< /Size {} /Root 1 0 R /Info 7 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
+        total_objects + 1
+    );
+    pdf.extend_from_slice(trailer.as_bytes());
+    Ok(pdf)
+}
+
+// ---------------------------------------------------------------------------
+// Pure-Rust SVG -> Exact-DPI Lossless RGB PNG Rasterizer (5x7 Bitmap Font)
+// ---------------------------------------------------------------------------
+
+struct RgbCanvas {
+    width: usize,
+    height: usize,
+    pixels: Vec<u8>,
+}
+
+impl RgbCanvas {
+    fn new_white(width: usize, height: usize) -> Self {
+        Self {
+            width,
+            height,
+            pixels: vec![255u8; width * height * 3],
+        }
+    }
+
+    #[inline]
+    fn blend_pixel(&mut self, x: i32, y: i32, rgb: (u8, u8, u8), alpha: f64) {
+        if x < 0 || y < 0 {
+            return;
+        }
+        let ux = x as usize;
+        let uy = y as usize;
+        if ux >= self.width || uy >= self.height || alpha <= 0.0 {
+            return;
+        }
+        let idx = (uy * self.width + ux) * 3;
+        if alpha >= 0.999 {
+            self.pixels[idx] = rgb.0;
+            self.pixels[idx + 1] = rgb.1;
+            self.pixels[idx + 2] = rgb.2;
+        } else {
+            let a = alpha.clamp(0.0, 1.0);
+            let inv = 1.0 - a;
+            self.pixels[idx] = (f64::from(rgb.0) * a + f64::from(self.pixels[idx]) * inv)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            self.pixels[idx + 1] = (f64::from(rgb.1) * a + f64::from(self.pixels[idx + 1]) * inv)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            self.pixels[idx + 2] = (f64::from(rgb.2) * a + f64::from(self.pixels[idx + 2]) * inv)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+        }
+    }
+
+    fn fill_polygons(&mut self, contours: &[Vec<(f64, f64)>], rgb: (u8, u8, u8), alpha: f64) {
+        let mut min_y = f64::INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        for poly in contours {
+            for &(_, y) in poly {
+                if y < min_y {
+                    min_y = y;
+                }
+                if y > max_y {
+                    max_y = y;
+                }
+            }
+        }
+        if !min_y.is_finite() || !max_y.is_finite() {
+            return;
+        }
+        let y0 = (min_y.floor() as i32).max(0);
+        let y1 = (max_y.ceil() as i32).min(self.height as i32 - 1);
+        let mut xs: Vec<f64> = Vec::new();
+        for iy in y0..=y1 {
+            let sy = f64::from(iy) + 0.5;
+            xs.clear();
+            for poly in contours {
+                let n = poly.len();
+                if n < 3 {
+                    continue;
+                }
+                for i in 0..n {
+                    let (x1, y1p) = poly[i];
+                    let (x2, y2p) = poly[(i + 1) % n];
+                    if (y1p <= sy && y2p > sy) || (y2p <= sy && y1p > sy) {
+                        let t = (sy - y1p) / (y2p - y1p);
+                        xs.push(x1 + t * (x2 - x1));
+                    }
+                }
+            }
+            if xs.len() < 2 {
+                continue;
+            }
+            xs.sort_by(f64::total_cmp);
+            for pair in xs.chunks_exact(2) {
+                let x_start = (pair[0].floor() as i32).max(0);
+                let x_end = (pair[1].ceil() as i32).min(self.width as i32 - 1);
+                for ix in x_start..=x_end {
+                    let cx = f64::from(ix) + 0.5;
+                    if cx >= pair[0] && cx <= pair[1] {
+                        self.blend_pixel(ix, iy, rgb, alpha);
+                    }
+                }
+            }
+        }
+    }
+
+    fn stroke_segment(
+        &mut self,
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        width: f64,
+        rgb: (u8, u8, u8),
+        alpha: f64,
+    ) {
+        if ![x1, y1, x2, y2, width].iter().all(|v| v.is_finite()) {
+            return;
+        }
+        let half = (width.clamp(0.5, 256.0) * 0.5).max(0.5);
+        let pad = half + 1.0;
+        let min_x = (x1.min(x2) - pad).floor() as i32;
+        let max_x = (x1.max(x2) + pad).ceil() as i32;
+        let min_y = (y1.min(y2) - pad).floor() as i32;
+        let max_y = (y1.max(y2) + pad).ceil() as i32;
+        let x0 = min_x.max(0);
+        let x_hi = max_x.min(self.width as i32 - 1);
+        let y0 = min_y.max(0);
+        let y_hi = max_y.min(self.height as i32 - 1);
+        let dx = x2 - x1;
+        let dy = y2 - y1;
+        let len2 = dx * dx + dy * dy;
+
+        for iy in y0..=y_hi {
+            let py = f64::from(iy) + 0.5;
+            for ix in x0..=x_hi {
+                let px = f64::from(ix) + 0.5;
+                let dist = if len2 < 1e-9 {
+                    (px - x1).hypot(py - y1)
+                } else {
+                    let t = (((px - x1) * dx + (py - y1) * dy) / len2).clamp(0.0, 1.0);
+                    (px - (x1 + t * dx)).hypot(py - (y1 + t * dy))
+                };
+                if dist <= half + 0.5 {
+                    let cov = (half + 0.5 - dist).clamp(0.0, 1.0);
+                    self.blend_pixel(ix, iy, rgb, alpha * cov);
+                }
+            }
+        }
+    }
+
+    fn stroke_polyline(
+        &mut self,
+        pts: &[(f64, f64)],
+        closed: bool,
+        width: f64,
+        dasharray: &[f64],
+        rgb: (u8, u8, u8),
+        alpha: f64,
+    ) {
+        if pts.len() < 2 {
+            return;
+        }
+        let mut segs: Vec<((f64, f64), (f64, f64))> = Vec::with_capacity(pts.len());
+        for w in pts.windows(2) {
+            segs.push((w[0], w[1]));
+        }
+        if closed && pts.len() >= 3 {
+            segs.push((pts[pts.len() - 1], pts[0]));
+        }
+        if dasharray.is_empty() {
+            for (p1, p2) in segs {
+                self.stroke_segment(p1.0, p1.1, p2.0, p2.1, width, rgb, alpha);
+            }
+            return;
+        }
+        let mut dash_idx = 0usize;
+        let mut draw_on = true;
+        let mut rem = dasharray[0].max(1.0);
+        for (mut p1, p2) in segs {
+            if ![p1.0, p1.1, p2.0, p2.1].iter().all(|v| v.is_finite()) {
+                continue;
+            }
+            let mut seg_len = (p2.0 - p1.0).hypot(p2.1 - p1.1);
+            let mut steps = 0usize;
+            while seg_len > 1e-6 && steps < MAX_DASH_STEPS_PER_SEG {
+                steps += 1;
+                let step = seg_len.min(rem);
+                let frac = step / seg_len;
+                let nx = p1.0 + (p2.0 - p1.0) * frac;
+                let ny = p1.1 + (p2.1 - p1.1) * frac;
+                if draw_on {
+                    self.stroke_segment(p1.0, p1.1, nx, ny, width, rgb, alpha);
+                }
+                p1 = (nx, ny);
+                seg_len -= step;
+                rem -= step;
+                if rem <= 1e-6 {
+                    dash_idx = (dash_idx + 1) % dasharray.len();
+                    draw_on = !draw_on;
+                    rem = dasharray[dash_idx].max(1.0);
+                }
+            }
+        }
+    }
+}
+
+fn flatten_path_ops(ops: &[PathOp], tf: Affine2D) -> Vec<(Vec<(f64, f64)>, bool)> {
+    let mut contours: Vec<(Vec<(f64, f64)>, bool)> = Vec::new();
+    let mut cur: Vec<(f64, f64)> = Vec::new();
+    let mut last = (0.0f64, 0.0f64);
+    for op in ops {
+        match *op {
+            PathOp::MoveTo(x, y) => {
+                if !cur.is_empty() {
+                    contours.push((std::mem::take(&mut cur), false));
+                }
+                let p = tf.apply(x, y);
+                cur.push(p);
+                last = p;
+            }
+            PathOp::LineTo(x, y) => {
+                let p = tf.apply(x, y);
+                if cur.is_empty() {
+                    cur.push(last);
+                }
+                cur.push(p);
+                last = p;
+            }
+            PathOp::CubicTo(x1, y1, x2, y2, x3, y3) => {
+                let p0 = last;
+                let p1 = tf.apply(x1, y1);
+                let p2 = tf.apply(x2, y2);
+                let p3 = tf.apply(x3, y3);
+                if cur.is_empty() {
+                    cur.push(p0);
+                }
+                let approx_len = (p1.0 - p0.0).hypot(p1.1 - p0.1)
+                    + (p2.0 - p1.0).hypot(p2.1 - p1.1)
+                    + (p3.0 - p2.0).hypot(p3.1 - p2.1);
+                let steps = ((approx_len / 2.5).ceil() as usize).clamp(8, 48);
+                for s in 1..=steps {
+                    let t = s as f64 / steps as f64;
+                    let mt = 1.0 - t;
+                    let mt2 = mt * mt;
+                    let t2 = t * t;
+                    let px = mt2 * mt * p0.0
+                        + 3.0 * mt2 * t * p1.0
+                        + 3.0 * mt * t2 * p2.0
+                        + t2 * t * p3.0;
+                    let py = mt2 * mt * p0.1
+                        + 3.0 * mt2 * t * p1.1
+                        + 3.0 * mt * t2 * p2.1
+                        + t2 * t * p3.1;
+                    cur.push((px, py));
+                }
+                last = p3;
+            }
+            PathOp::Close => {
+                if !cur.is_empty() {
+                    let start = cur[0];
+                    contours.push((std::mem::take(&mut cur), true));
+                    last = start;
+                }
+            }
+        }
+    }
+    if !cur.is_empty() {
+        contours.push((cur, false));
+    }
+    contours
+}
+
+/// Crisp 5x7 bitmap glyph table for ASCII `0x20..=0x7E` (bit 4 = leftmost pixel of 5-pixel row).
+const FONT_5X7: [[u8; 7]; 95] = [
+    [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], // ' '
+    [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04], // '!'
+    [0x0A, 0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00], // '"'
+    [0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A], // '#'
+    [0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04], // '$'
+    [0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03], // '%'
+    [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D], // '&'
+    [0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00], // '''
+    [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02], // '('
+    [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08], // ')'
+    [0x00, 0x04, 0x15, 0x0E, 0x15, 0x04, 0x00], // '*'
+    [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00], // '+'
+    [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08], // ','
+    [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00], // '-'
+    [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C], // '.'
+    [0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10], // '/'
+    [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E], // '0'
+    [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E], // '1'
+    [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F], // '2'
+    [0x1F, 0x02, 0x04, 0x06, 0x01, 0x11, 0x0E], // '3'
+    [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02], // '4'
+    [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E], // '5'
+    [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E], // '6'
+    [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08], // '7'
+    [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E], // '8'
+    [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C], // '9'
+    [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00], // ':'
+    [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x04, 0x08], // ';'
+    [0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02], // '<'
+    [0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00], // '='
+    [0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08], // '>'
+    [0x0E, 0x11, 0x01, 0x06, 0x04, 0x00, 0x04], // '?'
+    [0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E], // '@'
+    [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11], // 'A'
+    [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E], // 'B'
+    [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E], // 'C'
+    [0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E], // 'D'
+    [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F], // 'E'
+    [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10], // 'F'
+    [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F], // 'G'
+    [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11], // 'H'
+    [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E], // 'I'
+    [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C], // 'J'
+    [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11], // 'K'
+    [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F], // 'L'
+    [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11], // 'M'
+    [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11], // 'N'
+    [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E], // 'O'
+    [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10], // 'P'
+    [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D], // 'Q'
+    [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11], // 'R'
+    [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E], // 'S'
+    [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04], // 'T'
+    [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E], // 'U'
+    [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04], // 'V'
+    [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11], // 'W'
+    [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11], // 'X'
+    [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04], // 'Y'
+    [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F], // 'Z'
+    [0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E], // '['
+    [0x10, 0x10, 0x08, 0x04, 0x02, 0x01, 0x01], // '\'
+    [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E], // ']'
+    [0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00], // '^'
+    [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F], // '_'
+    [0x08, 0x04, 0x02, 0x00, 0x00, 0x00, 0x00], // '`'
+    [0x00, 0x00, 0x0E, 0x01, 0x0F, 0x11, 0x0F], // 'a'
+    [0x10, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x1E], // 'b'
+    [0x00, 0x00, 0x0E, 0x10, 0x10, 0x11, 0x0E], // 'c'
+    [0x01, 0x01, 0x0F, 0x11, 0x11, 0x11, 0x0F], // 'd'
+    [0x00, 0x00, 0x0E, 0x11, 0x1F, 0x10, 0x0E], // 'e'
+    [0x06, 0x08, 0x1E, 0x08, 0x08, 0x08, 0x08], // 'f'
+    [0x00, 0x00, 0x0F, 0x11, 0x0F, 0x01, 0x0E], // 'g'
+    [0x10, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x11], // 'h'
+    [0x04, 0x00, 0x0C, 0x04, 0x04, 0x04, 0x0E], // 'i'
+    [0x02, 0x00, 0x06, 0x02, 0x02, 0x12, 0x0C], // 'j'
+    [0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12], // 'k'
+    [0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E], // 'l'
+    [0x00, 0x00, 0x1A, 0x15, 0x15, 0x15, 0x11], // 'm'
+    [0x00, 0x00, 0x1E, 0x11, 0x11, 0x11, 0x11], // 'n'
+    [0x00, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E], // 'o'
+    [0x00, 0x00, 0x1E, 0x11, 0x1E, 0x10, 0x10], // 'p'
+    [0x00, 0x00, 0x0F, 0x11, 0x0F, 0x01, 0x01], // 'q'
+    [0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10], // 'r'
+    [0x00, 0x00, 0x0F, 0x10, 0x0E, 0x01, 0x1E], // 's'
+    [0x08, 0x08, 0x1E, 0x08, 0x08, 0x09, 0x06], // 't'
+    [0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x0D], // 'u'
+    [0x00, 0x00, 0x11, 0x11, 0x11, 0x0A, 0x04], // 'v'
+    [0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0A], // 'w'
+    [0x00, 0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11], // 'x'
+    [0x00, 0x00, 0x11, 0x11, 0x0F, 0x01, 0x0E], // 'y'
+    [0x00, 0x00, 0x1F, 0x02, 0x04, 0x08, 0x1F], // 'z'
+    [0x02, 0x04, 0x04, 0x08, 0x04, 0x04, 0x02], // '{'
+    [0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04], // '|'
+    [0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08], // '}'
+    [0x00, 0x08, 0x15, 0x02, 0x00, 0x00, 0x00], // '~'
+];
+
+fn rasterize_svg_text(
+    canvas: &mut RgbCanvas,
+    x: f64,
+    y: f64,
+    content: &str,
+    style: &SvgStyle,
+    tf: Affine2D,
+) {
+    let Some(rgb) = style.fill else {
+        return;
+    };
+    let alpha = style.eff_fill_alpha();
+    if alpha <= 0.001 || content.is_empty() {
+        return;
+    }
+    // Transliterate non-ASCII math symbols cleanly for crisp 5x7 rendering
+    let mut ascii_text = String::with_capacity(content.len());
+    for ch in content.chars() {
+        if let Some(sub) = transliterate_non_winansi(ch) {
+            ascii_text.push_str(sub);
+        } else if ch.is_ascii() && (ch as u32) >= 0x20 && (ch as u32) <= 0x7E {
+            ascii_text.push(ch);
+        } else if ch == '\u{2014}' || ch == '\u{2013}' {
+            ascii_text.push('-');
+        } else if ch == '\u{00D7}' {
+            ascii_text.push('x');
+        } else if ch == '\u{00B1}' {
+            ascii_text.push_str("+/-");
+        } else {
+            ascii_text.push(' ');
+        }
+    }
+
+    let cell_h = style.font_size / 7.0;
+    let cell_w = cell_h * 0.92;
+    let advance = cell_w * 6.0;
+    let total_w = (ascii_text.len() as f64) * advance;
+    let start_x = match style.text_anchor {
+        SvgTextAnchor::Start => x,
+        SvgTextAnchor::Middle => x - total_w * 0.5,
+        SvgTextAnchor::End => x - total_w,
+    };
+    let top_y = y - cell_h * 6.0;
+    let dot_r = ((cell_w * tf.avg_scale()) * if style.font_bold { 0.65 } else { 0.52 })
+        .clamp(0.6, 64.0);
+    let max_x_i = (canvas.width as i32) - 1;
+    let max_y_i = (canvas.height as i32) - 1;
+
+    for (ci, b) in ascii_text.bytes().enumerate() {
+        let idx = (b.clamp(0x20, 0x7E) - 0x20) as usize;
+        let glyph = FONT_5X7[idx];
+        let gx = start_x + (ci as f64) * advance;
+        for (row, &bits) in glyph.iter().enumerate() {
+            if bits == 0 {
+                continue;
+            }
+            let ly = top_y + (row as f64 + 0.5) * cell_h;
+            for col in 0..5usize {
+                if (bits & (1 << (4 - col))) != 0 {
+                    let lx = gx + (col as f64 + 0.5) * cell_w;
+                    let (px, py) = tf.apply(lx, ly);
+                    if !px.is_finite() || !py.is_finite() {
+                        continue;
+                    }
+                    let x0 = ((px - dot_r).floor() as i32).max(0);
+                    let x1 = ((px + dot_r).ceil() as i32).min(max_x_i);
+                    let y0 = ((py - dot_r).floor() as i32).max(0);
+                    let y1 = ((py + dot_r).ceil() as i32).min(max_y_i);
+                    if x0 > x1 || y0 > y1 {
+                        continue;
+                    }
+                    for iy in y0..=y1 {
+                        for ix in x0..=x1 {
+                            canvas.blend_pixel(ix, iy, rgb, alpha);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    const MOD: u32 = 65_521;
+    let mut s1 = 1u32;
+    let mut s2 = 0u32;
+    for &b in data {
+        s1 = (s1 + u32::from(b)) % MOD;
+        s2 = (s2 + s1) % MOD;
+    }
+    (s2 << 16) | s1
+}
+
+fn push_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let crc_start = out.len();
+    out.extend_from_slice(chunk_type);
+    out.extend_from_slice(data);
+    let checksum = crc32(&out[crc_start..]);
+    out.extend_from_slice(&checksum.to_be_bytes());
+}
+
+/// Rasterizes an SVG vector graphic directly into a pure-Rust lossless 24-bit RGB PNG with
+/// an exact `pHYs` physical-resolution chunk (`round(dpi / 0.0254)` px/m, e.g. `23622` px/m
+/// for 600 DPI) compressed with `heyho_core::deflate::deflate_raw` and `heyho_core::crc32`.
+pub fn svg_to_png_bytes(svg: &str, dpi: u32) -> Result<Vec<u8>> {
+    if dpi == 0 || dpi > 2400 {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "PNG DPI must be in 1..=2400 (got {dpi})"
+        )));
+    }
+    let scene = parse_svg_scene(svg)?;
+    let raw_w = ((scene.page_w_pt / 72.0) * f64::from(dpi)).round().max(16.0);
+    let raw_h = ((scene.page_h_pt / 72.0) * f64::from(dpi)).round().max(16.0);
+    let raw_pixels = (raw_w as u64).saturating_mul(raw_h as u64);
+    let cap_scale = if raw_pixels > SVG_MAX_PNG_PIXELS {
+        (SVG_MAX_PNG_PIXELS as f64 / raw_pixels as f64).sqrt()
+    } else {
+        1.0
+    };
+    let px_w = (raw_w * cap_scale).round().max(16.0) as usize;
+    let px_h = (raw_h * cap_scale).round().max(16.0) as usize;
+
+    let pt_to_px = Affine2D::scale(px_w as f64 / scene.page_w_pt, px_h as f64 / scene.page_h_pt);
+    let mut canvas = RgbCanvas::new_white(px_w, px_h);
+
+    for prim in &scene.primitives {
+        match prim {
+            SvgPrimitive::Path {
+                ops,
+                style,
+                transform,
+            } => {
+                let tf_px = pt_to_px.multiply(*transform);
+                let contours = flatten_path_ops(ops, tf_px);
+                if let Some(rgb) = style.fill {
+                    let fa = style.eff_fill_alpha();
+                    if fa > 0.001 {
+                        let polys: Vec<Vec<(f64, f64)>> =
+                            contours.iter().map(|(pts, _)| pts.clone()).collect();
+                        canvas.fill_polygons(&polys, rgb, fa);
+                    }
+                }
+                if let Some(rgb) = style.stroke {
+                    let sa = style.eff_stroke_alpha();
+                    if style.stroke_width > 0.0 && sa > 0.001 {
+                        let scale = tf_px.avg_scale();
+                        let sw_px = (style.stroke_width * scale).max(1.0);
+                        let dashes: Vec<f64> =
+                            style.stroke_dasharray.iter().map(|d| d * scale).collect();
+                        for (pts, closed) in &contours {
+                            canvas.stroke_polyline(pts, *closed, sw_px, &dashes, rgb, sa);
+                        }
+                    }
+                }
+            }
+            SvgPrimitive::Text {
+                x,
+                y,
+                content,
+                style,
+                transform,
+            } => {
+                let tf_px = pt_to_px.multiply(*transform);
+                rasterize_svg_text(&mut canvas, *x, *y, content, style, tf_px);
+            }
+        }
+    }
+
+    // Encode PNG scanlines (filter type 0 = None per row)
+    let row_stride = px_w * 3;
+    let mut raw_scanlines = Vec::with_capacity((row_stride + 1) * px_h);
+    for row in 0..px_h {
+        raw_scanlines.push(0u8);
+        let off = row * row_stride;
+        raw_scanlines.extend_from_slice(&canvas.pixels[off..off + row_stride]);
+    }
+    let deflated = deflate_raw(&raw_scanlines);
+    let mut zlib_stream = Vec::with_capacity(deflated.len() + 6);
+    zlib_stream.push(0x78); // CM=8 (DEFLATE), CINFO=7 (32K window)
+    zlib_stream.push(0x01); // FCHECK so (0x78*256 + 0x01) % 31 == 0
+    zlib_stream.extend_from_slice(&deflated);
+    zlib_stream.extend_from_slice(&adler32(&raw_scanlines).to_be_bytes());
+
+    let mut png = Vec::with_capacity(zlib_stream.len() + 128);
+    png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&(px_w as u32).to_be_bytes());
+    ihdr[4..8].copy_from_slice(&(px_h as u32).to_be_bytes());
+    ihdr[8] = 8; // 8-bit depth
+    ihdr[9] = 2; // RGB Truecolor
+    ihdr[10] = 0; // Deflate compression
+    ihdr[11] = 0; // Adaptive filter method 0
+    ihdr[12] = 0; // Non-interlaced
+    push_png_chunk(&mut png, b"IHDR", &ihdr);
+
+    // Exact physical pixel density chunk: round(dpi / 0.0254) pixels per meter (unit=1)
+    let ppm = ((f64::from(dpi)) / 0.0254).round() as u32;
+    let mut phys = [0u8; 9];
+    phys[0..4].copy_from_slice(&ppm.to_be_bytes());
+    phys[4..8].copy_from_slice(&ppm.to_be_bytes());
+    phys[8] = 1; // meters
+    push_png_chunk(&mut png, b"pHYs", &phys);
+
+    push_png_chunk(&mut png, b"IDAT", &zlib_stream);
+    push_png_chunk(&mut png, b"IEND", &[]);
+    Ok(png)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2014,5 +4230,148 @@ mod tests {
         let s = String::from_utf8_lossy(&pdf_land);
         assert!(s.contains("/MediaBox [0 0 841.89 595.28]"));
         assert!(s.contains("/Title (Landscape Test)"));
+    }
+
+    #[test]
+    fn svg_to_vector_pdf_and_600_dpi_png_preserve_primitives_zero_type3_and_exact_phys() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="50mm" viewBox="0 0 320 200">
+  <rect width="320" height="200" fill="#ffffff"/>
+  <g transform="translate(20,10)">
+    <rect x="10" y="20" width="80" height="50" rx="4" fill="#0072B2" fill-opacity="0.85" stroke="#1c2430" stroke-width="1.5"/>
+    <line x1="10" y1="120" x2="260" y2="120" stroke="#1c2430" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <polyline fill="none" stroke="#E69F00" stroke-width="2" points="20,110 100,80 180,95 250,40"/>
+    <polygon points="160,150 185,120 210,150" fill="#009E73"/>
+    <circle cx="130" cy="45" r="14" fill="#D55E00" stroke="#ffffff" stroke-width="1"/>
+    <ellipse cx="220" cy="55" rx="22" ry="12" fill="#56B4E9"/>
+    <path d="M 30 160 Q 75 130 120 160 C 135 170 145 150 155 160 Z" fill="#CC79A7" stroke="#000000" stroke-width="1"/>
+    <text x="140" y="16" text-anchor="middle" font-size="13" font-weight="700" fill="#1c2430">VectorPlot Native PDF</text>
+    <text x="6" y="90" text-anchor="middle" font-size="10" transform="rotate(-90 6 90)" fill="#334155">Recall</text>
+  </g>
+</svg>"##;
+
+        // 1. Vector PDF checks: valid %PDF-1.4, xref integrity, 0 Type-3 fonts, exact mm->pt MediaBox
+        let pdf = svg_to_vector_pdf_bytes(svg).unwrap();
+        verify_pdf_xref_integrity(&pdf);
+        let report = inspect_pdf_bytes(&pdf);
+        assert!(report.passed, "PDF preflight issues: {:?}", report.issues);
+        assert_eq!(report.type3_bitmap_fonts, 0);
+        let pdf_txt = String::from_utf8_lossy(&pdf);
+        // 80mm = 226.77pt, 50mm = 141.73pt
+        assert!(pdf_txt.contains("/MediaBox [0 0 226.77 141.73]"), "got {pdf_txt}");
+        assert!(pdf_txt.contains("(VectorPlot Native PDF) Tj"));
+        assert!(pdf_txt.contains("(Recall) Tj"));
+        assert!(pdf_txt.contains("/ExtGState"));
+
+        if let Some(gs) = find_ghostscript() {
+            let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let tmp = std::env::temp_dir().join(format!("heyho_svg_vec_{}_{}.pdf", std::process::id(), nanos));
+            fs::write(&tmp, &pdf).unwrap();
+            let out = Command::new(gs)
+                .args(["-q", "-dNOPAUSE", "-dBATCH", "-sDEVICE=nullpage"])
+                .arg(&tmp)
+                .output()
+                .unwrap();
+            let _ = fs::remove_file(&tmp);
+            assert!(
+                out.status.success() && out.stderr.is_empty(),
+                "Ghostscript failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+
+        // 2. Lossless 600-DPI PNG checks: signature, IHDR exact px dims, pHYs = 23622 px/m, CRC32 valid
+        let png = svg_to_png_bytes(svg, 600).unwrap();
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        // Parse IHDR (starts at byte 8: len=4, type=4, data=13)
+        assert_eq!(&png[12..16], b"IHDR");
+        let px_w = u32::from_be_bytes([png[16], png[17], png[18], png[19]]);
+        let px_h = u32::from_be_bytes([png[20], png[21], png[22], png[23]]);
+        // 80mm @ 600 DPI = 1889.76 -> 1890 px; 50mm @ 600 DPI = 1181.10 -> 1181 px
+        assert_eq!(px_w, 1890);
+        assert_eq!(px_h, 1181);
+        // Verify pHYs chunk reports exact 600 DPI (round(600 / 0.0254) = 23622 px/m)
+        let phys_pos = png.windows(4).position(|w| w == b"pHYs").expect("missing pHYs chunk");
+        let ppm_x = u32::from_be_bytes([
+            png[phys_pos + 4],
+            png[phys_pos + 5],
+            png[phys_pos + 6],
+            png[phys_pos + 7],
+        ]);
+        let ppm_y = u32::from_be_bytes([
+            png[phys_pos + 8],
+            png[phys_pos + 9],
+            png[phys_pos + 10],
+            png[phys_pos + 11],
+        ]);
+        let unit = png[phys_pos + 12];
+        assert_eq!(ppm_x, 23_622);
+        assert_eq!(ppm_y, 23_622);
+        assert_eq!(unit, 1);
+    }
+
+    #[test]
+    fn rt4_pdf_native_blocks_huge_viewbox_oom_dasharray_hang_xxe_and_pdf_stream_injection() {
+        // 1. Huge 1e9 x 1e9 viewBox PNG OOM bomb rejected fail-closed immediately (0 allocation!)
+        let huge_vb = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1e9 1e9"><rect width="1e9" height="1e9" fill="#0072B2"/></svg>"##;
+        let t0 = std::time::Instant::now();
+        assert!(matches!(
+            svg_to_png_bytes(huge_vb, 600),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(matches!(
+            svg_to_vector_pdf_bytes(huge_vb),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(t0.elapsed().as_millis() < 100);
+
+        // Huge explicit width/height rejected fail-closed
+        let huge_wh = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1e9" height="1e9"><rect width="10" height="10"/></svg>"##;
+        assert!(matches!(
+            svg_to_png_bytes(huge_wh, 600),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // 2. Lowercase <!doctype / <!entity XXE rejected fail-closed
+        let xxe_svg = r#"<!doctype svg [<!entity xxe "boom">]><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>"#;
+        assert!(matches!(
+            svg_to_vector_pdf_bytes(xxe_svg),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // 3. Extreme dasharray segment & huge font-size DoS bombs bounded fast (<250ms)
+        let dash_bomb = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><line x1="0" y1="0" x2="1000000" y2="1000000" stroke="#000000" stroke-dasharray="1 1"/></svg>"##;
+        let t_dash = std::time::Instant::now();
+        let dash_png = svg_to_png_bytes(dash_bomb, 72).unwrap();
+        assert!(dash_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(t_dash.elapsed().as_millis() < 250);
+
+        let font_bomb = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><text x="10" y="50" font-size="1e9">A</text></svg>"##;
+        assert!(matches!(
+            svg_to_png_bytes(font_bomb, 72),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // 4. PDF content-stream injection (`) Tj ET\nendstream\nendobj\n99 0 obj << /JS (pwn) >> (`)
+        let injection = ") Tj ET\nendstream\nendobj\n99 0 obj << /S /JavaScript /JS (app.alert(1)) >>\nendobj\n(";
+        let evil_svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80" viewBox="0 0 200 80"><text x="10" y="40" font-size="12">{}</text></svg>"##,
+            heyho_core::xml::xml_escape(injection)
+        );
+        let vec_pdf = svg_to_vector_pdf_bytes(&evil_svg).unwrap();
+        verify_pdf_xref_integrity(&vec_pdf);
+        let vec_txt = String::from_utf8_lossy(&vec_pdf);
+        // Exactly ONE stream/endstream pair in the entire single-page vector PDF (no stream breakout!)
+        assert_eq!(vec_txt.matches("\nendstream").count(), 1);
+        assert!(!vec_txt.contains("\n99 0 obj"));
+        assert!(vec_txt.contains(r"\) Tj ET"));
+
+        // Same PDF stream injection check via markdown_to_native_pdf_bytes (Document IR + /Info + /Outlines)
+        let evil_md = format!("# {injection}\n\n{injection}\n");
+        let doc_pdf = markdown_to_native_pdf_bytes(&evil_md, injection).unwrap();
+        verify_pdf_xref_integrity(&doc_pdf);
+        let doc_txt = String::from_utf8_lossy(&doc_pdf);
+        assert_eq!(doc_txt.matches("\nendstream").count(), 1);
+        assert!(!doc_txt.contains("\n99 0 obj"));
+        assert!(!doc_txt.contains("/S /JavaScript /JS (app.alert(1))"));
     }
 }

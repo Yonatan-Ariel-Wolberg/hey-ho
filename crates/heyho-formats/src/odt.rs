@@ -1,20 +1,19 @@
-//! Pure-Rust Native OASIS ODF 1.2 `.odt` / `.ott` Exporter & Importer.
+//! **Folio Canvas** — Native OASIS ODF 1.2 `.odt` / `.ott` exporter and importer.
 //!
-//! Guarantees:
-//! - Entry 0 is `mimetype` stored uncompressed (`ZIP_STORED`) with exact content
-//!   `application/vnd.oasis.opendocument.text`.
-//! - Valid `META-INF/manifest.xml`, `meta.xml`, `styles.xml`, and `content.xml`.
-//! - Portrait & Landscape `<style:master-page>` + `<style:page-layout>` definitions.
-//! - Per-section page numbering & renumbering via `style:num-format` (`i`, `I`, `1`, `a`, `A`)
-//!   and `style:page-number="N"` on section-break paragraph styles inheriting parent typography.
-//! - Strict URL scheme allowlist on `<text:a xlink:href>` blocking `javascript:`/`file:`/`data:`.
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; uncompressed entry-0 `mimetype` (`ZIP_STORED`), strict URL scheme allowlist blocking `javascript:`/`file:`/`data:` and backslashes on `<text:a xlink:href>`, verify-before-overwrite writes, and depth-aware XML import
+//! - **Key Public APIs:** `markdown_to_odt_bytes`, `export_odt_bytes`, `write_odt_file`, `import_odt_to_markdown`
+//!
+//! Generates and imports standards-compliant OASIS ODF 1.2 `.odt`/`.ott` packages with Portrait/Landscape `<style:master-page>` layouts, per-section Roman/Arabic/alphabetic page renumbering, and Booktabs-styled tables.
 
 use crate::find_matching_xml_close;
 use crate::ir::{Block, Document, Inline, PageNumberFormat, SectionOrientation, TocFieldKind};
 use crate::markdown::parse_markdown;
 use heyho_core::error::Result;
 use heyho_core::xml::{extract_attr, xml_escape, xml_unescape};
-use heyho_core::zip::{ZipReader, ZipWriter};
+use heyho_core::zip::{reject_xml_dtd_and_entities, ZipReader, ZipWriter};
 use std::path::Path;
 
 const ODT_MIMETYPE: &[u8] = b"application/vnd.oasis.opendocument.text";
@@ -213,7 +212,8 @@ pub fn export_odt_bytes(doc: &Document) -> Result<Vec<u8>> {
     let meta_xml = build_meta_xml(&doc.title, &doc.author);
 
     let mut zip = ZipWriter::new();
-    // ODF 1.2 Mandate: Entry 0 MUST be `mimetype` stored uncompressed (`ZIP_STORED`).
+    // ODF 1.2 Package Mandate (§3.3): Entry 0 MUST be `mimetype` stored uncompressed (`ZIP_STORED`)
+    // with no extra header bytes so magic-offset sniffers recognize the MIME type at byte offset 38.
     zip.add_stored("mimetype", ODT_MIMETYPE)?;
     zip.add_deflated("META-INF/manifest.xml", MANIFEST_XML.as_bytes())?;
     zip.add_deflated("meta.xml", meta_xml.as_bytes())?;
@@ -233,6 +233,18 @@ pub fn write_odt_file(doc: &Document, out_path: &Path) -> Result<()> {
 /// tables, and hyperlinks).
 pub fn import_odt_to_markdown(bytes: &[u8]) -> Result<String> {
     let zr = ZipReader::from_bytes(bytes)?;
+    for entry in zr.entries() {
+        let lower = entry.name.to_ascii_lowercase();
+        if lower.ends_with(".xml")
+            || lower.ends_with(".rels")
+            || lower.ends_with(".xhtml")
+            || lower.ends_with(".opf")
+            || lower.ends_with(".ncx")
+            || lower.ends_with(".scrivx")
+        {
+            reject_xml_dtd_and_entities(&entry.data, &entry.name)?;
+        }
+    }
     let content_xml = zr.read_text("content.xml")?;
 
     // Extract body inside <office:text>...</office:text>
@@ -510,6 +522,7 @@ fn extract_odt_inline_markdown(xml: &str) -> String {
                 continue;
             }
         } else if tag.starts_with("<text:s") {
+            // Cap `<text:s text:c="N"/>` expansion at 32 spaces to neutralize whitespace-inflation DoS.
             let count = extract_attr(tag, "text:c")
                 .and_then(|c| c.parse::<usize>().ok())
                 .unwrap_or(1)
@@ -534,6 +547,8 @@ fn extract_odt_inline_markdown(xml: &str) -> String {
 }
 
 fn is_safe_odt_url(url: &str) -> bool {
+    // Allowlist safe external schemes and `#fragment` anchors only; reject control chars,
+    // backslashes, `javascript:`, `file:`, and `data:` on both `.odt` export and import.
     let trimmed = url.trim();
     if trimmed.is_empty() || trimmed.chars().any(char::is_control) || trimmed.contains('\\') {
         return false;
@@ -582,6 +597,8 @@ fn register_break_style(
     page_number_start: Option<u32>,
     break_before_page: bool,
 ) -> String {
+    // Automatic section-break styles inherit the target block's parent typography (`Heading_N`,
+    // `Standard`, etc.) while attaching master-page orientation, page break, and start number.
     let style_name = format!("P_SecBreak_{}", break_styles.len() + 1);
     break_styles.push(OdtSectionBreakStyle {
         style_name: style_name.clone(),
@@ -834,5 +851,36 @@ mod tests {
         assert!(imported.contains("# Preface"));
         assert!(imported.contains("[Safe](https://example.org)"));
         assert!(imported.contains("| A | B |"));
+    }
+
+    #[test]
+    fn rt2_odt_rejects_xml_dtd_and_entities_before_parsing() {
+        let mut zw = ZipWriter::new();
+        zw.add_stored("mimetype", ODT_MIMETYPE).unwrap();
+        zw.add_deflated(
+            "content.xml",
+            br#"<?xml version="1.0"?><!DOCTYPE office [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><office:document-content><office:body><office:text><text:p>&xxe;</text:p></office:text></office:body></office:document-content>"#,
+        )
+        .unwrap();
+        let evil_odt = zw.finish().unwrap();
+        assert!(matches!(
+            import_odt_to_markdown(&evil_odt),
+            Err(heyho_core::error::HeyHoError::SecurityViolation(_))
+        ));
+
+        // Also reject UTF-16LE XXE hidden inside secondary `styles.xml`
+        let mut zw16 = ZipWriter::new();
+        zw16.add_stored("mimetype", ODT_MIMETYPE).unwrap();
+        zw16.add_deflated("content.xml", b"<office:document-content><office:body><office:text><text:p>Ok</text:p></office:text></office:body></office:document-content>").unwrap();
+        let mut utf16le = vec![0xFF, 0xFE];
+        for u in r#"<?xml version="1.0"?><!ENTITY x "y"><s/>"#.encode_utf16() {
+            utf16le.extend_from_slice(&u.to_le_bytes());
+        }
+        zw16.add_deflated("styles.xml", &utf16le).unwrap();
+        let evil_odt16 = zw16.finish().unwrap();
+        assert!(matches!(
+            import_odt_to_markdown(&evil_odt16),
+            Err(heyho_core::error::HeyHoError::SecurityViolation(_))
+        ));
     }
 }

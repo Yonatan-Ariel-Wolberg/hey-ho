@@ -1,20 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **TabulaPress** — Pure-Rust Publication & Thesis-Grade Table Exporter.
+//! **TabulaPress** — Publication LaTeX Booktabs, OOXML, Markdown, HTML5 & CSV Table Exporters.
 //!
-//! Zero external crates.io dependencies. Formats structured tables into:
-//! - Publication LaTeX Booktabs (`tabular`, `tabularx`, `longtable`, `xltabular`)
-//!   with optional `landscape` rotation, `\caption[short]{full}` List-of-Tables
-//!   support, `\label`, `threeparttable` / footer `tablenotes`, `\multicolumn`,
-//!   `\multirow`, custom `\midrule` bands, allowlisted safe citation/reference
-//!   preservation (`\cite`, `\ref`, `\eqref`, `\textcite`, `\parencite`) while
-//!   strictly neutralizing dangerous TeX commands (`\write18`, `\input`, etc.),
-//!   and clean Unicode mathematical & Greek symbol mapping.
-//! - Native WordprocessingML OOXML (`to_ooxml_table_xml`) with Booktabs rules,
-//!   `<w:tblHeader/>`, `<w:cantSplit/>`, `<w:gridSpan>`, `<w:vMerge>`, landscape
-//!   section metadata, and hidden `TC "..." \f T \l 1` List-of-Tables fields.
-//! - Clean GFM Markdown (`to_markdown`), semantic XSS-escaped HTML5 (`to_html`),
-//!   and RFC 4180 CSV (`to_csv`).
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strict TeX command allowlist neutralizing dangerous primitives (`\write18`, `\input`, `\catcode`, `\directlua`); validated `\label`/`col_spec` syntax; strict `xml_escape` XSS protection in OOXML and HTML5 outputs.
+//! - **Key Public APIs:** `TableEnv`, `TableSection`, `ColSpanSpec`, `RowSpanSpec`, `TableFormatSpec`, `PublicationTable`, `escape_latex_cell`, `parse_latex_table_source`, `to_latex_booktabs`, `to_ooxml_table_xml`, `to_markdown`, `to_html`, `to_csv`
+//!
+//! Formats structured tables into LaTeX Booktabs (`tabular`, `tabularx`, `longtable`,
+//! `xltabular`), native OOXML WordprocessingML (`<w:tblHeader/>`, `<w:cantSplit/>`,
+//! `<w:gridSpan>`, `<w:vMerge>`), GFM Markdown, semantic HTML5, and RFC 4180 CSV.
 
+use crate::calc_notebook::neutralize_formula_cell;
 use crate::data::CsvTable;
 use crate::etl::DataTable;
 use heyho_core::error::{HeyHoError, Result};
@@ -150,6 +147,8 @@ impl PublicationTable {
 // Safe LaTeX Escaping, Reference Preservation & Unicode Math Mapping
 // ---------------------------------------------------------------------------
 
+// Explicit command allowlist for safe LaTeX citation/cross-reference passthrough; every
+// non-allowlisted command (`\write18`, `\input`, `\include`, `\directlua`) is escaped.
 const SAFE_LATEX_REF_CMDS: &[&str] = &[
     "cite",
     "citep",
@@ -314,6 +313,22 @@ pub fn escape_latex_cell(input: &str, preserve_latex_refs: bool) -> String {
             '^' => out.push_str(r"\textasciicircum{}"),
             '\r' => {}
             '\n' => out.push(' '),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Escapes a LaTeX optional `\caption[...]` short caption by neutralizing all TeX commands/primitives
+/// (including `^^`) and wrapping `[` / `]` as `{[}` / `{]}` so optional-argument breakout is impossible.
+fn escape_latex_short_caption(input: &str) -> String {
+    let escaped = escape_latex_cell(input, false);
+    let mut out = String::with_capacity(escaped.len() + 8);
+    for ch in escaped.chars() {
+        match ch {
+            '[' => out.push_str("{[}"),
+            ']' => out.push_str("{]}"),
             c => out.push(c),
         }
     }
@@ -334,14 +349,143 @@ fn sanitize_label(label: &str) -> Result<String> {
     Ok(clean.to_string())
 }
 
-fn sanitize_col_spec(spec: &str) -> Result<String> {
-    let clean = spec.trim();
-    if clean.is_empty() || clean.contains('\\') || clean.contains('%') || clean.contains('\n') {
+/// Parses a validated LaTeX column width specifier `{<finite_positive>(cm|mm|in|em|pt|ex)}`
+/// starting at `brace_pos` (which must point to `'{'`), returning the byte index immediately
+/// after the matching `'}'`.
+fn parse_validated_latex_width(s: &str, brace_pos: usize, ctx: &str) -> Result<usize> {
+    let bytes = s.as_bytes();
+    if brace_pos >= bytes.len() || bytes[brace_pos] != b'{' {
         return Err(HeyHoError::InvalidFormat(format!(
-            "invalid LaTeX col_spec '{spec}'"
+            "{ctx}: expected {{<width><unit>}}"
         )));
     }
-    Ok(clean.to_string())
+    let start = brace_pos + 1;
+    let Some(rel_close) = s[start..].find('}') else {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "{ctx}: unclosed width specifier"
+        )));
+    };
+    let inner = &s[start..start + rel_close];
+    const ALLOWED_UNITS: &[&str] = &["cm", "mm", "in", "em", "pt", "ex"];
+    let Some(unit) = ALLOWED_UNITS.iter().copied().find(|u| inner.ends_with(u)) else {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "{ctx}: width unit must be one of cm, mm, in, em, pt, ex"
+        )));
+    };
+    let num_str = &inner[..inner.len() - unit.len()];
+    let dot_count = num_str.bytes().filter(|&b| b == b'.').count();
+    let has_digit = num_str.bytes().any(|b| b.is_ascii_digit());
+    let valid_chars = num_str.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    if !has_digit || dot_count > 1 || !valid_chars {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "{ctx}: width must be a finite positive decimal"
+        )));
+    }
+    let val: f64 = num_str
+        .parse()
+        .map_err(|_| HeyHoError::InvalidFormat(format!("{ctx}: unparseable width")))?;
+    if !val.is_finite() || val <= 0.0 {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "{ctx}: width must be finite and positive"
+        )));
+    }
+    Ok(start + rel_close + 1)
+}
+
+/// Strictly validates a LaTeX `col_spec` against an explicit allowlist grammar:
+/// only `l`/`c`/`r`/`X`/`S`, vertical rules `|`, ASCII spaces, and validated width specs
+/// `p{<finite_pos>(cm|mm|in|em|pt|ex)}`, `m{...}`, or `b{...}` are accepted.
+fn sanitize_col_spec(spec: &str) -> Result<String> {
+    if spec.chars().any(char::is_control) {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "invalid LaTeX col_spec '{spec}': control characters forbidden"
+        )));
+    }
+    let s = spec.trim();
+    if s.is_empty() {
+        return Err(HeyHoError::InvalidFormat(
+            "invalid LaTeX col_spec: empty specification".into(),
+        ));
+    }
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    let mut col_tokens = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b' ' | b'|' => {
+                i += 1;
+            }
+            b'l' | b'c' | b'r' | b'X' | b'S' => {
+                col_tokens += 1;
+                i += 1;
+            }
+            b'p' | b'm' | b'b' => {
+                let ctx = format!("invalid LaTeX col_spec '{spec}'");
+                i = parse_validated_latex_width(s, i + 1, &ctx)?;
+                col_tokens += 1;
+            }
+            _ => {
+                return Err(HeyHoError::InvalidFormat(format!(
+                    "invalid LaTeX col_spec '{spec}': disallowed character/directive"
+                )));
+            }
+        }
+    }
+    if col_tokens == 0 {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "invalid LaTeX col_spec '{spec}': must declare at least one column"
+        )));
+    }
+    Ok(s.to_string())
+}
+
+/// Strictly validates a `\multicolumn` alignment specification against an explicit allowlist:
+/// optional vertical rules `|` around a single `l`, `c`, `r`, or `p{<finite_positive>(cm|mm|in|em|pt|ex)}`.
+fn validate_multicolumn_align(raw: &str) -> Result<String> {
+    if raw.chars().any(char::is_control) {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "invalid ColSpanSpec align '{raw}': control characters forbidden"
+        )));
+    }
+    let s = raw.trim();
+    if s.is_empty() {
+        return Err(HeyHoError::InvalidFormat(
+            "invalid ColSpanSpec align: empty alignment specification".into(),
+        ));
+    }
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() && bytes[i] == b'|' {
+        i += 1;
+    }
+    if i >= bytes.len() {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "invalid ColSpanSpec align '{raw}': missing column alignment token"
+        )));
+    }
+    match bytes[i] {
+        b'l' | b'c' | b'r' => {
+            i += 1;
+        }
+        b'p' => {
+            let ctx = format!("invalid ColSpanSpec align '{raw}'");
+            i = parse_validated_latex_width(s, i + 1, &ctx)?;
+        }
+        _ => {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "invalid ColSpanSpec align '{raw}': only l, c, r, |, or p{{<width><unit>}} allowed"
+            )));
+        }
+    }
+    while i < bytes.len() && bytes[i] == b'|' {
+        i += 1;
+    }
+    if i != bytes.len() {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "invalid ColSpanSpec align '{raw}': unexpected trailing tokens"
+        )));
+    }
+    Ok(s.to_string())
 }
 
 fn infer_col_alignments(table: &PublicationTable, col_count: usize) -> Vec<char> {
@@ -393,6 +537,8 @@ struct SpanMaps {
     row_covered: HashSet<(TableSection, usize, usize)>,
 }
 
+// Pre-validate all horizontal (`ColSpanSpec`) and vertical (`RowSpanSpec`) merges against
+// band bounds and mutual overlap once so LaTeX, OOXML, and HTML5 renderers stay consistent.
 fn build_span_maps(
     spec: &TableFormatSpec,
     n_header_rows: usize,
@@ -402,11 +548,20 @@ fn build_span_maps(
     let mut col_spans = HashMap::new();
     let mut col_covered = HashSet::new();
     for cs in &spec.col_spans {
+        if let Some(ref align) = cs.align {
+            validate_multicolumn_align(align)?;
+        }
         let max_rows = match cs.section {
             TableSection::Header => n_header_rows,
             TableSection::Body => n_body_rows,
         };
-        if cs.span < 2 || cs.row >= max_rows || cs.start_col + cs.span > col_count {
+        let Some(end_col) = cs.start_col.checked_add(cs.span) else {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "ColSpanSpec overflow: section={:?}, row={}, start_col={}, span={}",
+                cs.section, cs.row, cs.start_col, cs.span
+            )));
+        };
+        if cs.span < 2 || cs.row >= max_rows || end_col > col_count {
             return Err(HeyHoError::InvalidFormat(format!(
                 "ColSpanSpec out of bounds: section={:?}, row={}, start_col={}, span={}",
                 cs.section, cs.row, cs.start_col, cs.span
@@ -420,7 +575,10 @@ fn build_span_maps(
             ));
         }
         col_spans.insert((cs.section, cs.row, cs.start_col), cs.clone());
-        for c in (cs.start_col + 1)..(cs.start_col + cs.span) {
+        let next_col = cs.start_col.checked_add(1).ok_or_else(|| {
+            HeyHoError::InvalidFormat("ColSpanSpec start_col overflow".into())
+        })?;
+        for c in next_col..end_col {
             if !col_covered.insert((cs.section, cs.row, c)) {
                 return Err(HeyHoError::InvalidFormat(
                     "overlapping ColSpanSpec definitions".into(),
@@ -436,7 +594,13 @@ fn build_span_maps(
             TableSection::Header => n_header_rows,
             TableSection::Body => n_body_rows,
         };
-        if rs.span < 2 || rs.col >= col_count || rs.start_row + rs.span > max_rows {
+        let Some(end_row) = rs.start_row.checked_add(rs.span) else {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "RowSpanSpec overflow: section={:?}, start_row={}, col={}, span={}",
+                rs.section, rs.start_row, rs.col, rs.span
+            )));
+        };
+        if rs.span < 2 || rs.col >= col_count || end_row > max_rows {
             return Err(HeyHoError::InvalidFormat(format!(
                 "RowSpanSpec out of bounds: section={:?}, start_row={}, col={}, span={}",
                 rs.section, rs.start_row, rs.col, rs.span
@@ -450,7 +614,10 @@ fn build_span_maps(
             ));
         }
         row_spans.insert((rs.section, rs.start_row, rs.col), rs.clone());
-        for r in (rs.start_row + 1)..(rs.start_row + rs.span) {
+        let next_row = rs.start_row.checked_add(1).ok_or_else(|| {
+            HeyHoError::InvalidFormat("RowSpanSpec start_row overflow".into())
+        })?;
+        for r in next_row..end_row {
             if !row_covered.insert((rs.section, r, rs.col)) {
                 return Err(HeyHoError::InvalidFormat(
                     "overlapping RowSpanSpec definitions".into(),
@@ -492,7 +659,7 @@ fn render_latex_row(
             let text = cs.text.as_deref().unwrap_or(raw);
             let esc = escape_latex_cell(text, spec.preserve_latex_refs);
             let inner = if bold { format!("\\textbf{{{esc}}}") } else { esc };
-            let align = cs.align.as_deref().unwrap_or("c");
+            let align = cs.align.as_deref().map(str::trim).unwrap_or("c");
             parts.push(format!("\\multicolumn{{{}}}{{{}}}{{{}}}", cs.span, align, inner));
             c += cs.span;
             continue;
@@ -530,7 +697,7 @@ pub fn to_latex_booktabs(table: &PublicationTable, spec: &TableFormatSpec) -> Re
     let caption_cmd = if !spec.caption.trim().is_empty() || spec.short_caption.is_some() {
         let full = escape_latex_cell(&spec.caption, spec.preserve_latex_refs);
         if let Some(short) = &spec.short_caption {
-            let short_esc = escape_latex_cell(short, spec.preserve_latex_refs);
+            let short_esc = escape_latex_short_caption(short);
             Some(format!("\\caption[{short_esc}]{{{full}}}"))
         } else {
             Some(format!("\\caption{{{full}}}"))
@@ -724,6 +891,8 @@ pub fn to_ooxml_table_xml(table: &PublicationTable, spec: &TableFormatSpec) -> R
     let spans = build_span_maps(spec, header_rows.len(), table.rows.len(), col_count)?;
     let midrule_set: HashSet<usize> = spec.midrules_after.iter().copied().collect();
 
+    // Standard A4/Letter printable content width in twips (1 pt = 20 dxa): 9,360 dxa portrait
+    // (~6.5 in) vs 13,680 dxa landscape (~9.5 in), paired with `<w:tblHeader/>` and `<w:cantSplit/>`.
     let total_width_dxa: u32 = if spec.landscape { 13_680 } else { 9_360 };
     let col_w = (total_width_dxa / col_count as u32).max(360);
 
@@ -950,6 +1119,8 @@ pub fn to_html(table: &PublicationTable, spec: &TableFormatSpec) -> Result<Strin
             out.push_str("<tr>");
             let mut c = 0usize;
             while c < col_count {
+                // Skip cells covered by an earlier `colspan` or `rowspan` so HTML5 table geometry
+                // remains strictly rectangular while XML-escaping every emitted cell string.
                 if spans.col_covered.contains(&(TableSection::Header, h_idx, c))
                     || spans.row_covered.contains(&(TableSection::Header, h_idx, c))
                 {
@@ -1029,7 +1200,8 @@ pub fn to_html(table: &PublicationTable, spec: &TableFormatSpec) -> Result<Strin
     Ok(out)
 }
 
-/// Exports a [`PublicationTable`] to RFC 4180 CSV text.
+/// Exports a [`PublicationTable`] to RFC 4180 CSV text with spreadsheet formula-injection
+/// neutralization enabled by default.
 pub fn to_csv(table: &PublicationTable, _spec: &TableFormatSpec) -> Result<String> {
     let col_count = table.col_count();
     if col_count == 0 {
@@ -1038,10 +1210,11 @@ pub fn to_csv(table: &PublicationTable, _spec: &TableFormatSpec) -> Result<Strin
         ));
     }
     let esc = |s: &str| -> String {
-        if s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r') {
-            format!("\"{}\"", s.replace('"', "\"\""))
+        let safe = neutralize_formula_cell(s);
+        if safe.contains(',') || safe.contains('"') || safe.contains('\n') || safe.contains('\r') {
+            format!("\"{}\"", safe.replace('"', "\"\""))
         } else {
-            s.to_string()
+            safe
         }
     };
     let mut lines = Vec::new();
@@ -1058,6 +1231,642 @@ pub fn to_csv(table: &PublicationTable, _spec: &TableFormatSpec) -> Result<Strin
         lines.push(cells.join(","));
     }
     Ok(lines.join("\n") + "\n")
+}
+
+// ---------------------------------------------------------------------------
+// 4. Read-Only LaTeX Table Parser (`--from-tex`)
+// ---------------------------------------------------------------------------
+
+fn read_tex_balanced_braces(s: &str, open_pos: usize) -> Option<(String, usize)> {
+    let bytes = s.as_bytes();
+    if bytes.get(open_pos) != Some(&b'{') {
+        return None;
+    }
+    let mut depth = 1usize;
+    let mut i = open_pos + 1;
+    let start = i;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 2;
+            continue;
+        }
+        match bytes[i] {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((s[start..i].to_string(), i + 1));
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn strip_tex_opt_bracket(s: &str) -> &str {
+    let t = s.trim_start();
+    if let Some(rest) = t.strip_prefix('[') {
+        let mut depth = 1usize;
+        for (idx, ch) in rest.char_indices() {
+            match ch {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return rest[idx + 1..].trim_start();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    t
+}
+
+fn strip_tex_line_comment(line: &str) -> &str {
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '%' {
+            return &line[..idx];
+        }
+    }
+    line
+}
+
+fn unwrap_tex_one_arg(input: &str, cmd: &str) -> String {
+    let needle = format!("{cmd}{{");
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    while let Some(rel) = input[pos..].find(&needle) {
+        let start = pos + rel;
+        out.push_str(&input[pos..start]);
+        if let Some((inner, after)) = read_tex_balanced_braces(input, start + cmd.len()) {
+            out.push_str(&inner);
+            pos = after;
+        } else {
+            out.push_str(&needle);
+            pos = start + needle.len();
+        }
+    }
+    out.push_str(&input[pos..]);
+    out
+}
+
+fn clean_parsed_latex_text(raw: &str) -> String {
+    let mut s = raw.to_string();
+    for cmd in [
+        "\\textbf",
+        "\\textit",
+        "\\emph",
+        "\\texttt",
+        "\\code",
+        "\\textrm",
+        "\\textsf",
+        "\\mathrm",
+        "\\mathbf",
+        "\\mathit",
+        "\\text",
+        "\\fittowidth",
+    ] {
+        for _ in 0..3 {
+            let next = unwrap_tex_one_arg(&s, cmd);
+            if next == s {
+                break;
+            }
+            s = next;
+        }
+    }
+    // Unwrap \makecell / \thead (with optional alignment bracket)
+    for cmd in ["\\makecell", "\\thead"] {
+        while let Some(pos) = s.find(cmd) {
+            let after = &s[pos + cmd.len()..];
+            let rest = strip_tex_opt_bracket(after);
+            let brace_pos = s.len() - rest.len();
+            if let Some((inner, end)) = read_tex_balanced_braces(&s, brace_pos) {
+                let rep = inner.replace("\\\\", " ");
+                s.replace_range(pos..end, &rep);
+            } else {
+                break;
+            }
+        }
+    }
+    // Strip common styling toggles
+    for tok in [
+        "\\tiny",
+        "\\scriptsize",
+        "\\footnotesize",
+        "\\small",
+        "\\normalsize",
+        "\\large",
+        "\\Large",
+        "\\bfseries",
+        "\\itshape",
+        "\\ttfamily",
+        "\\sffamily",
+        "\\rmfamily",
+    ] {
+        s = s.replace(tok, "");
+    }
+    // Normalize common math/typographic symbols to UTF-8
+    for (pat, rep) in [
+        ("$^{\\dagger}$", "†"),
+        ("$^\\dagger$", "†"),
+        ("$\\dagger$", "†"),
+        ("\\textdaggerdbl{}", "‡"),
+        ("\\textdaggerdbl", "‡"),
+        ("\\textdagger{}", "†"),
+        ("\\textdagger", "†"),
+        ("$^{\\ddagger}$", "‡"),
+        ("$^\\ddagger$", "‡"),
+        ("$\\ddagger$", "‡"),
+        ("$\\leq$", "≤"),
+        ("$\\le$", "≤"),
+        ("$\\leqslant$", "≤"),
+        ("$\\geq$", "≥"),
+        ("$\\ge$", "≥"),
+        ("$\\geqslant$", "≥"),
+        ("$\\pm$", "±"),
+        ("$\\times$", "×"),
+        ("$\\div$", "÷"),
+        ("$\\neq$", "≠"),
+        ("$\\approx$", "≈"),
+        ("$\\infty$", "∞"),
+        ("$^{\\circ}$", "°"),
+        ("$^\\circ$", "°"),
+        ("$\\alpha$", "α"),
+        ("$\\beta$", "β"),
+        ("$\\gamma$", "γ"),
+        ("$\\delta$", "δ"),
+        ("$\\mu$", "μ"),
+        ("$\\sigma$", "σ"),
+        ("$\\Delta$", "Δ"),
+        ("\\S{}", "§"),
+        ("\\S~", "§ "),
+        ("\\leq", "≤"),
+        ("\\geq", "≥"),
+        ("\\pm", "±"),
+        ("\\times", "×"),
+        ("\\approx", "≈"),
+        ("\\neq", "≠"),
+        ("\\alpha", "α"),
+        ("\\beta", "β"),
+        ("\\mu", "μ"),
+        ("\\sigma", "σ"),
+        ("\\Delta", "Δ"),
+        ("\\textasciitilde{}", "~"),
+        ("\\textasciicircum{}", "^"),
+        ("\\textbackslash{}", "\\"),
+        ("\\%", "%"),
+        ("\\_", "_"),
+        ("\\&", "&"),
+        ("\\#", "#"),
+        ("\\$", "$"),
+        ("\\{", "{"),
+        ("\\}", "}"),
+        ("---", "—"),
+        ("--", "–"),
+        ("~", " "),
+        ("\\,", " "),
+        ("\\;", " "),
+    ] {
+        s = s.replace(pat, rep);
+    }
+    // Strip remaining bare `$` math delimiters around simple expressions
+    s = s.replace('$', "");
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn split_tex_row_break(s: &str) -> Option<(&str, &str)> {
+    let bytes = s.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => depth += 1,
+            b'}' => depth = depth.saturating_sub(1),
+            b'\\' => {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                    if depth == 0 {
+                        let after = if bytes.get(i + 2) == Some(&b'*') {
+                            i + 3
+                        } else {
+                            i + 2
+                        };
+                        return Some((&s[..i], &s[after..]));
+                    }
+                    i += 2;
+                    continue;
+                } else if i + 1 < bytes.len() && (bytes[i + 1] == b'{' || bytes[i + 1] == b'}') {
+                    i += 2;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn split_tex_amp(line: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut escaped = false;
+    let mut depth = 0usize;
+    for ch in line.chars() {
+        if escaped {
+            cur.push('\\');
+            cur.push(ch);
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        match ch {
+            '{' => {
+                depth += 1;
+                cur.push(ch);
+            }
+            '}' => {
+                depth = depth.saturating_sub(1);
+                cur.push(ch);
+            }
+            '&' if depth == 0 => {
+                parts.push(std::mem::take(&mut cur));
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if escaped {
+        cur.push('\\');
+    }
+    parts.push(cur);
+    parts
+}
+
+fn parse_tex_multicolumn(cell: &str) -> Option<(usize, String, String)> {
+    let pos = cell.find("\\multicolumn{")?;
+    let (n_str, p1) = read_tex_balanced_braces(cell, pos + "\\multicolumn".len())?;
+    let n = n_str.trim().parse::<usize>().ok()?.max(1);
+    let rest1 = cell[p1..].trim_start();
+    let p_align = cell.len() - rest1.len();
+    let (align, p2) = read_tex_balanced_braces(cell, p_align)?;
+    let rest2 = cell[p2..].trim_start();
+    let p_inner = cell.len() - rest2.len();
+    let (inner, _) = read_tex_balanced_braces(cell, p_inner)?;
+    Some((n, align.trim().to_string(), inner))
+}
+
+fn parse_tex_multirow(cell: &str) -> Option<(usize, String)> {
+    let pos = cell.find("\\multirow")?;
+    let after = &cell[pos + "\\multirow".len()..];
+    if !matches!(after.as_bytes().first(), Some(b'{' | b'[' | b' ')) {
+        return None;
+    }
+    let rest = strip_tex_opt_bracket(after);
+    let (n_str, p1) = read_tex_balanced_braces(rest, 0)?;
+    let n = n_str.trim().parse::<i32>().ok()?;
+    if n < 2 {
+        return None;
+    }
+    let rest2 = strip_tex_opt_bracket(&rest[p1..]);
+    let (_, p2) = read_tex_balanced_braces(rest2, 0)?;
+    let rest3 = strip_tex_opt_bracket(&rest2[p2..]);
+    let (inner, _) = read_tex_balanced_braces(rest3, 0)?;
+    Some((n as usize, inner))
+}
+
+/// Strictly read-only parser extracting a [`PublicationTable`] and [`TableFormatSpec`]
+/// from a LaTeX `.tex` table (`tabular`, `tabularx`, `longtable`, `xltabular`, optional
+/// `landscape`, `threeparttable`/`tablenotes`, `\caption[short]{full}`, `\label`,
+/// `\multicolumn`, and `\multirow`).
+pub fn parse_latex_table_source(tex: &str) -> Result<(PublicationTable, TableFormatSpec)> {
+    let stripped: String = tex
+        .lines()
+        .map(strip_tex_line_comment)
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let mut spec = TableFormatSpec::default();
+    if stripped.contains("\\begin{landscape}") || stripped.contains("\\begin{sidewaystable") {
+        spec.landscape = true;
+    }
+
+    // Extract \caption[short]{full}
+    if let Some(pos) = stripped.find("\\caption") {
+        let mut rest = &stripped[pos + "\\caption".len()..];
+        if let Some(r) = rest.strip_prefix('*') {
+            rest = r;
+        }
+        rest = rest.trim_start();
+        if let Some(after_lb) = rest.strip_prefix('[') {
+            let mut depth = 1usize;
+            let mut end_idx = None;
+            for (idx, ch) in after_lb.char_indices() {
+                match ch {
+                    '[' => depth += 1,
+                    ']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end_idx = Some(idx);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(e) = end_idx {
+                let short_clean = clean_parsed_latex_text(&after_lb[..e]);
+                if !short_clean.is_empty() {
+                    spec.short_caption = Some(short_clean);
+                }
+                rest = after_lb[e + 1..].trim_start();
+            }
+        }
+        if let Some((cap, _)) = read_tex_balanced_braces(rest, 0) {
+            spec.caption = clean_parsed_latex_text(&cap);
+        }
+    }
+
+    // Extract \label{...}
+    if let Some(pos) = stripped.find("\\label{") {
+        if let Some((lbl, _)) = read_tex_balanced_braces(&stripped, pos + "\\label".len()) {
+            if let Ok(clean_lbl) = sanitize_label(&lbl) {
+                spec.label = Some(clean_lbl);
+            }
+        }
+    }
+
+    // Extract tablenotes
+    if let Some(tn_start) = stripped.find("\\begin{tablenotes}") {
+        if let Some(tn_end_rel) = stripped[tn_start..].find("\\end{tablenotes}") {
+            let block = &stripped[tn_start + "\\begin{tablenotes}".len()..tn_start + tn_end_rel];
+            for item_part in block.split("\\item").skip(1) {
+                let body = strip_tex_opt_bracket(item_part);
+                let note = clean_parsed_latex_text(body);
+                if !note.is_empty() {
+                    spec.tablenotes.push(note);
+                }
+            }
+        }
+    }
+
+    // Locate inner tabular environment + column spec
+    let mut body_slice: Option<&str> = None;
+    for (env_name, env_kind, skip_args) in [
+        ("xltabular", TableEnv::XlTabular, 2usize),
+        ("tabularx", TableEnv::TabularX, 2usize),
+        ("longtable", TableEnv::LongTable, 1usize),
+        ("tabular*", TableEnv::Tabular, 2usize),
+        ("tabular", TableEnv::Tabular, 1usize),
+    ] {
+        let open = format!("\\begin{{{env_name}}}");
+        let close = format!("\\end{{{env_name}}}");
+        if let Some(pos) = stripped.find(&open) {
+            spec.env = env_kind;
+            let mut cur = pos + open.len();
+            let mut last_arg = String::new();
+            for _ in 0..skip_args {
+                let rest = strip_tex_opt_bracket(&stripped[cur..]);
+                cur = stripped.len() - rest.len();
+                if let Some((arg, after)) = read_tex_balanced_braces(&stripped, cur) {
+                    last_arg = arg;
+                    cur = after;
+                }
+            }
+            if let Ok(valid_cs) = sanitize_col_spec(&last_arg) {
+                spec.col_spec = Some(valid_cs);
+            }
+            let end = stripped[cur..]
+                .rfind(&close)
+                .map(|e| cur + e)
+                .unwrap_or(stripped.len());
+            body_slice = Some(&stripped[cur..end]);
+            break;
+        }
+    }
+
+    let body = body_slice.ok_or_else(|| {
+        HeyHoError::InvalidFormat(
+            "no LaTeX tabular/tabularx/longtable/xltabular environment found in input".into(),
+        )
+    })?;
+
+    enum LtZone {
+        Normal,
+        SkipRepeatedHead,
+        SkipFoot,
+    }
+    let mut lt_zone = LtZone::Normal;
+    let mut raw_rows: Vec<(Vec<String>, Vec<(usize, usize, Option<String>)>, Vec<(usize, usize)>)> =
+        Vec::new();
+    let mut header_row_count: Option<usize> = None;
+    let mut row_accum = String::new();
+
+    for raw_line in body.lines() {
+        let t = raw_line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if t.starts_with("\\endfirsthead") {
+            if header_row_count.is_none() && !raw_rows.is_empty() {
+                header_row_count = Some(raw_rows.len());
+            }
+            lt_zone = LtZone::SkipRepeatedHead;
+            row_accum.clear();
+            continue;
+        }
+        if t.starts_with("\\endhead") || t.starts_with("\\endfoot") {
+            lt_zone = LtZone::SkipFoot;
+            row_accum.clear();
+            continue;
+        }
+        if t.starts_with("\\endlastfoot") {
+            lt_zone = LtZone::Normal;
+            row_accum.clear();
+            continue;
+        }
+        match lt_zone {
+            LtZone::SkipRepeatedHead => continue,
+            LtZone::SkipFoot => {
+                if body.contains("\\endlastfoot") || body.contains("\\endfoot") {
+                    continue;
+                }
+                lt_zone = LtZone::Normal;
+            }
+            LtZone::Normal => {}
+        }
+        if t == "\\midrule" {
+            if header_row_count.is_none() && !raw_rows.is_empty() {
+                header_row_count = Some(raw_rows.len());
+            }
+            continue;
+        }
+        if matches!(t, "\\toprule" | "\\bottomrule" | "\\hline")
+            || t.starts_with("\\caption")
+            || t.starts_with("\\label{")
+            || t.starts_with("\\cmidrule")
+            || t.starts_with("\\addlinespace")
+            || t.starts_with("\\rowcolor")
+            || (t.starts_with("\\multicolumn") && t.to_ascii_lowercase().contains("continued"))
+        {
+            continue;
+        }
+
+        if !row_accum.is_empty() {
+            row_accum.push(' ');
+        }
+        row_accum.push_str(t);
+
+        while let Some((row_text, rest)) = split_tex_row_break(&row_accum) {
+            let trimmed_row = row_text
+                .trim()
+                .trim_start_matches("\\toprule")
+                .trim_start_matches("\\midrule")
+                .trim_start_matches("\\hline")
+                .trim();
+            if !trimmed_row.is_empty()
+                && !trimmed_row.starts_with("\\caption")
+                && !trimmed_row.starts_with("\\label{")
+                && !trimmed_row.to_ascii_lowercase().contains("continued on next")
+                && !trimmed_row.to_ascii_lowercase().contains("continued from previous")
+            {
+                let mut cells = Vec::new();
+                let mut row_c_spans = Vec::new();
+                let mut row_r_spans = Vec::new();
+                let mut col_idx = 0usize;
+                for raw_cell in split_tex_amp(trimmed_row) {
+                    let trimmed_cell = raw_cell.trim();
+                    if let Some((span, align, inner)) = parse_tex_multicolumn(trimmed_cell) {
+                        let text = clean_parsed_latex_text(&inner);
+                        let valid_align = validate_multicolumn_align(&align).ok();
+                        if span >= 2 {
+                            row_c_spans.push((col_idx, span, valid_align));
+                        }
+                        cells.push(text);
+                        for _ in 1..span {
+                            cells.push(String::new());
+                        }
+                        col_idx += span;
+                    } else if let Some((rspan, inner)) = parse_tex_multirow(trimmed_cell) {
+                        let text = clean_parsed_latex_text(&inner);
+                        row_r_spans.push((col_idx, rspan));
+                        cells.push(text);
+                        col_idx += 1;
+                    } else {
+                        cells.push(clean_parsed_latex_text(trimmed_cell));
+                        col_idx += 1;
+                    }
+                }
+                if !cells.is_empty() {
+                    raw_rows.push((cells, row_c_spans, row_r_spans));
+                }
+            }
+            row_accum = strip_tex_opt_bracket(rest).trim().to_string();
+        }
+    }
+
+    if raw_rows.is_empty() {
+        return Err(HeyHoError::InvalidFormat(
+            "parsed LaTeX table contains zero rows".into(),
+        ));
+    }
+
+    let col_count = raw_rows.iter().map(|(c, _, _)| c.len()).max().unwrap_or(0);
+    if col_count == 0 {
+        return Err(HeyHoError::InvalidFormat(
+            "parsed LaTeX table contains zero columns".into(),
+        ));
+    }
+    for (cells, _, _) in &mut raw_rows {
+        cells.resize(col_count, String::new());
+    }
+
+    let hdr_cnt = header_row_count.unwrap_or(1).clamp(1, raw_rows.len().min(3));
+    let header_slice: Vec<_> = raw_rows.drain(0..hdr_cnt).collect();
+    let body_slice_rows = raw_rows;
+
+    let mut table = PublicationTable::default();
+    let mut candidate_c_spans = Vec::new();
+    let mut candidate_r_spans = Vec::new();
+
+    for (h_idx, (cells, cs, rs)) in header_slice.into_iter().enumerate() {
+        for (start_col, span, align) in cs {
+            candidate_c_spans.push(ColSpanSpec {
+                section: TableSection::Header,
+                row: h_idx,
+                start_col,
+                span,
+                align,
+                text: None,
+            });
+        }
+        for (col, span) in rs {
+            candidate_r_spans.push(RowSpanSpec {
+                section: TableSection::Header,
+                start_row: h_idx,
+                col,
+                span,
+            });
+        }
+        if h_idx + 1 == hdr_cnt {
+            table.headers = cells;
+        } else {
+            table.super_headers.push(cells);
+        }
+    }
+
+    for (r_idx, (cells, cs, rs)) in body_slice_rows.into_iter().enumerate() {
+        for (start_col, span, align) in cs {
+            candidate_c_spans.push(ColSpanSpec {
+                section: TableSection::Body,
+                row: r_idx,
+                start_col,
+                span,
+                align,
+                text: None,
+            });
+        }
+        for (col, span) in rs {
+            candidate_r_spans.push(RowSpanSpec {
+                section: TableSection::Body,
+                start_row: r_idx,
+                col,
+                span,
+            });
+        }
+        table.rows.push(cells);
+    }
+
+    // Retain only valid, in-bounds, non-overlapping spans so downstream exporters always succeed.
+    let n_hdr = table.all_header_rows().len();
+    let n_body = table.rows.len();
+    for cs in candidate_c_spans {
+        spec.col_spans.push(cs);
+        if build_span_maps(&spec, n_hdr, n_body, col_count).is_err() {
+            spec.col_spans.pop();
+        }
+    }
+    for rs in candidate_r_spans {
+        spec.row_spans.push(rs);
+        if build_span_maps(&spec, n_hdr, n_body, col_count).is_err() {
+            spec.row_spans.pop();
+        }
+    }
+
+    Ok((table, spec))
 }
 
 #[cfg(test)]
@@ -1185,5 +1994,218 @@ mod tests {
         assert!(html.contains(r#"rowspan="2""#));
         let csv = to_csv(&table, &spec).expect("csv");
         assert!(csv.contains("Cohort,"));
+    }
+
+    #[test]
+    fn rt1_table_exporter_blocks_multicolumn_align_latex_injection() {
+        let table = PublicationTable::new(
+            vec!["A".into(), "B".into(), "C".into()],
+            vec![vec!["1".into(), "2".into(), "3".into()]],
+        );
+
+        for bad_align in [
+            r"c}{\write18{canary}}\iffalse{",
+            r"l\input{/etc/passwd}",
+            "p{0cm}",
+            "p{-2cm}",
+            "p{3px}",
+            "p{NaNcm}",
+            "p{1cm}c",
+            "lc",
+            "|",
+            "",
+            "c\n",
+        ] {
+            let mut spec = TableFormatSpec::default();
+            spec.col_spans.push(ColSpanSpec {
+                section: TableSection::Header,
+                row: 0,
+                start_col: 0,
+                span: 2,
+                align: Some(bad_align.into()),
+                text: Some("Injected".into()),
+            });
+            assert!(
+                matches!(to_latex_booktabs(&table, &spec), Err(HeyHoError::InvalidFormat(_))),
+                "expected align '{bad_align}' to be rejected"
+            );
+        }
+
+        // Valid allowlisted alignments succeed cleanly.
+        for good_align in [
+            "l",
+            "c",
+            "r",
+            "|c|",
+            "||l|",
+            "p{3cm}",
+            "|p{2.5in}|",
+            "p{12pt}",
+            "p{4mm}",
+            "p{1.5em}",
+            "p{6ex}",
+        ] {
+            let mut spec = TableFormatSpec::default();
+            spec.col_spans.push(ColSpanSpec {
+                section: TableSection::Header,
+                row: 0,
+                start_col: 0,
+                span: 2,
+                align: Some(good_align.into()),
+                text: Some("Safe".into()),
+            });
+            let tex = to_latex_booktabs(&table, &spec).expect("valid align should pass");
+            assert!(tex.contains(&format!("\\multicolumn{{2}}{{{good_align}}}{{\\textbf{{Safe}}}}")));
+        }
+    }
+
+    #[test]
+    fn rt1_table_exporter_rejects_col_and_row_span_usize_overflow() {
+        let table = PublicationTable::new(
+            vec!["A".into(), "B".into()],
+            vec![vec!["1".into(), "2".into()], vec!["3".into(), "4".into()]],
+        );
+
+        let mut col_overflow_spec = TableFormatSpec::default();
+        col_overflow_spec.col_spans.push(ColSpanSpec {
+            section: TableSection::Body,
+            row: 0,
+            start_col: usize::MAX,
+            span: 2,
+            align: Some("c".into()),
+            text: None,
+        });
+        assert!(matches!(
+            to_latex_booktabs(&table, &col_overflow_spec),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            to_ooxml_table_xml(&table, &col_overflow_spec),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+
+        let mut row_overflow_spec = TableFormatSpec::default();
+        row_overflow_spec.row_spans.push(RowSpanSpec {
+            section: TableSection::Body,
+            start_row: usize::MAX,
+            col: 0,
+            span: 2,
+        });
+        assert!(matches!(
+            to_latex_booktabs(&table, &row_overflow_spec),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            to_html(&table, &row_overflow_spec),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+    }
+
+    #[test]
+    fn rt2_table_exporter_enforces_col_spec_short_caption_and_csv_formula_guards() {
+        let table = PublicationTable::new(
+            vec!["Sample".into(), "Formula".into(), "Signed".into()],
+            vec![vec![
+                "S1".into(),
+                "\u{feff}=CMD|' /C calc'!A0".into(),
+                "-3.14".into(),
+            ], vec![
+                "\u{200b}+SUM(1,2)".into(),
+                "  @HYPERLINK(\"http://evil\")".into(),
+                "-3.14\n=1+1".into(),
+            ]],
+        );
+
+        // Hostile col_spec injection payloads must be rejected.
+        for bad_spec in [
+            "l}^^5cwrite18{id}{l",
+            "@{injected}lr",
+            ">{foo}l",
+            "*{2}{l}",
+            "p{0cm}l",
+            "m{-1cm}l",
+            "b{2px}l",
+            "l{r}",
+            "|",
+            "",
+            "l\nr",
+            "l^r",
+        ] {
+            let spec = TableFormatSpec {
+                col_spec: Some(bad_spec.into()),
+                ..TableFormatSpec::default()
+            };
+            assert!(
+                matches!(to_latex_booktabs(&table, &spec), Err(HeyHoError::InvalidFormat(_))),
+                "expected hostile col_spec '{bad_spec}' to be rejected"
+            );
+        }
+
+        // Valid allowlisted col_spec grammar passes cleanly.
+        let valid_spec = TableFormatSpec {
+            col_spec: Some("l | c r X S p{3.5cm} m{2em} b{12pt}".into()),
+            short_caption: Some(r"Cohort [n=50]]\write18{id}^^5cinput{/etc/passwd}".into()),
+            caption: "Full caption.".into(),
+            ..TableFormatSpec::default()
+        };
+        let tex = to_latex_booktabs(&table, &valid_spec).expect("valid col_spec should succeed");
+        assert!(tex.contains(r"\begin{tabular}{l | c r X S p{3.5cm} m{2em} b{12pt}}"));
+        assert!(tex.contains(r"\caption[Cohort {[}n=50{]}{]}\textbackslash{}write18\{id\}\textasciicircum{}\textasciicircum{}5cinput\{/etc/passwd\}]"));
+        assert!(!tex.contains(r"\write18{"));
+        assert!(!tex.contains("^^"));
+
+        // Default CSV export neutralizes all formula-triggering cells (including BOM/ZWSP/whitespace/newline)
+        // while preserving pure finite signed numbers.
+        let csv = to_csv(&table, &TableFormatSpec::default()).expect("csv");
+        assert!(csv.contains("'\u{feff}=CMD|' /C calc'!A0"));
+        assert!(csv.contains(",-3.14\n"));
+        assert!(csv.contains("'\u{200b}+SUM(1,2)"));
+        assert!(csv.contains("'  @HYPERLINK("));
+        assert!(csv.contains("\"'-3.14\n=1+1\""));
+    }
+
+    #[test]
+    fn parses_curated_latex_table_source_and_emits_tex_csv_md_html() {
+        let raw_tex = r"\begin{landscape}
+\begin{table}[htbp]
+\centering
+\begin{threeparttable}
+\caption[Stratified caller accuracy]{Stratified caller accuracy across $\alpha \leq 0.05$.}
+\label{tab:caller_strat}
+\begin{tabularx}{\textwidth}{lrr}
+\toprule
+\textbf{Caller} & \textbf{Recall} & \textbf{Precision} \\
+\midrule
+ExomeDepth & 0.91 $\pm$ 0.02 & 0.88 \\
+GATK-gCNV & 0.94 & 0.92 \\
+\bottomrule
+\end{tabularx}
+\begin{tablenotes}
+\item Evaluated on benchmark truth calls.
+\end{tablenotes}
+\end{threeparttable}
+\end{table}
+\end{landscape}
+";
+        let (table, spec) = parse_latex_table_source(raw_tex).unwrap();
+        assert!(spec.landscape);
+        assert_eq!(spec.env, TableEnv::TabularX);
+        assert_eq!(spec.label.as_deref(), Some("tab:caller_strat"));
+        assert_eq!(spec.short_caption.as_deref(), Some("Stratified caller accuracy"));
+        assert_eq!(table.headers, vec!["Caller", "Recall", "Precision"]);
+        assert_eq!(table.rows.len(), 2);
+        assert_eq!(table.rows[0][1], "0.91 ± 0.02");
+        assert_eq!(spec.tablenotes.len(), 1);
+
+        let tex_out = to_latex_booktabs(&table, &spec).unwrap();
+        assert!(tex_out.contains("\\begin{landscape}"));
+        assert!(tex_out.contains("\\label{tab:caller_strat}"));
+        let csv_out = to_csv(&table, &spec).unwrap();
+        assert!(csv_out.contains("Caller,Recall,Precision"));
+        assert!(csv_out.contains("ExomeDepth,0.91 ± 0.02,0.88"));
+        let md_out = to_markdown(&table, &spec).unwrap();
+        assert!(md_out.contains("| Caller | Recall | Precision |"));
+        let html_out = to_html(&table, &spec).unwrap();
+        validate_well_formed_xml(&html_out).unwrap();
     }
 }

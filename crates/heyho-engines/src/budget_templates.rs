@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **GridCalc** — Academic Grant, Institutional TCO, Research Invoice & Sample-Cost
-//! Financial Templates with Verified Multi-Currency Arithmetic and **TabulaPress** Exports.
+//! **GridCalc** & **TabulaPress** — Grant, Institutional TCO, Research Invoice & Sample-Cost Templates.
 //!
-//! Zero external crates.io dependencies — built strictly on `heyho-core`, `TabulaPress`,
-//! and Rust `std`. Every template validates finite non-negative inputs, rejects `NaN`/`Inf`,
-//! neutralizes spreadsheet formula injection in CSV exports, and outputs structured
-//! [`BudgetExport`] bundles containing totals, CSV, Markdown, LaTeX Booktabs, JSON, and
-//! [`PublicationTable`].
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; zero live FX network lookups (deterministic user-supplied rates only); rejects `NaN`/`Inf` and negative costs; neutralizes spreadsheet formula injection in CSV exports via `neutralize_formula_cell`.
+//! - **Key Public APIs:** `Currency`, `ExchangeRates`, `BudgetExport`, `GrantBudgetLine`, `AcademicGrantBudget`, `InstitutionalTcoComparator`, `InvoiceStatus`, `ResearchInvoice`, `ResearchInvoiceTracker`, `SampleCostLedger`
+//!
+//! Provides 4 verified academic financial templates with multi-currency (`USD`/`ZAR`/`EUR`/`GBP`)
+//! arithmetic and synchronized CSV, Markdown, LaTeX Booktabs, JSON, and **TabulaPress** outputs.
 
 use crate::calc_notebook::neutralize_formula_cell;
 use crate::table_exporter::{
@@ -95,6 +97,8 @@ impl ExchangeRates {
         if from == to {
             return Ok(amount);
         }
+        // Pivot all cross-currency conversions deterministically through USD using validated
+        // offline FX rates so zero external network calls are ever made.
         let usd = match from {
             Currency::Usd => amount,
             Currency::Zar => amount / self.zar_per_usd,
@@ -276,6 +280,8 @@ impl AcademicGrantBudget {
             rows.push(row);
         }
 
+        // Separate total direct costs from Modified Total Direct Costs (MTDC) so excluded
+        // capital equipment items are omitted from Facilities & Administrative (F&A) overhead.
         let direct_total: f64 = yearly_direct.iter().sum();
         let mtdc_total: f64 = yearly_mtdc.iter().sum();
         let rate = self.indirect_rate_pct / 100.0;
@@ -454,6 +460,8 @@ impl InstitutionalTcoComparator {
         let cloud_total = cloud_annual_total * yrs;
 
         let net_savings_onprem = cloud_total - onprem_total;
+        // CapEx payback horizon = `onprem_capex / (cloud_annual - onprem_annual_opex)`;
+        // when cloud recurring OpEx is lower or equal, report `INFINITY` instead of negative years.
         let annual_opex_delta = cloud_annual_total - onprem_annual_opex;
         let breakeven_years = if annual_opex_delta > 0.0 {
             onprem_capex / annual_opex_delta
@@ -957,7 +965,8 @@ fn finalize_budget_export(
     spec: TableFormatSpec,
     summary_totals: BTreeMap<String, f64>,
 ) -> Result<BudgetExport> {
-    // Neutralize formula-injection vectors on CSV export copy while preserving clean display table.
+    // Prefix untrusted leading `=`/`+`/`-`/`@` cells in the CSV export copy via
+    // `neutralize_formula_cell` to block spreadsheet DDE/formula execution on open.
     let safe_csv_table = PublicationTable {
         super_headers: table.super_headers.clone(),
         headers: table

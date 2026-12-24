@@ -1,6 +1,16 @@
-//! Exclusive `.heyho.lock` file guard with atomic non-zero-byte publication,
-//! cryptographic owner-nonce verification on drop, cross-OS dead-PID detection,
-//! and TOCTOU-free stale lock recovery.
+//! **`SafeLedger` Exclusive Project Lock** — Atomic `.heyho.lock` Guard & Stale Recovery.
+//!
+//! - **Crate / Layer:** `heyho-core` (Concurrency & Crash-Recovery Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Scoped `unsafe` restricted solely to non-Linux POSIX
+//!   `kill(pid, 0)` and Win32 `OpenProcess`/`GetExitCodeProcess` liveness probes (0 `unsafe` on
+//!   Linux, which inspects `/proc/<pid>/status`); zero privileged operations.
+//! - **Key Public APIs:** `LOCK_FILENAME`, `LockInfo`, `ProjectLock`, `read_lock_info`, `is_lock_stale`.
+//!
+//! Publishes `.heyho.lock` atomically via pre-synced sibling temp file + `hard_link` (eliminating
+//! empty-file race windows), verifies owner PID + 128-bit CSPRNG nonce + Unix inode on `Drop`,
+//! and serializes stale-lock reclamation through an exclusive gate file to defeat TOCTOU races.
 
 use crate::error::{HeyHoError, Result};
 use crate::json::{parse_json, JsonValue};
@@ -100,6 +110,8 @@ impl ProjectLock {
             return Err(e);
         }
 
+        // Atomically link the fully populated temp file into `.heyho.lock` so readers never observe
+        // a 0-byte or partially written JSON lock file, then unconditionally unlink the temp name.
         let link_res = fs::hard_link(&tmp_path, &lock_path);
         let _ = fs::remove_file(&tmp_path);
 
@@ -227,6 +239,7 @@ impl Drop for ReclaimGate {
 }
 
 fn acquire_reclaim_gate(gate_path: &Path) -> Option<ReclaimGate> {
+    // Expire an abandoned reclaim gate after 15 s in case a prior reclaimer crashed mid-recovery.
     if let Ok(meta) = fs::metadata(gate_path) {
         if let Ok(modified) = meta.modified() {
             if SystemTime::now()

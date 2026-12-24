@@ -1,21 +1,12 @@
-//! Hardened, 100% Pure-Rust `std` Universal Input Reader (`import_any_to_markdown`).
+//! **PolyMorph** — Universal multi-format document importer (19 `InputFormat` variants across 15+ format families).
 //!
-//! Auto-detects and cleanly ingests ALL supported manuscript, slide, spreadsheet, notebook,
-//! reference, and Overleaf project formats:
-//! - `.md` / `.markdown` / `.txt` (UTF-8 BOM stripped)
-//! - `.tex` / `.ltx` (single-file or multi-file `\input`/`\include` project via `overleaf`)
-//! - `.zip` (hardened Overleaf / Markdown ZIP reader via `heyho_core::zip`, blocking Zip-Slip/Zip-Bomb)
-//! - `.docx` / `.dotx` (OOXML ZIP reader) AND legacy binary `.dot`/`.doc` (pure-Rust MS-CFB OLE2 `[MS-DOC]` FIB/PlcPcd parser with fail-closed encryption guard)
-//! - `.pdf` (pure-Rust PDF text extractor supporting uncompressed and `/FlateDecode` `BT...ET` streams, with fail-closed `/Encrypt` password-protection guard)
-//! - `.odt` / `.ott` (ODF `content.xml` headings, paragraphs, lists, tables, links)
-//! - `.scriv` (Scrivener 3 bundle via `import_scriv`)
-//! - `.pptx` / `.potx` (`ppt/slides/slide*.xml` titles/bullets/tables + `ppt/notesSlides/notesSlide*.xml` notes)
-//! - `.xlsx` / `.csv` / `.tsv` (Excel `sharedStrings.xml` + `sheet*.xml` or CSV/TSV -> Markdown tables)
-//! - `.epub` (OPF spine + XHTML chapters -> Markdown)
-//! - `.html` / `.htm` (sanitized HTML -> Markdown, stripping `<script>`/`<style>`)
-//! - `.rtf` (RTF -> Markdown)
-//! - `.ipynb` (Jupyter JSON cells -> Markdown + fenced code blocks)
-//! - `.bib` / `.ris` (UTF-8-BOM-safe reference summary -> Markdown)
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strictly read-only ingestion; hardened ZIP Zip-Slip/Zip-Bomb validation; fail-closed `SecurityViolation` on encrypted `.doc`/`.dot` and `.pdf` (`/Encrypt` raw or inside `/XRef`/`/ObjStm`); bounded `/FlateDecode` inflation (`32 MiB` total / `8 MiB` per stream / `2_048` streams); UTF-8 BOM-safe char-boundary parsing
+//! - **Key Public APIs:** `InputFormat`, `ImportedDocument`, `detect_format`, `import_any_to_markdown`, `import_bytes_to_markdown`, `extract_legacy_ole2_text`, `import_ipynb_to_markdown`, `parse_ris_entries`, `import_pdf_to_markdown`
+//!
+//! Auto-detects by extension and magic-byte sniffing and converts `.md`, `.txt`, `.tex`, `.zip`, `.docx`/`.dotx`, legacy OLE2 `.doc`/`.dot`, `.pdf`, `.odt`/`.ott`, `.scriv`, `.pptx`/`.potx`, `.xlsx`, `.csv`/`.tsv`, `.epub`, `.html`, `.rtf`, `.ipynb`, `.bib`, and `.ris` into normalized Markdown.
 
 use crate::docx::import_docx_to_markdown;
 use crate::epub::import_epub_to_markdown;
@@ -92,6 +83,7 @@ pub fn detect_format(path: &Path, bytes: Option<&[u8]>) -> Result<InputFormat> {
         "zip" => return Ok(InputFormat::OverleafZip),
         "docx" | "dotx" => return Ok(InputFormat::Docx),
         "dot" | "doc" => {
+            // Disambiguate misnamed OOXML ZIP archives (`PK\x03\x04`) saved with a legacy `.doc`/`.dot` extension.
             if let Some(b) = bytes {
                 if b.starts_with(b"PK\x03\x04") {
                     return Ok(InputFormat::Docx);
@@ -115,7 +107,8 @@ pub fn detect_format(path: &Path, bytes: Option<&[u8]>) -> Result<InputFormat> {
         _ => {}
     }
 
-    // Fallback magic-byte sniffing
+    // Fallback magic-byte sniffing for extensionless or non-standard filenames:
+    // `%PDF-` (within 1024 B), MS-CFB OLE2 (`D0 CF 11 E0`), `{\rtf`, ZIP internal package parts, and text headers.
     if let Some(b) = bytes {
         if find_bytes(&b[..b.len().min(1024)], b"%PDF-").is_some() {
             return Ok(InputFormat::Pdf);
@@ -812,6 +805,7 @@ pub fn import_pdf_to_markdown(bytes: &[u8]) -> Result<String> {
         }
 
         let decoded_owned: Option<Vec<u8>> = if is_flate {
+            // Enforce cumulative (`32 MiB`) and per-stream (`8 MiB`) inflation caps to block PDF Flate-bomb DoS.
             let remaining = MAX_PDF_INFLATE_TOTAL_BYTES.saturating_sub(total_inflated);
             if remaining == 0 {
                 return Err(HeyHoError::SecurityViolation(
@@ -834,6 +828,7 @@ pub fn import_pdf_to_markdown(bytes: &[u8]) -> Result<String> {
         let content: &[u8] = decoded_owned.as_deref().unwrap_or(raw_stream);
 
         if is_xref_or_objstm {
+            // PDF 1.5+ cross-reference and object streams can conceal `/Encrypt` inside compressed bytes.
             if has_pdf_encrypt_dict(content) {
                 return Err(HeyHoError::SecurityViolation(
                     "password-encrypted PDF cannot be imported without decryption (/Encrypt detected in compressed PDF object stream)".into(),

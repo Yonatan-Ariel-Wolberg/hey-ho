@@ -1,22 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **FlowSketch** — 9-Layout Pure-Rust SmartArt Visual Gallery (Standalone Offline SVG).
+//! **FlowSketch** — 9-Layout Geometric SmartArt Visual Gallery & Bullet-Outline Compiler.
 //!
-//! Zero external crates.io dependencies — built strictly on `heyho-core` and Rust `std`.
-//! Renders crisp, infinite-zoom publication SVGs for all 9 geometric SmartArt layouts:
-//! 1. [`SmartArtLayout::ChevronProcess`]
-//! 2. [`SmartArtLayout::CircularCycle`]
-//! 3. [`SmartArtLayout::Pyramid`]
-//! 4. [`SmartArtLayout::InvertedFunnel`]
-//! 5. [`SmartArtLayout::VennDiagram`] (2-set & 3-set)
-//! 6. [`SmartArtLayout::Matrix2x2`]
-//! 7. [`SmartArtLayout::RadialHub`]
-//! 8. [`SmartArtLayout::ConcentricTarget`]
-//! 9. [`SmartArtLayout::PillarCards`]
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory SVG synthesis; strict `xml_escape` XSS protection on all text/metadata; UTF-8 char-safe `<tspan>` wrapping; LaTeX metacharacter escaping on generated figure snippets.
+//! - **Key Public APIs:** `SmartArtLayout`, `SmartArtPalette`, `SmartArtNode`, `SmartArtMetadata`, `SmartArtSpec`, `SmartArtOutput`, `parse_smartart_outline`, `wrap_text`, `render_smartart`
 //!
-//! Includes 4 publication-grade palettes (`OkabeIto`, `ClinicalNavy`, `AcademicSage`,
-//! `MonochromePrint`), a Markdown bullet-outline parser (`parse_smartart_outline`),
-//! strict XML escaping + multi-line `<tspan>` text wrapping, and short List-of-Figures
-//! (LOF) title + full caption metadata.
+//! Compiles Markdown bullet outlines into 9 standalone infinite-zoom vector SmartArt layouts
+//! (`ChevronProcess`, `CircularCycle`, `Pyramid`, `InvertedFunnel`, `VennDiagram`, `Matrix2x2`,
+//! `RadialHub`, `ConcentricTarget`, `PillarCards`) across 4 publication palettes with LOF captions.
 
 use crate::charts::OKABE_ITO_PALETTE;
 use heyho_core::error::{HeyHoError, Result};
@@ -202,6 +195,8 @@ impl SmartArtPalette {
 
     #[must_use]
     fn stroke_dash_for(self, idx: usize) -> &'static str {
+        // In monochrome print mode, pair gray fills with distinct stroke dash patterns so
+        // adjacent tiers and cards remain distinguishable without colour cues.
         if self == Self::MonochromePrint {
             const DASHES: [&str; 4] = ["", "6,3", "2,2", "8,3,2,3"];
             DASHES[idx % DASHES.len()]
@@ -313,19 +308,39 @@ pub struct SmartArtOutput {
 }
 
 impl SmartArtOutput {
-    /// Formats a LaTeX figure snippet using `\caption[short_lof_title]{full_caption}`.
+    /// Formats a LaTeX figure snippet using `\caption[short_lof_title]{full_caption}`,
+    /// strictly validating `image_path` and `figure_label` (falling back to safe defaults on
+    /// invalid inputs) and escaping `]` in `short_lof_title`.
     #[must_use]
     pub fn to_latex_figure(&self, image_path: &str) -> String {
-        let short = escape_basic_latex(&self.metadata.short_lof_title);
+        let short = escape_latex_opt_arg(&self.metadata.short_lof_title);
         let full = escape_basic_latex(&self.metadata.full_caption);
-        let label = self
+        let safe_path = validate_latex_image_path(image_path)
+            .unwrap_or_else(|_| "figures/flowsketch_smartart.pdf".to_string());
+        let safe_label = self
             .metadata
             .figure_label
             .as_deref()
-            .unwrap_or("fig:flowsketch_smartart");
+            .and_then(|raw| validate_figure_label(raw).ok())
+            .unwrap_or_else(|| "fig:flowsketch_smartart".to_string());
         format!(
-            "\\begin{{figure}}[htbp]\n  \\centering\n  \\includegraphics[width=\\linewidth]{{{image_path}}}\n  \\caption[{short}]{{{full}}}\n  \\label{{{label}}}\n\\end{{figure}}\n"
+            "\\begin{{figure}}[htbp]\n  \\centering\n  \\includegraphics[width=\\linewidth]{{{safe_path}}}\n  \\caption[{short}]{{{full}}}\n  \\label{{{safe_label}}}\n\\end{{figure}}\n"
         )
+    }
+
+    /// Fallible variant of [`Self::to_latex_figure`] that returns `Err` if `image_path` or
+    /// `metadata.figure_label` fails strict LaTeX injection validation.
+    pub fn to_latex_figure_checked(&self, image_path: &str) -> Result<String> {
+        let safe_path = validate_latex_image_path(image_path)?;
+        let safe_label = match self.metadata.figure_label.as_deref() {
+            Some(raw) => validate_figure_label(raw)?,
+            None => "fig:flowsketch_smartart".to_string(),
+        };
+        let short = escape_latex_opt_arg(&self.metadata.short_lof_title);
+        let full = escape_basic_latex(&self.metadata.full_caption);
+        Ok(format!(
+            "\\begin{{figure}}[htbp]\n  \\centering\n  \\includegraphics[width=\\linewidth]{{{safe_path}}}\n  \\caption[{short}]{{{full}}}\n  \\label{{{safe_label}}}\n\\end{{figure}}\n"
+        ))
     }
 
     #[must_use]
@@ -411,7 +426,7 @@ pub fn parse_smartart_outline(markdown: &str) -> Result<SmartArtSpec> {
             continue;
         }
         if let Some(val) = strip_directive(trimmed, "@label:") {
-            figure_label = Some(val.to_string());
+            figure_label = Some(validate_figure_label(val)?);
             continue;
         }
         if let Some(val) = strip_directive(trimmed, "@intersection:") {
@@ -431,6 +446,8 @@ pub fn parse_smartart_outline(markdown: &str) -> Result<SmartArtSpec> {
             .map(|c| if c == '\t' { 4 } else { 1 })
             .sum::<usize>();
 
+        // Indented bullets (`>= 2` spaces or tab) attach as detail sub-bullets of the
+        // preceding top-level node; top-level `Title: subtitle` splits on the first `": "`.
         if let Some(item_text) = strip_bullet_prefix(trimmed) {
             if leading_spaces >= 2 && !nodes.is_empty() {
                 if let Some(last) = nodes.last_mut() {
@@ -517,6 +534,8 @@ pub fn wrap_text(text: &str, max_chars_per_line: usize, max_lines: usize) -> Vec
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
 
+    // Count Unicode scalar values (`chars().count()`) rather than UTF-8 bytes so accents,
+    // Greek symbols, and non-Latin glyphs wrap cleanly at visual column widths without panics.
     for word in text.split_whitespace() {
         let wlen = word.chars().count();
         let clen = cur.chars().count();
@@ -604,6 +623,9 @@ pub fn render_smartart(spec: &SmartArtSpec) -> Result<SmartArtOutput> {
         return Err(HeyHoError::InvalidFormat(
             "FlowSketch SmartArt requires at least 1 node".into(),
         ));
+    }
+    if let Some(ref lbl) = spec.metadata.figure_label {
+        validate_figure_label(lbl)?;
     }
     if !spec.width.is_finite()
         || !spec.height.is_finite()
@@ -806,7 +828,8 @@ fn render_circular_cycle(spec: &SmartArtSpec, w: f64, h: f64, svg: &mut String) 
         "  <circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{ring_r:.1}\" fill=\"none\" stroke=\"#CBD5E1\" stroke-width=\"2.5\" stroke-dasharray=\"6,5\"/>\n"
     ));
 
-    // Curved directional arrows along the ring between adjacent nodes.
+    // Trim `0.24 * step_ang` off each end of the circular SVG arc so directional ring
+    // arrows clear the rounded node boxes instead of terminating underneath them.
     let step_ang = 2.0 * PI / n as f64;
     for i in 0..n {
         let a1 = -PI / 2.0 + i as f64 * step_ang + step_ang * 0.24;
@@ -1432,6 +1455,45 @@ fn render_pillar_cards(spec: &SmartArtSpec, w: f64, h: f64, svg: &mut String) {
     ));
 }
 
+fn validate_figure_label(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'-'))
+    {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "invalid FlowSketch figure_label '{raw}': must match [A-Za-z0-9:_-]+"
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_latex_image_path(raw: &str) -> Result<String> {
+    if raw.chars().any(char::is_control) {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "invalid LaTeX image_path '{raw}': control characters forbidden"
+        )));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('-')
+        || trimmed.contains("..")
+        || trimmed.chars().any(|c| {
+            matches!(
+                c,
+                '\\' | '{' | '}' | '%' | '$' | '#' | '~' | '^' | '&' | '[' | ']' | '"' | '\''
+            )
+        })
+    {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "invalid LaTeX image_path '{raw}': unsafe TeX metacharacter or traversal sequence"
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
 fn escape_basic_latex(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
     for ch in s.chars() {
@@ -1444,6 +1506,22 @@ fn escape_basic_latex(s: &str) -> String {
             '#' => out.push_str("\\#"),
             '_' => out.push_str("\\_"),
             '$' => out.push_str("\\$"),
+            '~' => out.push_str("\\textasciitilde{}"),
+            '^' => out.push_str("\\textasciicircum{}"),
+            '\r' => {}
+            '\n' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn escape_latex_opt_arg(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 12);
+    for ch in escape_basic_latex(s).chars() {
+        match ch {
+            ']' => out.push_str("{]}"),
+            '[' => out.push_str("{[}"),
             c => out.push(c),
         }
     }
@@ -1563,5 +1641,60 @@ mod tests {
         let wrapped = wrap_text("Multi-caller copy number variant prioritisation pipeline", 16, 4);
         assert!(wrapped.len() >= 3);
         assert!(wrapped.iter().all(|l| l.chars().count() <= 16));
+    }
+
+    #[test]
+    fn rt1_smartart_blocks_latex_injection_in_label_image_path_and_short_title() {
+        // 1. Malicious @label in outline is rejected immediately by parse_smartart_outline.
+        let bad_md = "\
+# Diagram
+@label: fig:x}\\write18{canary}\\iffalse{
+- Step A
+- Step B
+";
+        assert!(matches!(
+            parse_smartart_outline(bad_md),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+
+        // 2. Malicious figure_label passed programmatically is rejected by render_smartart.
+        let mut bad_spec = SmartArtSpec::new(SmartArtLayout::ChevronProcess, "Test", sample_nodes());
+        bad_spec.metadata.figure_label = Some(r"fig:a}\immediate\write18{pwn}".into());
+        assert!(matches!(
+            render_smartart(&bad_spec),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+
+        // 3. Even a manually constructed SmartArtOutput neutralizes label, image_path, and `]` in short_lof_title.
+        let hostile_out = SmartArtOutput {
+            layout: SmartArtLayout::ChevronProcess,
+            palette: SmartArtPalette::OkabeIto,
+            svg: "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".into(),
+            metadata: SmartArtMetadata {
+                short_lof_title: r"Short]\write18{canary}[Title".into(),
+                full_caption: "Safe caption.".into(),
+                figure_label: Some(r"fig:a}\write18{canary}".into()),
+            },
+        };
+        let latex = hostile_out.to_latex_figure(r"fig.pdf}\write18{canary}\iffalse{");
+        assert!(!latex.contains(r"\write18"));
+        assert!(latex.contains(r"\includegraphics[width=\linewidth]{figures/flowsketch_smartart.pdf}"));
+        assert!(latex.contains(r"\label{fig:flowsketch_smartart}"));
+        assert!(latex.contains(r"\caption[Short{]}\textbackslash{}write18\{canary\}{[}Title]"));
+
+        // 4. Fallible checked helper explicitly rejects traversal / TeX metacharacters / control chars.
+        for bad_path in [
+            r"fig.pdf}\write18{id}",
+            "../secret.pdf",
+            "fig%comment.pdf",
+            "fig$math.pdf",
+            "fig#1.pdf",
+            "fig\n.pdf",
+        ] {
+            assert!(matches!(
+                hostile_out.to_latex_figure_checked(bad_path),
+                Err(HeyHoError::InvalidFormat(_))
+            ));
+        }
     }
 }

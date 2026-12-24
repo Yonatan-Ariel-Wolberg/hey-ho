@@ -1,29 +1,15 @@
-//! `PageLens` Pure-Rust PDF Toolkit & Annotator (`%PDF-1.4`).
+//! **PageLens** — Pure-Rust `%PDF-1.4` toolkit, page manipulator, annotator, stamper, and blind-review scrubber.
 //!
-//! Provides a 100% pure-Rust, `std`-only, rootless PDF object/page parser,
-//! cross-reference table reader, page-tree flattener, and `%PDF-1.4` serializer
-//! with exact 20-byte `xref` entries, `startxref`, and `%%EOF` — preserving both
-//! uncompressed and `/FlateDecode` streams transparently as raw bytes:
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; fail-closed `SecurityViolation` on `/Encrypt` PDFs and inputs `> 100 MiB` (`MAX_PDF_INPUT_BYTES`); cycle- and depth-guarded (`MAX_PARSE_DEPTH = 64`) object/page-tree/xref traversal; raw-byte `/FlateDecode` pass-through; graphics-state-isolated stamp overlays
+//! - **Key Public APIs:** `MAX_PDF_INPUT_BYTES`, `PdfObject`, `PdfPageInfo`, `PageTransform`, `PdfAnnotationKind`, `PdfAnnotationSpec`, `PdfStampOptions`, `PdfMetadata`, `PdfDocument`, `pdf_page_count`, `inspect_pdf_pages`, `read_pdf_metadata`, `parse_page_spec`, `merge_pdfs`, `split_pdf`, `reorder_delete_rotate_pages`, `add_pdf_annotations`, `extract_pdf_annotations`, `stamp_pdf`, `edit_pdf_metadata`, `scrub_pdf_metadata`
 //!
-//! - [`merge_pdfs`] — Merge 2+ PDFs with collision-free indirect object renumbering
-//! - [`split_pdf`] / [`parse_page_spec`] — Extract 1-indexed page ranges (`"1,3-5"`)
-//! - [`reorder_delete_rotate_pages`] — Reorder, delete omitted pages, and set/add `/Rotate`
-//! - [`add_pdf_annotations`] / [`extract_pdf_annotations`] — Standard ISO 32000-1
-//!   `/Text` sticky notes and `/Highlight` markup annotations with `/QuadPoints` and `/C`
-//! - [`stamp_pdf`] — Diagonal watermarks, custom headers/footers, and `"Page X of Y"`
-//!   overlays without mutating or corrupting existing page content streams
-//! - [`edit_pdf_metadata`] / [`scrub_pdf_metadata`] / [`read_pdf_metadata`] — Update `/Info`
-//!   or scrub all `/Info`, `/Metadata` (XMP), `/PieceInfo`, and `/ID` leaks for blind review
-//!   and POPIA hygiene
-//!
-//! Fails closed (`HeyHoError::SecurityViolation`) on encrypted PDFs (`/Encrypt`) and
-//! oversized inputs (`> 100 MiB`).
-//!
-//! Zero external crates.io dependencies — built strictly on `heyho-core` and Rust `std`.
-//! Dual-licensed `MIT OR Apache-2.0`.
+//! Parses and rewrites `.pdf` documents cleanly in memory with collision-free indirect object renumbering, inherited `/Pages` tree attribute resolution, ISO 32000-1 `/Text`/`/Highlight` annotations, watermark/header/footer overlays, blind-review `/Info`+XMP+`/PieceInfo`+`/ID` scrubbing, and exact 20-byte `xref`/`startxref`/`%%EOF` serialization.
 
 use heyho_core::error::{HeyHoError, Result};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 
 /// Hard upper bound (100 MiB) on any single PDF input or combined merge payload.
@@ -37,6 +23,12 @@ const MAX_OBJECT_COUNT: usize = 500_000;
 
 /// Maximum number of pages permitted in a parsed or generated PDF.
 const MAX_PAGE_COUNT: usize = 100_000;
+
+/// Global traversal visit cap across an entire `/Pages` tree walk (blocks DAG/fan-out DoS).
+const MAX_PAGE_TREE_VISITS: usize = MAX_PAGE_COUNT * 4;
+
+/// Maximum absolute `/MediaBox` coordinate in PDF points (1,000,000 pt ≈ 352 m).
+const MAX_MEDIA_BOX_COORD: f64 = 1e6;
 
 /// Maximum number of incremental `/Prev` cross-reference updates followed.
 const MAX_XREF_UPDATES: usize = 64;
@@ -366,6 +358,7 @@ impl PdfDocument {
 
         let (xref_offsets, trailer) = parse_xref_chain(data)?;
 
+        // Second fail-closed `/Encrypt` gate against the merged parsed trailer dictionary.
         if trailer_has_encrypt(&trailer) {
             return Err(HeyHoError::SecurityViolation(
                 "encrypted PDF (/Encrypt) is rejected (fail-closed)".into(),
@@ -468,24 +461,37 @@ impl PdfDocument {
 
         let mut out = Vec::new();
         let mut visited = BTreeSet::new();
+        let mut seen_pages = HashSet::new();
+        let mut nodes_visited = 0usize;
         self.walk_page_tree(
             pages_ref,
             InheritedPageAttrs::default(),
             0,
             &mut visited,
+            &mut seen_pages,
+            &mut nodes_visited,
             &mut out,
         )?;
         Ok(out)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn walk_page_tree(
         &self,
         node_ref: (u32, u16),
         inherited: InheritedPageAttrs,
         depth: usize,
         visited: &mut BTreeSet<(u32, u16)>,
+        seen_pages: &mut HashSet<(u32, u16)>,
+        nodes_visited: &mut usize,
         out: &mut Vec<FlattenedPage>,
     ) -> Result<()> {
+        *nodes_visited = nodes_visited.saturating_add(1);
+        if *nodes_visited > MAX_PAGE_TREE_VISITS {
+            return Err(HeyHoError::SecurityViolation(format!(
+                "PDF /Pages tree traversal exceeded safety visit budget ({MAX_PAGE_TREE_VISITS})"
+            )));
+        }
         if depth > MAX_PARSE_DEPTH {
             return Err(HeyHoError::InvalidFormat(
                 "PDF /Pages tree exceeded maximum recursion depth".into(),
@@ -505,6 +511,8 @@ impl PdfDocument {
             .transpose()?
             .and_then(PdfObject::as_name);
 
+        // Propagate inheritable `/Pages` attributes downward per ISO 32000-1 §7.7.3.4:
+        // child definitions override parent values; missing entries inherit from ancestors.
         let next_inherited = InheritedPageAttrs {
             media_box: dict.get("MediaBox").cloned().or(inherited.media_box),
             crop_box: dict.get("CropBox").cloned().or(inherited.crop_box),
@@ -516,6 +524,14 @@ impl PdfDocument {
             || (node_type.is_none() && dict.contains_key("Kids"));
 
         if is_pages_node {
+            // ISO 32000-1 §7.7.3 requires `/Pages` to form a strict tree, never a DAG.
+            // Permanently tracking seen `/Pages` refs kills exponential 2^N diamond-DAG hangs.
+            if !seen_pages.insert(node_ref) {
+                return Err(HeyHoError::InvalidFormat(format!(
+                    "revisited /Pages node {} {} R violates ISO 32000-1 tree structure (DAG rejected)",
+                    node_ref.0, node_ref.1
+                )));
+            }
             let kids_val = dict.get("Kids").ok_or_else(|| {
                 HeyHoError::InvalidFormat(format!(
                     "/Pages node {} {} R missing /Kids array",
@@ -532,7 +548,15 @@ impl PdfDocument {
                 let kid_ref = kid.as_ref().ok_or_else(|| {
                     HeyHoError::InvalidFormat("/Kids array entry must be an indirect reference".into())
                 })?;
-                self.walk_page_tree(kid_ref, next_inherited.clone(), depth + 1, visited, out)?;
+                self.walk_page_tree(
+                    kid_ref,
+                    next_inherited.clone(),
+                    depth + 1,
+                    visited,
+                    seen_pages,
+                    nodes_visited,
+                    out,
+                )?;
             }
         } else if node_type == Some("Page") || node_type.is_none() {
             if out.len() >= MAX_PAGE_COUNT {
@@ -556,6 +580,7 @@ impl PdfDocument {
             )));
         }
 
+        // Remove on backtrack so cycle detection tracks only active ancestor chains.
         visited.remove(&node_ref);
         Ok(())
     }
@@ -583,7 +608,7 @@ impl PdfDocument {
                         }
                     }
                     if ok {
-                        return Ok(nums);
+                        return validate_media_box(nums);
                     }
                 }
             }
@@ -1052,6 +1077,9 @@ pub fn stamp_pdf(pdf_bytes: &[u8], stamp: &PdfStampOptions) -> Result<Vec<u8>> {
     let has_any_stamp = has_watermark || has_header || has_footer || stamp.include_page_numbers;
 
     // Shared helper objects emitted once for the entire stamped document.
+    // Graphics-state isolation: prepend a `q` stream before existing page `/Contents` and open
+    // the appended overlay with `Q\nq\n` so unbalanced CTM/color state in original streams cannot
+    // distort watermark/header/footer overlays, while keeping original `/FlateDecode` bytes untouched.
     let q_prefix_id = if has_any_stamp {
         let mut d = BTreeMap::new();
         d.insert("Length".into(), PdfObject::Int(2));
@@ -1173,7 +1201,7 @@ pub fn stamp_pdf(pdf_bytes: &[u8], stamp: &PdfStampOptions) -> Result<Vec<u8>> {
             wm_font_name.as_deref(),
             hf_font_name.as_deref(),
             gs_name.as_deref(),
-        );
+        )?;
         let overlay_bytes = overlay_text.into_bytes();
         let mut overlay_dict = BTreeMap::new();
         overlay_dict.insert("Length".into(), PdfObject::Int(overlay_bytes.len() as i64));
@@ -1262,7 +1290,8 @@ pub fn scrub_pdf_metadata(pdf_bytes: &[u8]) -> Result<Vec<u8>> {
 
     let mut builder = PdfBuilder::new();
     let mut remap = BTreeMap::new();
-    // Explicitly omit /Info and strip /Metadata + /PieceInfo from every imported dict/stream.
+    // Explicitly omit `/Info` (and trailer `/ID`, never emitted by `PdfBuilder::serialize`) while
+    // recursively stripping `/Metadata` (XMP) and `/PieceInfo` from every imported dict/stream.
     builder.info_obj_id = None;
 
     for page_idx in 0..doc.page_count() {
@@ -1423,6 +1452,30 @@ fn validate_stamp_options(opt: &PdfStampOptions) -> Result<()> {
     Ok(())
 }
 
+fn validate_media_box(media_box: [f64; 4]) -> Result<[f64; 4]> {
+    let [llx, lly, urx, ury] = media_box;
+    if media_box
+        .iter()
+        .any(|v| !v.is_finite() || v.abs() > MAX_MEDIA_BOX_COORD)
+    {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "PDF /MediaBox {media_box:?} coordinates must be finite and within ±{MAX_MEDIA_BOX_COORD} pt"
+        )));
+    }
+    let min_x = llx.min(urx);
+    let max_x = llx.max(urx);
+    let min_y = lly.min(ury);
+    let max_y = lly.max(ury);
+    let width = max_x - min_x;
+    let height = max_y - min_y;
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "PDF /MediaBox {media_box:?} has non-positive or non-finite dimensions ({width} x {height})"
+        )));
+    }
+    Ok([min_x, min_y, max_x, max_y])
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_stamp_overlay_stream(
     stamp: &PdfStampOptions,
@@ -1433,12 +1486,17 @@ fn build_stamp_overlay_stream(
     wm_font: Option<&str>,
     hf_font: Option<&str>,
     gs_name: Option<&str>,
-) -> String {
-    let [llx, lly, urx, ury] = media_box;
-    let width = (urx - llx).abs().max(72.0);
-    let height = (ury - lly).abs().max(72.0);
+) -> Result<String> {
+    let [llx, lly, urx, ury] = validate_media_box(media_box)?;
+    let width = (urx - llx).max(72.0);
+    let height = (ury - lly).max(72.0);
     let cx = llx + width * 0.5;
     let cy = lly + height * 0.5;
+    if !width.is_finite() || !height.is_finite() || !cx.is_finite() || !cy.is_finite() {
+        return Err(HeyHoError::InvalidFormat(
+            "PDF /MediaBox geometry overflowed finite f64 bounds".into(),
+        ));
+    }
 
     let mut s = String::with_capacity(512);
     if closes_prefix_q {
@@ -1450,7 +1508,12 @@ fn build_stamp_overlay_stream(
     if let (Some(wm_raw), Some(fname)) = (stamp.watermark_text.as_deref(), wm_font) {
         let wm = expand_stamp_placeholders(wm_raw.trim(), page_num, total_pages);
         if !wm.is_empty() {
-            let diag = (width * width + height * height).sqrt() * 0.78;
+            let diag = width.hypot(height) * 0.78;
+            if !diag.is_finite() || diag <= 0.0 {
+                return Err(HeyHoError::InvalidFormat(
+                    "PDF /MediaBox diagonal overflowed finite f64 bounds".into(),
+                ));
+            }
             let raw_w = measure_helvetica_width(&wm, stamp.watermark_font_size, true).max(1.0);
             let eff_size = if raw_w > diag {
                 (stamp.watermark_font_size * (diag / raw_w)).max(10.0)
@@ -1556,7 +1619,7 @@ fn build_stamp_overlay_stream(
     }
 
     s.push_str("Q\n");
-    s
+    Ok(s)
 }
 
 fn expand_stamp_placeholders(template: &str, page: usize, total: usize) -> String {
@@ -1884,6 +1947,8 @@ impl PdfBuilder {
                 Ok(PdfObject::Dict(out))
             }
             PdfObject::Stream { dict, data } => {
+                // Transparent raw-byte pass-through: keep compressed `/FlateDecode` (or uncompressed)
+                // bytes verbatim without recompression while recomputing exact direct `/Length`.
                 let mut new_dict = BTreeMap::new();
                 for (k, v) in dict {
                     if k == "Length" {
@@ -1904,6 +1969,8 @@ impl PdfBuilder {
                 })
             }
             PdfObject::Ref(old_id, old_gen) => {
+                // Collision-free indirect object renumbering: insert the freshly allocated `new_id`
+                // into `remap` BEFORE recursing so cyclic or shared references converge onto one ID.
                 if let Some(&new_id) = remap.get(&(*old_id, *old_gen)) {
                     return Ok(PdfObject::Ref(new_id, 0));
                 }
@@ -1964,7 +2031,8 @@ impl PdfBuilder {
             out.extend_from_slice(b"\nendobj\n");
         }
 
-        // Exact 20-byte xref table entries per ISO 32000-1 §7.5.4.
+        // Exact 20-byte xref table entries per ISO 32000-1 §7.5.4 (`%010d 00000 n \n`),
+        // followed by `/Size`, `/Root`, optional `/Info` (omitting `/ID`), `startxref`, and `%%EOF`.
         let xref_offset = out.len();
         let xref_hdr = format!("xref\n0 {}\n", total_objects + 1);
         out.extend_from_slice(xref_hdr.as_bytes());
@@ -2233,6 +2301,9 @@ fn parse_xref_chain(data: &[u8]) -> Result<(BTreeMap<(u32, u16), usize>, BTreeMa
 }
 
 fn peek_indirect_dict(data: &[u8], offset: usize) -> Option<BTreeMap<String, PdfObject>> {
+    if offset >= data.len() {
+        return None;
+    }
     let mut cur = PdfCursor::new(data, offset);
     cur.skip_ws_and_comments();
     let _id = cur.parse_u32()?;
@@ -2321,6 +2392,17 @@ fn parse_indirect_object_at(
     xref_offsets: &BTreeMap<(u32, u16), usize>,
     visiting_len: &mut BTreeSet<(u32, u16)>,
 ) -> Result<(u32, u16, PdfObject)> {
+    if offset >= data.len() {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "indirect object offset {offset} exceeds file length {}",
+            data.len()
+        )));
+    }
+    if visiting_len.len() > MAX_PARSE_DEPTH {
+        return Err(HeyHoError::InvalidFormat(
+            "indirect /Length reference chain exceeded maximum depth".into(),
+        ));
+    }
     let mut cur = PdfCursor::new(data, offset);
     cur.skip_ws_and_comments();
     let obj_num = cur.parse_u32().ok_or_else(|| {
@@ -2405,16 +2487,31 @@ fn resolve_stream_length(
     match dict.get("Length") {
         Some(PdfObject::Int(n)) if *n >= 0 => Ok(Some(*n as usize)),
         Some(PdfObject::Ref(lid, lgen)) => {
+            if visiting_len.len() >= MAX_PARSE_DEPTH {
+                return Err(HeyHoError::InvalidFormat(
+                    "indirect /Length reference chain exceeded maximum depth".into(),
+                ));
+            }
             if !visiting_len.insert((*lid, *lgen)) {
                 return Err(HeyHoError::InvalidFormat(
                     "cyclic indirect /Length reference".into(),
                 ));
             }
             let res = if let Some(&off) = xref_offsets.get(&(*lid, *lgen)) {
-                let (_, _, obj) = parse_indirect_object_at(data, off, xref_offsets, visiting_len)?;
-                match obj {
-                    PdfObject::Int(n) if n >= 0 => Some(n as usize),
-                    _ => None,
+                if off >= data.len() {
+                    visiting_len.remove(&(*lid, *lgen));
+                    return Err(HeyHoError::InvalidFormat(format!(
+                        "indirect /Length object {lid} {lgen} offset {off} exceeds file length {}",
+                        data.len()
+                    )));
+                }
+                match parse_indirect_object_at(data, off, xref_offsets, visiting_len) {
+                    Ok((_, _, PdfObject::Int(n))) if n >= 0 => Some(n as usize),
+                    Ok(_) => None,
+                    Err(e) => {
+                        visiting_len.remove(&(*lid, *lgen));
+                        return Err(e);
+                    }
                 }
             } else {
                 None
@@ -2430,14 +2527,14 @@ fn is_followed_by_endstream(data: &[u8], mut pos: usize) -> bool {
     while pos < data.len() && matches!(data[pos], b' ' | b'\t' | b'\r' | b'\n') {
         pos += 1;
     }
-    data[pos..].starts_with(b"endstream")
+    data.get(pos..).is_some_and(|s| s.starts_with(b"endstream"))
 }
 
 fn skip_to_after_endstream(data: &[u8], mut pos: usize) -> usize {
     while pos < data.len() && matches!(data[pos], b' ' | b'\t' | b'\r' | b'\n') {
         pos += 1;
     }
-    if data[pos..].starts_with(b"endstream") {
+    if data.get(pos..).is_some_and(|s| s.starts_with(b"endstream")) {
         pos + b"endstream".len()
     } else {
         pos
@@ -2504,7 +2601,7 @@ impl<'a> PdfCursor<'a> {
     }
 
     fn consume_keyword(&mut self, kw: &[u8]) -> bool {
-        if self.data[self.pos..].starts_with(kw) {
+        if self.data.get(self.pos..).is_some_and(|s| s.starts_with(kw)) {
             let end = self.pos + kw.len();
             let boundary = end == self.data.len()
                 || is_pdf_whitespace(self.data[end])
@@ -2518,6 +2615,9 @@ impl<'a> PdfCursor<'a> {
     }
 
     fn read_regular_token(&mut self) -> &'a [u8] {
+        if self.pos >= self.data.len() {
+            return &[];
+        }
         let start = self.pos;
         while let Some(b) = self.peek_byte() {
             if is_pdf_whitespace(b) || is_pdf_delimiter(b) {
@@ -2595,7 +2695,7 @@ impl<'a> PdfCursor<'a> {
         match b {
             b'(' => self.parse_literal_string(),
             b'<' => {
-                if self.data[self.pos..].starts_with(b"<<") {
+                if self.data.get(self.pos..).is_some_and(|s| s.starts_with(b"<<")) {
                     self.parse_dict(depth + 1)
                 } else {
                     self.parse_hex_string()
@@ -2751,7 +2851,7 @@ impl<'a> PdfCursor<'a> {
         let mut map = BTreeMap::new();
         loop {
             self.skip_ws_and_comments();
-            if self.data[self.pos..].starts_with(b">>") {
+            if self.data.get(self.pos..).is_some_and(|s| s.starts_with(b">>")) {
                 self.pos += 2;
                 return Ok(PdfObject::Dict(map));
             }
@@ -3791,5 +3891,181 @@ mod tests {
         }
         out.extend_from_slice(format!(" >>\nstartxref\n{xref_offset}\n%%EOF\n").as_bytes());
         out
+    }
+
+    #[test]
+    fn rt1_indirect_stream_length_oob_offset_fails_safely() {
+        // Red-Team #1: Obj 1 stream references `/Length 9 0 R` where Obj 9 has OOB xref offset `0999999999`.
+        // Must return Err(HeyHoError::InvalidFormat) cleanly with zero panic.
+        let mut pdf = Vec::new();
+        pdf.extend_from_slice(b"%PDF-1.4\n");
+        let off1 = pdf.len();
+        pdf.extend_from_slice(b"1 0 obj\n<< /Length 9 0 R >>\nstream\nhello\nendstream\nendobj\n");
+        let off2 = pdf.len();
+        pdf.extend_from_slice(b"2 0 obj\n<< /Type /Catalog /Pages 3 0 R >>\nendobj\n");
+        let off3 = pdf.len();
+        pdf.extend_from_slice(b"3 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n");
+        let xref_off = pdf.len();
+        pdf.extend_from_slice(
+            format!(
+                "xref\n0 10\n0000000000 65535 f \n{off1:010} 00000 n \n{off2:010} 00000 n \n{off3:010} 00000 n \n0000000000 65535 f \n0000000000 65535 f \n0000000000 65535 f \n0000000000 65535 f \n0000000000 65535 f \n0999999999 00000 n \ntrailer\n<< /Size 10 /Root 2 0 R >>\nstartxref\n{xref_off}\n%%EOF\n"
+            )
+            .as_bytes(),
+        );
+
+        let err = PdfDocument::parse(&pdf).unwrap_err();
+        assert!(
+            matches!(err, HeyHoError::InvalidFormat(_)),
+            "expected InvalidFormat for OOB indirect /Length offset, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn rt1_indirect_stream_length_deep_chain_fails_safely() {
+        // Red-Team #1 depth guard: chain of > MAX_PARSE_DEPTH nested indirect stream /Length refs.
+        let chain_len = MAX_PARSE_DEPTH + 4;
+        let mut pdf = Vec::new();
+        pdf.extend_from_slice(b"%PDF-1.4\n");
+        let mut offsets = vec![0usize; chain_len + 3];
+        for i in 1..=chain_len {
+            offsets[i] = pdf.len();
+            let next = i + 1;
+            pdf.extend_from_slice(
+                format!("{i} 0 obj\n<< /Length {next} 0 R >>\nstream\nx\nendstream\nendobj\n")
+                    .as_bytes(),
+            );
+        }
+        let leaf_len_id = chain_len + 1;
+        offsets[leaf_len_id] = pdf.len();
+        pdf.extend_from_slice(format!("{leaf_len_id} 0 obj\n1\nendobj\n").as_bytes());
+        let root_id = chain_len + 2;
+        offsets[root_id] = pdf.len();
+        pdf.extend_from_slice(
+            format!("{root_id} 0 obj\n<< /Type /Catalog /Pages 1 0 R >>\nendobj\n").as_bytes(),
+        );
+        let xref_off = pdf.len();
+        pdf.extend_from_slice(
+            format!("xref\n0 {}\n0000000000 65535 f \n", root_id + 1).as_bytes(),
+        );
+        for &off in offsets.iter().skip(1) {
+            pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root {root_id} 0 R >>\nstartxref\n{xref_off}\n%%EOF\n",
+                root_id + 1
+            )
+            .as_bytes(),
+        );
+
+        let err = PdfDocument::parse(&pdf).unwrap_err();
+        assert!(
+            matches!(err, HeyHoError::InvalidFormat(_)),
+            "expected InvalidFormat for deep indirect /Length chain, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn rt1_pages_dag_exponential_dos_rejected_fast() {
+        // Red-Team #2: ~1.5 KiB PDF with 35 empty `/Pages` DAG nodes (`/Kids [i+1 0 R i+1 0 R] /Count 0`).
+        // Previously triggered exponential 2^35 CPU hang; must fail closed in < 0.2s.
+        let dag_depth = 35usize;
+        let mut pdf = Vec::new();
+        pdf.extend_from_slice(b"%PDF-1.4\n");
+        let total_objs = 1 + dag_depth + 1; // 1 = Catalog, 2..=36 = DAG Pages, 37 = empty leaf Pages
+        let mut offsets = vec![0usize; total_objs + 1];
+
+        offsets[1] = pdf.len();
+        pdf.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+        for level in 0..dag_depth {
+            let id = 2 + level;
+            let child = id + 1;
+            offsets[id] = pdf.len();
+            pdf.extend_from_slice(
+                format!(
+                    "{id} 0 obj\n<< /Type /Pages /Kids [{child} 0 R {child} 0 R] /Count 0 >>\nendobj\n"
+                )
+                .as_bytes(),
+            );
+        }
+        let leaf_id = 2 + dag_depth;
+        offsets[leaf_id] = pdf.len();
+        pdf.extend_from_slice(
+            format!("{leaf_id} 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n").as_bytes(),
+        );
+
+        let xref_off = pdf.len();
+        pdf.extend_from_slice(
+            format!("xref\n0 {}\n0000000000 65535 f \n", total_objs + 1).as_bytes(),
+        );
+        for &off in offsets.iter().skip(1) {
+            pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_off}\n%%EOF\n",
+                total_objs + 1
+            )
+            .as_bytes(),
+        );
+
+        let t0 = std::time::Instant::now();
+        let err = PdfDocument::parse(&pdf).unwrap_err();
+        let elapsed = t0.elapsed();
+        assert!(
+            elapsed.as_secs_f64() < 0.2,
+            "DAG rejection took too long: {elapsed:?}"
+        );
+        assert!(
+            matches!(
+                err,
+                HeyHoError::InvalidFormat(_) | HeyHoError::SecurityViolation(_)
+            ),
+            "expected InvalidFormat or SecurityViolation on /Pages DAG, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn rt1_stamp_pdf_extreme_mediabox_overflow_rejected() {
+        // Red-Team #18: `/MediaBox [-1e308 -1e308 1e308 1e308]` previously overflowed to `inf`
+        // and emitted literal `inf` operators in stamped PDF streams.
+        let mut pdf = Vec::new();
+        pdf.extend_from_slice(b"%PDF-1.4\n");
+        let off1 = pdf.len();
+        pdf.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        let off2 = pdf.len();
+        pdf.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        let off3 = pdf.len();
+        pdf.extend_from_slice(
+            b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [-1e308 -1e308 1e308 1e308] >>\nendobj\n",
+        );
+        let xref_off = pdf.len();
+        pdf.extend_from_slice(
+            format!(
+                "xref\n0 4\n0000000000 65535 f \n{off1:010} 00000 n \n{off2:010} 00000 n \n{off3:010} 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref_off}\n%%EOF\n"
+            )
+            .as_bytes(),
+        );
+
+        let err = stamp_pdf(
+            &pdf,
+            &PdfStampOptions {
+                watermark_text: Some("DRAFT".into()),
+                header_text: Some("Header".into()),
+                include_page_numbers: true,
+                ..PdfStampOptions::default()
+            },
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, HeyHoError::InvalidFormat(_)),
+            "expected InvalidFormat for extreme /MediaBox, got {err:?}"
+        );
+
+        // Zero-area /MediaBox must also be rejected cleanly.
+        assert!(validate_media_box([100.0, 100.0, 100.0, 200.0]).is_err());
+        assert!(validate_media_box([0.0, 0.0, f64::INFINITY, 500.0]).is_err());
+        assert!(validate_media_box([-2e6, 0.0, 100.0, 100.0]).is_err());
     }
 }

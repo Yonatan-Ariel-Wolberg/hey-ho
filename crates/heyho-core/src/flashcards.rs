@@ -1,6 +1,19 @@
+//! **`MemoDeck`** — Inline Flashcard Extractor, SM-2 Spaced-Repetition Scheduler & `.tsv`/`.apkg` Exporter.
+//!
+//! - **Crate / Layer:** `heyho-core` (Exclusive `hey-ho` Spaced-Repetition Learning Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Module-level `#![forbid(unsafe_code)]`; persists decks
+//!   atomically via `atomic_write`/`atomic_write_bytes`, clamps SM-2 ease factors (`>= 1.3`) and
+//!   intervals against `NaN`/overflow, and sanitizes tab/newline delimiters in `.tsv` exports.
+//! - **Key Public APIs:** `MemoDeck` (`FlashcardDeck`), `CardKind`, `Flashcard`, `CardReviewState`,
+//!   `review_card`, `extract_flashcards`, `export_tsv`, `export_apkg_bytes`.
+//!
+//! Extracts `Q:`/`A:`, `Question::Answer`, bidirectional `:::`, and `{{c1::cloze::hint}}` cards
+//! from Markdown/LaTeX (skipping fenced code blocks), schedules reviews with SuperMemo-2 (SM-2),
+//! and exports `.tsv` or self-contained `.apkg`-compatible ZIP archives.
+
 #![forbid(unsafe_code)]
-//! **MemoDeck** — Inline Markdown/LaTeX flashcard extraction, SM-2 spaced-repetition scheduler,
-//! atomic JSON persistence, `.tsv` export, and self-contained `.apkg`-compatible ZIP packaging.
 
 use crate::error::{HeyHoError, Result};
 use crate::fs_safe::{atomic_write, atomic_write_bytes};
@@ -103,6 +116,8 @@ pub fn review_card(
     }
     let q = f64::from(quality);
     let diff = 5.0 - q;
+    // Canonical SuperMemo-2 (SM-2) ease-factor update: guard against non-finite serialized state
+    // and enforce the 1.3 floor so repeated lapses cannot drive interval growth below 1.3x.
     let base_ef = if state.ease_factor.is_finite() {
         state.ease_factor.max(1.3)
     } else {

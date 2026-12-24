@@ -1,12 +1,35 @@
-//! Encrypted `.hhvault` Project Vault (PBKDF2-HMAC-SHA256 600,000 iters +
-//! authenticated SHA-256 CTR + constant-time HMAC-SHA256 verification),
-//! Project Password Gating (`ProjectPasswordGate` with constant-time verification,
-//! exponential brute-force backoff, and Unix `0600` atomic persistence),
-//! read-only `PrivacyPreflightScanner` with 100% redaction, and
-//! Anti-Scammer Phishing & Deceptive-Link Scanner.
+//! **`CipherGate` & `ShieldScan`** — Authenticated `.hhvault` Encryption, Project Gate, Rootless Guard & Privacy/Phishing Scanners.
 //!
-//! 100% pure Rust `std` — zero external dependencies.
+//! - **Crate / Layer:** `heyho-core` (Security, Cryptography, Rootless Policy & Pre-Export Hygiene Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Enforces strict unprivileged user-space execution via
+//!   `enforce_rootless_unprivileged` (zero-`unsafe` Linux `/proc/self/status` `Uid` parser, Unix
+//!   elevation-env & `id -u` check, Windows system-account check); scoped `unsafe` restricted solely
+//!   to `ptr::write_volatile` secret zeroization and Win32 `BCryptGenRandom` OS CSPRNG FFI.
+//! - **Key Public APIs:** `VAULT_MAGIC`, `VAULT_V2_MAGIC`, `VAULT_VERSION`, `VAULT_VERSION_V2`,
+//!   `VAULT_V2_HEADER_SIZE`, `VAULT_V2_AEAD_TAG_SIZE`, `DEFAULT_PBKDF2_ITERS`,
+//!   `MIN_VAULT_V2_PBKDF2_ITERS`, `zeroize_bytes`, `ct_eq`, `hmac_sha256`, `pbkdf2_hmac_sha256`,
+//!   `hkdf_extract`, `hkdf_expand`, `hkdf_sha256`, `derive_ciphergate_v2_subkeys`,
+//!   `derive_vault_v2_aead_key`, `random_bytes`, `csprng_bytes`, `sha256_ctr_xor`,
+//!   `encrypt_vault_bytes`, `encrypt_vault_bytes_v2`, `encrypt_vault_v2_aead`,
+//!   `encrypt_vault_v2_aead_with_iters`, `decrypt_vault_v2_aead`, `decrypt_vault_bytes`,
+//!   `decrypt_vault_bytes_with_aad`, `inspect_vault_envelope`, `seal_path_to_vault_v2`,
+//!   `seal_path_to_vault_v2_aead`, `unseal_vault_to_dir`, `unseal_vault_to_dir_with_aad`,
+//!   `ProjectPasswordGate`, `PrivacyPreflightScanner`, `scan_phishing_and_scam_links`,
+//!   `enforce_rootless_unprivileged`, `validate_rootless_environment`.
+//!
+//! Implements CipherGate Vault v2 AEAD (`HHVAULT2`: 600,000-iteration PBKDF2-HMAC-SHA256 +
+//! RFC 5869 HKDF-SHA256 domain separation + pure-Rust RFC 8439 ChaCha20-Poly1305 AEAD with
+//! authenticated header & optional external AAD) alongside 100% backward-compatible CipherGate
+//! v1/v2 Encrypt-then-MAC (`HHVAULT1`) reading/decrypting, Unix `0600` exponential-backoff
+//! project password gating, read-only redacted PII preflight scanning, and anti-phishing /
+//! homograph link detection.
 
+use crate::chacha20_poly1305::{
+    aead_decrypt as chacha_aead_decrypt, aead_encrypt as chacha_aead_encrypt, SecretKey,
+    NONCE_SIZE as AEAD_NONCE_SIZE, TAG_SIZE as AEAD_TAG_SIZE,
+};
 use crate::error::{HeyHoError, Result};
 #[cfg(not(unix))]
 use crate::fs_safe::atomic_write;
@@ -21,11 +44,25 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{compiler_fence, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Magic bytes identifying a `hey-ho` encrypted project vault (v1 and v2 envelopes).
+/// Magic bytes identifying a `hey-ho` encrypted project vault (legacy v1 and HKDF-EtM v2 envelopes).
 pub const VAULT_MAGIC: &[u8; 8] = b"HHVAULT1";
+/// Magic bytes identifying a CipherGate Vault v2 AEAD (`HHVAULT2`, RFC 8439 ChaCha20-Poly1305) envelope.
+pub const VAULT_V2_MAGIC: &[u8; 8] = b"HHVAULT2";
+/// Fixed 48-byte binary header size of `HHVAULT2` AEAD envelopes.
+pub const VAULT_V2_HEADER_SIZE: usize = 48;
+/// Poly1305 AEAD authentication tag size in bytes (`16`).
+pub const VAULT_V2_AEAD_TAG_SIZE: usize = AEAD_TAG_SIZE;
+/// `HHVAULT2` header version byte (`2`).
+pub const VAULT_V2_FORMAT_VERSION: u8 = 2;
+/// `HHVAULT2` cipher suite identifier for IETF RFC 8439 `ChaCha20-Poly1305` (`1`).
+pub const VAULT_V2_CIPHER_CHACHA20_POLY1305: u8 = 1;
+/// `HHVAULT2` KDF identifier for PBKDF2-HMAC-SHA256 + RFC 5869 HKDF-SHA256 (`1`).
+pub const VAULT_V2_KDF_PBKDF2_SHA256: u8 = 1;
+/// RFC 5869 HKDF info prefix binding `HHVAULT2` AEAD keys to `(version, cipher_id, kdf_id)`.
+pub const HHVAULT2_AEAD_INFO_PREFIX: &[u8] = b"HHVAULT2-AEAD-KEY-v2|";
 /// Legacy v1 vault envelope format version (HMAC-SHA256 subkeys).
 pub const VAULT_VERSION: u16 = 1;
-/// CipherGate v2 vault envelope format version (RFC 5869 HKDF-SHA256 domain-separated subkeys).
+/// CipherGate v2 HKDF-EtM vault envelope format version under `HHVAULT1` magic.
 pub const VAULT_VERSION_V2: u16 = 2;
 /// Maximum output keying material length permitted by RFC 5869 HKDF-SHA256 (`255 * 32 = 8160` bytes).
 pub const HKDF_MAX_OUTPUT_LEN: usize = 255 * 32;
@@ -35,8 +72,10 @@ pub const CIPHERGATE_V2_ENC_INFO: &[u8] = b"heyho-ciphergate-v2-enc";
 pub const CIPHERGATE_V2_MAC_INFO: &[u8] = b"heyho-ciphergate-v2-mac";
 /// OWASP-recommended PBKDF2-HMAC-SHA256 iteration count (600,000).
 pub const DEFAULT_PBKDF2_ITERS: u32 = 600_000;
-/// Minimum permitted PBKDF2 iterations for non-empty key stretching.
+/// Minimum permitted PBKDF2 iterations for legacy `HHVAULT1` key stretching.
 pub const MIN_PBKDF2_ITERS: u32 = 1_000;
+/// Minimum permitted PBKDF2 iterations for `HHVAULT2` AEAD vaults (configurable `>= 10,000` for tests).
+pub const MIN_VAULT_V2_PBKDF2_ITERS: u32 = 10_000;
 /// Maximum permitted PBKDF2 iterations (prevents crafted-header CPU DoS).
 pub const MAX_PBKDF2_ITERS: u32 = 2_000_000;
 
@@ -66,6 +105,8 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
+    // Accumulate XOR differences across EVERY byte using `black_box` to defeat compiler
+    // short-circuiting so MAC comparison timing never leaks prefix match length.
     let mut diff = 0u8;
     for (&x, &y) in a.iter().zip(b.iter()) {
         diff |= std::hint::black_box(x ^ y);
@@ -194,6 +235,8 @@ pub fn hkdf_expand(prk: &[u8], info: &[u8], okm_len: usize) -> Result<Vec<u8>> {
     let mut okm = Vec::with_capacity(blocks * 32);
     let mut t_prev = [0u8; 32];
 
+    // RFC 5869 §2.3 chaining: T(i) = HMAC-SHA256(PRK, T(i-1) || info || i), with T(0) = empty.
+    // Zeroize every intermediate digest and chaining state before returning OKM.
     for counter in 1..=(blocks as u8) {
         let mut inner = inner_base.clone();
         if counter > 1 {
@@ -231,6 +274,9 @@ pub fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], okm_len: usize) -> Resu
 /// Derives CipherGate v2 domain-separated encryption and MAC subkeys via RFC 5869 HKDF-SHA256
 /// using `heyho-ciphergate-v2-enc` and `heyho-ciphergate-v2-mac`.
 pub fn derive_ciphergate_v2_subkeys(master_key: &[u8], salt: &[u8]) -> Result<([u8; 32], [u8; 32])> {
+    // Domain separation invariant: extract once from `(salt, master_key)` into a single PRK,
+    // then expand two cryptographically independent 32-byte subkeys under distinct `info` labels
+    // so CTR keystream blocks can never collide with Encrypt-then-MAC authentication tags.
     let mut prk = hkdf_extract(salt, master_key);
     let enc_res = hkdf_expand(&prk, CIPHERGATE_V2_ENC_INFO, 32);
     let mac_res = hkdf_expand(&prk, CIPHERGATE_V2_MAC_INFO, 32);
@@ -499,10 +545,35 @@ pub fn parse_vault_header(vault_bytes: &[u8]) -> Result<VaultHeader> {
     })
 }
 
-/// Verifies HMAC-SHA256 in constant time and decrypts `.hhvault` (v1 or v2) bytes.
-/// Strictly rejects wrong passphrases, version-downgrade tampering, and any 1-bit tamper
-/// in header, ciphertext, or MAC.
+/// Verifies authentication tag in constant time and decrypts `.hhvault` bytes across ALL
+/// supported formats (`HHVAULT2` RFC 8439 ChaCha20-Poly1305 AEAD, plus 100% backward-compatible
+/// `HHVAULT1` v1 HMAC-EtM and v2 HKDF-EtM).
 pub fn decrypt_vault_bytes(vault_bytes: &[u8], passphrase: &str) -> Result<Vec<u8>> {
+    decrypt_vault_bytes_with_aad(vault_bytes, passphrase, &[])
+}
+
+/// Verifies authentication tag in constant time and decrypts `.hhvault` bytes with optional
+/// external Associated Authenticated Data (`aad`).
+///
+/// Dispatches transparently between `HHVAULT2` AEAD (supporting arbitrary external `aad`) and
+/// legacy `HHVAULT1` (v1/v2-HKDF, which rejects non-empty external `aad` fail-closed).
+pub fn decrypt_vault_bytes_with_aad(
+    vault_bytes: &[u8],
+    passphrase: &str,
+    aad: &[u8],
+) -> Result<Vec<u8>> {
+    if vault_bytes.len() >= 8 && &vault_bytes[0..8] == VAULT_V2_MAGIC {
+        return decrypt_vault_v2_aead(vault_bytes, passphrase, aad);
+    }
+    if !aad.is_empty() {
+        return Err(HeyHoError::SecurityViolation(
+            "external AAD is only supported for HHVAULT2 AEAD vaults".into(),
+        ));
+    }
+    decrypt_vault_v1_bytes(vault_bytes, passphrase)
+}
+
+fn decrypt_vault_v1_bytes(vault_bytes: &[u8], passphrase: &str) -> Result<Vec<u8>> {
     let hdr = parse_vault_header(vault_bytes)?;
     let ct_end = 54usize
         .checked_add(hdr.ciphertext_len)
@@ -532,6 +603,10 @@ pub fn decrypt_vault_bytes(vault_bytes: &[u8], passphrase: &str) -> Result<Vec<u
         }
     };
 
+    // Encrypt-then-MAC invariant: authenticate the full 54-byte header (magic, version, iterations,
+    // salt, nonce, ciphertext length) concatenated with ciphertext, then compare in constant time
+    // (`ct_eq`) BEFORE releasing ANY decrypted plaintext — defeating chosen-ciphertext, truncation,
+    // and v2<->v1 version-downgrade tampering.
     let expected_tag = hmac_sha256_two(&mac_key, header_slice, ct_slice);
     let valid = ct_eq(&expected_tag, tag_slice);
 
@@ -547,6 +622,385 @@ pub fn decrypt_vault_bytes(vault_bytes: &[u8], passphrase: &str) -> Result<Vec<u
     zeroize_bytes(&mut enc_key);
     zeroize_bytes(&mut mac_key);
     result
+}
+
+// ---------------------------------------------------------------------------
+// CipherGate Vault v2 AEAD (`HHVAULT2`: PBKDF2-HMAC-SHA256 + HKDF-SHA256 + RFC 8439 ChaCha20-Poly1305)
+// ---------------------------------------------------------------------------
+
+/// Parsed 48-byte header of a CipherGate Vault v2 AEAD (`HHVAULT2`) envelope.
+///
+/// Binary layout (network big-endian):
+/// - `0..8`:   magic `b"HHVAULT2"`
+/// - `8`:      version (`2`)
+/// - `9`:      cipher_id (`1` = RFC 8439 ChaCha20-Poly1305)
+/// - `10`:     kdf_id (`1` = PBKDF2-HMAC-SHA256 + RFC 5869 HKDF-SHA256)
+/// - `11`:     flags (`0x00`; non-zero rejected fail-closed)
+/// - `12..16`: iterations (`u32`, default `600_000`, valid `10_000..=2_000_000`)
+/// - `16..20`: reserved (`u32 = 0`; non-zero rejected fail-closed)
+/// - `20..36`: 16-byte OS CSPRNG salt
+/// - `36..48`: 12-byte OS CSPRNG nonce
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VaultV2AeadHeader {
+    pub version: u8,
+    pub cipher_id: u8,
+    pub kdf_id: u8,
+    pub flags: u8,
+    pub iterations: u32,
+    pub salt: [u8; 16],
+    pub nonce: [u8; AEAD_NONCE_SIZE],
+    pub ciphertext_len: usize,
+}
+
+/// Unified read-only inspection result across `HHVAULT1` (v1/v2-HKDF) and `HHVAULT2` AEAD vaults.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VaultEnvelopeInfo {
+    /// Legacy `HHVAULT1` Encrypt-then-MAC envelope (version 1 HMAC subkeys or version 2 HKDF subkeys).
+    LegacyV1(VaultHeader),
+    /// Modern `HHVAULT2` RFC 8439 ChaCha20-Poly1305 AEAD envelope.
+    AeadV2(VaultV2AeadHeader),
+}
+
+impl VaultEnvelopeInfo {
+    /// ASCII envelope magic string (`"HHVAULT1"` or `"HHVAULT2"`).
+    #[must_use]
+    pub fn magic(&self) -> &'static str {
+        match self {
+            Self::LegacyV1(_) => "HHVAULT1",
+            Self::AeadV2(_) => "HHVAULT2",
+        }
+    }
+
+    /// Human-readable cipher identifier.
+    #[must_use]
+    pub fn cipher_name(&self) -> &'static str {
+        match self {
+            Self::LegacyV1(h) if h.version == VAULT_VERSION_V2 => {
+                "sha256-ctr-hmac-sha256-hkdf-etm"
+            }
+            Self::LegacyV1(_) => "sha256-ctr-hmac-sha256-etm",
+            Self::AeadV2(_) => "chacha20-poly1305",
+        }
+    }
+
+    /// Human-readable KDF identifier.
+    #[must_use]
+    pub fn kdf_name(&self) -> &'static str {
+        match self {
+            Self::LegacyV1(h) if h.version == VAULT_VERSION_V2 => {
+                "pbkdf2-hmac-sha256+hkdf-sha256"
+            }
+            Self::LegacyV1(_) => "pbkdf2-hmac-sha256",
+            Self::AeadV2(_) => "pbkdf2-hmac-sha256+hkdf-sha256",
+        }
+    }
+
+    /// Configured PBKDF2 iteration count.
+    #[must_use]
+    pub fn iterations(&self) -> u32 {
+        match self {
+            Self::LegacyV1(h) => h.iterations,
+            Self::AeadV2(h) => h.iterations,
+        }
+    }
+
+    /// Ciphertext byte length.
+    #[must_use]
+    pub fn ciphertext_len(&self) -> usize {
+        match self {
+            Self::LegacyV1(h) => h.ciphertext_len,
+            Self::AeadV2(h) => h.ciphertext_len,
+        }
+    }
+
+    /// Serializes parsed read-only vault metadata into deterministic JSON.
+    #[must_use]
+    pub fn to_json(&self) -> JsonValue {
+        let mut m = BTreeMap::new();
+        m.insert("magic".into(), JsonValue::String(self.magic().into()));
+        m.insert("cipher".into(), JsonValue::String(self.cipher_name().into()));
+        m.insert("kdf".into(), JsonValue::String(self.kdf_name().into()));
+        m.insert(
+            "iterations".into(),
+            JsonValue::Number(f64::from(self.iterations())),
+        );
+        m.insert(
+            "ciphertext_len".into(),
+            JsonValue::Number(self.ciphertext_len() as f64),
+        );
+        match self {
+            Self::LegacyV1(h) => {
+                m.insert("version".into(), JsonValue::Number(f64::from(h.version)));
+                m.insert("aead".into(), JsonValue::Bool(false));
+                m.insert("salt_len".into(), JsonValue::Number(16.0));
+                m.insert("nonce_len".into(), JsonValue::Number(16.0));
+                m.insert("tag_len".into(), JsonValue::Number(32.0));
+                m.insert("salt_hex".into(), JsonValue::String(bytes_to_hex(&h.salt)));
+                m.insert("nonce_hex".into(), JsonValue::String(bytes_to_hex(&h.nonce)));
+            }
+            Self::AeadV2(h) => {
+                m.insert("version".into(), JsonValue::Number(f64::from(h.version)));
+                m.insert("cipher_id".into(), JsonValue::Number(f64::from(h.cipher_id)));
+                m.insert("kdf_id".into(), JsonValue::Number(f64::from(h.kdf_id)));
+                m.insert("aead".into(), JsonValue::Bool(true));
+                m.insert("salt_len".into(), JsonValue::Number(16.0));
+                m.insert("nonce_len".into(), JsonValue::Number(AEAD_NONCE_SIZE as f64));
+                m.insert("tag_len".into(), JsonValue::Number(VAULT_V2_AEAD_TAG_SIZE as f64));
+                m.insert("salt_hex".into(), JsonValue::String(bytes_to_hex(&h.salt)));
+                m.insert("nonce_hex".into(), JsonValue::String(bytes_to_hex(&h.nonce)));
+            }
+        }
+        JsonValue::Object(m)
+    }
+}
+
+/// Inspects any `.hhvault` envelope (`HHVAULT1` or `HHVAULT2`) read-only without decrypting.
+pub fn inspect_vault_envelope(vault_bytes: &[u8]) -> Result<VaultEnvelopeInfo> {
+    if vault_bytes.len() >= 8 && &vault_bytes[0..8] == VAULT_V2_MAGIC {
+        Ok(VaultEnvelopeInfo::AeadV2(parse_vault_v2_aead_header(
+            vault_bytes,
+        )?))
+    } else {
+        Ok(VaultEnvelopeInfo::LegacyV1(parse_vault_header(vault_bytes)?))
+    }
+}
+
+/// Derives a 32-byte domain-separated `HHVAULT2` AEAD key via PBKDF2-HMAC-SHA256 followed by
+/// RFC 5869 HKDF-SHA256 bound to `(version, cipher_id, kdf_id)`.
+///
+/// All intermediate PBKDF2 and HKDF buffers are zeroized before returning a zeroize-on-drop [`SecretKey`].
+pub fn derive_vault_v2_aead_key(
+    passphrase: &[u8],
+    salt: &[u8; 16],
+    iterations: u32,
+    version: u8,
+    cipher_id: u8,
+    kdf_id: u8,
+) -> Result<SecretKey> {
+    if passphrase.is_empty() {
+        return Err(HeyHoError::SecurityViolation(
+            "vault passphrase must not be empty".into(),
+        ));
+    }
+    if !(MIN_VAULT_V2_PBKDF2_ITERS..=MAX_PBKDF2_ITERS).contains(&iterations) {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "HHVAULT2 PBKDF2 iterations ({iterations}) outside safe bounds ({MIN_VAULT_V2_PBKDF2_ITERS}..={MAX_PBKDF2_ITERS})"
+        )));
+    }
+    let mut master = pbkdf2_hmac_sha256(passphrase, salt, iterations, 32);
+    let mut info = Vec::with_capacity(HHVAULT2_AEAD_INFO_PREFIX.len() + 3);
+    info.extend_from_slice(HHVAULT2_AEAD_INFO_PREFIX);
+    info.extend_from_slice(&[version, cipher_id, kdf_id]);
+
+    let okm_res = hkdf_sha256(salt, &master, &info, 32);
+    zeroize_bytes(&mut master);
+    let mut okm = okm_res?;
+    let mut key_bytes = [0u8; 32];
+    key_bytes.copy_from_slice(&okm[..32]);
+    zeroize_bytes(&mut okm);
+    Ok(SecretKey::new(key_bytes))
+}
+
+fn compose_vault_v2_aad(header: &[u8], external_aad: &[u8]) -> Result<Vec<u8>> {
+    let ext_len = u32::try_from(external_aad.len()).map_err(|_| {
+        HeyHoError::SecurityViolation("HHVAULT2 external AAD length exceeds u32::MAX".into())
+    })?;
+    let mut out = Vec::with_capacity(header.len() + 4 + external_aad.len());
+    out.extend_from_slice(header);
+    out.extend_from_slice(&ext_len.to_be_bytes());
+    out.extend_from_slice(external_aad);
+    Ok(out)
+}
+
+/// Parses and validates a 48-byte `HHVAULT2` AEAD header without touching plaintext.
+pub fn parse_vault_v2_aead_header(vault_bytes: &[u8]) -> Result<VaultV2AeadHeader> {
+    if vault_bytes.len() < VAULT_V2_HEADER_SIZE + VAULT_V2_AEAD_TAG_SIZE {
+        return Err(HeyHoError::InvalidFormat(
+            "HHVAULT2 payload truncated (smaller than 64-byte minimum)".into(),
+        ));
+    }
+    if &vault_bytes[0..8] != VAULT_V2_MAGIC {
+        return Err(HeyHoError::InvalidFormat(
+            "invalid HHVAULT2 magic header".into(),
+        ));
+    }
+    let version = vault_bytes[8];
+    if version != VAULT_V2_FORMAT_VERSION {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "unsupported HHVAULT2 format version {version}"
+        )));
+    }
+    let cipher_id = vault_bytes[9];
+    if cipher_id != VAULT_V2_CIPHER_CHACHA20_POLY1305 {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "unsupported HHVAULT2 cipher_id {cipher_id}"
+        )));
+    }
+    let kdf_id = vault_bytes[10];
+    if kdf_id != VAULT_V2_KDF_PBKDF2_SHA256 {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "unsupported HHVAULT2 kdf_id {kdf_id}"
+        )));
+    }
+    let flags = vault_bytes[11];
+    if flags != 0 {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "HHVAULT2 header contains non-zero flags byte (0x{flags:02x})"
+        )));
+    }
+    let iterations = u32::from_be_bytes([
+        vault_bytes[12],
+        vault_bytes[13],
+        vault_bytes[14],
+        vault_bytes[15],
+    ]);
+    if !(MIN_VAULT_V2_PBKDF2_ITERS..=MAX_PBKDF2_ITERS).contains(&iterations) {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "HHVAULT2 header PBKDF2 iterations ({iterations}) outside safe bounds ({MIN_VAULT_V2_PBKDF2_ITERS}..={MAX_PBKDF2_ITERS})"
+        )));
+    }
+    let reserved = u32::from_be_bytes([
+        vault_bytes[16],
+        vault_bytes[17],
+        vault_bytes[18],
+        vault_bytes[19],
+    ]);
+    if reserved != 0 {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "HHVAULT2 header contains non-zero reserved field (0x{reserved:08x})"
+        )));
+    }
+    let mut salt = [0u8; 16];
+    salt.copy_from_slice(&vault_bytes[20..36]);
+    let mut nonce = [0u8; AEAD_NONCE_SIZE];
+    nonce.copy_from_slice(&vault_bytes[36..48]);
+
+    let ciphertext_len = vault_bytes.len() - VAULT_V2_HEADER_SIZE - VAULT_V2_AEAD_TAG_SIZE;
+    Ok(VaultV2AeadHeader {
+        version,
+        cipher_id,
+        kdf_id,
+        flags,
+        iterations,
+        salt,
+        nonce,
+        ciphertext_len,
+    })
+}
+
+/// Encrypts `plaintext` into a CipherGate Vault v2 AEAD (`HHVAULT2`) envelope using:
+/// - Fresh OS CSPRNG 16-byte salt & 12-byte nonce
+/// - OWASP [`DEFAULT_PBKDF2_ITERS`] (600,000-iteration PBKDF2-HMAC-SHA256)
+/// - RFC 5869 HKDF-SHA256 domain separation
+/// - Pure-Rust IETF RFC 8439 ChaCha20-Poly1305 AEAD authenticating the full 48-byte header
+///   plus optional length-prefixed `external_aad`.
+pub fn encrypt_vault_v2_aead(
+    plaintext: &[u8],
+    passphrase: &str,
+    external_aad: &[u8],
+) -> Result<Vec<u8>> {
+    encrypt_vault_v2_aead_with_iters(plaintext, passphrase, external_aad, DEFAULT_PBKDF2_ITERS)
+}
+
+/// Encrypts `plaintext` into a CipherGate Vault v2 AEAD (`HHVAULT2`) envelope with an explicit
+/// PBKDF2 iteration count (`>= 10,000` and `<= 2,000,000`).
+pub fn encrypt_vault_v2_aead_with_iters(
+    plaintext: &[u8],
+    passphrase: &str,
+    external_aad: &[u8],
+    iterations: u32,
+) -> Result<Vec<u8>> {
+    if passphrase.is_empty() {
+        return Err(HeyHoError::SecurityViolation(
+            "vault passphrase must not be empty".into(),
+        ));
+    }
+    if !(MIN_VAULT_V2_PBKDF2_ITERS..=MAX_PBKDF2_ITERS).contains(&iterations) {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "HHVAULT2 PBKDF2 iterations ({iterations}) outside safe bounds ({MIN_VAULT_V2_PBKDF2_ITERS}..={MAX_PBKDF2_ITERS})"
+        )));
+    }
+    let salt: [u8; 16] = random_bytes()?;
+    let nonce: [u8; AEAD_NONCE_SIZE] = random_bytes()?;
+
+    let key = derive_vault_v2_aead_key(
+        passphrase.as_bytes(),
+        &salt,
+        iterations,
+        VAULT_V2_FORMAT_VERSION,
+        VAULT_V2_CIPHER_CHACHA20_POLY1305,
+        VAULT_V2_KDF_PBKDF2_SHA256,
+    )?;
+
+    let mut header = Vec::with_capacity(VAULT_V2_HEADER_SIZE);
+    header.extend_from_slice(VAULT_V2_MAGIC);
+    header.push(VAULT_V2_FORMAT_VERSION);
+    header.push(VAULT_V2_CIPHER_CHACHA20_POLY1305);
+    header.push(VAULT_V2_KDF_PBKDF2_SHA256);
+    header.push(0u8); // flags
+    header.extend_from_slice(&iterations.to_be_bytes());
+    header.extend_from_slice(&0u32.to_be_bytes()); // reserved
+    header.extend_from_slice(&salt);
+    header.extend_from_slice(&nonce);
+    debug_assert_eq!(header.len(), VAULT_V2_HEADER_SIZE);
+
+    let full_aad = compose_vault_v2_aad(&header, external_aad)?;
+    let (ciphertext, tag) = chacha_aead_encrypt(key.as_bytes(), &nonce, &full_aad, plaintext)?;
+
+    let mut out = Vec::with_capacity(VAULT_V2_HEADER_SIZE + ciphertext.len() + VAULT_V2_AEAD_TAG_SIZE);
+    out.extend_from_slice(&header);
+    out.extend_from_slice(&ciphertext);
+    out.extend_from_slice(&tag);
+    Ok(out)
+}
+
+/// Verifies the 16-byte Poly1305 AEAD tag in constant time and decrypts an `HHVAULT2` envelope.
+///
+/// Rejects wrong passphrases, mismatched external AAD, and any 1-bit tamper in header, salt,
+/// nonce, AAD, ciphertext, or tag BEFORE releasing any decrypted plaintext.
+pub fn decrypt_vault_v2_aead(
+    vault_bytes: &[u8],
+    passphrase: &str,
+    external_aad: &[u8],
+) -> Result<Vec<u8>> {
+    let hdr = parse_vault_v2_aead_header(vault_bytes)?;
+    let header_slice = &vault_bytes[..VAULT_V2_HEADER_SIZE];
+    let tag_start = VAULT_V2_HEADER_SIZE + hdr.ciphertext_len;
+    let ct_slice = &vault_bytes[VAULT_V2_HEADER_SIZE..tag_start];
+    let mut tag = [0u8; VAULT_V2_AEAD_TAG_SIZE];
+    tag.copy_from_slice(&vault_bytes[tag_start..]);
+
+    let key = derive_vault_v2_aead_key(
+        passphrase.as_bytes(),
+        &hdr.salt,
+        hdr.iterations,
+        hdr.version,
+        hdr.cipher_id,
+        hdr.kdf_id,
+    )?;
+    let full_aad = compose_vault_v2_aad(header_slice, external_aad)?;
+    chacha_aead_decrypt(key.as_bytes(), &hdr.nonce, &full_aad, ct_slice, &tag).map_err(|_| {
+        HeyHoError::IntegrityError(
+            "HHVAULT2 AEAD verification failed: wrong passphrase, AAD mismatch, or tampered vault"
+                .into(),
+        )
+    })
+}
+
+/// Seals a single file or entire project directory into an atomic `.hhvault` CipherGate
+/// Vault v2 AEAD (`HHVAULT2`, RFC 8439 ChaCha20-Poly1305) file.
+pub fn seal_path_to_vault_v2_aead(
+    input_path: &Path,
+    out_vault: &Path,
+    passphrase: &str,
+    external_aad: &[u8],
+    iterations: u32,
+) -> Result<usize> {
+    let (archive_bytes, count) = build_vault_zip_archive(input_path, out_vault)?;
+    let vault_bytes =
+        encrypt_vault_v2_aead_with_iters(&archive_bytes, passphrase, external_aad, iterations)?;
+    atomic_write_bytes(out_vault, &vault_bytes)?;
+    Ok(count)
 }
 
 /// Seals a single file or entire project directory into an atomic `.hhvault` v1 file.
@@ -604,15 +1058,26 @@ fn build_vault_zip_archive(input_path: &Path, out_vault: &Path) -> Result<(Vec<u
     Ok((archive_bytes, count))
 }
 
-/// Authenticates, decrypts, and safely extracts a `.hhvault` archive into `out_dir`.
-/// Returns the number of extracted files.
+/// Authenticates, decrypts, and safely extracts a `.hhvault` archive (`HHVAULT1` or `HHVAULT2`)
+/// into `out_dir`. Returns the number of extracted files.
 pub fn unseal_vault_to_dir(
     vault_path: &Path,
     out_dir: &Path,
     passphrase: &str,
 ) -> Result<usize> {
+    unseal_vault_to_dir_with_aad(vault_path, out_dir, passphrase, &[])
+}
+
+/// Authenticates, decrypts (with optional `HHVAULT2` external AAD), and safely extracts a
+/// `.hhvault` archive into `out_dir`. Returns the number of extracted files.
+pub fn unseal_vault_to_dir_with_aad(
+    vault_path: &Path,
+    out_dir: &Path,
+    passphrase: &str,
+    external_aad: &[u8],
+) -> Result<usize> {
     let vault_bytes = fs::read(vault_path)?;
-    let archive_bytes = decrypt_vault_bytes(&vault_bytes, passphrase)?;
+    let archive_bytes = decrypt_vault_bytes_with_aad(&vault_bytes, passphrase, external_aad)?;
     let reader = ZipReader::from_bytes(&archive_bytes)?;
     fs::create_dir_all(out_dir)?;
     let mut count = 0usize;
@@ -2978,7 +3443,8 @@ pub fn validate_rootless_environment(
         return Ok(());
     }
 
-    // Unix / Linux checks
+    // Unix / Linux rootless guard: parse `/proc/self/status` `Uid:` (real, effective, saved-set,
+    // filesystem UIDs) in pure safe Rust; if ANY of the 4 kernel UID slots is 0, refuse immediately.
     if let Some(status_text) = proc_self_status {
         if let Some(uids) = parse_proc_status_uids(status_text) {
             if uids.iter().any(|&uid| uid == 0) {
@@ -4031,6 +4497,204 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
                 Some(Path::new("C:\\Windows\\System32")),
                 true,
             ),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+    }
+
+    #[test]
+    fn vault_v2_aead_hhvault2_roundtrip_v1_compat_and_exhaustive_single_bit_tamper() {
+        let plaintext = b"CipherGate HHVAULT2 RFC 8439 ChaCha20-Poly1305 AEAD payload covering multiple 64-byte ChaCha20 blocks for exhaustive tamper testing!";
+        let pass = "HHVAULT2-Strong-AEAD-Passphrase-2026!";
+        let ext_aad = b"project=thesis-2027;classification=confidential";
+
+        // 1. Iterations below 10,000 floor are rejected fail-closed
+        assert!(matches!(
+            encrypt_vault_v2_aead_with_iters(plaintext, pass, ext_aad, 9_999),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(matches!(
+            encrypt_vault_v2_aead_with_iters(plaintext, "", ext_aad, 10_000),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // 2. Fresh salt + nonce produce distinct ciphertexts for identical plaintext/passphrase
+        let a = encrypt_vault_v2_aead_with_iters(plaintext, pass, ext_aad, 10_000).unwrap();
+        let b = encrypt_vault_v2_aead_with_iters(plaintext, pass, ext_aad, 10_000).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(&a[0..8], VAULT_V2_MAGIC);
+        assert_eq!(a.len(), VAULT_V2_HEADER_SIZE + plaintext.len() + VAULT_V2_AEAD_TAG_SIZE);
+
+        // 3. Read-only envelope inspection works transparently for HHVAULT2 AND HHVAULT1
+        let info_v2 = inspect_vault_envelope(&a).unwrap();
+        assert_eq!(info_v2.magic(), "HHVAULT2");
+        assert_eq!(info_v2.cipher_name(), "chacha20-poly1305");
+        assert_eq!(info_v2.iterations(), 10_000);
+        assert_eq!(info_v2.ciphertext_len(), plaintext.len());
+
+        let legacy_v1 = encrypt_vault_bytes_with_iters(plaintext, pass, 2_000).unwrap();
+        let info_v1 = inspect_vault_envelope(&legacy_v1).unwrap();
+        assert_eq!(info_v1.magic(), "HHVAULT1");
+        assert_eq!(decrypt_vault_bytes(&legacy_v1, pass).unwrap(), plaintext);
+        // Legacy HHVAULT1 rejects non-empty external AAD fail-closed
+        assert!(decrypt_vault_bytes_with_aad(&legacy_v1, pass, b"aad").is_err());
+
+        // 4. Transparent decrypt succeeds with matching passphrase & AAD
+        assert_eq!(
+            decrypt_vault_bytes_with_aad(&a, pass, ext_aad).unwrap(),
+            plaintext
+        );
+        // Empty-AAD HHVAULT2 also decrypts transparently through decrypt_vault_bytes
+        let no_aad = encrypt_vault_v2_aead_with_iters(plaintext, pass, &[], 10_000).unwrap();
+        assert_eq!(decrypt_vault_bytes(&no_aad, pass).unwrap(), plaintext);
+
+        // 5. Wrong passphrase & wrong/missing external AAD MUST fail
+        assert!(decrypt_vault_bytes_with_aad(&a, "wrong-pass", ext_aad).is_err());
+        assert!(decrypt_vault_bytes_with_aad(&a, pass, &[]).is_err());
+        for &aad_idx in &[0usize, ext_aad.len() / 2, ext_aad.len() - 1] {
+            let mut bad_aad = ext_aad.to_vec();
+            bad_aad[aad_idx] ^= 0x01;
+            assert!(
+                decrypt_vault_bytes_with_aad(&a, pass, &bad_aad).is_err(),
+                "external AAD bit flip at byte {aad_idx} was NOT rejected"
+            );
+        }
+
+        // 6. Exhaustive single-bit tamper rejection across EVERY region of the HHVAULT2 envelope:
+        //    - Header metadata (bytes 0..20): every single byte (magic, version, cipher, kdf, flags, iterations, reserved)
+        //    - Salt (bytes 20..36): start, interior, and end bytes
+        //    - Nonce (bytes 36..48): start, interior, and end bytes
+        //    - Ciphertext (bytes 48..48+L): start, multi-block boundaries (64B), and end bytes
+        //    - Poly1305 tag: ALL 16 authentication tag bytes individually flipped!
+        let tag_start = a.len() - VAULT_V2_AEAD_TAG_SIZE;
+        let mut region_indices: Vec<usize> = (0..20).collect(); // every header metadata byte
+        region_indices.extend_from_slice(&[
+            20, 27, 35, // salt region
+            36, 41, 47, // nonce region
+            VAULT_V2_HEADER_SIZE,
+            VAULT_V2_HEADER_SIZE + 63,
+            VAULT_V2_HEADER_SIZE + 64,
+            tag_start - 1, // ciphertext across 64-byte ChaCha20 block boundary
+        ]);
+        // ALL 16 Poly1305 authentication tag bytes
+        region_indices.extend(tag_start..a.len());
+        for byte_idx in region_indices {
+            let mut tampered = a.clone();
+            tampered[byte_idx] ^= 0x01;
+            assert!(
+                decrypt_vault_bytes_with_aad(&tampered, pass, ext_aad).is_err(),
+                "HHVAULT2 1-bit tamper at envelope byte {byte_idx} (len={}) was NOT rejected",
+                a.len()
+            );
+        }
+
+        // 7. Truncation and trailing-byte extension MUST fail
+        assert!(decrypt_vault_bytes_with_aad(&a[..a.len() - 1], pass, ext_aad).is_err());
+        let mut extended = a.clone();
+        extended.push(0x00);
+        assert!(decrypt_vault_bytes_with_aad(&extended, pass, ext_aad).is_err());
+
+        // 8. File-level seal_path_to_vault_v2_aead -> unseal_vault_to_dir_with_aad round-trip
+        let src_dir = temp_gate_dir("hhvault2_src");
+        let out_dir = temp_gate_dir("hhvault2_dst");
+        let vault_path = out_dir.join("aead_v2.hhvault");
+        let restored = out_dir.join("restored");
+        fs::write(src_dir.join("chapter.md"), "# Vault v2 AEAD\nRFC 8439 verified.\n").unwrap();
+
+        let sealed_n =
+            seal_path_to_vault_v2_aead(&src_dir, &vault_path, pass, ext_aad, 10_000).unwrap();
+        assert_eq!(sealed_n, 1);
+        let raw_info = inspect_vault_envelope(&fs::read(&vault_path).unwrap()).unwrap();
+        assert_eq!(raw_info.magic(), "HHVAULT2");
+        assert!(unseal_vault_to_dir_with_aad(&vault_path, &restored, pass, &[]).is_err());
+        let restored_n =
+            unseal_vault_to_dir_with_aad(&vault_path, &restored, pass, ext_aad).unwrap();
+        assert_eq!(restored_n, 1);
+        assert_eq!(
+            fs::read_to_string(restored.join("chapter.md")).unwrap(),
+            "# Vault v2 AEAD\nRFC 8439 verified.\n"
+        );
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&out_dir);
+    }
+
+    #[test]
+    fn rt4_hhvault2_blocks_truncated_headers_extreme_kdf_dos_aad_tamper_and_counter_overflow() {
+        let pass = "RT4-ChaCha20-Poly1305-Audit!";
+        let aad = b"tenant=research|doc=manuscript";
+        let env = encrypt_vault_v2_aead_with_iters(b"confidential-payload", pass, aad, 10_000)
+            .unwrap();
+
+        // 1. Every truncated envelope length 0..64 MUST fail closed immediately
+        for len in 0..(VAULT_V2_HEADER_SIZE + VAULT_V2_AEAD_TAG_SIZE) {
+            let truncated = &env[..len.min(env.len())];
+            assert!(
+                parse_vault_v2_aead_header(truncated).is_err(),
+                "truncated HHVAULT2 len={len} should fail header parse"
+            );
+            assert!(
+                decrypt_vault_bytes_with_aad(truncated, pass, aad).is_err(),
+                "truncated HHVAULT2 len={len} should fail decrypt"
+            );
+        }
+
+        // 2. Extreme KDF iterations DoS (u32::MAX, MAX+1, 0, MIN-1) MUST fail closed BEFORE PBKDF2 (<25 ms!)
+        for evil_iters in [u32::MAX, MAX_PBKDF2_ITERS + 1, 0, MIN_VAULT_V2_PBKDF2_ITERS - 1] {
+            let mut crafted = env.clone();
+            crafted[12..16].copy_from_slice(&evil_iters.to_be_bytes());
+            let t0 = std::time::Instant::now();
+            let res = decrypt_vault_bytes_with_aad(&crafted, pass, aad);
+            let elapsed_ms = t0.elapsed().as_millis();
+            assert!(
+                matches!(res, Err(HeyHoError::SecurityViolation(_))),
+                "evil iters={evil_iters} must return SecurityViolation"
+            );
+            assert!(
+                elapsed_ms < 50,
+                "evil iters={evil_iters} took {elapsed_ms} ms (must fail before KDF loop!)"
+            );
+
+            assert!(matches!(
+                encrypt_vault_v2_aead_with_iters(b"x", pass, aad, evil_iters),
+                Err(HeyHoError::SecurityViolation(_))
+            ));
+        }
+
+        // 3. Non-zero flags or reserved bytes rejected fail-closed
+        let mut bad_flags = env.clone();
+        bad_flags[11] = 0x01;
+        assert!(matches!(
+            decrypt_vault_bytes_with_aad(&bad_flags, pass, aad),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        let mut bad_reserved = env.clone();
+        bad_reserved[19] = 0x01;
+        assert!(matches!(
+            decrypt_vault_bytes_with_aad(&bad_reserved, pass, aad),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // 4. Wrong AAD, empty AAD, or 1-bit flip in AAD / ciphertext / tag fails closed
+        assert!(matches!(
+            decrypt_vault_bytes_with_aad(&env, pass, b"wrong-aad"),
+            Err(HeyHoError::IntegrityError(_))
+        ));
+        assert!(matches!(
+            decrypt_vault_bytes_with_aad(&env, pass, &[]),
+            Err(HeyHoError::IntegrityError(_))
+        ));
+        let mut flip_tag = env.clone();
+        let last = flip_tag.len() - 1;
+        flip_tag[last] ^= 0x80;
+        assert!(matches!(
+            decrypt_vault_bytes_with_aad(&flip_tag, pass, aad),
+            Err(HeyHoError::IntegrityError(_))
+        ));
+
+        // 5. ChaCha20 32-bit block counter overflow guard
+        let key = [0x5Au8; 32];
+        let nonce = [0xA5u8; 12];
+        assert!(matches!(
+            crate::chacha20_poly1305::chacha20_xor(&key, u32::MAX, &nonce, &[0u8; 65]),
             Err(HeyHoError::SecurityViolation(_))
         ));
     }

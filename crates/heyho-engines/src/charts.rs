@@ -1,10 +1,19 @@
-//! Pure-Rust Publication SVG Chart Engine using the colorblind-safe Okabe-Ito palette.
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **VectorPlot** — Colorblind-Safe Okabe-Ito Publication SVG Chart & Multi-Panel Compositor.
 //!
-//! Supports: Bar, Line, Scatter, Box, Forest, Volcano, ROC/PR, Heatmap, Gantt,
-//! and Multi-Panel A/B/C/D grids.
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory SVG emission; strict `xml_escape` XSS sanitization on all labels; rejects non-finite/non-numeric CSV cells and out-of-range `[0, 1]` ROC/PR coordinates instead of fabricating data.
+//! - **Key Public APIs:** `OKABE_ITO_PALETTE`, `Series`, `BoxSummary`, `ForestRow`, `VolcanoPoint`, `GanttTask`, `ChartKind`, `ChartSpec`, `ChartInputSpec`, `render_chart`, `render_multipanel`, `render_chart_input_spec`, `parse_chart_spec_json`, `parse_chart_spec_value`, `chart_from_csv`
+//!
+//! Renders standalone infinite-zoom SVGs for Bar, Grouped Bar, Stacked Bar, Line, Scatter, Box,
+//! Forest, Volcano, ROC/PR, Heatmap, Gantt, and A/B/C/D multi-panel grids using the colorblind-safe
+//! Okabe-Ito palette, supporting both CSV and JSON specification inputs.
 
 use crate::data::CsvTable;
 use heyho_core::error::{HeyHoError, Result};
+use heyho_core::json::{parse_json, JsonValue};
 use heyho_core::xml::xml_escape;
 
 /// Colorblind-safe Okabe-Ito publication palette.
@@ -71,6 +80,10 @@ pub enum ChartKind {
         categories: Vec<String>,
         series: Vec<Series>,
     },
+    StackedBar {
+        categories: Vec<String>,
+        series: Vec<Series>,
+    },
     Line {
         series: Vec<Series>,
     },
@@ -114,25 +127,626 @@ pub struct ChartSpec {
     pub kind: ChartKind,
 }
 
-/// Renders a single publication SVG chart.
-pub fn render_chart(spec: &ChartSpec) -> Result<String> {
-    if !spec.width.is_finite() || !spec.height.is_finite() || spec.width <= 0.0 || spec.height <= 0.0
-    {
+/// Unified single-chart or multi-panel chart specification parsed from JSON.
+#[derive(Clone, Debug)]
+pub enum ChartInputSpec {
+    Single(ChartSpec),
+    MultiPanel {
+        title: Option<String>,
+        cols: usize,
+        panels: Vec<ChartSpec>,
+    },
+}
+
+/// Renders either a single [`ChartSpec`] or a multi-panel grid from [`ChartInputSpec`].
+pub fn render_chart_input_spec(spec: &ChartInputSpec) -> Result<String> {
+    match spec {
+        ChartInputSpec::Single(single) => render_chart(single),
+        ChartInputSpec::MultiPanel {
+            title,
+            cols,
+            panels,
+        } => render_multipanel_with_title(panels, *cols, title.as_deref()),
+    }
+}
+
+/// Parses a JSON string into a [`ChartInputSpec`] supporting ALL chart kinds:
+/// `bar`, `grouped_bar`, `stacked_bar`, `line`, `scatter`, `box`, `forest`,
+/// `volcano`, `roc`, `pr`, `heatmap`, `gantt`, and `multipanel`.
+pub fn parse_chart_spec_json(json_str: &str) -> Result<ChartInputSpec> {
+    let val = parse_json(json_str)?;
+    parse_chart_spec_value(&val)
+}
+
+/// Parses a [`JsonValue`] into a [`ChartInputSpec`].
+pub fn parse_chart_spec_value(val: &JsonValue) -> Result<ChartInputSpec> {
+    let kind_str = val
+        .get("kind")
+        .or_else(|| val.get("type"))
+        .and_then(JsonValue::as_str)
+        .unwrap_or("bar")
+        .trim()
+        .to_ascii_lowercase();
+
+    if kind_str == "multipanel" || kind_str == "multi_panel" || val.get("panels").is_some() {
+        let panels_arr = val
+            .get("panels")
+            .and_then(JsonValue::as_array)
+            .ok_or_else(|| {
+                HeyHoError::InvalidFormat("multipanel JSON spec requires a 'panels' array".into())
+            })?;
+        if panels_arr.is_empty() {
+            return Err(HeyHoError::InvalidFormat(
+                "multipanel JSON spec 'panels' array cannot be empty".into(),
+            ));
+        }
+        let cols = val
+            .get("cols")
+            .or_else(|| val.get("columns"))
+            .and_then(JsonValue::as_u64)
+            .map(|n| n as usize)
+            .unwrap_or_else(|| if panels_arr.len() == 1 { 1 } else { 2 });
+        if cols == 0 {
+            return Err(HeyHoError::InvalidFormat(
+                "multipanel 'cols' must be >= 1".into(),
+            ));
+        }
+        let title = val
+            .get("title")
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let mut panels = Vec::with_capacity(panels_arr.len());
+        for p in panels_arr {
+            panels.push(parse_single_chart_value(p)?);
+        }
+        return Ok(ChartInputSpec::MultiPanel {
+            title,
+            cols,
+            panels,
+        });
+    }
+
+    Ok(ChartInputSpec::Single(parse_single_chart_value(val)?))
+}
+
+fn json_finite_f64(val: &JsonValue, field: &str) -> Result<f64> {
+    let n = val.as_f64().ok_or_else(|| {
+        HeyHoError::InvalidFormat(format!("chart spec field '{field}' must be a finite number"))
+    })?;
+    if !n.is_finite() {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "chart spec field '{field}' must be finite"
+        )));
+    }
+    Ok(n)
+}
+
+fn json_f64_vec(val: &JsonValue, field: &str) -> Result<Vec<f64>> {
+    let arr = val.as_array().ok_or_else(|| {
+        HeyHoError::InvalidFormat(format!("chart spec field '{field}' must be an array"))
+    })?;
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        out.push(json_finite_f64(item, field)?);
+    }
+    Ok(out)
+}
+
+fn json_string_vec(val: &JsonValue, field: &str) -> Result<Vec<String>> {
+    let arr = val.as_array().ok_or_else(|| {
+        HeyHoError::InvalidFormat(format!("chart spec field '{field}' must be an array"))
+    })?;
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        if let Some(s) = item.as_str() {
+            out.push(s.to_string());
+        } else if let Some(n) = item.as_f64() {
+            out.push(format!("{n}"));
+        } else {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "chart spec field '{field}' contains a non-string entry"
+            )));
+        }
+    }
+    Ok(out)
+}
+
+fn parse_series_array(val: &JsonValue, require_x: bool, unit_bounds: bool) -> Result<Vec<Series>> {
+    let arr = val
+        .get("series")
+        .and_then(JsonValue::as_array)
+        .ok_or_else(|| {
+            HeyHoError::InvalidFormat("chart spec requires a non-empty 'series' array".into())
+        })?;
+    if arr.is_empty() {
         return Err(HeyHoError::InvalidFormat(
-            "chart width and height must be finite positive numbers".into(),
+            "chart spec 'series' array cannot be empty".into(),
         ));
     }
+    let mut out = Vec::with_capacity(arr.len());
+    for (idx, s) in arr.iter().enumerate() {
+        let name = s
+            .get("name")
+            .or_else(|| s.get("label"))
+            .and_then(JsonValue::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("Series {}", idx + 1));
+        let y_val = s.get("y").or_else(|| s.get("values")).ok_or_else(|| {
+            HeyHoError::InvalidFormat(format!("series '{name}' missing 'y' or 'values' array"))
+        })?;
+        let y = json_f64_vec(y_val, "y")?;
+        if y.is_empty() {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "series '{name}' cannot have an empty 'y' array"
+            )));
+        }
+        let x = if let Some(xv) = s.get("x") {
+            let parsed_x = json_f64_vec(xv, "x")?;
+            if parsed_x.len() != y.len() {
+                return Err(HeyHoError::InvalidFormat(format!(
+                    "series '{name}' has mismatched x ({}) and y ({}) lengths",
+                    parsed_x.len(),
+                    y.len()
+                )));
+            }
+            parsed_x
+        } else if require_x {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "series '{name}' requires an explicit 'x' array"
+            )));
+        } else {
+            (0..y.len()).map(|i| i as f64).collect()
+        };
+        if unit_bounds {
+            if x.len() < 2 {
+                return Err(HeyHoError::InvalidFormat(format!(
+                    "ROC/PR series '{name}' requires at least 2 points"
+                )));
+            }
+            for (&xv, &yv) in x.iter().zip(y.iter()) {
+                if !(0.0..=1.0).contains(&xv) || !(0.0..=1.0).contains(&yv) {
+                    return Err(HeyHoError::InvalidFormat(format!(
+                        "ROC/PR series '{name}' coordinates ({xv}, {yv}) must lie within [0, 1]"
+                    )));
+                }
+            }
+        }
+        let labels = match s.get("labels") {
+            Some(lv) => json_string_vec(lv, "labels")?,
+            None => Vec::new(),
+        };
+        out.push(Series { name, x, y, labels });
+    }
+    Ok(out)
+}
+
+fn parse_single_chart_value(val: &JsonValue) -> Result<ChartSpec> {
+    let kind_str = val
+        .get("kind")
+        .or_else(|| val.get("type"))
+        .and_then(JsonValue::as_str)
+        .unwrap_or("bar")
+        .trim()
+        .to_ascii_lowercase()
+        .replace('-', "_");
+    let title = val
+        .get("title")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("")
+        .to_string();
+    let x_label = val
+        .get("x_label")
+        .or_else(|| val.get("xlabel"))
+        .and_then(JsonValue::as_str)
+        .unwrap_or("")
+        .to_string();
+    let y_label = val
+        .get("y_label")
+        .or_else(|| val.get("ylabel"))
+        .and_then(JsonValue::as_str)
+        .unwrap_or("")
+        .to_string();
+    let width = match val.get("width") {
+        Some(v) => json_finite_f64(v, "width")?,
+        None => 560.0,
+    };
+    let height = match val.get("height") {
+        Some(v) => json_finite_f64(v, "height")?,
+        None => 340.0,
+    };
+
+    let kind = match kind_str.as_str() {
+        "bar" | "grouped_bar" | "groupedbar" | "stacked_bar" | "stackedbar" => {
+            let categories = match val.get("categories").or_else(|| val.get("labels")) {
+                Some(c) => json_string_vec(c, "categories")?,
+                None => Vec::new(),
+            };
+            let series = if val.get("series").is_some() {
+                parse_series_array(val, false, false)?
+            } else if let Some(vals) = val.get("values") {
+                let y = json_f64_vec(vals, "values")?;
+                let x: Vec<f64> = (0..y.len()).map(|i| i as f64).collect();
+                vec![Series {
+                    name: val
+                        .get("series_name")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("Value")
+                        .to_string(),
+                    x,
+                    y,
+                    labels: categories.clone(),
+                }]
+            } else {
+                return Err(HeyHoError::InvalidFormat(
+                    "bar chart JSON requires 'series' or 'values'".into(),
+                ));
+            };
+            let cats = if categories.is_empty() {
+                let n = series.first().map(|s| s.y.len()).unwrap_or(0);
+                (1..=n).map(|i| format!("Cat {i}")).collect()
+            } else {
+                categories
+            };
+            if matches!(kind_str.as_str(), "stacked_bar" | "stackedbar") {
+                ChartKind::StackedBar {
+                    categories: cats,
+                    series,
+                }
+            } else {
+                ChartKind::Bar {
+                    categories: cats,
+                    series,
+                }
+            }
+        }
+        "line" => ChartKind::Line {
+            series: parse_series_array(val, false, false)?,
+        },
+        "scatter" => ChartKind::Scatter {
+            series: parse_series_array(val, true, false)?,
+        },
+        "roc" | "pr" | "rocpr" => {
+            let is_pr = if kind_str == "pr" {
+                true
+            } else if kind_str == "roc" {
+                false
+            } else {
+                val.get("is_pr").and_then(JsonValue::as_bool).unwrap_or(false)
+            };
+            ChartKind::RocPr {
+                series: parse_series_array(val, true, true)?,
+                is_pr,
+            }
+        }
+        "box" | "boxplot" => {
+            let arr = val
+                .get("boxes")
+                .or_else(|| val.get("groups"))
+                .and_then(JsonValue::as_array)
+                .ok_or_else(|| {
+                    HeyHoError::InvalidFormat("box chart JSON requires 'boxes' array".into())
+                })?;
+            if arr.is_empty() {
+                return Err(HeyHoError::InvalidFormat(
+                    "box chart 'boxes' array cannot be empty".into(),
+                ));
+            }
+            let mut boxes = Vec::with_capacity(arr.len());
+            for b in arr {
+                let label = b
+                    .get("label")
+                    .or_else(|| b.get("name"))
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let min = json_finite_f64(
+                    b.get("min").ok_or_else(|| HeyHoError::InvalidFormat("box missing 'min'".into()))?,
+                    "min",
+                )?;
+                let q1 = json_finite_f64(
+                    b.get("q1").ok_or_else(|| HeyHoError::InvalidFormat("box missing 'q1'".into()))?,
+                    "q1",
+                )?;
+                let median = json_finite_f64(
+                    b.get("median").ok_or_else(|| HeyHoError::InvalidFormat("box missing 'median'".into()))?,
+                    "median",
+                )?;
+                let q3 = json_finite_f64(
+                    b.get("q3").ok_or_else(|| HeyHoError::InvalidFormat("box missing 'q3'".into()))?,
+                    "q3",
+                )?;
+                let max = json_finite_f64(
+                    b.get("max").ok_or_else(|| HeyHoError::InvalidFormat("box missing 'max'".into()))?,
+                    "max",
+                )?;
+                boxes.push(BoxSummary {
+                    label,
+                    min,
+                    q1,
+                    median,
+                    q3,
+                    max,
+                });
+            }
+            ChartKind::Box { boxes }
+        }
+        "forest" | "forest_plot" => {
+            let arr = val
+                .get("rows")
+                .and_then(JsonValue::as_array)
+                .ok_or_else(|| {
+                    HeyHoError::InvalidFormat("forest chart JSON requires 'rows' array".into())
+                })?;
+            if arr.is_empty() {
+                return Err(HeyHoError::InvalidFormat(
+                    "forest chart 'rows' array cannot be empty".into(),
+                ));
+            }
+            let null_value = match val.get("null_value") {
+                Some(nv) => json_finite_f64(nv, "null_value")?,
+                None => 1.0,
+            };
+            let mut rows = Vec::with_capacity(arr.len());
+            for r in arr {
+                let label = r
+                    .get("label")
+                    .or_else(|| r.get("name"))
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let estimate = json_finite_f64(
+                    r.get("estimate").ok_or_else(|| HeyHoError::InvalidFormat("forest row missing 'estimate'".into()))?,
+                    "estimate",
+                )?;
+                let ci_low = json_finite_f64(
+                    r.get("ci_low").ok_or_else(|| HeyHoError::InvalidFormat("forest row missing 'ci_low'".into()))?,
+                    "ci_low",
+                )?;
+                let ci_high = json_finite_f64(
+                    r.get("ci_high").ok_or_else(|| HeyHoError::InvalidFormat("forest row missing 'ci_high'".into()))?,
+                    "ci_high",
+                )?;
+                rows.push(ForestRow {
+                    label,
+                    estimate,
+                    ci_low,
+                    ci_high,
+                });
+            }
+            ChartKind::Forest { rows, null_value }
+        }
+        "volcano" => {
+            let arr = val
+                .get("points")
+                .and_then(JsonValue::as_array)
+                .ok_or_else(|| {
+                    HeyHoError::InvalidFormat("volcano chart JSON requires 'points' array".into())
+                })?;
+            if arr.is_empty() {
+                return Err(HeyHoError::InvalidFormat(
+                    "volcano chart 'points' array cannot be empty".into(),
+                ));
+            }
+            let fc_threshold = match val.get("fc_threshold") {
+                Some(v) => json_finite_f64(v, "fc_threshold")?,
+                None => 1.0,
+            };
+            let p_threshold = match val.get("p_threshold") {
+                Some(v) => json_finite_f64(v, "p_threshold")?,
+                None => 1.3,
+            };
+            let mut points = Vec::with_capacity(arr.len());
+            for p in arr {
+                let label = p
+                    .get("label")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let log2_fc = json_finite_f64(
+                    p.get("log2_fc").ok_or_else(|| HeyHoError::InvalidFormat("volcano point missing 'log2_fc'".into()))?,
+                    "log2_fc",
+                )?;
+                let neg_log10_p = json_finite_f64(
+                    p.get("neg_log10_p").ok_or_else(|| HeyHoError::InvalidFormat("volcano point missing 'neg_log10_p'".into()))?,
+                    "neg_log10_p",
+                )?;
+                points.push(VolcanoPoint {
+                    label,
+                    log2_fc,
+                    neg_log10_p,
+                });
+            }
+            ChartKind::Volcano {
+                points,
+                fc_threshold,
+                p_threshold,
+            }
+        }
+        "heatmap" => {
+            let row_labels = match val.get("row_labels") {
+                Some(v) => json_string_vec(v, "row_labels")?,
+                None => Vec::new(),
+            };
+            let col_labels = match val.get("col_labels") {
+                Some(v) => json_string_vec(v, "col_labels")?,
+                None => Vec::new(),
+            };
+            let matrix_arr = val
+                .get("values")
+                .and_then(JsonValue::as_array)
+                .ok_or_else(|| {
+                    HeyHoError::InvalidFormat("heatmap JSON requires 2D 'values' array".into())
+                })?;
+            if matrix_arr.is_empty() {
+                return Err(HeyHoError::InvalidFormat(
+                    "heatmap 'values' array cannot be empty".into(),
+                ));
+            }
+            let mut values = Vec::with_capacity(matrix_arr.len());
+            for row in matrix_arr {
+                values.push(json_f64_vec(row, "values[]")?);
+            }
+            ChartKind::Heatmap {
+                row_labels,
+                col_labels,
+                values,
+            }
+        }
+        "gantt" => {
+            let arr = val
+                .get("tasks")
+                .and_then(JsonValue::as_array)
+                .ok_or_else(|| {
+                    HeyHoError::InvalidFormat("gantt chart JSON requires 'tasks' array".into())
+                })?;
+            if arr.is_empty() {
+                return Err(HeyHoError::InvalidFormat(
+                    "gantt chart 'tasks' array cannot be empty".into(),
+                ));
+            }
+            let mut tasks = Vec::with_capacity(arr.len());
+            for t in arr {
+                let label = t
+                    .get("label")
+                    .or_else(|| t.get("name"))
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let start = json_finite_f64(
+                    t.get("start").ok_or_else(|| HeyHoError::InvalidFormat("gantt task missing 'start'".into()))?,
+                    "start",
+                )?;
+                let end = json_finite_f64(
+                    t.get("end").ok_or_else(|| HeyHoError::InvalidFormat("gantt task missing 'end'".into()))?,
+                    "end",
+                )?;
+                tasks.push(GanttTask { label, start, end });
+            }
+            ChartKind::Gantt { tasks }
+        }
+        other => {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "unsupported chart kind '{other}' (expected bar|grouped_bar|stacked_bar|line|scatter|box|forest|volcano|roc|pr|heatmap|gantt|multipanel)"
+            )))
+        }
+    };
+
+    Ok(ChartSpec {
+        title,
+        x_label,
+        y_label,
+        width,
+        height,
+        kind,
+    })
+}
+
+/// Maximum permitted single-chart canvas dimension (pixels/viewBox units) to prevent OOM bombs.
+const MAX_CHART_DIMENSION: f64 = 16_384.0;
+/// Maximum permitted multi-panel composite canvas dimension.
+const MAX_MULTIPANEL_DIMENSION: f64 = 32_768.0;
+/// Maximum permitted panel count in a single multi-panel composite.
+const MAX_MULTIPANEL_COUNT: usize = 64;
+
+fn check_finite_coord(v: f64, label: &str) -> Result<()> {
+    if !v.is_finite() || v.abs() > 1e150 {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "chart coordinate '{label}' must be a finite number within safe numeric bounds"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_chart_spec_finite(spec: &ChartSpec) -> Result<()> {
+    if !spec.width.is_finite()
+        || !spec.height.is_finite()
+        || spec.width <= 0.0
+        || spec.height <= 0.0
+        || spec.width > MAX_CHART_DIMENSION
+        || spec.height > MAX_CHART_DIMENSION
+    {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "chart width and height must be finite numbers in (0, {MAX_CHART_DIMENSION}]"
+        )));
+    }
+    match &spec.kind {
+        ChartKind::Bar { series, .. }
+        | ChartKind::StackedBar { series, .. }
+        | ChartKind::Line { series }
+        | ChartKind::Scatter { series }
+        | ChartKind::RocPr { series, .. } => {
+            for s in series {
+                for &x in &s.x {
+                    check_finite_coord(x, "series.x")?;
+                }
+                for &y in &s.y {
+                    check_finite_coord(y, "series.y")?;
+                }
+            }
+        }
+        ChartKind::Box { boxes } => {
+            for b in boxes {
+                check_finite_coord(b.min, "box.min")?;
+                check_finite_coord(b.q1, "box.q1")?;
+                check_finite_coord(b.median, "box.median")?;
+                check_finite_coord(b.q3, "box.q3")?;
+                check_finite_coord(b.max, "box.max")?;
+            }
+        }
+        ChartKind::Forest { rows, null_value } => {
+            check_finite_coord(*null_value, "forest.null_value")?;
+            for r in rows {
+                check_finite_coord(r.estimate, "forest.estimate")?;
+                check_finite_coord(r.ci_low, "forest.ci_low")?;
+                check_finite_coord(r.ci_high, "forest.ci_high")?;
+            }
+        }
+        ChartKind::Volcano {
+            points,
+            fc_threshold,
+            p_threshold,
+        } => {
+            check_finite_coord(*fc_threshold, "volcano.fc_threshold")?;
+            check_finite_coord(*p_threshold, "volcano.p_threshold")?;
+            for p in points {
+                check_finite_coord(p.log2_fc, "volcano.log2_fc")?;
+                check_finite_coord(p.neg_log10_p, "volcano.neg_log10_p")?;
+            }
+        }
+        ChartKind::Heatmap { values, .. } => {
+            for row in values {
+                for &v in row {
+                    check_finite_coord(v, "heatmap.value")?;
+                }
+            }
+        }
+        ChartKind::Gantt { tasks } => {
+            for t in tasks {
+                check_finite_coord(t.start, "gantt.start")?;
+                check_finite_coord(t.end, "gantt.end")?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Renders a single publication SVG chart.
+pub fn render_chart(spec: &ChartSpec) -> Result<String> {
+    validate_chart_spec_finite(spec)?;
     let inner = render_chart_inner(spec, 0.0, 0.0)?;
     Ok(format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" preserveAspectRatio="xMidYMid meet" shape-rendering="geometricPrecision" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif">
   <rect width="{w}" height="{h}" fill="#ffffff"/>
 {inner}</svg>
 "##,
-        w = spec.width.clamp(64.0, 16384.0).round() as i32,
-        h = spec.height.clamp(64.0, 16384.0).round() as i32
+        w = spec.width.clamp(64.0, MAX_CHART_DIMENSION).round() as i32,
+        h = spec.height.clamp(64.0, MAX_CHART_DIMENSION).round() as i32
     ))
 }
 
+// Bijective base-26 publication panel badge labels (`0 -> A`, `25 -> Z`, `26 -> AA`).
 fn panel_letter(mut idx: usize) -> String {
     let mut chars = Vec::new();
     loop {
@@ -147,17 +761,22 @@ fn panel_letter(mut idx: usize) -> String {
 
 /// Renders a Multi-Panel figure grid with bold publication panel letters (**A**, **B**, **C**, **D**, ...).
 pub fn render_multipanel(panels: &[ChartSpec], cols: usize) -> Result<String> {
-    if panels.is_empty() || cols == 0 {
-        return Err(HeyHoError::InvalidFormat(
-            "multipanel requires at least 1 panel and cols >= 1".into(),
-        ));
+    render_multipanel_with_title(panels, cols, None)
+}
+
+/// Renders a Multi-Panel figure grid with an optional centered suptitle.
+pub fn render_multipanel_with_title(
+    panels: &[ChartSpec],
+    cols: usize,
+    suptitle: Option<&str>,
+) -> Result<String> {
+    if panels.is_empty() || cols == 0 || panels.len() > MAX_MULTIPANEL_COUNT {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "multipanel requires 1..={MAX_MULTIPANEL_COUNT} panels and cols >= 1"
+        )));
     }
     for p in panels {
-        if !p.width.is_finite() || !p.height.is_finite() || p.width <= 0.0 || p.height <= 0.0 {
-            return Err(HeyHoError::InvalidFormat(
-                "every multipanel chart must have finite positive width and height".into(),
-            ));
-        }
+        validate_chart_spec_finite(p)?;
     }
     let cell_w = panels
         .iter()
@@ -168,15 +787,37 @@ pub fn render_multipanel(panels: &[ChartSpec], cols: usize) -> Result<String> {
         .map(|p| p.height)
         .fold(300.0_f64, f64::max);
     let rows = panels.len().div_ceil(cols);
+    let title_pad = if suptitle.is_some_and(|t| !t.trim().is_empty()) {
+        34.0
+    } else {
+        0.0
+    };
     let total_w = cell_w * cols as f64;
-    let total_h = cell_h * rows as f64;
+    let total_h = cell_h * rows as f64 + title_pad;
+    if !total_w.is_finite()
+        || !total_h.is_finite()
+        || total_w > MAX_MULTIPANEL_DIMENSION
+        || total_h > MAX_MULTIPANEL_DIMENSION
+    {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "multipanel composite dimensions ({total_w}x{total_h}) exceed maximum {MAX_MULTIPANEL_DIMENSION}"
+        )));
+    }
 
     let mut body = String::new();
+    if let Some(t) = suptitle.filter(|s| !s.trim().is_empty()) {
+        body.push_str(&format!(
+            r##"  <text x="{:.1}" y="24" text-anchor="middle" font-size="16" font-weight="700" fill="#1c2430">{}</text>"##,
+            total_w / 2.0,
+            xml_escape(t.trim())
+        ));
+        body.push('\n');
+    }
     for (idx, panel) in panels.iter().enumerate() {
         let r = idx / cols;
         let c = idx % cols;
         let ox = c as f64 * cell_w;
-        let oy = r as f64 * cell_h;
+        let oy = title_pad + r as f64 * cell_h;
         let letter = panel_letter(idx);
         body.push_str(&format!(
             r#"  <g transform="translate({ox:.1},{oy:.1})">"#
@@ -240,7 +881,139 @@ pub fn chart_from_csv(csv: &str, kind: &str, title: &str) -> Result<ChartSpec> {
         ));
     }
 
-    let kind_lc = kind.to_ascii_lowercase();
+    let kind_lc = kind.trim().to_ascii_lowercase().replace('-', "_");
+    if matches!(kind_lc.as_str(), "box" | "boxplot") {
+        if headers.len() < 6 {
+            return Err(HeyHoError::InvalidFormat(
+                "box CSV requires 6 columns: label,min,q1,median,q3,max".into(),
+            ));
+        }
+        let mut boxes = Vec::with_capacity(table.rows.len());
+        for (row_idx, row) in table.rows.iter().enumerate() {
+            boxes.push(BoxSummary {
+                label: row.first().cloned().unwrap_or_default(),
+                min: parse_finite_cell(row.get(1).map(String::as_str).unwrap_or(""), &headers[1], row_idx)?,
+                q1: parse_finite_cell(row.get(2).map(String::as_str).unwrap_or(""), &headers[2], row_idx)?,
+                median: parse_finite_cell(row.get(3).map(String::as_str).unwrap_or(""), &headers[3], row_idx)?,
+                q3: parse_finite_cell(row.get(4).map(String::as_str).unwrap_or(""), &headers[4], row_idx)?,
+                max: parse_finite_cell(row.get(5).map(String::as_str).unwrap_or(""), &headers[5], row_idx)?,
+            });
+        }
+        return Ok(ChartSpec {
+            title: title.to_string(),
+            x_label: headers[0].clone(),
+            y_label: "Value".to_string(),
+            width: 560.0,
+            height: 340.0,
+            kind: ChartKind::Box { boxes },
+        });
+    }
+    if matches!(kind_lc.as_str(), "forest" | "forest_plot") {
+        if headers.len() < 4 {
+            return Err(HeyHoError::InvalidFormat(
+                "forest CSV requires 4 columns: label,estimate,ci_low,ci_high".into(),
+            ));
+        }
+        let mut rows = Vec::with_capacity(table.rows.len());
+        for (row_idx, row) in table.rows.iter().enumerate() {
+            rows.push(ForestRow {
+                label: row.first().cloned().unwrap_or_default(),
+                estimate: parse_finite_cell(row.get(1).map(String::as_str).unwrap_or(""), &headers[1], row_idx)?,
+                ci_low: parse_finite_cell(row.get(2).map(String::as_str).unwrap_or(""), &headers[2], row_idx)?,
+                ci_high: parse_finite_cell(row.get(3).map(String::as_str).unwrap_or(""), &headers[3], row_idx)?,
+            });
+        }
+        return Ok(ChartSpec {
+            title: title.to_string(),
+            x_label: headers[1].clone(),
+            y_label: String::new(),
+            width: 560.0,
+            height: 340.0,
+            kind: ChartKind::Forest {
+                rows,
+                null_value: 1.0,
+            },
+        });
+    }
+    if kind_lc == "volcano" {
+        if headers.len() < 3 {
+            return Err(HeyHoError::InvalidFormat(
+                "volcano CSV requires 3 columns: label,log2_fc,neg_log10_p".into(),
+            ));
+        }
+        let mut points = Vec::with_capacity(table.rows.len());
+        for (row_idx, row) in table.rows.iter().enumerate() {
+            points.push(VolcanoPoint {
+                label: row.first().cloned().unwrap_or_default(),
+                log2_fc: parse_finite_cell(row.get(1).map(String::as_str).unwrap_or(""), &headers[1], row_idx)?,
+                neg_log10_p: parse_finite_cell(row.get(2).map(String::as_str).unwrap_or(""), &headers[2], row_idx)?,
+            });
+        }
+        return Ok(ChartSpec {
+            title: title.to_string(),
+            x_label: headers[1].clone(),
+            y_label: headers[2].clone(),
+            width: 560.0,
+            height: 340.0,
+            kind: ChartKind::Volcano {
+                points,
+                fc_threshold: 1.0,
+                p_threshold: 1.3,
+            },
+        });
+    }
+    if kind_lc == "heatmap" {
+        let mut row_labels = Vec::with_capacity(table.rows.len());
+        let mut values = Vec::with_capacity(table.rows.len());
+        let col_labels = headers[1..].to_vec();
+        for (row_idx, row) in table.rows.iter().enumerate() {
+            row_labels.push(row.first().cloned().unwrap_or_default());
+            let mut vals = Vec::with_capacity(col_labels.len());
+            for c in 1..headers.len() {
+                vals.push(parse_finite_cell(
+                    row.get(c).map(String::as_str).unwrap_or(""),
+                    &headers[c],
+                    row_idx,
+                )?);
+            }
+            values.push(vals);
+        }
+        return Ok(ChartSpec {
+            title: title.to_string(),
+            x_label: String::new(),
+            y_label: String::new(),
+            width: 560.0,
+            height: 340.0,
+            kind: ChartKind::Heatmap {
+                row_labels,
+                col_labels,
+                values,
+            },
+        });
+    }
+    if kind_lc == "gantt" {
+        if headers.len() < 3 {
+            return Err(HeyHoError::InvalidFormat(
+                "gantt CSV requires 3 columns: label,start,end".into(),
+            ));
+        }
+        let mut tasks = Vec::with_capacity(table.rows.len());
+        for (row_idx, row) in table.rows.iter().enumerate() {
+            tasks.push(GanttTask {
+                label: row.first().cloned().unwrap_or_default(),
+                start: parse_finite_cell(row.get(1).map(String::as_str).unwrap_or(""), &headers[1], row_idx)?,
+                end: parse_finite_cell(row.get(2).map(String::as_str).unwrap_or(""), &headers[2], row_idx)?,
+            });
+        }
+        return Ok(ChartSpec {
+            title: title.to_string(),
+            x_label: "Timeline".to_string(),
+            y_label: String::new(),
+            width: 560.0,
+            height: 340.0,
+            kind: ChartKind::Gantt { tasks },
+        });
+    }
     if matches!(kind_lc.as_str(), "roc" | "rocpr" | "pr") {
         let is_pr = kind_lc == "pr";
         // Determine whether col 0 is numeric X (FPR/Recall) or a non-numeric label with X in col 1.
@@ -278,6 +1051,8 @@ pub fn chart_from_csv(csv: &str, kind: &str, title: &str) -> Result<ChartSpec> {
                     &headers[y_col],
                     row_idx,
                 )?;
+                // Hard empirical integrity guard: ROC/PR coordinates must lie in `[0, 1]` and
+                // originate strictly from finite caller data (never fabricated or extrapolated).
                 if !(0.0..=1.0).contains(&x_val) || !(0.0..=1.0).contains(&y_val) {
                     return Err(HeyHoError::InvalidFormat(format!(
                         "ROC/PR coordinates ({x_val}, {y_val}) at row {} must lie within [0, 1]",
@@ -363,6 +1138,7 @@ pub fn chart_from_csv(csv: &str, kind: &str, title: &str) -> Result<ChartSpec> {
     let chart_kind = match kind_lc.as_str() {
         "line" => ChartKind::Line { series },
         "scatter" => ChartKind::Scatter { series },
+        "stacked_bar" | "stackedbar" => ChartKind::StackedBar { categories, series },
         _ => ChartKind::Bar { categories, series },
     };
 
@@ -417,6 +1193,8 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
             };
             let span_y = (max_y - min_y).max(1e-6);
             draw_axes(&mut out, x0, y0, pw, ph, &spec.x_label, &spec.y_label, min_y, max_y);
+            // Anchor both positive and negative bars to the exact `y = 0` baseline rather
+            // than the bottom axis whenever signed series values are present.
             let zero_y = y0 + ph - ((0.0 - min_y) / span_y) * ph;
             if min_y < 0.0 {
                 out.push_str(&format!(
@@ -454,6 +1232,87 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
                     xml_escape(cat)
                 ));
                 out.push('\n');
+            }
+            if series.len() > 1 {
+                draw_series_legend(&mut out, x0 + pw, y0 + 4.0, series);
+            }
+        }
+        ChartKind::StackedBar { categories, series } => {
+            let n_cat = categories.len().max(1);
+            let mut pos_totals = vec![0.0_f64; n_cat];
+            let mut neg_totals = vec![0.0_f64; n_cat];
+            for ser in series {
+                for ci in 0..n_cat {
+                    let val = ser.y.get(ci).copied().unwrap_or(0.0);
+                    if !val.is_finite() {
+                        continue;
+                    }
+                    if val >= 0.0 {
+                        pos_totals[ci] += val;
+                    } else {
+                        neg_totals[ci] += val;
+                    }
+                }
+            }
+            let raw_min = neg_totals.iter().copied().fold(0.0_f64, f64::min);
+            let raw_max = pos_totals.iter().copied().fold(0.0_f64, f64::max);
+            let min_y = if raw_min < 0.0 { raw_min * 1.1 } else { 0.0 };
+            let max_y = if raw_max > 0.0 {
+                raw_max * 1.1
+            } else if raw_min < 0.0 {
+                0.0
+            } else {
+                1.0
+            };
+            let span_y = (max_y - min_y).max(1e-6);
+            draw_axes(&mut out, x0, y0, pw, ph, &spec.x_label, &spec.y_label, min_y, max_y);
+            let zero_y = y0 + ph - ((0.0 - min_y) / span_y) * ph;
+            if min_y < 0.0 {
+                out.push_str(&format!(
+                    r##"  <line x1="{x0:.1}" y1="{zero_y:.1}" x2="{:.1}" y2="{zero_y:.1}" stroke="#475569" stroke-width="1.2"/>"##,
+                    x0 + pw
+                ));
+                out.push('\n');
+            }
+            let group_w = pw / n_cat as f64;
+            let bar_w = (group_w * 0.62).max(4.0);
+            for (ci, cat) in categories.iter().enumerate() {
+                let bx = x0 + (ci as f64 + 0.5) * group_w - bar_w / 2.0;
+                let mut pos_acc = 0.0_f64;
+                let mut neg_acc = 0.0_f64;
+                for (si, ser) in series.iter().enumerate() {
+                    let val = ser.y.get(ci).copied().unwrap_or(0.0);
+                    if !val.is_finite() || val.abs() < 1e-12 {
+                        continue;
+                    }
+                    let (v0, v1) = if val >= 0.0 {
+                        let start = pos_acc;
+                        pos_acc += val;
+                        (start, pos_acc)
+                    } else {
+                        let start = neg_acc;
+                        neg_acc += val;
+                        (neg_acc, start)
+                    };
+                    let y_top = y0 + ph - ((v1 - min_y) / span_y) * ph;
+                    let y_bot = y0 + ph - ((v0 - min_y) / span_y) * ph;
+                    let bh = (y_bot - y_top).abs();
+                    let col = OKABE_ITO_PALETTE[si % OKABE_ITO_PALETTE.len()];
+                    out.push_str(&format!(
+                        r##"  <rect x="{bx:.1}" y="{y_top:.1}" width="{bar_w:.1}" height="{bh:.1}" fill="{col}" stroke="#ffffff" stroke-width="0.6"/>"##
+                    ));
+                    out.push('\n');
+                }
+                out.push_str(&format!(
+                    r##"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="10.5" fill="#334155">{}</text>"##,
+                    x0 + (ci as f64 + 0.5) * group_w,
+                    y0 + ph + 16.0,
+                    xml_escape(cat)
+                ));
+                out.push('\n');
+            }
+            if series.len() > 1 {
+                draw_series_legend(&mut out, x0 + pw, y0 + 4.0, series);
             }
         }
         ChartKind::Line { series } | ChartKind::Scatter { series } => {
@@ -658,6 +1517,8 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
                     .filter(|(x, y)| x.is_finite() && y.is_finite())
                     .map(|(x, y)| (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)))
                     .collect();
+                // Sort curve points monotonically by X (tie-breaking on Y) before exact
+                // trapezoidal AUC integration so unordered CSV rows never produce negative area.
                 sorted_pts.sort_by(|a, b| {
                     a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1))
                 });
@@ -782,6 +1643,25 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
     }
 
     Ok(out)
+}
+
+fn draw_series_legend(out: &mut String, right_x: f64, top_y: f64, series: &[Series]) {
+    for (si, ser) in series.iter().enumerate() {
+        let col = OKABE_ITO_PALETTE[si % OKABE_ITO_PALETTE.len()];
+        let ly = top_y + si as f64 * 15.0;
+        let rx = right_x - 10.0;
+        out.push_str(&format!(
+            r#"  <rect x="{rx:.1}" y="{ly:.1}" width="8" height="8" rx="1" fill="{col}"/>"#
+        ));
+        out.push('\n');
+        out.push_str(&format!(
+            r##"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="9.5" fill="#334155">{}</text>"##,
+            rx - 4.0,
+            ly + 7.5,
+            xml_escape(&ser.name)
+        ));
+        out.push('\n');
+    }
 }
 
 fn draw_x_axis(out: &mut String, x0: f64, y_axis: f64, pw: f64, x_label: &str, xmin: f64, xmax: f64) {
@@ -1026,5 +1906,114 @@ mod tests {
         assert!(chart_from_csv("FPR,TPR\n0.0,0.0\n", "roc", "TooFew").is_err());
         assert!(chart_from_csv("Tool,F1\nA,NA\nB,0.9\n", "bar", "BadBar").is_err());
         assert!(chart_from_csv("FPR,TPR\n0.0,1.5\n1.0,1.0\n", "roc", "OutOfBounds").is_err());
+    }
+
+    #[test]
+    fn parses_json_specs_across_all_chart_kinds_and_multipanel() {
+        let specs = [
+            r#"{"kind":"bar","title":"Bar","categories":["A","B"],"values":[0.8,0.95]}"#,
+            r#"{"kind":"grouped_bar","title":"Grouped","categories":["DEL","DUP"],"series":[{"name":"S1","y":[0.9,0.85]},{"name":"S2","y":[0.95,0.91]}]}"#,
+            r#"{"kind":"stacked_bar","title":"Stacked","categories":["C1","C2"],"series":[{"name":"TP","y":[40,55]},{"name":"FP","y":[5,3]}]}"#,
+            r#"{"kind":"line","title":"Line","series":[{"name":"F1","x":[1,2,3],"y":[0.7,0.85,0.94]}]}"#,
+            r#"{"kind":"scatter","title":"Scatter","series":[{"name":"Pts","x":[1.0,2.5,4.0],"y":[2.0,3.1,4.8]}]}"#,
+            r#"{"kind":"box","title":"Box","boxes":[{"label":"Cohort","min":0.5,"q1":0.7,"median":0.85,"q3":0.92,"max":0.98}]}"#,
+            r#"{"kind":"forest","title":"Forest","null_value":1.0,"rows":[{"label":"Study1","estimate":1.6,"ci_low":1.1,"ci_high":2.3}]}"#,
+            r#"{"kind":"volcano","title":"Volcano","points":[{"label":"G1","log2_fc":2.1,"neg_log10_p":4.5}]}"#,
+            r#"{"kind":"roc","title":"ROC","series":[{"name":"Model","x":[0.0,0.1,1.0],"y":[0.0,0.9,1.0]}]}"#,
+            r#"{"kind":"pr","title":"PR","series":[{"name":"Model","x":[0.0,0.8,1.0],"y":[1.0,0.92,0.75]}]}"#,
+            r#"{"kind":"heatmap","title":"Heat","row_labels":["R1","R2"],"col_labels":["C1","C2"],"values":[[0.1,0.9],[0.5,0.7]]}"#,
+            r#"{"kind":"gantt","title":"Gantt","tasks":[{"label":"T1","start":0,"end":4}]}"#,
+            r#"{"kind":"multipanel","title":"Figure 1","cols":2,"panels":[{"kind":"bar","title":"Left","categories":["A","B"],"values":[1,2]},{"kind":"stacked_bar","title":"Right","categories":["X","Y"],"series":[{"name":"A","y":[3,4]},{"name":"B","y":[1,2]}]}]}"#,
+        ];
+        for (i, raw) in specs.iter().enumerate() {
+            let parsed = parse_chart_spec_json(raw).unwrap_or_else(|e| panic!("spec #{i} failed: {e}"));
+            let svg = render_chart_input_spec(&parsed).unwrap_or_else(|e| panic!("render #{i} failed: {e}"));
+            validate_well_formed_xml(&svg).unwrap_or_else(|e| panic!("xml #{i} invalid: {e}"));
+        }
+        // Invalid ROC out-of-bounds must be rejected cleanly
+        assert!(parse_chart_spec_json(r#"{"kind":"roc","series":[{"name":"Bad","x":[0,1],"y":[0,1.5]}]}"#).is_err());
+    }
+
+    #[test]
+    fn rt4_charts_rejects_huge_dims_nan_inf_and_escapes_xml_injection() {
+        // 1. Huge dimensions (1e9 x 1e9 OOM bomb) rejected fail-closed
+        let huge = ChartSpec {
+            title: "Huge".into(),
+            x_label: "X".into(),
+            y_label: "Y".into(),
+            width: 1e9,
+            height: 1e9,
+            kind: ChartKind::Bar {
+                categories: vec!["A".into()],
+                series: vec![Series {
+                    name: "S".into(),
+                    x: vec![0.0],
+                    y: vec![1.0],
+                    labels: vec!["A".into()],
+                }],
+            },
+        };
+        assert!(render_chart(&huge).is_err());
+
+        // 2. NaN and Inf rejected across Box, Heatmap, Bar, Line, Forest, Volcano, Gantt
+        let nan_box = ChartSpec {
+            title: "NaN Box".into(),
+            x_label: "G".into(),
+            y_label: "V".into(),
+            width: 400.0,
+            height: 300.0,
+            kind: ChartKind::Box {
+                boxes: vec![BoxSummary {
+                    label: "A".into(),
+                    min: f64::NAN,
+                    q1: 0.5,
+                    median: 0.7,
+                    q3: 0.8,
+                    max: f64::INFINITY,
+                }],
+            },
+        };
+        assert!(render_chart(&nan_box).is_err());
+
+        let inf_heat = ChartSpec {
+            title: "Inf Heat".into(),
+            x_label: "X".into(),
+            y_label: "Y".into(),
+            width: 400.0,
+            height: 300.0,
+            kind: ChartKind::Heatmap {
+                row_labels: vec!["R1".into()],
+                col_labels: vec!["C1".into()],
+                values: vec![vec![f64::NEG_INFINITY]],
+            },
+        };
+        assert!(render_chart(&inf_heat).is_err());
+
+        assert!(chart_from_csv("A,B\nX,NaN\n", "bar", "T").is_err());
+        assert!(chart_from_csv("A,B\nX,inf\n", "bar", "T").is_err());
+
+        // 3. XML / SVG XSS injection in title, axes, categories, and series names is strictly escaped
+        let xss = r##"</text><script>alert(1)</script><img src="x" onerror="alert(2)"/>"##;
+        let xss_spec = ChartSpec {
+            title: xss.into(),
+            x_label: xss.into(),
+            y_label: xss.into(),
+            width: 480.0,
+            height: 320.0,
+            kind: ChartKind::Bar {
+                categories: vec![xss.into()],
+                series: vec![Series {
+                    name: xss.into(),
+                    x: vec![0.0],
+                    y: vec![0.92],
+                    labels: vec![xss.into()],
+                }],
+            },
+        };
+        let svg = render_chart(&xss_spec).unwrap();
+        validate_well_formed_xml(&svg).unwrap();
+        assert!(!svg.contains("<script>"));
+        assert!(!svg.contains("<img "));
+        assert!(svg.contains("&lt;script&gt;"));
     }
 }

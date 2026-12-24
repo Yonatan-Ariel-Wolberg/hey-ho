@@ -1,15 +1,22 @@
-#![forbid(unsafe_code)]
-//! **FractalPlan**, **ArcBoard**, and **ProsePulse** — Narrative design, multi-track plotting,
-//! and offline quantitative readability & pacing analytics in 100% pure Rust `std`.
+//! **`FractalPlan`, `ArcBoard` & `ProsePulse`** — Narrative Design, Multi-Track Plotting & Readability Telemetry.
 //!
-//! - **FractalPlan** ([`SnowflakeProject`]): 10-step iterative narrative design wizard with JSON
-//!   persistence and direct compilation to Markdown or a [`BinderProject`].
-//! - **ArcBoard** ([`ArcTimeline`]): Multi-track swimlane plot timeline with act markers,
-//!   reordering, narrative continuity checks, and standalone SVG export.
-//! - **ProsePulse** ([`analyze_prose_pulse`]): Six psychometric readability indices (Flesch Reading
-//!   Ease, Flesch-Kincaid Grade, Gunning Fog, SMOG, Coleman-Liau, ARI), sentence burstiness,
-//!   passive-voice & nominalisation density, repeated n-grams, chapter pacing curves, and a
-//!   calendar-accurate writing-streak tracker.
+//! - **Crate / Layer:** `heyho-core` (Narrative Architecture & Quantitative Stylometrics Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Module-level `#![forbid(unsafe_code)]`; guards all
+//!   readability/pacing formulas against `0/0` `NaN`/`Inf` collapses on empty prose, escapes and
+//!   validates every emitted SVG via `xml_escape` + `validate_well_formed_xml`, and refuses to
+//!   overwrite existing `project.json` files during binder compilation.
+//! - **Key Public APIs:** `FractalPlan` (`SnowflakeProject`), `ArcBoard` (`ArcTimeline`),
+//!   `ProsePulse` (`ProsePulseReport`), `SnowflakeCharacter`, `SnowflakeCharacterBible`,
+//!   `SnowflakeSceneRow`, `PlotTrack`, `ActMarker`, `BeatCard`, `WritingStreakTracker`,
+//!   `analyze_prose_pulse`, `analyze_chapters_pulse`, `count_syllables`, `render_arcboard_svg`.
+//!
+//! Implements the 10-step `FractalPlan` narrative wizard, `ArcBoard` swimlane timelines with
+//! continuity auditing and SVG export, and `ProsePulse` six-index readability, Goh-Barabasi
+//! burstiness, passive/nominalisation density, chapter pacing, and writing-streak tracking.
+
+#![forbid(unsafe_code)]
 
 use crate::binder::{BinderProject, BinderSection};
 use crate::error::{HeyHoError, Result};
@@ -1357,6 +1364,8 @@ fn compute_sentence_stats(lengths: &[usize]) -> (f64, f64, f64, f64, SentenceLen
         .sum::<f64>()
         / n;
     let std_dev = variance.sqrt();
+    // Goh-Barabasi burstiness parameter `B = (sigma - mu) / (sigma + mu) in [-1, 1]`:
+    // values near -1 indicate uniform/monotonous cadence, 0 Poisson-like, >0 bursty variety.
     let burstiness = if std_dev + mean > 0.0 {
         (std_dev - mean) / (std_dev + mean)
     } else {

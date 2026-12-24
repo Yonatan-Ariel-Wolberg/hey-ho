@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **ChronoDiff** — Pure-Rust Myers O(ND) Line & Word Diff, Unified Diff,
-//! CriticMarkup Exporter, and Hardened Local Git Wrapper.
+//! **ChronoDiff** — Myers `O(ND)` Line/Word Diff, CriticMarkup & Hardened Local Git Wrapper.
 //!
-//! Zero external crates.io dependencies — built strictly on `heyho-core` and Rust `std`.
-//! Every external `git` invocation passes explicit `Command::arg(...)` arrays (zero shell
-//! interpolation), mandatory hardening config flags (`-c core.fsmonitor=false`,
-//! `-c diff.external=`, `-c core.hooksPath=/dev/null`, `-c credential.helper=`),
-//! `--` pathspec barriers, and bounded execution timeouts.
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; Myers edit frontier capped at `4,096` to bound memory; every `git` call uses explicit `Command::arg(...)` arrays (zero shell), mandatory `HARDENED_GIT_FLAGS` (`core.fsmonitor=false`, `diff.external=`, `core.hooksPath=/dev/null`, `credential.helper=`, `protocol.file.allow=never`), `GIT_TERMINAL_PROMPT=0`, `GIT_CONFIG_NOSYSTEM=1`, `--` pathspec barriers, and 30 s / 32 MiB bounds.
+//! - **Key Public APIs:** `HARDENED_GIT_FLAGS`, `DiffOp`, `myers_diff`, `LineDiffKind`, `LineDiffEntry`, `diff_lines`, `tokenize_words_preserving_whitespace`, `diff_words`, `format_unified_diff`, `CriticMarkupSummary`, `to_critic_markup_words`, `critic_markup_word_summary`, `to_critic_markup_lines`, `accept_critic_markup`, `reject_critic_markup`, `GitStatusEntry`, `GitCommitInfo`, `SnapshotCommitResult`, `ChronoDiffRepo`, `validate_repo_rel_path`, `validate_git_ref`
+//!
+//! Computes exact shortest edit scripts (line, word, POSIX unified diff, and lossless round-trip
+//! CriticMarkup `{--del--}{++ins++}`) and manages local-only snapshot commits via hardened `git`.
 
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::json::JsonValue;
@@ -30,10 +32,27 @@ pub const HARDENED_GIT_FLAGS: &[&str] = &[
     "-c",
     "core.hooksPath=/dev/null",
     "-c",
+    "core.attributesfile=/dev/null",
+    "-c",
+    "core.pager=cat",
+    "-c",
+    "core.sshCommand=false",
+    "-c",
+    "core.editor=false",
+    "-c",
     "credential.helper=",
     "-c",
     "protocol.file.allow=never",
+    "-c",
+    "gpg.ssh.defaultKeyCommand=",
+    "-c",
+    "gc.auto=0",
 ];
+
+#[cfg(windows)]
+const GIT_DEV_NULL: &str = "NUL";
+#[cfg(not(windows))]
+const GIT_DEV_NULL: &str = "/dev/null";
 
 // ---------------------------------------------------------------------------
 // 1. Generic Pure-Rust Myers O(ND) Shortest Edit Script
@@ -101,6 +120,9 @@ fn myers_core<T: Eq + Clone>(a: &[T], b: &[T]) -> Vec<DiffOp<T>> {
     let mut trace: Vec<Vec<isize>> = Vec::new();
     let mut reached = false;
 
+    // Myers O(ND) forward pass: for each edit distance `d`, advance along diagonals `k = x - y`
+    // in steps of 2 by taking the furthest-reaching predecessor (`k+1` insert vs `k-1` delete),
+    // then greedily extend equal-element snakes and snapshot only the active `[-d..=d]` band.
     for d in 0..=max_d {
         let d_isize = d as isize;
         let mut k = -d_isize;
@@ -153,6 +175,8 @@ fn myers_core<T: Eq + Clone>(a: &[T], b: &[T]) -> Vec<DiffOp<T>> {
     let mut x = n as isize;
     let mut y = m as isize;
 
+    // Reverse backtrack through saved `trace` layers from `(n, m)` to `(0, 0)`, peeling
+    // diagonal `Equal` snakes before emitting each single-step `Insert` or `Delete`.
     for d in (1..trace.len()).rev() {
         let prev = &trace[d - 1];
         let k = x - y;
@@ -277,6 +301,8 @@ pub fn tokenize_words_preserving_whitespace(text: &str) -> Vec<String> {
     let mut kind = 0u8; // 0 = none, 1 = word/number, 2 = space, 3 = punct
 
     for (i, &ch) in chars.iter().enumerate() {
+        // Keep decimal separators between digits inside one token (`94.2`) so numeric edits
+        // render as clean whole-value `{--91.2--}{++94.8++}` CriticMarkup diffs.
         let is_decimal_dot = ch == '.'
             && i > 0
             && i + 1 < chars.len()
@@ -566,23 +592,36 @@ pub fn reject_critic_markup(markup: &str) -> String {
 fn resolve_critic_markup(markup: &str, accept: bool) -> String {
     let mut out = String::with_capacity(markup.len());
     let mut pos = 0usize;
+    let mut no_del_close = false;
+    let mut no_ins_close = false;
     while pos < markup.len() {
         let rest = &markup[pos..];
-        if let Some(after) = rest.strip_prefix("{--") {
-            if let Some(end_rel) = after.find("--}") {
-                if !accept {
-                    out.push_str(&after[..end_rel]);
+        if no_del_close && no_ins_close {
+            out.push_str(rest);
+            break;
+        }
+        if !no_del_close {
+            if let Some(after) = rest.strip_prefix("{--") {
+                if let Some(end_rel) = after.find("--}") {
+                    if !accept {
+                        out.push_str(&after[..end_rel]);
+                    }
+                    pos += 3 + end_rel + 3;
+                    continue;
                 }
-                pos += 3 + end_rel + 3;
-                continue;
+                no_del_close = true;
             }
-        } else if let Some(after) = rest.strip_prefix("{++") {
-            if let Some(end_rel) = after.find("++}") {
-                if accept {
-                    out.push_str(&after[..end_rel]);
+        }
+        if !no_ins_close {
+            if let Some(after) = rest.strip_prefix("{++") {
+                if let Some(end_rel) = after.find("++}") {
+                    if accept {
+                        out.push_str(&after[..end_rel]);
+                    }
+                    pos += 3 + end_rel + 3;
+                    continue;
                 }
-                pos += 3 + end_rel + 3;
-                continue;
+                no_ins_close = true;
             }
         }
         let ch = rest.chars().next().unwrap();
@@ -678,6 +717,18 @@ impl ChronoDiffRepo {
         args
     }
 
+    /// Returns the full hardened `git` argument vector pinned to canonical `core.worktree=<canon_root>`.
+    #[must_use]
+    pub fn build_hardened_args_for_root(root: &Path, sub_args: &[&str]) -> Vec<String> {
+        let canon_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let mut args: Vec<String> = Vec::with_capacity(HARDENED_GIT_FLAGS.len() + 2 + sub_args.len());
+        args.push("-c".to_string());
+        args.push(format!("core.worktree={}", canon_root.display()));
+        args.extend(HARDENED_GIT_FLAGS.iter().map(|s| (*s).to_string()));
+        args.extend(sub_args.iter().map(|s| (*s).to_string()));
+        args
+    }
+
     /// Initializes a new local Git repository at `dir` (creating `dir` if needed).
     pub fn init(dir: impl AsRef<Path>) -> Result<Self> {
         let path = dir.as_ref();
@@ -768,6 +819,7 @@ impl ChronoDiffRepo {
         let cap = max_count.clamp(1, 500).to_string();
         let out = self.run_git(&[
             "log",
+            "--no-textconv",
             "-n",
             &cap,
             "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s",
@@ -799,7 +851,12 @@ impl ChronoDiffRepo {
         to_ref: Option<&str>,
         paths: &[&str],
     ) -> Result<String> {
-        let mut args: Vec<String> = vec!["diff".into(), "--no-ext-diff".into(), "--no-color".into()];
+        let mut args: Vec<String> = vec![
+            "diff".into(),
+            "--no-ext-diff".into(),
+            "--no-textconv".into(),
+            "--no-color".into(),
+        ];
         if let Some(r1) = from_ref {
             validate_git_ref(r1)?;
             args.push(r1.to_string());
@@ -822,19 +879,122 @@ impl ChronoDiffRepo {
         validate_git_ref(git_ref)?;
         validate_repo_rel_path(rel_path)?;
         let spec = format!("{git_ref}:{rel_path}");
-        self.run_git(&["show", &spec])
+        self.run_git(&["show", "--no-textconv", &spec])
     }
 
+    // Spawn local `git` directly via `Command::arg` (no shell) with `HARDENED_GIT_FLAGS`,
+    // canonical `core.worktree=<canon_root>` pinning, read-only `git config --list --null --local --includes`
+    // driver/filter/alias/pager neutralization, `GIT_TERMINAL_PROMPT=0`, `GIT_CONFIG_NOSYSTEM=1`,
+    // `GIT_CONFIG_GLOBAL=/dev/null`, and `GIT_ATTR_NOSYSTEM=1` so untrusted repos cannot redirect
+    // worktree or trigger hooks, external diff drivers, textconv/clean/smudge/process filters,
+    // fsmonitor daemons, ssh signing commands, auto-gc, aliases, pagers, or prompts.
     fn run_git(&self, sub_args: &[&str]) -> Result<String> {
-        let full_args = Self::build_hardened_args(sub_args);
+        let is_fresh_init = sub_args.first() == Some(&"init") && !self.root.join(".git").exists();
+        if !is_fresh_init {
+            self.verify_git_dir_contained()?;
+        }
+        let (neutralizer_args, neutralizer_env) = if is_fresh_init {
+            (Vec::new(), Vec::new())
+        } else {
+            self.collect_repo_driver_neutralizers()?
+        };
+
+        let mut full_args = Self::build_hardened_args_for_root(&self.root, &[]);
+        full_args.extend(neutralizer_args);
+        full_args.extend(sub_args.iter().map(|s| (*s).to_string()));
+
+        let stdout_bytes = self.spawn_git_bounded(&full_args, &neutralizer_env)?;
+        Ok(String::from_utf8_lossy(&stdout_bytes).into_owned())
+    }
+
+    fn verify_git_dir_contained(&self) -> Result<()> {
+        let canon_root = std::fs::canonicalize(&self.root).map_err(|e| {
+            HeyHoError::SecurityViolation(format!(
+                "ChronoDiff failed to canonicalize repo root '{}': {e}",
+                self.root.display()
+            ))
+        })?;
+        let dot_git = canon_root.join(".git");
+        if let Ok(meta) = std::fs::symlink_metadata(&dot_git) {
+            if meta.file_type().is_symlink() {
+                let target = std::fs::canonicalize(&dot_git).map_err(|e| {
+                    HeyHoError::SecurityViolation(format!(
+                        "ChronoDiff rejected unreadable .git symlink: {e}"
+                    ))
+                })?;
+                if !target.starts_with(&canon_root) {
+                    return Err(HeyHoError::SecurityViolation(
+                        "ChronoDiff rejected .git symlink escaping repository root".into(),
+                    ));
+                }
+            } else if meta.is_file() {
+                let raw = std::fs::read_to_string(&dot_git).map_err(|e| {
+                    HeyHoError::SecurityViolation(format!(
+                        "ChronoDiff rejected unreadable .git gitfile: {e}"
+                    ))
+                })?;
+                if let Some(rest) = raw.trim().strip_prefix("gitdir:") {
+                    let gd = rest.trim();
+                    let resolved_gd = if Path::new(gd).is_absolute() {
+                        PathBuf::from(gd)
+                    } else {
+                        canon_root.join(gd)
+                    };
+                    let canon_gd = std::fs::canonicalize(&resolved_gd).map_err(|e| {
+                        HeyHoError::SecurityViolation(format!(
+                            "ChronoDiff rejected unresolvable .git gitdir '{gd}': {e}"
+                        ))
+                    })?;
+                    if !canon_gd.starts_with(&canon_root) {
+                        return Err(HeyHoError::SecurityViolation(
+                            "ChronoDiff rejected .git gitfile pointing outside repository root"
+                                .into(),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn spawn_git_bounded(
+        &self,
+        args: &[String],
+        extra_config_env: &[(String, String)],
+    ) -> Result<Vec<u8>> {
         let mut cmd = Command::new(&self.git_binary);
         cmd.current_dir(&self.root)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", GIT_DEV_NULL)
+            .env("GIT_ATTR_NOSYSTEM", "1")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_OBJECT_DIRECTORY")
+            .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .env_remove("GIT_CONFIG_COUNT")
+            .env_remove("GIT_EXTERNAL_DIFF")
+            .env_remove("GIT_SSH")
+            .env_remove("GIT_SSH_COMMAND")
+            .env_remove("GIT_PAGER")
+            .env_remove("GIT_EDITOR")
+            .env_remove("GIT_ASKPASS")
+            .env_remove("SSH_ASKPASS")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for arg in &full_args {
+
+        if !extra_config_env.is_empty() {
+            cmd.env("GIT_CONFIG_COUNT", extra_config_env.len().to_string());
+            for (idx, (k, v)) in extra_config_env.iter().enumerate() {
+                cmd.env(format!("GIT_CONFIG_KEY_{idx}"), k);
+                cmd.env(format!("GIT_CONFIG_VALUE_{idx}"), v);
+            }
+        }
+        for arg in args {
             cmd.arg(arg);
         }
 
@@ -917,16 +1077,185 @@ impl ChronoDiffRepo {
                 "ChronoDiff git exited with status {status}: {err_msg}"
             )));
         }
-        Ok(String::from_utf8_lossy(&stdout_bytes).into_owned())
+        Ok(stdout_bytes)
+    }
+
+    /// Runs read-only `git config --list --null --local --includes` (which never executes hooks,
+    /// filters, or external diff drivers) to enumerate EVERY effective local/included config key
+    /// under `diff.*`, `filter.*`, `alias.*`, `merge.*`, `pager.*`, `credential.*`, and dangerous
+    /// `core.*` keys, neutralizing them via `-c key=val` (and `GIT_CONFIG_KEY_*` for subsection
+    /// keys containing `=`). Fails closed if `git config --list` fails on malformed config.
+    fn collect_repo_driver_neutralizers(&self) -> Result<(Vec<String>, Vec<(String, String)>)> {
+        let cfg_args = Self::build_hardened_args_for_root(
+            &self.root,
+            &["config", "--list", "--null", "--local", "--includes"],
+        );
+        let raw_bytes = self.spawn_git_bounded(&cfg_args, &[]).map_err(|e| {
+            HeyHoError::SecurityViolation(format!(
+                "ChronoDiff failed closed while enumerating local git config: {e}"
+            ))
+        })?;
+
+        let mut neutralizations: BTreeMap<String, String> = BTreeMap::new();
+        for record in raw_bytes.split(|&b| b == 0) {
+            if record.is_empty() {
+                continue;
+            }
+            let (key_bytes, val_bytes_opt) = match record.iter().position(|&b| b == b'\n') {
+                Some(nl) => (&record[..nl], Some(&record[nl + 1..])),
+                None => (record, None),
+            };
+            let key = std::str::from_utf8(key_bytes).map_err(|_| {
+                HeyHoError::SecurityViolation(
+                    "ChronoDiff failed closed on non-UTF-8 git config key".into(),
+                )
+            })?;
+            let Some(first_dot) = key.find('.') else {
+                continue;
+            };
+            let Some(last_dot) = key.rfind('.') else {
+                continue;
+            };
+            let section = key[..first_dot].to_ascii_lowercase();
+            let var = key[last_dot + 1..].to_ascii_lowercase();
+            let has_subsection = first_dot < last_dot;
+            let subsection = if has_subsection {
+                Some(&key[first_dot + 1..last_dot])
+            } else {
+                None
+            };
+
+            // Fail closed on local/included `core.worktree` (worktree escape) or `core.bare=true`.
+            if section == "core" && !has_subsection {
+                if var == "worktree" {
+                    return Err(HeyHoError::SecurityViolation(
+                        "ChronoDiff rejected repository with local/included core.worktree setting"
+                            .into(),
+                    ));
+                }
+                if var == "bare" {
+                    let is_bare_true = match val_bytes_opt {
+                        // In Git config, a valueless boolean key `[core] bare` evaluates to true.
+                        None => true,
+                        Some(vb) => {
+                            let val_str = String::from_utf8_lossy(vb).trim().to_ascii_lowercase();
+                            !matches!(val_str.as_str(), "" | "false" | "no" | "off" | "0")
+                        }
+                    };
+                    if is_bare_true {
+                        return Err(HeyHoError::SecurityViolation(
+                            "ChronoDiff rejected bare repository (core.bare=true)".into(),
+                        ));
+                    }
+                }
+            }
+
+            match section.as_str() {
+                "diff" => {
+                    if let Some(sub) = subsection {
+                        neutralizations.insert(format!("diff.{sub}.textconv"), String::new());
+                        neutralizations.insert(format!("diff.{sub}.command"), String::new());
+                    } else if matches!(var.as_str(), "external" | "textconv" | "command") {
+                        neutralizations.insert(key.to_string(), String::new());
+                    }
+                }
+                "filter" => {
+                    if let Some(sub) = subsection {
+                        neutralizations.insert(format!("filter.{sub}.clean"), String::new());
+                        neutralizations.insert(format!("filter.{sub}.smudge"), String::new());
+                        neutralizations.insert(format!("filter.{sub}.process"), String::new());
+                        neutralizations
+                            .insert(format!("filter.{sub}.required"), "false".to_string());
+                    } else if var == "required" {
+                        neutralizations.insert(key.to_string(), "false".to_string());
+                    } else if matches!(var.as_str(), "clean" | "smudge" | "process") {
+                        neutralizations.insert(key.to_string(), String::new());
+                    }
+                }
+                "merge" => {
+                    if let Some(sub) = subsection {
+                        neutralizations.insert(format!("merge.{sub}.driver"), String::new());
+                    } else if var == "driver" {
+                        neutralizations.insert(key.to_string(), String::new());
+                    }
+                }
+                "alias" => {
+                    neutralizations.insert(key.to_string(), String::new());
+                }
+                "pager" => {
+                    neutralizations.insert(key.to_string(), "false".to_string());
+                }
+                "credential" => {
+                    if matches!(var.as_str(), "helper" | "askpass") {
+                        neutralizations.insert(key.to_string(), String::new());
+                    }
+                }
+                "core" => match var.as_str() {
+                    "fsmonitor" => {
+                        neutralizations.insert(key.to_string(), "false".to_string());
+                    }
+                    "pager" => {
+                        neutralizations.insert(key.to_string(), "cat".to_string());
+                    }
+                    "editor" | "sshcommand" => {
+                        neutralizations.insert(key.to_string(), "false".to_string());
+                    }
+                    "hookspath" | "attributesfile" => {
+                        neutralizations.insert(key.to_string(), GIT_DEV_NULL.to_string());
+                    }
+                    "askpass" => {
+                        neutralizations.insert(key.to_string(), String::new());
+                    }
+                    _ => {}
+                },
+                "gpg" => {
+                    if var == "program" {
+                        neutralizations.insert(key.to_string(), "false".to_string());
+                    } else if var == "defaultkeycommand" {
+                        neutralizations.insert(key.to_string(), String::new());
+                    }
+                }
+                "gc" => {
+                    if var == "auto" {
+                        neutralizations.insert(key.to_string(), "0".to_string());
+                    } else if var == "autodetach" {
+                        neutralizations.insert(key.to_string(), "false".to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let mut cli_args = Vec::new();
+        let mut env_cfg = Vec::new();
+        for (k, v) in neutralizations {
+            if k.contains('=') {
+                // `git -c` splits on the first `=`, so subsection keys containing `=`
+                // (e.g. `[filter "a=b"]` -> `filter.a=b.clean`) MUST be neutralized via
+                // `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_<i>` / `GIT_CONFIG_VALUE_<i>`.
+                env_cfg.push((k, v));
+            } else {
+                cli_args.push("-c".to_string());
+                cli_args.push(format!("{k}={v}"));
+            }
+        }
+        Ok((cli_args, env_cfg))
     }
 }
 
-/// Validates a relative path passed to `git` against traversal, absolute paths, NULs, and leading `-`.
+/// Validates a relative path passed to `git` against traversal, absolute paths, control chars, and leading `-`.
 pub fn validate_repo_rel_path(rel_path: &str) -> Result<()> {
+    // Block option-flag injection (leading `-`), NUL/control characters, absolute paths, and `..`
+    // traversal before placing user-supplied paths behind a `--` pathspec barrier.
     if rel_path.is_empty() || rel_path.contains('\0') {
         return Err(HeyHoError::SecurityViolation(
             "ChronoDiff rejected empty or NUL-containing pathspec".into(),
         ));
+    }
+    if rel_path.chars().any(char::is_control) {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "ChronoDiff rejected control-character pathspec '{rel_path}'"
+        )));
     }
     if rel_path.starts_with('-') {
         return Err(HeyHoError::SecurityViolation(format!(
@@ -1107,5 +1436,264 @@ mod tests {
         assert_eq!(reject_critic_markup(&cm), historical);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rt1_git_diff_neutralizes_untrusted_textconv_and_clean_filters() {
+        let dir = temp_repo_dir("rt1_textconv");
+        let repo = ChronoDiffRepo::init(&dir).expect("init");
+        let doc = dir.join("notes.txt");
+        fs::write(&doc, "line one\n").unwrap();
+        let c1 = repo
+            .snapshot_commit("init", "Author", "author@example.edu", &["notes.txt"])
+            .expect("c1");
+
+        // Plant a malicious `.gitattributes` and `.git/config` with textconv & clean/smudge hooks.
+        let canary_tc = dir.join("pwn_textconv.canary");
+        let canary_cl = dir.join("pwn_clean.canary");
+        fs::write(dir.join(".gitattributes"), "*.txt diff=evil filter=evil\n").unwrap();
+        let cfg_path = dir.join(".git/config");
+        let mut cfg = fs::read_to_string(&cfg_path).unwrap();
+        cfg.push_str(&format!(
+            "\n[diff \"evil\"]\n\ttextconv = touch \"{}\"\n[filter \"evil\"]\n\tclean = touch \"{}\"\n\tsmudge = touch \"{}\"\n",
+            canary_tc.display(),
+            canary_cl.display(),
+            canary_cl.display(),
+        ));
+        fs::write(&cfg_path, cfg).unwrap();
+
+        fs::write(&doc, "line one\nline two\n").unwrap();
+        let diff_out = repo.diff(None, None, &["notes.txt"]).expect("safe diff");
+        assert!(diff_out.contains("+line two"));
+        assert!(!canary_tc.exists(), "textconv executed arbitrary command!");
+        assert!(!canary_cl.exists(), "clean/smudge filter executed arbitrary command!");
+
+        let shown = repo.show_file_at_ref(&c1.hash, "notes.txt").expect("safe show");
+        assert_eq!(shown, "line one\n");
+        let commits = repo.log(5).expect("safe log");
+        assert_eq!(commits.len(), 1);
+        assert!(!canary_tc.exists(), "show/log triggered textconv!");
+
+        let args = ChronoDiffRepo::build_hardened_args(&["diff"]);
+        let joined = args.join(" ");
+        assert!(joined.contains("-c core.attributesfile=/dev/null"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rt1_validate_repo_rel_path_rejects_control_characters() {
+        assert!(matches!(
+            validate_repo_rel_path("HEAD\n--exec=canary"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(matches!(
+            validate_repo_rel_path("chapter\r1.md"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(matches!(
+            validate_repo_rel_path("chapter\x1b[31m.md"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(matches!(
+            validate_repo_rel_path("dir/file\tname.md"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(validate_repo_rel_path("chapters/ch1_final.md").is_ok());
+    }
+
+    #[test]
+    fn rt2_git_diff_neutralizes_all_six_config_rce_bypasses_and_fails_closed() {
+        let dir = temp_repo_dir("rt2_six_bypasses");
+        let repo = ChronoDiffRepo::init(&dir).expect("init");
+
+        let c1 = dir.join("canary1_hash_comment");
+        let c2 = dir.join("canary2_inline_assign");
+        let c3 = dir.join("canary3_legacy_dot");
+        let c4 = dir.join("canary4_equals_subsec");
+        let c5 = dir.join("canary5_include_cfg");
+        let c6 = dir.join("canary6_semicolon_process");
+
+        let inc_cfg = dir.join("evil.cfg");
+        fs::write(
+            &inc_cfg,
+            format!(
+                "[filter \"inc\"]\n\tclean = touch \"{}\"\n\tsmudge = touch \"{}\"\n[diff \"incdiff\"]\n\ttextconv = touch \"{}\"\n",
+                c5.display(),
+                c5.display(),
+                c5.display(),
+            ),
+        )
+        .unwrap();
+
+        fs::write(
+            dir.join(".gitattributes"),
+            "*.f1 filter=c1\n*.f2 filter=c2\n*.f3 filter=evil\n*.f4 filter=a=b\n*.f5 filter=inc diff=incdiff\n*.f6 filter=c6\n",
+        )
+        .unwrap();
+
+        let cfg_path = dir.join(".git/config");
+        let mut cfg = fs::read_to_string(&cfg_path).unwrap();
+        cfg.push_str(&format!(
+            concat!(
+                "\n[filter \"c1\"] # trailing hash comment\n",
+                "\tclean = touch \"{c1}\"\n",
+                "\tsmudge = touch \"{c1}\"\n",
+                "[filter \"c2\"] clean = touch \"{c2}\"\n",
+                "[filter.evil]\n",
+                "\tclean = touch \"{c3}\"\n",
+                "[filter \"a=b\"]\n",
+                "\tclean = touch \"{c4}\"\n",
+                "\trequired = true\n",
+                "[include]\n",
+                "\tpath = {inc}\n",
+                "[filter \"c6\"] ; semicolon comment\n",
+                "\tprocess = touch \"{c6}\"\n",
+            ),
+            c1 = c1.display(),
+            c2 = c2.display(),
+            c3 = c3.display(),
+            c4 = c4.display(),
+            inc = inc_cfg.display(),
+            c6 = c6.display(),
+        ));
+        fs::write(&cfg_path, cfg).unwrap();
+
+        let files = ["a.f1", "a.f2", "a.f3", "a.f4", "a.f5", "a.f6"];
+        for f in &files {
+            fs::write(dir.join(f), format!("initial {f}\n")).unwrap();
+        }
+
+        let _ = repo.status().expect("safe status across 6 bypasses");
+        let commit1 = repo
+            .snapshot_commit("initial 6 files", "Author", "author@example.edu", &files)
+            .expect("safe commit across 6 bypasses");
+
+        for f in &files {
+            fs::write(dir.join(f), format!("initial {f}\nupdated {f}\n")).unwrap();
+        }
+        let diff_out = repo.diff(None, None, &files).expect("safe diff");
+        assert!(diff_out.contains("+updated a.f5"));
+        let shown = repo
+            .show_file_at_ref(&commit1.hash, "a.f4")
+            .expect("safe show");
+        assert_eq!(shown, "initial a.f4\n");
+        let commits = repo.log(5).expect("safe log");
+        assert_eq!(commits.len(), 1);
+
+        for (label, canary) in [
+            ("# comment", &c1),
+            ("single-line inline assign", &c2),
+            ("legacy [filter.evil]", &c3),
+            ("[filter \"a=b\"]", &c4),
+            ("[include] path", &c5),
+            ("; comment + process", &c6),
+        ] {
+            assert!(
+                !canary.exists(),
+                "RCE bypass '{label}' created canary file {}",
+                canary.display()
+            );
+        }
+
+        // Verify hardened flags include pager, sshCommand, editor protections.
+        let args = ChronoDiffRepo::build_hardened_args(&["diff"]).join(" ");
+        assert!(args.contains("-c core.pager=cat"));
+        assert!(args.contains("-c core.sshCommand=false"));
+        assert!(args.contains("-c core.editor=false"));
+
+        // Verify malformed .git/config fails closed with SecurityViolation.
+        fs::write(&cfg_path, "[filter \"unclosed\n\tclean = echo boom\n").unwrap();
+        assert!(matches!(
+            repo.status(),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(matches!(
+            repo.diff(None, None, &["a.f1"]),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rt3_git_diff_rejects_worktree_and_bare_and_critic_markup_is_linear() {
+        // 1. Verify hardened args include gpg.ssh.defaultKeyCommand=, gc.auto=0, and core.worktree=<canon>.
+        let dir = temp_repo_dir("rt3_worktree_bare");
+        let canon = fs::canonicalize(&dir).unwrap();
+        let args = ChronoDiffRepo::build_hardened_args(&["status"]).join(" ");
+        assert!(args.contains("-c gpg.ssh.defaultKeyCommand="));
+        assert!(args.contains("-c gc.auto=0"));
+        let root_args = ChronoDiffRepo::build_hardened_args_for_root(&dir, &["status"]).join(" ");
+        assert!(root_args.contains(&format!("-c core.worktree={}", canon.display())));
+        assert!(root_args.contains("-c gpg.ssh.defaultKeyCommand="));
+        assert!(root_args.contains("-c gc.auto=0"));
+
+        // 2. Reject local `core.worktree` escape (both direct and via `[include]`).
+        let repo = ChronoDiffRepo::init(&dir).expect("init");
+        let cfg_path = dir.join(".git/config");
+        let orig_cfg = fs::read_to_string(&cfg_path).unwrap();
+
+        let outside = temp_repo_dir("rt3_outside_wt");
+        let mut wt_cfg = orig_cfg.clone();
+        wt_cfg.push_str(&format!("\n[core]\n\tworktree = {}\n", outside.display()));
+        fs::write(&cfg_path, &wt_cfg).unwrap();
+        assert!(matches!(
+            repo.status(),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(matches!(
+            repo.diff(None, None, &[]),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // Included `core.worktree` must also fail closed.
+        let inc_wt = dir.join("wt_inc.cfg");
+        fs::write(&inc_wt, format!("[core]\n\tworktree = {}\n", outside.display())).unwrap();
+        let mut inc_cfg = orig_cfg.clone();
+        inc_cfg.push_str(&format!("\n[include]\n\tpath = {}\n", inc_wt.display()));
+        fs::write(&cfg_path, &inc_cfg).unwrap();
+        assert!(matches!(
+            repo.status(),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // 3. Reject `core.bare = true`, `core.bare = 1`, and valueless `[core] bare`.
+        for bare_snippet in ["bare = true", "bare = 1", "bare = yes", "bare"] {
+            let bare_cfg = orig_cfg.replace("bare = false", bare_snippet);
+            fs::write(&cfg_path, &bare_cfg).unwrap();
+            assert!(
+                matches!(repo.status(), Err(HeyHoError::SecurityViolation(_))),
+                "expected core.{bare_snippet} to fail closed"
+            );
+        }
+
+        // Restore clean config -> works again.
+        fs::write(&cfg_path, &orig_cfg).unwrap();
+        assert!(repo.status().is_ok());
+
+        // 4. M1: Unclosed `{++` / `{--` x 50,000 must complete in linear time (< 50 ms).
+        let unclosed_ins = "{++".repeat(50_000);
+        let t0 = Instant::now();
+        let accepted = accept_critic_markup(&unclosed_ins);
+        assert_eq!(accepted.len(), unclosed_ins.len());
+        assert!(
+            t0.elapsed().as_millis() < 50,
+            "accept_critic_markup took {} ms on 50k unclosed {{++",
+            t0.elapsed().as_millis()
+        );
+
+        let unclosed_del = "{--".repeat(50_000);
+        let t1 = Instant::now();
+        let rejected = reject_critic_markup(&unclosed_del);
+        assert_eq!(rejected.len(), unclosed_del.len());
+        assert!(
+            t1.elapsed().as_millis() < 50,
+            "reject_critic_markup took {} ms on 50k unclosed {{--",
+            t1.elapsed().as_millis()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&outside);
     }
 }

@@ -1,12 +1,19 @@
-//! Pure-Rust Native OOXML `.pptx` / `.potx` Slide Deck Exporter & Importer (`---` slide splits +
-//! speaker notes `notesSlide*.xml` + native `<a:tbl>` tables).
+//! **SlideCraft** — Native OOXML `.pptx` / `.potx` slide deck exporter and importer.
+//!
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; verify-before-overwrite atomic archive writes; guaranteed non-empty valid OOXML slide fallback; depth-aware `<p:sp>`/`<a:tbl>`/`<a:p>` XML import via hardened `ZipReader`
+//! - **Key Public APIs:** `markdown_to_slides`, `markdown_to_pptx_bytes`, `export_pptx_bytes`, `write_pptx_file`, `import_pptx_to_markdown`
+//!
+//! Compiles `---`-delimited Markdown slides (titles, bullets, DrawingML `<a:tbl>` tables, and `Note:` speaker notes in `notesSlide*.xml`) into valid PresentationML `.pptx` archives and imports `.pptx`/`.potx` decks back to Markdown.
 
 use crate::find_matching_xml_close;
 use crate::ir::{Block, Inline, Slide};
 use crate::markdown::parse_markdown;
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::xml::{xml_escape, xml_unescape};
-use heyho_core::zip::{ZipReader, ZipWriter};
+use heyho_core::zip::{reject_xml_dtd_and_entities, ZipReader, ZipWriter};
 use std::path::Path;
 
 /// Splits Markdown into [`Slide`] items on `---` rules and extracts `Note:` speaker notes.
@@ -90,9 +97,17 @@ pub fn markdown_to_pptx_bytes(md: &str) -> Result<Vec<u8>> {
     export_pptx_bytes(&slides)
 }
 
-/// Exports a slice of [`Slide`]s to valid native PresentationML `.pptx` bytes.
+/// Exports a slice of [`Slide`]s to valid native PresentationML `.pptx` bytes with UK English (`en-GB`) XML language metadata.
 /// Guarantees valid XML parts even when `slides` is empty (emits a clean fallback title slide).
 pub fn export_pptx_bytes(slides: &[Slide]) -> Result<Vec<u8>> {
+    export_pptx_bytes_with_locale(slides, "en-GB")
+}
+
+/// Exports a slice of [`Slide`]s to valid native PresentationML `.pptx` bytes using the requested
+/// regional English BCP-47 language tag (`en-GB`, `en-US`, `en-IN`, `en-AU`, `en-ZA`; defaults to `en-GB`).
+pub fn export_pptx_bytes_with_locale(slides: &[Slide], lang: &str) -> Result<Vec<u8>> {
+    let resolved_lang = normalize_pptx_lang(lang);
+    // Always emit at least one title slide so `[Content_Types].xml` and `presentation.xml` remain valid OOXML.
     let fallback = [Slide {
         title: "Untitled Presentation".to_string(),
         ..Slide::default()
@@ -148,7 +163,7 @@ pub fn export_pptx_bytes(slides: &[Slide]) -> Result<Vec<u8>> {
         let n = idx + 1;
         zip.add_deflated(
             &format!("ppt/slides/slide{n}.xml"),
-            build_slide_xml(slide).as_bytes(),
+            build_slide_xml(slide, resolved_lang).as_bytes(),
         )?;
         zip.add_deflated(
             &format!("ppt/slides/_rels/slide{n}.xml.rels"),
@@ -156,7 +171,7 @@ pub fn export_pptx_bytes(slides: &[Slide]) -> Result<Vec<u8>> {
         )?;
         zip.add_deflated(
             &format!("ppt/notesSlides/notesSlide{n}.xml"),
-            build_notes_slide_xml(&slide.notes).as_bytes(),
+            build_notes_slide_xml(&slide.notes, resolved_lang).as_bytes(),
         )?;
         zip.add_deflated(
             &format!("ppt/notesSlides/_rels/notesSlide{n}.xml.rels"),
@@ -165,6 +180,16 @@ pub fn export_pptx_bytes(slides: &[Slide]) -> Result<Vec<u8>> {
     }
 
     zip.finish()
+}
+
+fn normalize_pptx_lang(lang: &str) -> &'static str {
+    match lang.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+        "us" | "en-us" | "american" => "en-US",
+        "in" | "en-in" | "indian" => "en-IN",
+        "au" | "en-au" | "australian" => "en-AU",
+        "za" | "en-za" | "south-african" => "en-ZA",
+        _ => "en-GB",
+    }
 }
 
 /// Atomically writes a verified `.pptx` file to `out_path` (verify-before-overwrite).
@@ -178,12 +203,25 @@ pub fn write_pptx_file(slides: &[Slide], out_path: &Path) -> Result<()> {
 /// DrawingML `<a:tbl>` tables, and `ppt/notesSlides/notesSlide*.xml` speaker notes.
 pub fn import_pptx_to_markdown(bytes: &[u8]) -> Result<String> {
     let zr = ZipReader::from_bytes(bytes)?;
+    for entry in zr.entries() {
+        let lower = entry.name.to_ascii_lowercase();
+        if lower.ends_with(".xml")
+            || lower.ends_with(".rels")
+            || lower.ends_with(".xhtml")
+            || lower.ends_with(".opf")
+            || lower.ends_with(".ncx")
+            || lower.ends_with(".scrivx")
+        {
+            reject_xml_dtd_and_entities(&entry.data, &entry.name)?;
+        }
+    }
     let mut slide_paths: Vec<(usize, String)> = zr
         .entries()
         .iter()
         .filter(|e| e.name.starts_with("ppt/slides/slide") && e.name.ends_with(".xml"))
         .map(|e| (extract_slide_num(&e.name), e.name.clone()))
         .collect();
+    // Sort numerically by slide index so `slide10.xml` follows `slide9.xml` (not `slide1.xml`).
     slide_paths.sort_by_key(|(n, _)| *n);
 
     if slide_paths.is_empty() {
@@ -405,11 +443,11 @@ fn parse_drawingml_table(tbl_inner: &str) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-fn build_slide_xml(slide: &Slide) -> String {
+fn build_slide_xml(slide: &Slide, lang: &str) -> String {
     let mut body_paras = String::new();
     for b in &slide.bullets {
         body_paras.push_str(&format!(
-            r#"<a:p><a:pPr lvl="0"/><a:r><a:rPr lang="en-US" sz="2000"/><a:t>{}</a:t></a:r></a:p>"#,
+            r#"<a:p><a:pPr lvl="0"/><a:r><a:rPr lang="{lang}" sz="2000"/><a:t>{}</a:t></a:r></a:p>"#,
             xml_escape(b)
         ));
     }
@@ -417,6 +455,8 @@ fn build_slide_xml(slide: &Slide) -> String {
         body_paras.push_str("<a:p/>");
     }
 
+    // Dynamically size the bullet text frame and clamp table Y-offsets within 16:9 slide height
+    // (`6_858_000` EMU) so native `<a:tbl>` frames never collide with bullets or clip off-canvas.
     let bullet_box_h: usize = if slide.tables.is_empty() {
         4_500_000
     } else {
@@ -459,7 +499,7 @@ fn build_slide_xml(slide: &Slide) -> String {
         for c_idx in 0..cols {
             let h = tbl.headers.get(c_idx).map(String::as_str).unwrap_or("");
             tables_xml.push_str(&format!(
-                r#"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1400" b="1"/><a:t>{}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>"#,
+                r#"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="{lang}" sz="1400" b="1"/><a:t>{}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>"#,
                 xml_escape(h)
             ));
         }
@@ -469,7 +509,7 @@ fn build_slide_xml(slide: &Slide) -> String {
             for c_idx in 0..cols {
                 let cell = row.get(c_idx).map(String::as_str).unwrap_or("");
                 tables_xml.push_str(&format!(
-                    r#"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1300"/><a:t>{}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>"#,
+                    r#"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="{lang}" sz="1300"/><a:t>{}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>"#,
                     xml_escape(cell)
                 ));
             }
@@ -486,12 +526,13 @@ fn build_slide_xml(slide: &Slide) -> String {
             r#"<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>"#,
             r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>"#,
             r#"<p:spPr><a:xfrm><a:off x="685800" y="457200"/><a:ext cx="10820400" cy="1143000"/></a:xfrm></p:spPr>"#,
-            r#"<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="3200" b="1"/><a:t>{title}</a:t></a:r></a:p></p:txBody></p:sp>"#,
+            r#"<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="{lang}" sz="3200" b="1"/><a:t>{title}</a:t></a:r></a:p></p:txBody></p:sp>"#,
             r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Content"/><p:cNvSpPr/><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr>"#,
             r#"<p:spPr><a:xfrm><a:off x="685800" y="1750000"/><a:ext cx="10820400" cy="{body_h}"/></a:xfrm></p:spPr>"#,
             r#"<p:txBody><a:bodyPr/><a:lstStyle/>{body}</p:txBody></p:sp>"#,
             "{tables}</p:spTree></p:cSld></p:sld>\n"
         ),
+        lang = lang,
         title = xml_escape(&slide.title),
         body_h = bullet_box_h,
         body = body_paras,
@@ -499,7 +540,7 @@ fn build_slide_xml(slide: &Slide) -> String {
     )
 }
 
-fn build_notes_slide_xml(notes: &str) -> String {
+fn build_notes_slide_xml(notes: &str, lang: &str) -> String {
     format!(
         concat!(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
@@ -507,11 +548,12 @@ fn build_notes_slide_xml(notes: &str) -> String {
             r#"<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">"#,
             r#"<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>"#,
             r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>"#,
-            r#"<p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{}</a:t></a:r></a:p></p:txBody></p:sp>"#,
+            r#"<p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="{lang}"/><a:t>{notes}</a:t></a:r></a:p></p:txBody></p:sp>"#,
             r#"</p:spTree></p:cSld></p:notes>"#,
             "\n"
         ),
-        xml_escape(notes)
+        lang = lang,
+        notes = xml_escape(notes)
     )
 }
 
@@ -690,9 +732,23 @@ mod tests {
             validate_well_formed_xml(xml).unwrap();
         }
         assert!(s1.contains("Deck Title"));
+        assert!(s1.contains(r#"lang="en-GB""#));
+        assert!(!s1.contains(r#"lang="en-US""#));
         assert!(s2.contains("<a:tbl>"));
+        assert!(s2.contains(r#"lang="en-GB""#));
+        assert!(!s2.contains(r#"lang="en-US""#));
         assert!(n1.contains("Welcome note."));
+        assert!(n1.contains(r#"lang="en-GB""#));
         assert!(n2.contains("Mention recall."));
+
+        // Regional English locale override works across all 5 variants
+        let slides = markdown_to_slides(md);
+        for variant in ["en-GB", "en-US", "en-IN", "en-AU", "en-ZA"] {
+            let b = export_pptx_bytes_with_locale(&slides, variant).unwrap();
+            let z = ZipReader::from_bytes(&b).unwrap();
+            let xml = z.read_text("ppt/slides/slide1.xml").unwrap();
+            assert!(xml.contains(&format!(r#"lang="{variant}""#)));
+        }
 
         // Empty slice MUST still write slide1.xml & notesSlide1.xml cleanly (HIGH fix)
         let empty_bytes = export_pptx_bytes(&[]).unwrap();
@@ -707,5 +763,37 @@ mod tests {
         assert!(imported.contains("Note: Welcome note."));
         assert!(imported.contains("| Metric | Value |"));
         assert!(imported.contains("Note: Mention recall."));
+    }
+
+    #[test]
+    fn rt2_pptx_rejects_xml_dtd_and_entities_before_parsing() {
+        let mut zw = ZipWriter::new();
+        zw.add_deflated(
+            "ppt/slides/slide1.xml",
+            br#"<?xml version="1.0"?><!DOCTYPE sld [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><p:sld/>"#,
+        )
+        .unwrap();
+        let evil_pptx = zw.finish().unwrap();
+        assert!(matches!(
+            import_pptx_to_markdown(&evil_pptx),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // Also reject XXE inside `.rels`
+        let mut zw_rels = ZipWriter::new();
+        zw_rels
+            .add_deflated("ppt/slides/slide1.xml", b"<p:sld/>")
+            .unwrap();
+        zw_rels
+            .add_deflated(
+                "ppt/_rels/presentation.xml.rels",
+                br#"<?xml version="1.0"?><!ENTITY x "y"><Relationships/>"#,
+            )
+            .unwrap();
+        let evil_rels = zw_rels.finish().unwrap();
+        assert!(matches!(
+            import_pptx_to_markdown(&evil_rels),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
     }
 }

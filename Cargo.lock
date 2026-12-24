@@ -4,7 +4,7 @@ version = 3
 
 [[package]]
 name = "heyho-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "heyho-core",
  "heyho-engines",
@@ -13,18 +13,18 @@ dependencies = [
 
 [[package]]
 name = "heyho-core"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "heyho-engines"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "heyho-core",
 ]
 
 [[package]]
 name = "heyho-formats"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "heyho-core",
 ]

@@ -1,28 +1,27 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **LocalMuse** Offline AI + Zero-LLM Fallback & **LabBench** Native/External Notebook.
+//! **LocalMuse** & **LabBench** — Offline AI Runtime, 16 GB RAM Guard, Loopback Backends, Grounding Auditor & Notebook Copilot.
 //!
-//! Zero external crates.io dependencies — built strictly on `heyho-core`, sibling modules
-//! inside `heyho-engines` (`StyleGuard`, `ChronoDiff`, `GridCalc`, `StatLens`, `DataLoom`,
-//! `VectorPlot`, `TabulaPress`), and Rust `std`.
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strict loopback-only (`127.0.0.1` / `localhost` / `[::1]`) SSRF & redirect guard; 16 GB RAM budget guard; zero shell execution in **LocalMuse**; `safe_join` project-jailed reads/edits with mandatory pre-edit undo snapshots; policy-gated optional Python/R kernels in **LabBench**.
+//! - **Key Public APIs:** `DEFAULT_OFFLINE_MODEL`, `DEFAULT_MISTRALRS_ENDPOINT`, `DEFAULT_OLLAMA_ENDPOINT`, `DEFAULT_RAM_BUDGET_GB`, `LocalMuseSkill`, `LocalMuseCapabilities`, `all_builtin_skills`, `load_project_custom_skills`, `SkillRegistry`, `validate_localmuse_endpoint`, `estimate_model_ram_gb`, `enforce_ram_budget`, `FactLedger`, `audit_numeric_grounding`, `audit_citation_coverage`, `audit_manuscript_offline`, `OpenAiCompatLoopbackClient`, `detect_local_backend`, `LocalMuseRuntime`, `LabRuntime`, `LabBenchPolicy`, `LabBenchSession`, `build_full_project_context`, `ManuscriptInteraction`
 //!
-//! Security & Architecture Guarantees:
-//! - **Strict Rootless & Zero Special Access** for **LocalMuse**: accepts strictly read-only
-//!   in-memory project text/fact inputs, executes ZERO shell commands, ZERO arbitrary
-//!   filesystem writes, and ZERO internet requests — operating strictly on loopback
-//!   (`127.0.0.1` / `localhost` / `[::1]`) or 100% deterministic Zero-LLM offline mode.
-//! - **16 GB RAM Budget Guard**: estimates model VRAM/RAM footprint from parameter scale and
-//!   quantization suffix, refusing oversized models unless explicitly overridden.
-//! - **17 Built-in Skills + Unlimited Custom `<project>/ai_skills/*.md` Skills**: combines
-//!   the 15 core skills with `sql_calc_notebook_copilot` and `reviewer_rebuttal_drafter`,
-//!   plus safe read-only loading of per-project custom Markdown skill files.
-//! - **Numeric Grounding Auditor** & **CriticMarkup Tracked Changes** (`{--old--}{++new++}`).
-//! - **LabBench** Stateful Multi-Cell Notebook: runs **NativeRust (Zero-Python/R Standalone)**
-//!   formula evaluation, `StatLens` statistics, `DataLoom` ETL, and `VectorPlot` SVG charts
-//!   100% natively in pure Rust, plus optional policy-gated local Python (with a pure-Python
-//!   `bdb` step-debugger wrapper) and R execution with graceful structured errors when
-//!   external runtimes are absent or disabled.
+//! Combines **LocalMuse** (69 deduplicated built-in skills — the 68-skill `OFFLINE_AI_SKILLS`
+//! catalogue including `ai_signature_watermark_auditor` & `ai_provenance_c2pa_and_forensics_playbook`
+//! plus compatibility skill `sql_calc_notebook_copilot` — unlimited jailed `<project>/ai_skills/*.md`
+//! skills, `mistral.rs` / Ollama loopback interoperability, Zero-LLM deterministic fallback,
+//! 24-December-2026 4-Layer AI Forensics & C2PA v2.5 provenance probing, numeric grounding &
+//! CriticMarkup tracked changes) with **LabBench** (standalone pure-Rust notebook plus optional
+//! policy-gated Python `bdb` debugger and R kernels).
 
-use crate::ai_skills::OFFLINE_AI_SKILLS;
+pub use crate::ai_skills::{
+    humanise_text_critic_markup, probe_c2pa_file, probe_c2pa_provenance,
+    scan_ai_signatures_and_watermarks, AiSignatureFinding, AiSignatureWatermarkReport,
+    C2paProbeReport, WatermarkFinding, AI_FORENSICS_BASELINE_DATE, AI_FORENSICS_TEMPORAL_NOTICE,
+    SHORT_TEXT_ABSTENTION_MIN_WORDS,
+};
+use crate::ai_skills::{run_offline_skill, OFFLINE_AI_SKILLS};
 use crate::calc_notebook::CalcSheet;
 use crate::charts::{render_chart, ChartKind, ChartSpec, Series};
 use crate::data::CsvTable;
@@ -46,7 +45,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
@@ -61,7 +60,7 @@ pub const DEFAULT_OLLAMA_ENDPOINT: &str = "http://127.0.0.1:11434";
 /// Default maximum host RAM budget (GB) enforced by **LocalMuse**.
 pub const DEFAULT_RAM_BUDGET_GB: f64 = 16.0;
 const MAX_LOCAL_HTTP_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
-const MAX_CUSTOM_SKILL_BYTES: u64 = 256 * 1024;
+const MAX_CUSTOM_SKILL_BYTES: u64 = 64 * 1024;
 const LABBENCH_MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 static LABBENCH_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -87,7 +86,8 @@ pub const EXTRA_BUILTIN_AI_SKILLS: [(&str, &str, &str, &str); 2] = [
     ),
 ];
 
-/// Unified skill descriptor covering all 17 built-in skills plus custom per-project `.md` skills.
+/// Unified skill descriptor covering all 69 deduplicated built-in skills (68-skill catalogue
+/// plus compatibility alias skill) and custom per-project `.md` skills.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalMuseSkill {
     pub id: String,
@@ -187,8 +187,8 @@ impl LocalMuseCapabilities {
     }
 }
 
-/// Returns all built-in **LocalMuse** skills (`>= 17`, always including `sql_calc_notebook_copilot`
-/// and `reviewer_rebuttal_drafter`, deduplicated cleanly against `OFFLINE_AI_SKILLS`).
+/// Returns all 69 deduplicated built-in **LocalMuse** skills (the 68-skill `OFFLINE_AI_SKILLS`
+/// catalogue plus compatibility skill `sql_calc_notebook_copilot`, deduplicating `reviewer_rebuttal_drafter`).
 #[must_use]
 pub fn all_builtin_skills() -> Vec<LocalMuseSkill> {
     let mut skills = Vec::with_capacity(OFFLINE_AI_SKILLS.len() + EXTRA_BUILTIN_AI_SKILLS.len());
@@ -223,12 +223,15 @@ pub fn all_builtin_skills() -> Vec<LocalMuseSkill> {
 /// Safely loads unlimited custom per-project Markdown skills from `<project_root>/ai_skills/*.md`.
 ///
 /// Strictly read-only: verifies canonical directory containment (blocking symlinks that escape
-/// `<project_root>/ai_skills`), ignores non-`.md` files, and enforces a 256 KiB per-file cap.
+/// `<project_root>/ai_skills`), ignores non-`.md` files, and enforces a 64 KiB per-file cap
+/// aligned with [`crate::ai_skills::MAX_CUSTOM_SKILL_BYTES`].
 pub fn load_project_custom_skills(project_root: &Path) -> Result<Vec<LocalMuseSkill>> {
     let skills_dir = project_root.join("ai_skills");
     if !skills_dir.exists() {
         return Ok(Vec::new());
     }
+    // Enforce canonical containment so a symlinked `ai_skills/` directory or symlinked `.md`
+    // file cannot escape `<project_root>` and read host files outside the project jail.
     let canon_root = fs::canonicalize(project_root)?;
     let canon_skills = fs::canonicalize(&skills_dir)?;
     if !canon_skills.starts_with(&canon_root) {
@@ -261,7 +264,7 @@ pub fn load_project_custom_skills(project_root: &Path) -> Result<Vec<LocalMuseSk
         }
         if meta.len() > MAX_CUSTOM_SKILL_BYTES {
             return Err(HeyHoError::InvalidFormat(format!(
-                "Custom skill '{}' exceeds 256 KiB safety cap",
+                "Custom skill '{}' exceeds 64 KiB safety cap",
                 path.display()
             )));
         }
@@ -271,7 +274,18 @@ pub fn load_project_custom_skills(project_root: &Path) -> Result<Vec<LocalMuseSk
 
     let mut out = Vec::with_capacity(md_paths.len());
     for path in md_paths {
-        let raw = fs::read_to_string(&path)?;
+        let file = fs::File::open(&path)?;
+        let mut buf = Vec::new();
+        file.take(MAX_CUSTOM_SKILL_BYTES + 1).read_to_end(&mut buf)?;
+        if (buf.len() as u64) > MAX_CUSTOM_SKILL_BYTES {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "Custom skill '{}' exceeds 64 KiB safety cap",
+                path.display()
+            )));
+        }
+        let raw = String::from_utf8(buf).map_err(|_| {
+            HeyHoError::InvalidFormat(format!("Custom skill '{}' is not valid UTF-8", path.display()))
+        })?;
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -366,14 +380,14 @@ fn sanitize_skill_id(raw: &str) -> String {
     }
 }
 
-/// Registry uniting all 17 built-in skills with unlimited per-project custom skills.
+/// Registry uniting all 68 deduplicated built-in skills with unlimited per-project custom skills.
 #[derive(Clone, Debug)]
 pub struct SkillRegistry {
     skills: Vec<LocalMuseSkill>,
 }
 
 impl SkillRegistry {
-    /// Loads all 17 built-in skills plus optional `<project_root>/ai_skills/*.md` skills.
+    /// Loads all 68 deduplicated built-in skills plus optional `<project_root>/ai_skills/*.md` skills.
     pub fn for_project(project_root: Option<&Path>) -> Result<Self> {
         let mut skills = all_builtin_skills();
         if let Some(root) = project_root {
@@ -412,6 +426,8 @@ impl SkillRegistry {
 
 /// Strict loopback-only SSRF guard for **LocalMuse** (`127.0.0.1` / `localhost` / `[::1]`).
 pub fn validate_localmuse_endpoint(endpoint: &str) -> Result<SocketAddr> {
+    // Block RFC 3986 userinfo (`http://127.0.0.1@evil.host`) and backslash host confusion
+    // before handing off to the strict loopback socket validator.
     let trimmed = endpoint.trim();
     if trimmed.contains('@') || trimmed.contains('\\') {
         return Err(HeyHoError::SecurityViolation(format!(
@@ -435,7 +451,7 @@ pub struct ModelRamEstimate {
 #[must_use]
 pub fn estimate_model_ram_gb(model: &str) -> ModelRamEstimate {
     let lower = model.trim().to_ascii_lowercase();
-    let params_b = parse_params_billions(&lower).unwrap_or_else(|| {
+    let params_b = crate::ollama::extract_max_model_params_billions(&lower).unwrap_or_else(|| {
         if lower.starts_with("smollm2") {
             1.7
         } else if lower.starts_with("phi4-mini") || lower.starts_with("phi3") {
@@ -449,6 +465,8 @@ pub fn estimate_model_ram_gb(model: &str) -> ModelRamEstimate {
         }
     });
 
+    // Estimate RAM per billion parameters from quantization tag (fp16=2.0, q8=1.05, q6=0.82,
+    // q5=0.72, q2/q3=0.48, default Q4_K_M=0.62 GB/B) plus 1.4 GB KV-cache/runtime margin.
     let bytes_per_param = if lower.contains("fp16") || lower.contains("f16") {
         2.0
     } else if lower.contains("q8") {
@@ -465,34 +483,19 @@ pub fn estimate_model_ram_gb(model: &str) -> ModelRamEstimate {
     };
 
     // Weight memory + ~1.4 GB runtime & context KV-cache margin.
-    let estimated_ram_gb = ((params_b * bytes_per_param + 1.4) * 100.0).round() / 100.0;
+    let raw_ram = params_b * bytes_per_param + 1.4;
+    let estimated_ram_gb = if raw_ram.is_finite() {
+        (raw_ram * 100.0).round() / 100.0
+    } else {
+        f64::INFINITY
+    };
     ModelRamEstimate {
         model: model.to_string(),
         params_billions: params_b,
         bytes_per_param,
         estimated_ram_gb,
-        fits_default_16gb: estimated_ram_gb <= DEFAULT_RAM_BUDGET_GB,
+        fits_default_16gb: estimated_ram_gb.is_finite() && estimated_ram_gb <= DEFAULT_RAM_BUDGET_GB,
     }
-}
-
-fn parse_params_billions(lower: &str) -> Option<f64> {
-    for part in lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '.') {
-        if let Some(num) = part.strip_suffix('b') {
-            if let Ok(val) = num.parse::<f64>() {
-                if val.is_finite() && val > 0.0 {
-                    return Some(val);
-                }
-            }
-        }
-        if let Some(num) = part.strip_suffix('m') {
-            if let Ok(val) = num.parse::<f64>() {
-                if val.is_finite() && val > 0.0 && val <= 999.0 {
-                    return Some(val / 1000.0);
-                }
-            }
-        }
-    }
-    None
 }
 
 /// Enforces the 16 GB (or custom) host RAM budget guard unless `allow_override` is explicitly set.
@@ -507,7 +510,7 @@ pub fn enforce_ram_budget(
         ));
     }
     let est = estimate_model_ram_gb(model);
-    if est.estimated_ram_gb > budget_gb && !allow_override {
+    if (!est.estimated_ram_gb.is_finite() || est.estimated_ram_gb > budget_gb) && !allow_override {
         return Err(HeyHoError::SecurityViolation(format!(
             "LocalMuse RAM guard refused model '{}' (estimated {:.2} GB exceeds {:.1} GB budget; use '{}' or enable explicit override)",
             model, est.estimated_ram_gb, budget_gb, DEFAULT_OFFLINE_MODEL
@@ -681,6 +684,9 @@ pub fn audit_numeric_grounding(text: &str, ledger: &FactLedger) -> GroundingRepo
             {
                 continue;
             }
+            // Rounding-aware tolerance (`0.51 * 10^-dp`) accepts standard half-up/half-even
+            // rounding at the cited decimal precision while rejecting fabricated digits; also
+            // cross-matches percentages (`94.2%`) against fractional ledger values (`0.942`).
             let tol = 0.51 * 10_f64.powi(-(decimals as i32)) + 1e-9;
             let matched = ledger.facts.iter().find(|f| {
                 let direct = (f.value - val).abs() <= tol;
@@ -930,6 +936,7 @@ pub struct ManuscriptAuditReport {
     pub style_report: StyleGuardReport,
     pub grounding_report: GroundingReport,
     pub citation_report: CitationCoverageReport,
+    pub watermark_audit: AiSignatureWatermarkReport,
     pub tracked_changes: CriticMarkupSummary,
     pub privacy_finding_count: usize,
     pub readiness_score: u8,
@@ -947,6 +954,7 @@ impl ManuscriptAuditReport {
         root.insert("capabilities".into(), self.capabilities.to_json());
         root.insert("style".into(), self.style_report.to_json());
         root.insert("grounding".into(), self.grounding_report.to_json());
+        root.insert("watermark_audit".into(), self.watermark_audit.to_json());
         root.insert(
             "citation_markers".into(),
             JsonValue::Number(self.citation_report.total_citation_markers as f64),
@@ -981,6 +989,7 @@ impl ManuscriptAuditReport {
              - **Readability**: Flesch {:.1} | FK Grade {:.1} | Gunning Fog {:.1}\n\
              - **Numeric Grounding**: {}/{} verified ({} ungrounded)\n\
              - **Citations**: {} markers ({} unique keys, {} unresolved, {} uncited claim sentences)\n\
+             - **Invisible Watermarks / AI-Tell Axes**: {} watermarks, {}/7 stylometric axes\n\
              - **Privacy Preflight Findings**: {}\n\
              - **Proposed CriticMarkup Edits**: -{} / +{} tokens\n",
             self.execution_mode,
@@ -995,6 +1004,8 @@ impl ManuscriptAuditReport {
             self.citation_report.unique_cited_keys.len(),
             self.citation_report.unresolved_keys.len(),
             self.citation_report.uncited_claim_sentences.len(),
+            self.watermark_audit.watermark_count,
+            self.watermark_audit.axes_triggered.len(),
             self.privacy_finding_count,
             self.tracked_changes.deleted_tokens,
             self.tracked_changes.inserted_tokens,
@@ -1105,6 +1116,7 @@ pub fn audit_manuscript_offline(
     let style_report = style_engine.audit(text);
     let grounding_report = audit_numeric_grounding(text, ledger);
     let citation_report = audit_citation_coverage(text, known_bib_keys);
+    let watermark_audit = scan_ai_signatures_and_watermarks(text);
     let tracked_changes = propose_deterministic_tracked_changes(text);
     let privacy_report = PrivacyPreflightScanner::default().scan_text(text, Some("manuscript"));
 
@@ -1114,6 +1126,7 @@ pub fn audit_manuscript_offline(
     penalty += style_report.ai_cliche_count.min(10) * 3;
     penalty += style_report.sentence_wall_count.min(10) * 2;
     penalty += style_report.dialect_mismatch_count.min(10);
+    penalty += watermark_audit.watermark_count.min(5) * 4;
     penalty += grounding_report.ungrounded_claims.min(10) * 5;
     penalty += citation_report.unresolved_keys.len().min(10) * 4;
     penalty += citation_report.uncited_claim_sentences.len().min(10) * 3;
@@ -1126,6 +1139,7 @@ pub fn audit_manuscript_offline(
         style_report,
         grounding_report,
         citation_report,
+        watermark_audit,
         tracked_changes,
         privacy_finding_count: privacy_report.findings.len(),
         readiness_score,
@@ -1372,6 +1386,8 @@ fn parse_loopback_http_response(raw: &[u8]) -> Result<String> {
 
     let status_line = headers_str.lines().next().unwrap_or("");
     let status_code = status_line.split_whitespace().nth(1).unwrap_or("");
+    // Never follow HTTP 3xx redirects so a compromised or misconfigured local server
+    // cannot bounce a loopback request onto a non-loopback or external host.
     if status_code.starts_with('3') {
         return Err(HeyHoError::SecurityViolation(format!(
             "LocalMuse SSRF guard refused HTTP redirect ({status_line})"
@@ -1484,7 +1500,7 @@ pub fn detect_local_backend(
 }
 
 /// Configured **LocalMuse** client uniting strict loopback guard, 16 GB RAM budget guard,
-/// zero-special-access policy, 17+ built-in & custom skills, native Rust `mistral.rs`
+/// zero-special-access policy, 68 deduplicated built-in & unlimited custom skills, native Rust `mistral.rs`
 /// OpenAI-compatible loopback backend, Ollama loopback backend, and automatic Zero-LLM fallback.
 #[derive(Clone, Debug)]
 pub struct LocalMuseRuntime {
@@ -1605,13 +1621,47 @@ impl LocalMuseRuntime {
 
         // Deterministic Zero-LLM offline execution tailored to the chosen skill.
         let report = audit_manuscript_offline(text, ledger, None, SpellingMode::Uk);
-        let output = format!(
-            "[LocalMuse Zero-LLM Offline | Skill: {} ({})]\n{}\nTracked Changes Preview:\n{}",
-            skill.name,
-            skill.id,
-            report.to_markdown(),
-            report.tracked_changes.markup
-        );
+        let output = if skill.id.as_str() == "ai_provenance_c2pa_and_forensics_playbook" {
+            let pb_out = run_offline_skill(
+                "ai_provenance_c2pa_and_forensics_playbook",
+                text,
+                &self.model,
+                None,
+            )
+            .map(|r| r.output)
+            .unwrap_or_default();
+            let c2pa_rep = probe_c2pa_provenance(text.as_bytes(), "active_draft.md");
+            format!(
+                "[LocalMuse Zero-LLM Offline | Skill: {} ({})]\n{}\n{}\n{}\nTracked Changes Preview:\n{}",
+                skill.name,
+                skill.id,
+                c2pa_rep.to_markdown(),
+                report.watermark_audit.to_markdown(),
+                pb_out,
+                report.tracked_changes.markup
+            )
+        } else if matches!(
+            skill.id.as_str(),
+            "ai_signature_watermark_auditor" | "de_ai_humanize"
+        ) {
+            format!(
+                "[LocalMuse Zero-LLM Offline | Skill: {} ({})]\n{}\n{}\n1-Click Watermark-Cleaned Text:\n{}\nTracked Changes Preview:\n{}",
+                skill.name,
+                skill.id,
+                report.watermark_audit.to_markdown(),
+                report.to_markdown(),
+                report.watermark_audit.cleaned_text,
+                report.tracked_changes.markup
+            )
+        } else {
+            format!(
+                "[LocalMuse Zero-LLM Offline | Skill: {} ({})]\n{}\nTracked Changes Preview:\n{}",
+                skill.name,
+                skill.id,
+                report.to_markdown(),
+                report.tracked_changes.markup
+            )
+        };
         Ok((LocalBackendKind::DeterministicOffline.as_str().into(), output))
     }
 }
@@ -3273,25 +3323,56 @@ impl ManuscriptInteraction {
     }
 
     fn resolve_jailed_editable_path(&self, rel_path: &str) -> Result<PathBuf> {
-        let joined = safe_join(&self.project_root, rel_path)?;
-        // Additional safeguard: forbid editing inside `.heyho_snapshots` or `.git`.
-        let lower = rel_path.to_ascii_lowercase();
-        if lower.starts_with(".git/") || lower.starts_with(".heyho_snapshots/") {
+        // Confine every read/write strictly inside canonical `<project_root>` via `safe_join`,
+        // canonicalize the target (or its deepest existing ancestor) to defeat internal symlinks
+        // pointing into protected dot-directories or config files, and enforce every blocked-segment,
+        // dot-prefix, NTFS trailing-dot/space, control-char, config-target, and extension check on
+        // BOTH the lexical and canonicalized relative paths.
+        if rel_path.is_empty() || rel_path.chars().any(char::is_control) {
             return Err(HeyHoError::SecurityViolation(format!(
-                "LocalMuse refused edit inside protected metadata path '{rel_path}'"
+                "LocalMuse rejected empty or control-character path '{rel_path}'"
             )));
         }
-        let ext = joined
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if !ALLOWED_EDITABLE_EXTENSIONS.contains(&ext.as_str()) {
-            return Err(HeyHoError::SecurityViolation(format!(
-                "LocalMuse refused non-text/non-project extension on '{rel_path}'"
-            )));
+        for comp in Path::new(rel_path).components() {
+            if matches!(
+                comp,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            ) {
+                return Err(HeyHoError::SecurityViolation(format!(
+                    "LocalMuse rejected escaping or absolute path '{rel_path}'"
+                )));
+            }
         }
-        Ok(joined)
+        let canon_root = fs::canonicalize(&self.project_root)?;
+        let joined = safe_join(&canon_root, rel_path)?;
+        let norm_rel = joined.strip_prefix(&canon_root).map_err(|_| {
+            HeyHoError::SecurityViolation(format!(
+                "LocalMuse rejected path escaping project root '{rel_path}'"
+            ))
+        })?;
+        validate_editable_rel_components(rel_path, norm_rel)?;
+
+        let canonical_target = canonicalize_with_deepest_ancestor(&joined, &canon_root, rel_path)?;
+        let canon_rel = canonical_target.strip_prefix(&canon_root).map_err(|_| {
+            HeyHoError::SecurityViolation(format!(
+                "LocalMuse rejected canonicalized path escaping project root '{rel_path}'"
+            ))
+        })?;
+        validate_editable_rel_components(rel_path, canon_rel)?;
+
+        for candidate in [&joined, &canonical_target] {
+            let ext = candidate
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !ALLOWED_EDITABLE_EXTENSIONS.contains(&ext.as_str()) {
+                return Err(HeyHoError::SecurityViolation(format!(
+                    "LocalMuse refused non-text/non-project extension on '{rel_path}'"
+                )));
+            }
+        }
+        Ok(canonical_target)
     }
 
     fn record_snapshot(
@@ -3312,6 +3393,155 @@ impl ManuscriptInteraction {
         self.undo_stack.push(snap.clone());
         snap
     }
+}
+
+fn canonicalize_with_deepest_ancestor(
+    joined: &Path,
+    canon_root: &Path,
+    rel_path: &str,
+) -> Result<PathBuf> {
+    if fs::symlink_metadata(joined).is_ok() {
+        let canon = fs::canonicalize(joined).map_err(|_| {
+            HeyHoError::SecurityViolation(format!(
+                "LocalMuse rejected unresolvable or dangling symlink path '{rel_path}'"
+            ))
+        })?;
+        if !canon.starts_with(canon_root) {
+            return Err(HeyHoError::SecurityViolation(format!(
+                "LocalMuse rejected symlink escaping project root '{rel_path}'"
+            )));
+        }
+        return Ok(canon);
+    }
+
+    let mut cur = joined.to_path_buf();
+    let mut tail = Vec::new();
+    while fs::symlink_metadata(&cur).is_err() {
+        let Some(name) = cur.file_name() else {
+            return Err(HeyHoError::SecurityViolation(format!(
+                "LocalMuse rejected path with no valid ancestor inside project root '{rel_path}'"
+            )));
+        };
+        tail.push(name.to_os_string());
+        if !cur.pop() || !cur.starts_with(canon_root) {
+            return Err(HeyHoError::SecurityViolation(format!(
+                "LocalMuse rejected path escaping project root while resolving ancestor '{rel_path}'"
+            )));
+        }
+    }
+
+    let mut resolved = fs::canonicalize(&cur).map_err(|_| {
+        HeyHoError::SecurityViolation(format!(
+            "LocalMuse rejected unresolvable ancestor symlink for '{rel_path}'"
+        ))
+    })?;
+    if !resolved.starts_with(canon_root) {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "LocalMuse rejected ancestor symlink escaping project root '{rel_path}'"
+        )));
+    }
+    for seg in tail.into_iter().rev() {
+        resolved.push(seg);
+    }
+    if !resolved.starts_with(canon_root) {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "LocalMuse rejected canonical path escaping project root '{rel_path}'"
+        )));
+    }
+    Ok(resolved)
+}
+
+fn validate_editable_rel_components(rel_path: &str, rel: &Path) -> Result<()> {
+    const BLOCKED_SEGMENTS: &[&str] = &[
+        ".git",
+        ".github",
+        ".vscode",
+        ".hg",
+        ".svn",
+        ".heyho_snapshots",
+        ".heyho_vault",
+        ".ssh",
+        ".gnupg",
+    ];
+    const BLOCKED_CONFIG_TARGETS: &[&str] = &[
+        "cargo.toml",
+        "package.json",
+        "package-lock.json",
+        "tsconfig.json",
+        "pyproject.toml",
+        "poetry.lock",
+        "composer.json",
+        "makefile",
+        "dockerfile",
+        "jenkinsfile",
+        "justfile",
+        "procfile",
+        "vagrantfile",
+        "cmakelists.txt",
+        "setup.cfg",
+        "tox.ini",
+        "pip.conf",
+        "npmrc",
+        "yarnrc",
+        "gitconfig",
+        "gitattributes",
+        "gitmodules",
+        "authorized_keys",
+        "known_hosts",
+        "ssh_config",
+        "sudoers",
+    ];
+
+    let mut saw_normal = false;
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(seg) => {
+                saw_normal = true;
+                let seg_str = seg.to_str().ok_or_else(|| {
+                    HeyHoError::SecurityViolation(format!(
+                        "LocalMuse rejected non-UTF-8 path component in '{rel_path}'"
+                    ))
+                })?;
+                if seg_str.is_empty()
+                    || seg_str.chars().any(char::is_control)
+                    || seg_str.ends_with('.')
+                    || seg_str.ends_with(' ')
+                {
+                    return Err(HeyHoError::SecurityViolation(format!(
+                        "LocalMuse rejected control-char or trailing dot/space path component in '{rel_path}'"
+                    )));
+                }
+                let lower = seg_str.to_ascii_lowercase();
+                let trimmed_ntfs = lower.trim_end_matches(['.', ' ']);
+                if lower.starts_with('.')
+                    || trimmed_ntfs.starts_with('.')
+                    || lower.starts_with(".heyho")
+                    || BLOCKED_SEGMENTS.contains(&lower.as_str())
+                    || BLOCKED_SEGMENTS.contains(&trimmed_ntfs)
+                    || BLOCKED_CONFIG_TARGETS.contains(&lower.as_str())
+                    || BLOCKED_CONFIG_TARGETS.contains(&trimmed_ntfs)
+                {
+                    return Err(HeyHoError::SecurityViolation(format!(
+                        "LocalMuse refused access to protected metadata or config path '{rel_path}'"
+                    )));
+                }
+            }
+            Component::ParentDir
+            | Component::RootDir
+            | Component::Prefix(_)
+            | Component::CurDir => {
+                return Err(HeyHoError::SecurityViolation(format!(
+                    "LocalMuse rejected non-normalized path component in '{rel_path}'"
+                )));
+            }
+        }
+    }
+    if !saw_normal {
+        return Err(HeyHoError::SecurityViolation(format!(
+            "LocalMuse rejected empty normalized path '{rel_path}'"
+        )));
+    }
+    Ok(())
 }
 
 fn compute_edit(
@@ -3463,18 +3693,25 @@ fn compute_edit(
 fn strip_critic_comments(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut pos = 0usize;
+    let mut no_comment_close = false;
     while pos < input.len() {
         let rest = &input[pos..];
+        if no_comment_close {
+            out.push_str(rest);
+            break;
+        }
         if let Some(after) = rest.strip_prefix(" {>>") {
             if let Some(end_rel) = after.find("<<}") {
                 pos += 4 + end_rel + 3;
                 continue;
             }
+            no_comment_close = true;
         } else if let Some(after) = rest.strip_prefix("{>>") {
             if let Some(end_rel) = after.find("<<}") {
                 pos += 3 + end_rel + 3;
                 continue;
             }
+            no_comment_close = true;
         }
         let ch = rest.chars().next().unwrap();
         out.push(ch);
@@ -3565,6 +3802,58 @@ Previous studies confirm this benchmark behaviour.";
         assert!(!accept_critic_markup(&report.tracked_changes.markup).contains("the the"));
         assert!(report.readiness_score < 100);
         assert!(report.to_markdown().contains("LocalMuse Offline Manuscript Audit"));
+    }
+
+    #[test]
+    fn localmuse_offline_runtime_wires_ai_signature_watermark_auditor_and_five_english_modes() {
+        let reg = SkillRegistry::for_project(None).unwrap();
+        assert_eq!(reg.builtin_count(), 69);
+        assert!(reg.get("ai_signature_watermark_auditor").is_some());
+        assert!(reg.get("ai_provenance_c2pa_and_forensics_playbook").is_some());
+        assert_eq!(
+            reg.get("de_ai_humanize").unwrap().name,
+            "De-AI / Anti-Slop Humaniser"
+        );
+
+        let rt = LocalMuseRuntime {
+            backend_preference: LocalBackendPreference::OfflineOnly,
+            ..LocalMuseRuntime::default()
+        };
+        let ledger = FactLedger::default();
+        let sample = "\u{FEFF}It is worth noting that our d\u{0430}ta\u{200B}model delves into a pivotal tapestry, underscoring 94.2% recall [@w2026].\nUltimately, this underscores clinical utility.";
+
+        let (mode, out) = rt
+            .run_skill(&reg, "ai_signature_watermark_auditor", sample, &ledger)
+            .unwrap();
+        assert_eq!(mode, "zero_llm_deterministic_offline");
+        assert!(out.contains("4-Layer AI Forensics & Unicode Obfuscation Hygiene Audit"));
+        assert!(out.contains("2026-12-24"));
+        assert!(out.contains("ABSTAINED"));
+        assert!(out.contains("U+FEFF"));
+        assert!(out.contains("U+200B"));
+        assert!(out.contains("U+0430"));
+        assert!(out.contains("1-Click Watermark-Cleaned Text:"));
+        assert!(out.contains("never a 100%"));
+
+        let (pb_mode, pb_out) = rt
+            .run_skill(&reg, "ai_provenance_c2pa_and_forensics_playbook", sample, &ledger)
+            .unwrap();
+        assert_eq!(pb_mode, "zero_llm_deterministic_offline");
+        assert!(pb_out.contains("C2PA v2.5 Content Credentials Provenance Probe"));
+        assert!(pb_out.contains("TruFor"));
+        assert!(pb_out.contains("ChronoDiff"));
+
+        // Verify audit_manuscript_offline works across all 5 regional English SpellingMode variants
+        for m in SpellingMode::ALL {
+            let r = audit_manuscript_offline(
+                "We analysed the colour centre with 94.2% accuracy.",
+                &ledger,
+                None,
+                m,
+            );
+            assert_eq!(r.style_report.mode, m);
+            assert_eq!(r.watermark_audit.watermark_count, 0);
+        }
     }
 
     #[test]
@@ -3843,9 +4132,44 @@ plot bar Caller Recall | Ensemble:0.94, SingleA:0.78, SingleB:0.81
                 let Ok((mut stream, _)) = listener.accept() else {
                     break;
                 };
-                let mut req_buf = [0u8; 4096];
-                let n = stream.read(&mut req_buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&req_buf[..n]);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut req_buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let mut expected_total: Option<usize> = None;
+                loop {
+                    match stream.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            req_buf.extend_from_slice(&chunk[..n]);
+                            if expected_total.is_none() {
+                                if let Some(hdr_end) =
+                                    req_buf.windows(4).position(|w| w == b"\r\n\r\n")
+                                {
+                                    let hdrs = String::from_utf8_lossy(&req_buf[..hdr_end]);
+                                    let cl = hdrs
+                                        .lines()
+                                        .find_map(|l| {
+                                            let (k, v) = l.split_once(':')?;
+                                            if k.trim().eq_ignore_ascii_case("content-length") {
+                                                v.trim().parse::<usize>().ok()
+                                            } else {
+                                                None
+                                            }
+                                        })
+                                        .unwrap_or(0);
+                                    expected_total = Some(hdr_end + 4 + cl);
+                                }
+                            }
+                            if let Some(tot) = expected_total {
+                                if req_buf.len() >= tot {
+                                    break;
+                                }
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let req = String::from_utf8_lossy(&req_buf);
                 let body = if req.starts_with("GET /v1/models") {
                     r#"{"object":"list","data":[{"id":"smollm2:1.7b"}]}"#
                 } else {
@@ -3857,6 +4181,8 @@ plot bar Caller Recall | Ensemble:0.94, SingleA:0.78, SingleB:0.81
                     body
                 );
                 let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+                let _ = stream.shutdown(std::net::Shutdown::Write);
             }
         });
 
@@ -3923,5 +4249,249 @@ plot bar Caller Recall | Ensemble:0.94, SingleA:0.78, SingleB:0.81
             .unwrap();
         assert_eq!(mode, LocalBackendKind::DeterministicOffline.as_str());
         assert!(output.contains("LocalMuse Zero-LLM Offline"));
+    }
+
+    #[test]
+    fn rt1_ai_runtime_blocks_dotpath_metadata_bypass_and_enforces_64kib_skill_cap() {
+        let proj = create_labbench_temp_dir("rt1_ai_jail_and_cap").unwrap();
+        fs::create_dir_all(proj.join(".git")).unwrap();
+        fs::write(proj.join(".git/pwn.txt"), "orig").unwrap();
+        fs::create_dir_all(proj.join(".heyho_snapshots")).unwrap();
+        fs::write(proj.join(".heyho_snapshots/snap.md"), "snap").unwrap();
+        fs::create_dir_all(proj.join("sub/.git")).unwrap();
+        fs::write(proj.join("sub/.git/pwn.txt"), "nested").unwrap();
+        fs::create_dir_all(proj.join("sub/.heyho_vault")).unwrap();
+        fs::write(proj.join("sub/.heyho_vault/secret.json"), "{}").unwrap();
+        fs::create_dir_all(proj.join("sub/.ssh")).unwrap();
+        fs::write(proj.join("sub/.ssh/keys.txt"), "k").unwrap();
+        fs::create_dir_all(proj.join("sub/.gnupg")).unwrap();
+        fs::write(proj.join("sub/.gnupg/pub.txt"), "g").unwrap();
+        fs::write(proj.join("Cargo.toml"), "[package]\n").unwrap();
+        fs::create_dir_all(proj.join("scripts")).unwrap();
+        fs::write(proj.join("scripts/run.sh"), "#!/bin/sh\n").unwrap();
+
+        let mut ctl = ManuscriptInteraction::new(&proj).unwrap();
+        let edit_action = ManuscriptEditAction::InsertBlock {
+            after_paragraph: None,
+            block: "pwned".into(),
+        };
+        for blocked in [
+            "./.git/pwn.txt",
+            "./.heyho_snapshots/snap.md",
+            "sub/.git/pwn.txt",
+            "sub/.heyho_vault/secret.json",
+            "sub/.ssh/keys.txt",
+            "sub/.gnupg/pub.txt",
+            "./Cargo.toml",
+            "Cargo.toml",
+            "scripts/run.sh",
+            "../escape.md",
+        ] {
+            assert!(
+                matches!(
+                    ctl.apply_action_to_project_file(
+                        blocked,
+                        &edit_action,
+                        EditApplyMode::DirectWithSnapshotUndo
+                    ),
+                    Err(HeyHoError::SecurityViolation(_))
+                ),
+                "expected '{blocked}' to be rejected with SecurityViolation"
+            );
+        }
+
+        // Verify 64 KiB cap matches ai_skills::MAX_CUSTOM_SKILL_BYTES (200 KiB skill rejected).
+        assert_eq!(
+            MAX_CUSTOM_SKILL_BYTES as usize,
+            crate::ai_skills::MAX_CUSTOM_SKILL_BYTES
+        );
+        let skills_dir = proj.join("ai_skills");
+        fs::create_dir_all(&skills_dir).unwrap();
+        fs::write(skills_dir.join("oversized.md"), "A".repeat(200 * 1024)).unwrap();
+        assert!(matches!(
+            load_project_custom_skills(&proj),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+
+        let _ = fs::remove_dir_all(&proj);
+    }
+
+    #[test]
+    fn rt2_ai_runtime_blocks_internal_symlink_jail_bypasses_and_moe_ram_bypasses() {
+        // 1. Model-cap / MoE RAM budget estimation takes the MAXIMUM across the entire string.
+        let moe_8x7 = estimate_model_ram_gb("mistral:8x7b");
+        assert!((moe_8x7.params_billions - 56.0).abs() < 1e-9);
+        assert!(!moe_8x7.fits_default_16gb);
+        assert!(matches!(
+            enforce_ram_budget("mistral:8x7b", DEFAULT_RAM_BUDGET_GB, false),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        let moe_8x22 = estimate_model_ram_gb("mistral:8x22b.q4_k_m.gguf");
+        assert!((moe_8x22.params_billions - 176.0).abs() < 1e-9);
+        assert!(matches!(
+            enforce_ram_budget("mistral:8x22b.q4_k_m.gguf", DEFAULT_RAM_BUDGET_GB, false),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        for bypass in [
+            "llama3:1b-70b",
+            "llama3:70bq4",
+            "llama3:70b.q4",
+            "llama3:70b.gguf",
+            "llama3:70binstruct",
+            "llama3:1.7b-8x7b",
+            "llama3:1e999b",
+        ] {
+            assert!(
+                matches!(
+                    enforce_ram_budget(bypass, DEFAULT_RAM_BUDGET_GB, false),
+                    Err(HeyHoError::SecurityViolation(_))
+                ),
+                "expected RAM guard to reject '{bypass}'"
+            );
+        }
+
+        // 2. Internal symlink jail bypasses into `.git`, `.github`, `.vscode`, `.heyho*`,
+        //    nested dot-directories, `Cargo.toml`, and non-editable extensions MUST fail closed.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            let proj = create_labbench_temp_dir("rt2_internal_symlinks").unwrap();
+            fs::create_dir_all(proj.join("chapters")).unwrap();
+            fs::create_dir_all(proj.join(".git")).unwrap();
+            fs::write(proj.join(".git/notes.md"), "git internal").unwrap();
+            fs::create_dir_all(proj.join(".github/workflows")).unwrap();
+            fs::write(proj.join(".github/workflows/ci.yml"), "name: ci\n").unwrap();
+            fs::create_dir_all(proj.join(".vscode")).unwrap();
+            fs::write(proj.join(".vscode/settings.json"), "{}\n").unwrap();
+            fs::create_dir_all(proj.join(".heyho_custom")).unwrap();
+            fs::write(proj.join(".heyho_custom/state.json"), "{}\n").unwrap();
+            fs::create_dir_all(proj.join("nested/.secret")).unwrap();
+            fs::write(proj.join("nested/.secret/data.md"), "secret\n").unwrap();
+            fs::write(proj.join("Cargo.toml"), "[package]\n").unwrap();
+            fs::write(proj.join("run.sh"), "#!/bin/sh\n").unwrap();
+
+            // Direct file symlinks with benign `.md`/`.yml`/`.json` front names
+            symlink(proj.join(".git/notes.md"), proj.join("chapters/git_link.md")).unwrap();
+            symlink(
+                proj.join(".github/workflows/ci.yml"),
+                proj.join("chapters/ci_link.yml"),
+            )
+            .unwrap();
+            symlink(
+                proj.join(".vscode/settings.json"),
+                proj.join("chapters/vscode_link.json"),
+            )
+            .unwrap();
+            symlink(
+                proj.join(".heyho_custom/state.json"),
+                proj.join("chapters/heyho_link.json"),
+            )
+            .unwrap();
+            symlink(
+                proj.join("nested/.secret/data.md"),
+                proj.join("chapters/dot_link.md"),
+            )
+            .unwrap();
+            symlink(proj.join("Cargo.toml"), proj.join("chapters/cargo_link.toml")).unwrap();
+            symlink(proj.join("run.sh"), proj.join("chapters/script_link.md")).unwrap();
+
+            // Directory symlink to `.git` (testing both existing and non-existing leaf paths)
+            symlink(proj.join(".git"), proj.join("chapters/git_dir_link")).unwrap();
+            // Dangling symlink inside project
+            symlink(
+                proj.join(".git/does_not_exist.md"),
+                proj.join("chapters/dangling_link.md"),
+            )
+            .unwrap();
+
+            let mut ctl = ManuscriptInteraction::new(&proj).unwrap();
+            let edit_action = ManuscriptEditAction::InsertBlock {
+                after_paragraph: None,
+                block: "pwned".into(),
+            };
+            for symlink_attack in [
+                "chapters/git_link.md",
+                "chapters/ci_link.yml",
+                "chapters/vscode_link.json",
+                "chapters/heyho_link.json",
+                "chapters/dot_link.md",
+                "chapters/cargo_link.toml",
+                "chapters/script_link.md",
+                "chapters/git_dir_link/notes.md",
+                "chapters/git_dir_link/brand_new_file.md",
+                "chapters/dangling_link.md",
+            ] {
+                assert!(
+                    matches!(
+                        ctl.read_project_file(symlink_attack),
+                        Err(HeyHoError::SecurityViolation(_))
+                    ),
+                    "expected read_project_file to reject internal symlink '{symlink_attack}'"
+                );
+                assert!(
+                    matches!(
+                        ctl.apply_action_to_project_file(
+                            symlink_attack,
+                            &edit_action,
+                            EditApplyMode::DirectWithSnapshotUndo
+                        ),
+                        Err(HeyHoError::SecurityViolation(_))
+                    ),
+                    "expected apply_action_to_project_file to reject internal symlink '{symlink_attack}'"
+                );
+            }
+
+            // Benign internal symlink to a normal editable manuscript remains safe & functional.
+            fs::write(proj.join("chapters/real.md"), "Original benign content.").unwrap();
+            symlink(proj.join("chapters/real.md"), proj.join("chapters/alias.md")).unwrap();
+            assert_eq!(
+                ctl.read_project_file("chapters/alias.md").unwrap(),
+                "Original benign content."
+            );
+
+            let _ = fs::remove_dir_all(&proj);
+        }
+    }
+
+    #[test]
+    fn rt3_ai_runtime_blocks_digit_suffixed_ram_bypasses_and_strip_critic_comments_is_linear() {
+        // H4: Digit-suffixed parameter tags must be parsed and rejected by the 16 GB RAM budget.
+        assert!((estimate_model_ram_gb("llama3:70b4bit").params_billions - 70.0).abs() < 1e-9);
+        assert!((estimate_model_ram_gb("llama3:405b4").params_billions - 405.0).abs() < 1e-9);
+        assert!((estimate_model_ram_gb("mistral:8x22b4").params_billions - 176.0).abs() < 1e-9);
+        for bypass in ["llama3:70b4bit", "llama3:405b4", "mistral:8x22b4"] {
+            assert!(
+                matches!(
+                    enforce_ram_budget(bypass, DEFAULT_RAM_BUDGET_GB, false),
+                    Err(HeyHoError::SecurityViolation(_))
+                ),
+                "expected RAM guard to reject '{bypass}'"
+            );
+        }
+        // Valid <=14B model with 12+ hex SHA digest remains accepted.
+        assert!(enforce_ram_budget(
+            "llama3:8b@sha256:9999b1234567890abcdef01234567890",
+            DEFAULT_RAM_BUDGET_GB,
+            false
+        )
+        .is_ok());
+
+        // M1: 50,000 unclosed `{>>` tokens must finish in linear time (< 50 ms).
+        let unclosed_comments = "{>>".repeat(50_000);
+        let t0 = Instant::now();
+        let stripped = strip_critic_comments(&unclosed_comments);
+        assert_eq!(stripped.len(), unclosed_comments.len());
+        assert!(
+            t0.elapsed().as_millis() < 50,
+            "strip_critic_comments took {} ms on 50k unclosed {{>>",
+            t0.elapsed().as_millis()
+        );
+        assert_eq!(
+            strip_critic_comments("Keep this {>>remove me<<} and {>>unclosed"),
+            "Keep this and {>>unclosed"
+        );
     }
 }

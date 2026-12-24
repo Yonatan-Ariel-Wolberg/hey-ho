@@ -1,8 +1,22 @@
-//! Zero-cloud LAN Peer Sync (Loopback / RFC1918 only, PBKDF2-salted HMAC-SHA256 authenticated,
-//! replay-window & monotonic sequence protected),
-//! 6-Locale JSON i18n & RTL Engine (`en`, `es`, `fr`, `de`, `ar` RTL, `he` RTL + custom overlays),
-//! SHA-256 Trust-Gated Local Plugin SDK Registry (strict permission allowlist),
-//! and hardened OS File-Type Association Generator.
+//! **`OmniSync` LAN Peer Sync, i18n/RTL, Plugin Trust Gate & OS Associations**.
+//!
+//! - **Crate / Layer:** `heyho-core` (Zero-Cloud Sync, Localization & Extension Security Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Zero `unsafe` code; enforces strict loopback/RFC1918/ULA-only
+//!   peer addresses (blocking cloud metadata `169.254.169.254` SSRF and DNS resolution),
+//!   per-envelope salted PBKDF2 + Encrypt-then-MAC + monotonic sequence/replay-window protection,
+//!   4 MiB frame cap, and SHA-256 + permission-allowlist local plugin trust gating.
+//! - **Key Public APIs:** `LAN_REPLAY_WINDOW_SECS`, `LAN_PBKDF2_ITERS`, `DEFAULT_LOCALE`,
+//!   `SUPPORTED_ENGLISH_LOCALES`, `SUPPORTED_LOCALES`, `ALLOWED_PLUGIN_PERMS`,
+//!   `validate_lan_peer_addr`, `validate_peer_id`, `LanSyncEnvelope`, `LanReplayGuard`,
+//!   `send_lan_envelope`, `receive_lan_envelope`, `TextDirection`, `I18nCatalog`,
+//!   `PluginManifest`, `PluginRegistry`, `FileAssociationBundle`, `generate_file_associations`,
+//!   `write_file_associations`.
+//!
+//! Combines encrypted local-LAN peer sync, 10-locale UI internationalisation (`en-GB` UK English
+//! default, `en-US`, `en-IN`, `en-AU`, `en-ZA`, `es`, `fr`, `de`, `ar` RTL, `he` RTL + custom
+//! overlays), SHA-256 trust-gated local plugins, and rootless OS file associations.
 
 use crate::error::{HeyHoError, Result};
 use crate::fs_safe::{atomic_write, safe_join};
@@ -285,9 +299,11 @@ pub fn send_lan_envelope(endpoint: &str, env: &LanSyncEnvelope) -> Result<()> {
 }
 
 /// Reads and parses a [`LanSyncEnvelope`] from an accepted local TCP connection.
-/// Explicitly rejects payloads exceeding [`MAX_LAN_ENVELOPE_BYTES`] (4 MiB) instead of truncating.
+/// Explicitly rejects payloads exceeding `MAX_LAN_ENVELOPE_BYTES` (4 MiB) instead of truncating.
 pub fn receive_lan_envelope(stream: TcpStream) -> Result<LanSyncEnvelope> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    // Read at most `MAX_LAN_ENVELOPE_BYTES + 1` bytes so oversized frames are detected and
+    // rejected cleanly rather than either causing unbounded RAM allocation or silent truncation.
     let mut raw = Vec::new();
     stream
         .take((MAX_LAN_ENVELOPE_BYTES + 1) as u64)
@@ -304,6 +320,8 @@ pub fn receive_lan_envelope(stream: TcpStream) -> Result<LanSyncEnvelope> {
 }
 
 fn format_lan_mac_header(peer_id: &str, seq: u64, ts: u64, nonce_hex: &str) -> String {
+    // Length-prefix `peer_id` in the authenticated MAC header to eliminate field-boundary
+    // ambiguity across peer IDs, sequence numbers, and timestamps.
     format!(
         "v2:{}:{}:{}:{}:{}",
         peer_id.len(),
@@ -315,6 +333,8 @@ fn format_lan_mac_header(peer_id: &str, seq: u64, ts: u64, nonce_hex: &str) -> S
 }
 
 fn derive_lan_keys(secret: &str, nonce: &[u8; 16]) -> ([u8; 32], [u8; 32]) {
+    // Domain-separated per-envelope key schedule: stretch the shared secret with the fresh 16-byte
+    // nonce via PBKDF2-HMAC-SHA256, then split distinct encryption and MAC subkeys before zeroizing `master`.
     let mut salt = Vec::with_capacity(17 + 16);
     salt.extend_from_slice(b"HEYHO-LAN-KDF-V2:");
     salt.extend_from_slice(nonce);
@@ -333,7 +353,7 @@ fn now_epoch_secs() -> u64 {
 }
 
 // ---------------------------------------------------------------------------
-// 2. 6-Locale JSON i18n & RTL Engine (en, es, fr, de, ar RTL, he RTL + overlays)
+// 2. 10-Locale JSON i18n & RTL Engine (en-GB Default + 5 English Variants + es/fr/de/ar/he)
 // ---------------------------------------------------------------------------
 
 /// UI text layout direction.
@@ -353,10 +373,20 @@ impl TextDirection {
     }
 }
 
-/// Supported built-in locale codes.
-pub const SUPPORTED_LOCALES: [&str; 6] = ["en", "es", "fr", "de", "ar", "he"];
+/// Default built-in UI locale (UK English).
+pub const DEFAULT_LOCALE: &str = "en-GB";
 
-/// In-memory & JSON-serializable multi-locale UI catalog with RTL detection and custom overlay support.
+/// Supported built-in regional English variants (`en-GB` UK English default, plus US, IN, AU, ZA).
+pub const SUPPORTED_ENGLISH_LOCALES: [&str; 5] = ["en-GB", "en-US", "en-IN", "en-AU", "en-ZA"];
+
+/// Supported built-in locale codes (5 regional English variants + 5 international locales).
+pub const SUPPORTED_LOCALES: [&str; 10] = [
+    "en-GB", "en-US", "en-IN", "en-AU", "en-ZA", "es", "fr", "de", "ar", "he",
+];
+
+/// In-memory & JSON-serialisable multi-locale UI catalogue with UK English (`en-GB`) default,
+/// 5 regional English variants (`en-GB`, `en-US`, `en-IN`, `en-AU`, `en-ZA`), RTL detection,
+/// and custom JSON overlay support.
 #[derive(Clone, Debug)]
 pub struct I18nCatalog {
     bundles: BTreeMap<String, BTreeMap<String, String>>,
@@ -369,14 +399,19 @@ impl Default for I18nCatalog {
 }
 
 impl I18nCatalog {
-    /// Constructs the built-in 6-locale catalog (`en`, `es`, `fr`, `de`, `ar`, `he`).
+    /// Constructs the built-in 10-locale catalogue (`en-GB` UK English default, `en-US`, `en-IN`,
+    /// `en-AU`, `en-ZA`, `es`, `fr`, `de`, `ar`, `he`).
     #[must_use]
     pub fn builtin() -> Self {
         let mut bundles = BTreeMap::new();
-        bundles.insert(
-            "en".into(),
+        let commonwealth_en = |locale_name: &str,
+                               paper_size: &str,
+                               date_format: &str,
+                               currency: &str|
+         -> BTreeMap<String, String> {
             BTreeMap::from([
                 ("app_title".into(), "Hey-Ho Studio".into()),
+                ("locale_name".into(), locale_name.into()),
                 ("tab_write".into(), "Write".into()),
                 ("tab_planning".into(), "Planning & Chronology".into()),
                 ("tab_diagrams".into(), "Diagrams & Annotator".into()),
@@ -388,12 +423,72 @@ impl I18nCatalog {
                 ("export_docx".into(), "Export .docx".into()),
                 ("welcome_title".into(), "Quick-Start Welcome Hub".into()),
                 ("shortcuts_title".into(), "Keyboard Shortcuts".into()),
+                ("colour".into(), "Colour".into()),
+                ("centre".into(), "Centre".into()),
+                ("analyse".into(), "Analyse".into()),
+                ("summarise".into(), "Summarise".into()),
+                ("optimise".into(), "Optimise".into()),
+                ("customise".into(), "Customise".into()),
+                ("visualise".into(), "Visualise".into()),
+                ("organise".into(), "Organise".into()),
+                ("humaniser".into(), "De-AI / Anti-Slop Humaniser".into()),
+                ("paper_size".into(), paper_size.into()),
+                ("date_format".into(), date_format.into()),
+                ("currency".into(), currency.into()),
+            ])
+        };
+
+        bundles.insert(
+            "en-GB".into(),
+            commonwealth_en("English (UK)", "A4", "DD/MM/YYYY", "GBP (£)"),
+        );
+        bundles.insert(
+            "en-US".into(),
+            BTreeMap::from([
+                ("app_title".into(), "Hey-Ho Studio".into()),
+                ("locale_name".into(), "English (US)".into()),
+                ("tab_write".into(), "Write".into()),
+                ("tab_planning".into(), "Planning & Chronology".into()),
+                ("tab_diagrams".into(), "Diagrams & Annotator".into()),
+                ("tab_slides".into(), "Slides".into()),
+                ("tab_refs".into(), "References (CSL)".into()),
+                ("tab_data".into(), "Data, Calc & Charts".into()),
+                ("tab_skills".into(), "Offline AI Skills".into()),
+                ("tab_quality".into(), "Quality & Privacy".into()),
+                ("export_docx".into(), "Export .docx".into()),
+                ("welcome_title".into(), "Quick-Start Welcome Hub".into()),
+                ("shortcuts_title".into(), "Keyboard Shortcuts".into()),
+                ("colour".into(), "Color".into()),
+                ("centre".into(), "Center".into()),
+                ("analyse".into(), "Analyze".into()),
+                ("summarise".into(), "Summarize".into()),
+                ("optimise".into(), "Optimize".into()),
+                ("customise".into(), "Customize".into()),
+                ("visualise".into(), "Visualize".into()),
+                ("organise".into(), "Organize".into()),
+                ("humaniser".into(), "De-AI / Anti-Slop Humanizer".into()),
+                ("paper_size".into(), "US Letter".into()),
+                ("date_format".into(), "MM/DD/YYYY".into()),
+                ("currency".into(), "USD ($)".into()),
             ]),
+        );
+        bundles.insert(
+            "en-IN".into(),
+            commonwealth_en("English (India)", "A4", "DD/MM/YYYY", "INR (₹)"),
+        );
+        bundles.insert(
+            "en-AU".into(),
+            commonwealth_en("English (Australia)", "A4", "DD/MM/YYYY", "AUD (A$)"),
+        );
+        bundles.insert(
+            "en-ZA".into(),
+            commonwealth_en("English (South Africa)", "A4", "YYYY-MM-DD", "ZAR (R)"),
         );
         bundles.insert(
             "es".into(),
             BTreeMap::from([
                 ("app_title".into(), "Estudio Hey-Ho".into()),
+                ("locale_name".into(), "Español".into()),
                 ("tab_write".into(), "Escribir".into()),
                 ("tab_planning".into(), "Planificación y Cronología".into()),
                 ("tab_diagrams".into(), "Diagramas y Anotador".into()),
@@ -405,12 +500,21 @@ impl I18nCatalog {
                 ("export_docx".into(), "Exportar .docx".into()),
                 ("welcome_title".into(), "Centro de Inicio Rápido".into()),
                 ("shortcuts_title".into(), "Atajos de Teclado".into()),
+                ("colour".into(), "Color".into()),
+                ("centre".into(), "Centrar".into()),
+                ("analyse".into(), "Analizar".into()),
+                ("summarise".into(), "Resumir".into()),
+                ("optimise".into(), "Optimizar".into()),
+                ("customise".into(), "Personalizar".into()),
+                ("visualise".into(), "Visualizar".into()),
+                ("organise".into(), "Organizar".into()),
             ]),
         );
         bundles.insert(
             "fr".into(),
             BTreeMap::from([
                 ("app_title".into(), "Studio Hey-Ho".into()),
+                ("locale_name".into(), "Français".into()),
                 ("tab_write".into(), "Rédiger".into()),
                 ("tab_planning".into(), "Planification et Chronologie".into()),
                 ("tab_diagrams".into(), "Diagrammes et Annotateur".into()),
@@ -422,12 +526,21 @@ impl I18nCatalog {
                 ("export_docx".into(), "Exporter .docx".into()),
                 ("welcome_title".into(), "Accueil Démarrage Rapide".into()),
                 ("shortcuts_title".into(), "Raccourcis Clavier".into()),
+                ("colour".into(), "Couleur".into()),
+                ("centre".into(), "Centrer".into()),
+                ("analyse".into(), "Analyser".into()),
+                ("summarise".into(), "Résumer".into()),
+                ("optimise".into(), "Optimiser".into()),
+                ("customise".into(), "Personnaliser".into()),
+                ("visualise".into(), "Visualiser".into()),
+                ("organise".into(), "Organiser".into()),
             ]),
         );
         bundles.insert(
             "de".into(),
             BTreeMap::from([
                 ("app_title".into(), "Hey-Ho Studio".into()),
+                ("locale_name".into(), "Deutsch".into()),
                 ("tab_write".into(), "Schreiben".into()),
                 ("tab_planning".into(), "Planung & Chronologie".into()),
                 ("tab_diagrams".into(), "Diagramme & Annotator".into()),
@@ -439,12 +552,21 @@ impl I18nCatalog {
                 ("export_docx".into(), "Als .docx exportieren".into()),
                 ("welcome_title".into(), "Schnellstart-Zentrale".into()),
                 ("shortcuts_title".into(), "Tastaturkürzel".into()),
+                ("colour".into(), "Farbe".into()),
+                ("centre".into(), "Zentrieren".into()),
+                ("analyse".into(), "Analysieren".into()),
+                ("summarise".into(), "Zusammenfassen".into()),
+                ("optimise".into(), "Optimieren".into()),
+                ("customise".into(), "Anpassen".into()),
+                ("visualise".into(), "Visualisieren".into()),
+                ("organise".into(), "Organisieren".into()),
             ]),
         );
         bundles.insert(
             "ar".into(),
             BTreeMap::from([
                 ("app_title".into(), "استوديو هاي-هو".into()),
+                ("locale_name".into(), "العربية".into()),
                 ("tab_write".into(), "الكتابة".into()),
                 ("tab_planning".into(), "التخطيط والتسلسل الزمني".into()),
                 ("tab_diagrams".into(), "المخططات والتعليق التوضيحي".into()),
@@ -456,12 +578,21 @@ impl I18nCatalog {
                 ("export_docx".into(), "تصدير .docx".into()),
                 ("welcome_title".into(), "مركز البدء السريع".into()),
                 ("shortcuts_title".into(), "اختصارات لوحة المفاتيح".into()),
+                ("colour".into(), "اللون".into()),
+                ("centre".into(), "توسيط".into()),
+                ("analyse".into(), "تحليل".into()),
+                ("summarise".into(), "تلخيص".into()),
+                ("optimise".into(), "تحسين".into()),
+                ("customise".into(), "تخصيص".into()),
+                ("visualise".into(), "تصور".into()),
+                ("organise".into(), "تنظيم".into()),
             ]),
         );
         bundles.insert(
             "he".into(),
             BTreeMap::from([
                 ("app_title".into(), "סטודיו היי-הו".into()),
+                ("locale_name".into(), "עברית".into()),
                 ("tab_write".into(), "כתיבה".into()),
                 ("tab_planning".into(), "תכנון וכרונולוגיה".into()),
                 ("tab_diagrams".into(), "תרשימים והערות איור".into()),
@@ -473,9 +604,33 @@ impl I18nCatalog {
                 ("export_docx".into(), "ייצוא .docx".into()),
                 ("welcome_title".into(), "מרכז התחלה מהירה".into()),
                 ("shortcuts_title".into(), "קיצורי מקלדת".into()),
+                ("colour".into(), "צבע".into()),
+                ("centre".into(), "מרכוז".into()),
+                ("analyse".into(), "ניתוח".into()),
+                ("summarise".into(), "סיכום".into()),
+                ("optimise".into(), "אופטימיזציה".into()),
+                ("customise".into(), "התאמה אישית".into()),
+                ("visualise".into(), "הדמיה".into()),
+                ("organise".into(), "ארגון".into()),
             ]),
         );
         Self { bundles }
+    }
+
+    /// Normalises a locale string to a canonical built-in BCP-47 code when recognised,
+    /// mapping bare `"en"` / `"gb"` / `"uk"` smoothly to the UK English default `"en-GB"`.
+    #[must_use]
+    pub fn normalize_locale(locale: &str) -> String {
+        let lower = locale.trim().to_ascii_lowercase().replace('_', "-");
+        match lower.as_str() {
+            "" | "en" | "en-gb" | "gb" | "uk" | "british" => "en-GB".to_string(),
+            "en-us" | "us" | "american" => "en-US".to_string(),
+            "en-in" | "in" | "indian" => "en-IN".to_string(),
+            "en-au" | "au" | "australian" => "en-AU".to_string(),
+            "en-za" | "za" | "south-african" => "en-ZA".to_string(),
+            "iw" => "he".to_string(),
+            other => other.to_string(),
+        }
     }
 
     /// Returns whether `locale` uses right-to-left script (`ar`, `he`, `fa`, `ur`).
@@ -493,38 +648,50 @@ impl I18nCatalog {
         Self::direction(locale) == TextDirection::Rtl
     }
 
-    /// Resolves `locale` against loaded bundles (including custom JSON overlays) before falling back to `"en"`.
+    /// Resolves `locale` against loaded bundles (including custom JSON overlays) before falling
+    /// back to [`DEFAULT_LOCALE`] (`"en-GB"`). Maps legacy `"en"` smoothly to `"en-GB"`.
     fn resolve_loaded_locale(&self, locale: &str) -> String {
-        let full = locale.trim().to_ascii_lowercase().replace('_', "-");
-        if self.bundles.contains_key(&full) {
-            return full;
+        let canonical = Self::normalize_locale(locale);
+        if self.bundles.contains_key(&canonical) {
+            return canonical;
+        }
+        let lower_full = locale.trim().to_ascii_lowercase().replace('_', "-");
+        if self.bundles.contains_key(&lower_full) {
+            return lower_full;
         }
         let primary = primary_locale_subtag(locale);
+        if primary == "en" {
+            return DEFAULT_LOCALE.to_string();
+        }
         if self.bundles.contains_key(&primary) {
             primary
         } else {
-            "en".to_string()
+            DEFAULT_LOCALE.to_string()
         }
     }
 
-    /// Translates `key` in `locale`, falling back to `en`, then returning `key`.
+    /// Translates `key` in `locale`, falling back to `en-GB`, then returning `key`.
     #[must_use]
     pub fn translate<'a>(&'a self, locale: &str, key: &'a str) -> &'a str {
         let code = self.resolve_loaded_locale(locale);
         self.bundles
             .get(&code)
             .and_then(|m| m.get(key))
-            .or_else(|| self.bundles.get("en").and_then(|m| m.get(key)))
+            .or_else(|| self.bundles.get(DEFAULT_LOCALE).and_then(|m| m.get(key)))
             .map(String::as_str)
             .unwrap_or(key)
     }
 
-    /// Returns JSON payload for one locale including `dir` and all translated strings.
+    /// Returns JSON payload for one locale including `dir`, `default_locale`, and all translated strings.
     #[must_use]
     pub fn locale_to_json(&self, locale: &str) -> JsonValue {
         let code = self.resolve_loaded_locale(locale);
         let mut root = BTreeMap::new();
         root.insert("locale".into(), JsonValue::String(code.clone()));
+        root.insert(
+            "default_locale".into(),
+            JsonValue::String(DEFAULT_LOCALE.into()),
+        );
         root.insert(
             "dir".into(),
             JsonValue::String(Self::direction(&code).as_str().into()),
@@ -533,7 +700,7 @@ impl I18nCatalog {
         let strings: BTreeMap<String, JsonValue> = self
             .bundles
             .get(&code)
-            .or_else(|| self.bundles.get("en"))
+            .or_else(|| self.bundles.get(DEFAULT_LOCALE))
             .map(|b| {
                 b.iter()
                     .map(|(k, v)| (k.clone(), JsonValue::String(v.clone())))
@@ -553,7 +720,7 @@ impl I18nCatalog {
         let mut count = 0usize;
         for (loc, entries) in obj {
             if let Some(map) = entries.as_object() {
-                let normalized = loc.trim().to_ascii_lowercase().replace('_', "-");
+                let normalized = Self::normalize_locale(loc);
                 let target = self.bundles.entry(normalized).or_default();
                 for (k, v) in map {
                     if let Some(s) = v.as_str() {
@@ -1031,6 +1198,61 @@ mod tests {
 
         let he_json = cat.locale_to_json("he");
         assert_eq!(he_json.get("dir").and_then(JsonValue::as_str), Some("rtl"));
+    }
+
+    #[test]
+    fn uk_english_default_and_five_regional_english_variants_work() {
+        let cat = I18nCatalog::builtin();
+        assert_eq!(DEFAULT_LOCALE, "en-GB");
+        assert_eq!(
+            SUPPORTED_ENGLISH_LOCALES,
+            ["en-GB", "en-US", "en-IN", "en-AU", "en-ZA"]
+        );
+
+        // Legacy bare "en" maps smoothly to UK English ("en-GB")
+        let en_json = cat.locale_to_json("en");
+        assert_eq!(en_json.get("locale").and_then(JsonValue::as_str), Some("en-GB"));
+        assert_eq!(
+            en_json.get("default_locale").and_then(JsonValue::as_str),
+            Some("en-GB")
+        );
+
+        // UK English labels on en-GB, en-IN, en-AU, en-ZA (and bare "en")
+        for loc in ["en", "en-GB", "en_gb", "en-IN", "en-AU", "en-ZA"] {
+            assert_eq!(cat.translate(loc, "colour"), "Colour");
+            assert_eq!(cat.translate(loc, "centre"), "Centre");
+            assert_eq!(cat.translate(loc, "analyse"), "Analyse");
+            assert_eq!(cat.translate(loc, "summarise"), "Summarise");
+            assert_eq!(cat.translate(loc, "optimise"), "Optimise");
+            assert_eq!(cat.translate(loc, "customise"), "Customise");
+            assert_eq!(cat.translate(loc, "visualise"), "Visualise");
+            assert_eq!(cat.translate(loc, "organise"), "Organise");
+            assert_eq!(cat.translate(loc, "humaniser"), "De-AI / Anti-Slop Humaniser");
+        }
+
+        // American English (en-US) labels
+        assert_eq!(cat.translate("en-US", "colour"), "Color");
+        assert_eq!(cat.translate("en-US", "centre"), "Center");
+        assert_eq!(cat.translate("en-US", "analyse"), "Analyze");
+        assert_eq!(cat.translate("en-US", "summarise"), "Summarize");
+        assert_eq!(cat.translate("en-US", "optimise"), "Optimize");
+        assert_eq!(cat.translate("en-US", "customise"), "Customize");
+        assert_eq!(cat.translate("en-US", "visualise"), "Visualize");
+        assert_eq!(cat.translate("en-US", "organise"), "Organize");
+        assert_eq!(cat.translate("en-US", "paper_size"), "US Letter");
+
+        // Regional variant metadata
+        assert_eq!(cat.translate("en-GB", "currency"), "GBP (£)");
+        assert_eq!(cat.translate("en-IN", "currency"), "INR (₹)");
+        assert_eq!(cat.translate("en-AU", "currency"), "AUD (A$)");
+        assert_eq!(cat.translate("en-ZA", "currency"), "ZAR (R)");
+        assert_eq!(cat.translate("en-ZA", "date_format"), "YYYY-MM-DD");
+        assert_eq!(
+            cat.locale_to_json("en-ZA")
+                .get("locale")
+                .and_then(JsonValue::as_str),
+            Some("en-ZA")
+        );
     }
 
     #[test]

@@ -1,17 +1,206 @@
-//! Pure-Rust Interactive SVG Figure Annotator with 7 MIT-licensed scientific stencils.
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! **VectorPlot** — Interactive SVG Figure Annotator & 7 MIT-Licensed Scientific Vector Stencils.
 //!
-//! Features:
-//! - Optional base SVG loading (extracts width/height/viewBox and wraps inner SVG cleanly)
-//! - Arrows (with vector `<marker>` arrowheads), cubic Bézier curves, XML-escaped text labels
-//! - `A/B/C/D` publication panel badges, rectangles, ellipses, and calibrated scale bars
-//! - Snap-to-grid, multi-item alignment (`Left`/`CenterX`/`Right`/`Top`/`CenterY`/`Bottom`), and `<g>` grouping
-//! - All 7 MIT scientific stencils: `dna_helix`, `chromosome`, `cell`, `pipeline_node`,
-//!   `database`, `cohort_icon`, `microscope`.
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; rejects `<!DOCTYPE`/`<!ENTITY` XXE declarations; sanitizes imported base SVGs by stripping `<script>`, `<foreignObject>`, `<iframe>`, `on*` handlers, `javascript:`/`data:text/html` URIs, and external resource hrefs; XML-escapes all overlay text.
+//! - **Key Public APIs:** `ScientificStencil`, `AlignAxis`, `AnnotationItem`, `SvgCanvas`, `render_stencil_paths`
+//!
+//! Overlays vector `<marker>` arrows, cubic Beziers, A/B/C/D panel badges, calibrated scale
+//! bars, snap-to-grid alignment, `<g>` groups, and 7 MIT scientific stencils onto base SVGs.
 
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::json::{parse_json, JsonValue};
 use heyho_core::xml::{extract_attr, validate_well_formed_xml, xml_escape};
 use std::collections::{BTreeMap, HashSet};
+
+/// Standard W3C CSS Color Module Level 4 named colors plus `none`, `transparent`, `currentcolor`.
+const SAFE_CSS_NAMED_COLORS: &[&str] = &[
+    "aliceblue", "antiquewhite", "aqua", "aquamarine", "azure", "beige", "bisque", "black",
+    "blanchedalmond", "blue", "blueviolet", "brown", "burlywood", "cadetblue", "chartreuse",
+    "chocolate", "coral", "cornflowerblue", "cornsilk", "crimson", "currentcolor", "cyan",
+    "darkblue", "darkcyan", "darkgoldenrod", "darkgray", "darkgreen", "darkgrey", "darkkhaki",
+    "darkmagenta", "darkolivegreen", "darkorange", "darkorchid", "darkred", "darksalmon",
+    "darkseagreen", "darkslateblue", "darkslategray", "darkslategrey", "darkturquoise",
+    "darkviolet", "deeppink", "deepskyblue", "dimgray", "dimgrey", "dodgerblue", "firebrick",
+    "floralwhite", "forestgreen", "fuchsia", "gainsboro", "ghostwhite", "gold", "goldenrod",
+    "gray", "green", "greenyellow", "grey", "honeydew", "hotpink", "indianred", "indigo", "ivory",
+    "khaki", "lavender", "lavenderblush", "lawngreen", "lemonchiffon", "lightblue", "lightcoral",
+    "lightcyan", "lightgoldenrodyellow", "lightgray", "lightgreen", "lightgrey", "lightpink",
+    "lightsalmon", "lightseagreen", "lightskyblue", "lightslategray", "lightslategrey",
+    "lightsteelblue", "lightyellow", "lime", "limegreen", "linen", "magenta", "maroon",
+    "mediumaquamarine", "mediumblue", "mediumorchid", "mediumpurple", "mediumseagreen",
+    "mediumslateblue", "mediumspringgreen", "mediumturquoise", "mediumvioletred", "midnightblue",
+    "mintcream", "mistyrose", "moccasin", "navajowhite", "navy", "none", "oldlace", "olive",
+    "olivedrab", "orange", "orangered", "orchid", "palegoldenrod", "palegreen", "paleturquoise",
+    "palevioletred", "papayawhip", "peachpuff", "peru", "pink", "plum", "powderblue", "purple",
+    "rebeccapurple", "red", "rosybrown", "royalblue", "saddlebrown", "salmon", "sandybrown",
+    "seagreen", "seashell", "sienna", "silver", "skyblue", "slateblue", "slategray", "slategrey",
+    "snow", "springgreen", "steelblue", "tan", "teal", "thistle", "tomato", "transparent",
+    "turquoise", "violet", "wheat", "white", "whitesmoke", "yellow", "yellowgreen",
+];
+
+fn is_valid_css_number_token(tok: &str, allow_pct: bool, allow_angle: bool) -> bool {
+    let t = tok.trim();
+    if t.is_empty() {
+        return false;
+    }
+    let num_part = if allow_pct && t.ends_with('%') {
+        &t[..t.len() - 1]
+    } else if allow_angle {
+        if let Some(rest) = t.strip_suffix("turn") {
+            rest
+        } else if let Some(rest) = t.strip_suffix("grad") {
+            rest
+        } else if let Some(rest) = t.strip_suffix("deg") {
+            rest
+        } else if let Some(rest) = t.strip_suffix("rad") {
+            rest
+        } else {
+            t
+        }
+    } else {
+        t
+    };
+    if num_part.is_empty()
+        || !num_part
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'-'))
+    {
+        return false;
+    }
+    num_part.parse::<f64>().is_ok_and(f64::is_finite)
+}
+
+/// Validates a color string strictly against the safe SVG/CSS color allowlist:
+/// hex (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`), `none`, `transparent`, `currentColor`,
+/// standard CSS named colors, and `rgb(...)`/`rgba(...)`/`hsl(...)`/`hsla(...)` — strictly
+/// disallowing `url(...)`, `src(...)`, `image(...)`, `var(...)`, `calc(...)`, schemes, and escapes.
+#[must_use]
+pub fn is_safe_svg_color(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 || trimmed.chars().any(char::is_control) {
+        return false;
+    }
+    if let Some(hex) = trimmed.strip_prefix('#') {
+        return matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if SAFE_CSS_NAMED_COLORS.binary_search(&lower.as_str()).is_ok() {
+        return true;
+    }
+    let (is_hsl, inner) = if let Some(rest) = lower.strip_prefix("rgb(").and_then(|s| s.strip_suffix(')')) {
+        (false, rest)
+    } else if let Some(rest) = lower.strip_prefix("rgba(").and_then(|s| s.strip_suffix(')')) {
+        (false, rest)
+    } else if let Some(rest) = lower.strip_prefix("hsl(").and_then(|s| s.strip_suffix(')')) {
+        (true, rest)
+    } else if let Some(rest) = lower.strip_prefix("hsla(").and_then(|s| s.strip_suffix(')')) {
+        (true, rest)
+    } else {
+        return false;
+    };
+    // Reject any nested parens, quotes, colons, backslashes, comments, or semicolons.
+    if inner.contains('(')
+        || inner.contains(')')
+        || inner.contains(':')
+        || inner.contains('\\')
+        || inner.contains('"')
+        || inner.contains('\'')
+        || inner.contains(';')
+        || inner.contains("/*")
+    {
+        return false;
+    }
+    let parts: Vec<&str> = inner
+        .split(|c: char| c == ',' || c == '/' || c.is_ascii_whitespace())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if !(parts.len() == 3 || parts.len() == 4) {
+        return false;
+    }
+    if is_hsl {
+        is_valid_css_number_token(parts[0], false, true)
+            && is_valid_css_number_token(parts[1], true, false)
+            && is_valid_css_number_token(parts[2], true, false)
+            && parts
+                .get(3)
+                .is_none_or(|a| is_valid_css_number_token(a, true, false))
+    } else {
+        parts
+            .iter()
+            .all(|p| is_valid_css_number_token(p, true, false))
+    }
+}
+
+/// Validates an SVG color field and returns the trimmed safe color or `SecurityViolation`.
+pub fn validate_safe_svg_color(raw: &str, field: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if is_safe_svg_color(trimmed) {
+        Ok(trimmed.to_string())
+    } else {
+        Err(HeyHoError::SecurityViolation(format!(
+            "SvgCanvas rejected unsafe {field} color value '{raw}'"
+        )))
+    }
+}
+
+fn sanitize_safe_svg_color(raw: &str, fallback: &str) -> String {
+    let trimmed = raw.trim();
+    if is_safe_svg_color(trimmed) {
+        trimmed.to_string()
+    } else {
+        fallback.to_string()
+    }
+}
+
+fn validate_annotation_item_colors(item: &AnnotationItem) -> Result<()> {
+    match item {
+        AnnotationItem::Arrow { color, .. }
+        | AnnotationItem::CubicBezier { color, .. }
+        | AnnotationItem::TextLabel { color, .. }
+        | AnnotationItem::ScaleBar { color, .. }
+        | AnnotationItem::Stencil { color, .. } => {
+            validate_safe_svg_color(color, "color")?;
+        }
+        AnnotationItem::PanelBadge {
+            bg_color, fg_color, ..
+        } => {
+            validate_safe_svg_color(bg_color, "bg_color")?;
+            validate_safe_svg_color(fg_color, "fg_color")?;
+        }
+        AnnotationItem::Rect { stroke, fill, .. }
+        | AnnotationItem::Ellipse { stroke, fill, .. } => {
+            validate_safe_svg_color(stroke, "stroke")?;
+            validate_safe_svg_color(fill, "fill")?;
+        }
+    }
+    Ok(())
+}
+
+fn sanitize_annotation_item_colors(item: &mut AnnotationItem) {
+    match item {
+        AnnotationItem::Arrow { color, .. }
+        | AnnotationItem::CubicBezier { color, .. }
+        | AnnotationItem::TextLabel { color, .. }
+        | AnnotationItem::ScaleBar { color, .. }
+        | AnnotationItem::Stencil { color, .. } => {
+            *color = sanitize_safe_svg_color(color, "#1c2430");
+        }
+        AnnotationItem::PanelBadge {
+            bg_color, fg_color, ..
+        } => {
+            *bg_color = sanitize_safe_svg_color(bg_color, "#1c2430");
+            *fg_color = sanitize_safe_svg_color(fg_color, "#ffffff");
+        }
+        AnnotationItem::Rect { stroke, fill, .. }
+        | AnnotationItem::Ellipse { stroke, fill, .. } => {
+            *stroke = sanitize_safe_svg_color(stroke, "#0072B2");
+            *fill = sanitize_safe_svg_color(fill, "none");
+        }
+    }
+}
 
 /// All 7 built-in MIT-licensed scientific vector stencils.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -338,10 +527,16 @@ impl SvgCanvas {
             }
         }
 
-        let sanitized = sanitize_svg_fragment(svg_xml[content_start..close_pos].trim());
+        let root_attrs = crate::vector_scale::parse_svg_open_tag_attrs(open_tag);
+        let sanitized = crate::vector_scale::sanitize_svg_fragment_strict_with_root_attrs(
+            svg_xml[content_start..close_pos].trim(),
+            &root_attrs,
+        );
         let wrapped_check = format!("<svg>{sanitized}</svg>");
         validate_well_formed_xml(&wrapped_check)?;
 
+        // Normalize non-zero `viewBox` origins via an offsetting `<g transform="translate(...)">`
+        // wrapper so overlay coordinates align cleanly in `[0..width, 0..height]`.
         let inner = if vb_origin.0.abs() > 1e-6 || vb_origin.1.abs() > 1e-6 {
             format!(
                 r#"<g transform="translate({:.2},{:.2})">{sanitized}</g>"#,
@@ -373,8 +568,22 @@ impl SvgCanvas {
         }
     }
 
-    /// Adds an annotation item, applying snap-to-grid if enabled.
+    /// Sets the canvas background after strictly validating against the safe color allowlist.
+    pub fn set_background(&mut self, color: &str) -> Result<()> {
+        self.background = validate_safe_svg_color(color, "background")?;
+        Ok(())
+    }
+
+    /// Validates all color/stroke/fill fields on `item` and adds it (applying snap-to-grid if enabled).
+    pub fn try_add_item(&mut self, item: AnnotationItem) -> Result<()> {
+        validate_annotation_item_colors(&item)?;
+        self.add_item(item);
+        Ok(())
+    }
+
+    /// Adds an annotation item, sanitizing color/stroke/fill values and applying snap-to-grid if enabled.
     pub fn add_item(&mut self, mut item: AnnotationItem) {
+        sanitize_annotation_item_colors(&mut item);
         if self.snap_to_grid && self.grid_size > 0.0 {
             let (x0, y0, _, _) = item.bounds();
             let dx = self.snap(x0) - x0;
@@ -448,7 +657,7 @@ impl SvgCanvas {
             )
         };
         if let Some(bg) = v.get("background").and_then(JsonValue::as_str) {
-            canvas.background = bg.to_string();
+            canvas.set_background(bg)?;
         }
         if let Some(g) = v.get("grid_size").and_then(JsonValue::as_f64) {
             canvas.grid_size = g.max(1.0);
@@ -476,6 +685,12 @@ impl SvgCanvas {
                         .unwrap_or(d)
                         .to_string()
                 };
+                let c = |k: &str, d: &str| -> Result<String> {
+                    match it.get(k).and_then(JsonValue::as_str) {
+                        Some(raw_col) => validate_safe_svg_color(raw_col, k),
+                        None => Ok(d.to_string()),
+                    }
+                };
                 let item = match kind {
                     "arrow" => AnnotationItem::Arrow {
                         id,
@@ -483,7 +698,7 @@ impl SvgCanvas {
                         y1: f("y1", 40.0),
                         x2: f("x2", 180.0),
                         y2: f("y2", 100.0),
-                        color: s("color", "#0072B2"),
+                        color: c("color", "#0072B2")?,
                         stroke_width: f("stroke_width", 2.2),
                         label: it
                             .get("label")
@@ -500,7 +715,7 @@ impl SvgCanvas {
                         cy2: f("cy2", 220.0),
                         x1: f("x1", 260.0),
                         y1: f("y1", 120.0),
-                        color: s("color", "#D55E00"),
+                        color: c("color", "#D55E00")?,
                         stroke_width: f("stroke_width", 2.0),
                         dashed: it.get("dashed").and_then(JsonValue::as_bool).unwrap_or(false),
                         arrow_end: it
@@ -514,7 +729,7 @@ impl SvgCanvas {
                         y: f("y", 60.0),
                         text: s("text", "Annotation"),
                         font_size: f("font_size", 14.0),
-                        color: s("color", "#1c2430"),
+                        color: c("color", "#1c2430")?,
                         bold: it.get("bold").and_then(JsonValue::as_bool).unwrap_or(false),
                     },
                     "panel_badge" | "panel" => {
@@ -525,8 +740,8 @@ impl SvgCanvas {
                             x: f("x", 12.0),
                             y: f("y", 12.0),
                             size: f("size", 28.0),
-                            bg_color: s("bg_color", "#1c2430"),
-                            fg_color: s("fg_color", "#ffffff"),
+                            bg_color: c("bg_color", "#1c2430")?,
+                            fg_color: c("fg_color", "#ffffff")?,
                         }
                     }
                     "rect" => AnnotationItem::Rect {
@@ -535,8 +750,8 @@ impl SvgCanvas {
                         y: f("y", 40.0),
                         width: f("width", 120.0),
                         height: f("height", 70.0),
-                        stroke: s("stroke", "#0072B2"),
-                        fill: s("fill", "none"),
+                        stroke: c("stroke", "#0072B2")?,
+                        fill: c("fill", "none")?,
                         rx: f("rx", 4.0),
                     },
                     "ellipse" => AnnotationItem::Ellipse {
@@ -545,8 +760,8 @@ impl SvgCanvas {
                         cy: f("cy", 120.0),
                         rx: f("rx", 50.0),
                         ry: f("ry", 30.0),
-                        stroke: s("stroke", "#009E73"),
-                        fill: s("fill", "none"),
+                        stroke: c("stroke", "#009E73")?,
+                        fill: c("fill", "none")?,
                     },
                     "scale_bar" | "scalebar" => AnnotationItem::ScaleBar {
                         id,
@@ -554,7 +769,7 @@ impl SvgCanvas {
                         y: f("y", 360.0),
                         length_px: f("length_px", 100.0),
                         label: s("label", "50 um"),
-                        color: s("color", "#1c2430"),
+                        color: c("color", "#1c2430")?,
                     },
                     "stencil" => {
                         let st_name = s("stencil", "dna_helix");
@@ -567,7 +782,7 @@ impl SvgCanvas {
                             x: f("x", 80.0),
                             y: f("y", 80.0),
                             scale: f("scale", 1.0),
-                            color: s("color", "#0072B2"),
+                            color: c("color", "#0072B2")?,
                         }
                     }
                     _ => continue,
@@ -633,7 +848,7 @@ impl SvgCanvas {
             ),
             w = self.width.clamp(64.0, 16384.0).round() as i32,
             h = self.height.clamp(64.0, 16384.0).round() as i32,
-            bg = xml_escape(&self.background),
+            bg = xml_escape(&sanitize_safe_svg_color(&self.background, "#ffffff")),
             body = body
         )
     }
@@ -651,18 +866,17 @@ fn render_item_svg(item: &AnnotationItem, out: &mut String) {
             stroke_width,
             label,
         } => {
+            let safe_col = xml_escape(&sanitize_safe_svg_color(color, "#0072B2"));
             out.push_str(&format!(
-                r#"    <line id="{}" x1="{x1:.1}" y1="{y1:.1}" x2="{x2:.1}" y2="{y2:.1}" stroke="{}" stroke-width="{stroke_width:.1}" marker-end="url(#hh-arrow)"/>"#,
-                xml_escape(id),
-                xml_escape(color)
+                r#"    <line id="{}" x1="{x1:.1}" y1="{y1:.1}" x2="{x2:.1}" y2="{y2:.1}" stroke="{safe_col}" stroke-width="{stroke_width:.1}" marker-end="url(#hh-arrow)"/>"#,
+                xml_escape(id)
             ));
             out.push('\n');
             if let Some(lbl) = label.as_deref().filter(|s| !s.is_empty()) {
                 let mx = (x1 + x2) * 0.5;
                 let my = (y1 + y2) * 0.5 - 6.0;
                 out.push_str(&format!(
-                    r#"    <text x="{mx:.1}" y="{my:.1}" text-anchor="middle" font-size="11" fill="{}">{}</text>"#,
-                    xml_escape(color),
+                    r#"    <text x="{mx:.1}" y="{my:.1}" text-anchor="middle" font-size="11" fill="{safe_col}">{}</text>"#,
                     xml_escape(lbl)
                 ));
                 out.push('\n');
@@ -693,10 +907,10 @@ fn render_item_svg(item: &AnnotationItem, out: &mut String) {
             } else {
                 ""
             };
+            let safe_col = xml_escape(&sanitize_safe_svg_color(color, "#D55E00"));
             out.push_str(&format!(
-                r#"    <path id="{}" d="M {x0:.1} {y0:.1} C {cx1:.1} {cy1:.1}, {cx2:.1} {cy2:.1}, {x1:.1} {y1:.1}" fill="none" stroke="{}" stroke-width="{stroke_width:.1}"{dash_attr}{arrow_attr}/>"#,
-                xml_escape(id),
-                xml_escape(color)
+                r#"    <path id="{}" d="M {x0:.1} {y0:.1} C {cx1:.1} {cy1:.1}, {cx2:.1} {cy2:.1}, {x1:.1} {y1:.1}" fill="none" stroke="{safe_col}" stroke-width="{stroke_width:.1}"{dash_attr}{arrow_attr}/>"#,
+                xml_escape(id)
             ));
             out.push('\n');
         }
@@ -710,10 +924,10 @@ fn render_item_svg(item: &AnnotationItem, out: &mut String) {
             bold,
         } => {
             let fw = if *bold { "700" } else { "400" };
+            let safe_col = xml_escape(&sanitize_safe_svg_color(color, "#1c2430"));
             out.push_str(&format!(
-                r#"    <text id="{}" x="{x:.1}" y="{y:.1}" font-size="{font_size:.1}" font-weight="{fw}" fill="{}">{}</text>"#,
+                r#"    <text id="{}" x="{x:.1}" y="{y:.1}" font-size="{font_size:.1}" font-weight="{fw}" fill="{safe_col}">{}</text>"#,
                 xml_escape(id),
-                xml_escape(color),
                 xml_escape(text)
             ));
             out.push('\n');
@@ -730,11 +944,11 @@ fn render_item_svg(item: &AnnotationItem, out: &mut String) {
             let cx = x + size * 0.5;
             let cy = y + size * 0.68;
             let fs = size * 0.62;
+            let safe_bg = xml_escape(&sanitize_safe_svg_color(bg_color, "#1c2430"));
+            let safe_fg = xml_escape(&sanitize_safe_svg_color(fg_color, "#ffffff"));
             out.push_str(&format!(
-                r#"    <g id="{}"><rect x="{x:.1}" y="{y:.1}" width="{size:.1}" height="{size:.1}" rx="4" fill="{}"/><text x="{cx:.1}" y="{cy:.1}" text-anchor="middle" font-size="{fs:.1}" font-weight="800" fill="{}">{}</text></g>"#,
+                r#"    <g id="{}"><rect x="{x:.1}" y="{y:.1}" width="{size:.1}" height="{size:.1}" rx="4" fill="{safe_bg}"/><text x="{cx:.1}" y="{cy:.1}" text-anchor="middle" font-size="{fs:.1}" font-weight="800" fill="{safe_fg}">{}</text></g>"#,
                 xml_escape(id),
-                xml_escape(bg_color),
-                xml_escape(fg_color),
                 xml_escape(&letter.to_string())
             ));
             out.push('\n');
@@ -749,11 +963,11 @@ fn render_item_svg(item: &AnnotationItem, out: &mut String) {
             fill,
             rx,
         } => {
+            let safe_stroke = xml_escape(&sanitize_safe_svg_color(stroke, "#0072B2"));
+            let safe_fill = xml_escape(&sanitize_safe_svg_color(fill, "none"));
             out.push_str(&format!(
-                r#"    <rect id="{}" x="{x:.1}" y="{y:.1}" width="{width:.1}" height="{height:.1}" rx="{rx:.1}" stroke="{}" fill="{}" stroke-width="1.8"/>"#,
-                xml_escape(id),
-                xml_escape(stroke),
-                xml_escape(fill)
+                r#"    <rect id="{}" x="{x:.1}" y="{y:.1}" width="{width:.1}" height="{height:.1}" rx="{rx:.1}" stroke="{safe_stroke}" fill="{safe_fill}" stroke-width="1.8"/>"#,
+                xml_escape(id)
             ));
             out.push('\n');
         }
@@ -766,11 +980,11 @@ fn render_item_svg(item: &AnnotationItem, out: &mut String) {
             stroke,
             fill,
         } => {
+            let safe_stroke = xml_escape(&sanitize_safe_svg_color(stroke, "#009E73"));
+            let safe_fill = xml_escape(&sanitize_safe_svg_color(fill, "none"));
             out.push_str(&format!(
-                r#"    <ellipse id="{}" cx="{cx:.1}" cy="{cy:.1}" rx="{rx:.1}" ry="{ry:.1}" stroke="{}" fill="{}" stroke-width="1.8"/>"#,
-                xml_escape(id),
-                xml_escape(stroke),
-                xml_escape(fill)
+                r#"    <ellipse id="{}" cx="{cx:.1}" cy="{cy:.1}" rx="{rx:.1}" ry="{ry:.1}" stroke="{safe_stroke}" fill="{safe_fill}" stroke-width="1.8"/>"#,
+                xml_escape(id)
             ));
             out.push('\n');
         }
@@ -784,7 +998,7 @@ fn render_item_svg(item: &AnnotationItem, out: &mut String) {
         } => {
             let x2 = x + length_px;
             let mid = x + length_px * 0.5;
-            let col = xml_escape(color);
+            let col = xml_escape(&sanitize_safe_svg_color(color, "#1c2430"));
             out.push_str(&format!(
                 r#"    <g id="{}"><line x1="{x:.1}" y1="{y:.1}" x2="{x2:.1}" y2="{y:.1}" stroke="{col}" stroke-width="3"/><line x1="{x:.1}" y1="{:.1}" x2="{x:.1}" y2="{:.1}" stroke="{col}" stroke-width="2"/><line x1="{x2:.1}" y1="{:.1}" x2="{x2:.1}" y2="{:.1}" stroke="{col}" stroke-width="2"/><text x="{mid:.1}" y="{:.1}" text-anchor="middle" font-size="11" font-weight="600" fill="{col}">{}</text></g>"#,
                 xml_escape(id),
@@ -819,7 +1033,7 @@ fn render_item_svg(item: &AnnotationItem, out: &mut String) {
 /// Renders MIT-licensed geometric SVG primitives for each of the 7 scientific stencils (64x64 viewBox).
 #[must_use]
 pub fn render_stencil_paths(kind: ScientificStencil, color: &str) -> String {
-    let c = xml_escape(color);
+    let c = xml_escape(&sanitize_safe_svg_color(color, "#0072B2"));
     match kind {
         ScientificStencil::DnaHelix => format!(
             r##"<path d="M 16 6 C 48 18, 16 46, 48 58" fill="none" stroke="{c}" stroke-width="3"/><path d="M 48 6 C 16 18, 48 46, 16 58" fill="none" stroke="#E69F00" stroke-width="3"/><line x1="22" y1="14" x2="42" y2="14" stroke="{c}" stroke-width="2"/><line x1="20" y1="24" x2="44" y2="24" stroke="{c}" stroke-width="2"/><line x1="20" y1="40" x2="44" y2="40" stroke="{c}" stroke-width="2"/><line x1="22" y1="50" x2="42" y2="50" stroke="{c}" stroke-width="2"/>"##
@@ -848,242 +1062,6 @@ pub fn render_stencil_paths(kind: ScientificStencil, color: &str) -> String {
 fn parse_svg_len(s: &str) -> Option<f64> {
     let trimmed = s.trim().trim_end_matches("px").trim_end_matches("pt");
     trimmed.parse::<f64>().ok()
-}
-
-/// Strips active/dangerous SVG content (`<script>`, `<foreignObject>`, `<!DOCTYPE>`,
-/// `on*` event attributes, `javascript:`/`vbscript:`/`data:text/html` URIs, and
-/// external resource hrefs) from a base SVG body while preserving safe vector geometry.
-fn sanitize_svg_fragment(inner: &str) -> String {
-    let mut out = String::with_capacity(inner.len());
-    let mut pos = 0usize;
-    let bytes = inner.as_bytes();
-    let mut skip_block_tag: Option<&'static str> = None;
-    let mut skip_depth = 0usize;
-
-    while pos < bytes.len() {
-        let Some(lt_rel) = inner[pos..].find('<') else {
-            if skip_block_tag.is_none() {
-                out.push_str(&inner[pos..]);
-            }
-            break;
-        };
-        if skip_block_tag.is_none() {
-            out.push_str(&inner[pos..pos + lt_rel]);
-        }
-        let tag_start = pos + lt_rel;
-
-        // XML comments
-        if inner[tag_start..].starts_with("<!--") {
-            if let Some(end_rel) = inner[tag_start + 4..].find("-->") {
-                pos = tag_start + 4 + end_rel + 3;
-                continue;
-            }
-            break;
-        }
-        // CDATA
-        if inner[tag_start..].starts_with("<![CDATA[") {
-            if let Some(end_rel) = inner[tag_start + 9..].find("]]>") {
-                let cdata_end = tag_start + 9 + end_rel + 3;
-                if skip_block_tag.is_none() {
-                    out.push_str(&inner[tag_start..cdata_end]);
-                }
-                pos = cdata_end;
-                continue;
-            }
-            break;
-        }
-        // Locate quote-aware end '>' of tag
-        let Some(tag_end) = find_tag_gt(inner, tag_start + 1) else {
-            break;
-        };
-        let raw_tag = &inner[tag_start + 1..tag_end];
-        let trimmed_tag = raw_tag.trim();
-        pos = tag_end + 1;
-
-        // Strip <!DOCTYPE ...>, <!ENTITY ...>, <?xml ...?>
-        if trimmed_tag.starts_with('!') || trimmed_tag.starts_with('?') {
-            continue;
-        }
-
-        let is_closing = trimmed_tag.starts_with('/');
-        let is_self_closing = !is_closing && trimmed_tag.ends_with('/');
-        let name_src = trimmed_tag
-            .trim_start_matches('/')
-            .trim_end_matches('/')
-            .trim();
-        let tag_name = name_src
-            .split(|c: char| c.is_ascii_whitespace())
-            .next()
-            .unwrap_or("");
-        let local_lower = tag_name
-            .rsplit(':')
-            .next()
-            .unwrap_or(tag_name)
-            .to_ascii_lowercase();
-
-        if let Some(blocked) = skip_block_tag {
-            if local_lower == blocked {
-                if is_closing {
-                    skip_depth = skip_depth.saturating_sub(1);
-                    if skip_depth == 0 {
-                        skip_block_tag = None;
-                    }
-                } else if !is_self_closing {
-                    skip_depth += 1;
-                }
-            }
-            continue;
-        }
-
-        if matches!(
-            local_lower.as_str(),
-            "script" | "foreignobject" | "iframe" | "object" | "embed" | "style"
-        ) {
-            if !is_closing && !is_self_closing {
-                skip_block_tag = Some(match local_lower.as_str() {
-                    "script" => "script",
-                    "foreignobject" => "foreignobject",
-                    "iframe" => "iframe",
-                    "object" => "object",
-                    "style" => "style",
-                    _ => "embed",
-                });
-                skip_depth = 1;
-            }
-            continue;
-        }
-
-        if is_closing {
-            out.push('<');
-            out.push_str(trimmed_tag);
-            out.push('>');
-            continue;
-        }
-
-        let attrs_raw = name_src[tag_name.len()..].trim();
-        let clean_attrs = sanitize_svg_attrs(&local_lower, attrs_raw);
-        out.push('<');
-        out.push_str(tag_name);
-        if !clean_attrs.is_empty() {
-            out.push(' ');
-            out.push_str(&clean_attrs);
-        }
-        if is_self_closing {
-            out.push_str("/>");
-        } else {
-            out.push('>');
-        }
-    }
-    out
-}
-
-fn find_tag_gt(s: &str, start: usize) -> Option<usize> {
-    let mut quote: Option<char> = None;
-    for (off, ch) in s[start..].char_indices() {
-        match quote {
-            Some(q) if ch == q => quote = None,
-            Some(_) => {}
-            None if ch == '"' || ch == '\'' => quote = Some(ch),
-            None if ch == '>' => return Some(start + off),
-            None => {}
-        }
-    }
-    None
-}
-
-fn sanitize_svg_attrs(tag_local_lower: &str, attrs_raw: &str) -> String {
-    let mut kept = Vec::new();
-    let mut pos = 0usize;
-    let bytes = attrs_raw.as_bytes();
-    while pos < bytes.len() {
-        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-            pos += 1;
-        }
-        if pos >= bytes.len() {
-            break;
-        }
-        let name_start = pos;
-        while pos < bytes.len()
-            && !bytes[pos].is_ascii_whitespace()
-            && bytes[pos] != b'='
-            && bytes[pos] != b'/'
-        {
-            pos += 1;
-        }
-        if pos == name_start {
-            pos += 1;
-            continue;
-        }
-        let attr_name = &attrs_raw[name_start..pos];
-        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-            pos += 1;
-        }
-        if pos >= bytes.len() || bytes[pos] != b'=' {
-            continue;
-        }
-        pos += 1;
-        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-            pos += 1;
-        }
-        if pos >= bytes.len() {
-            break;
-        }
-        let (val, next_pos) = if bytes[pos] == b'"' || bytes[pos] == b'\'' {
-            let q = bytes[pos] as char;
-            let v_start = pos + 1;
-            if let Some(rel) = attrs_raw[v_start..].find(q) {
-                (&attrs_raw[v_start..v_start + rel], v_start + rel + 1)
-            } else {
-                (&attrs_raw[v_start..], bytes.len())
-            }
-        } else {
-            let v_start = pos;
-            while pos < bytes.len() && !bytes[pos].is_ascii_whitespace() {
-                pos += 1;
-            }
-            (&attrs_raw[v_start..pos], pos)
-        };
-        pos = next_pos;
-
-        let local_attr = attr_name
-            .rsplit(':')
-            .next()
-            .unwrap_or(attr_name)
-            .to_ascii_lowercase();
-        // Strip all on* event handlers (onload, onclick, onerror, etc.)
-        if local_attr.starts_with("on") {
-            continue;
-        }
-        // Normalize value ignoring ASCII whitespace and control chars for scheme checks
-        let compact_val: String = val
-            .chars()
-            .filter(|c| !c.is_ascii_whitespace() && !c.is_control())
-            .flat_map(char::to_lowercase)
-            .collect();
-        if compact_val.contains("javascript:")
-            || compact_val.contains("vbscript:")
-            || compact_val.contains("data:text/html")
-            || compact_val.contains("expression(")
-        {
-            continue;
-        }
-        // Block external network/file hrefs on resource-loading elements
-        if matches!(local_attr.as_str(), "href" | "src" | "action" | "formaction")
-            && matches!(
-                tag_local_lower,
-                "image" | "use" | "feimage" | "a" | "animate" | "set"
-            )
-            && (compact_val.starts_with("http:")
-                || compact_val.starts_with("https:")
-                || compact_val.starts_with("//")
-                || compact_val.starts_with("file:")
-                || compact_val.starts_with("ftp:"))
-        {
-            continue;
-        }
-        kept.push(format!(r#"{attr_name}="{}""#, val.replace('"', "&quot;")));
-    }
-    kept.join(" ")
 }
 
 #[cfg(test)]
@@ -1212,5 +1190,142 @@ mod tests {
         assert!(!rendered.contains("https://evil.example"));
         assert!(rendered.contains("translate(-10.00,-20.00)"));
         assert!(rendered.contains("Safe"));
+    }
+
+    #[test]
+    fn rt2_svg_annotator_unified_sanitizer_blocks_smil_entity_css_and_external_refs() {
+        let hostile = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 300 200">
+  <svg:set attributeName="onbegin" to="alert(1)"/>
+  <animate attributeName="href" values="javascript:alert(2)"/>
+  <animateColor attributeName="fill" values="red;blue"/>
+  <animateTransform attributeName="transform" type="scale" from="1" to="2"/>
+  <animateMotion path="M0 0 L10 10"/>
+  <discard begin="0s"/>
+  <handler>alert(3)</handler>
+  <listener event="load"/>
+  <applet code="evil.class"/>
+  <style>@import url('https://evil.example/a.css');</style>
+  <a xlink:href="&#x6a;&#x61;vascript:alert(4)"><text x="10" y="20">Label</text></a>
+  <rect x="5" y="5" width="40" height="20" style="background: url(/*x*/\6a avascript:alert(5));" fill="#0072B2"/>
+  <rect x="50" y="5" width="40" height="20" style="background: image-set(url('https://evil.example/i.png') 1x);"/>
+  <use href="https://evil.example/u.svg#a"/>
+  <use href="#ok-local"/>
+  <feImage href="https://evil.example/f.png"/>
+  <image href="data:image/svg+xml,&lt;svg/&gt;" width="10" height="10"/>
+</svg>"##;
+
+        let canvas = SvgCanvas::from_base_svg(hostile).expect("sanitized canvas");
+        let rendered = canvas.render_svg();
+        validate_well_formed_xml(&rendered).expect("valid xml");
+        let lower = rendered.to_ascii_lowercase();
+        for forbidden in [
+            "<set",
+            ":set",
+            "<animate",
+            "<discard",
+            "<handler",
+            "<listener",
+            "<applet",
+            "<style",
+            "javascript:",
+            "evil.example",
+            "image-set(",
+            "data:image/svg+xml",
+            "\\6a",
+        ] {
+            assert!(
+                !lower.contains(forbidden),
+                "forbidden payload '{forbidden}' leaked into annotated SVG:\n{rendered}"
+            );
+        }
+        assert!(rendered.contains("href=\"#ok-local\""));
+        assert!(rendered.contains("Label"));
+    }
+
+    #[test]
+    fn rt3_svg_annotator_validates_colors_and_blocks_url_or_scheme_injection() {
+        // Safe allowlisted colors pass cleanly
+        for ok in [
+            "#fff",
+            "#0072B2",
+            "#11223344",
+            "none",
+            "transparent",
+            "currentColor",
+            "steelblue",
+            "rebeccapurple",
+            "rgb(0, 114, 178)",
+            "rgba(0, 114, 178, 0.75)",
+            "hsl(210, 100%, 35%)",
+            "hsla(210deg, 100%, 35%, 0.5)",
+        ] {
+            assert!(is_safe_svg_color(ok), "expected safe color '{ok}' to pass");
+        }
+
+        // Unsafe URLs, schemes, CSS functions, and injection strings are strictly rejected
+        for bad in [
+            "url(https://evil.test/bg.svg#p)",
+            "url(#grad)",
+            "src(https://evil.test/s.svg)",
+            "image(https://evil.test/i.png)",
+            "javascript:alert(1)",
+            "expression(alert(1))",
+            "var(--evil)",
+            "#fff; background: url(https://evil.test)",
+            "https://evil.test/a.png",
+        ] {
+            assert!(!is_safe_svg_color(bad), "expected unsafe color '{bad}' to fail");
+        }
+
+        // JSON specs with hostile background/fill/stroke/color must fail closed with SecurityViolation
+        assert!(matches!(
+            SvgCanvas::from_json_str(r#"{"background":"url(https://evil.test/x.svg#p)"}"#),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(matches!(
+            SvgCanvas::from_json_str(
+                r##"{"items":[{"type":"rect","fill":"url(https://evil.test/f.svg)","stroke":"#000"}]}"##
+            ),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(matches!(
+            SvgCanvas::from_json_str(
+                r#"{"items":[{"type":"arrow","color":"javascript:alert(1)"}]}"#
+            ),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+
+        // Direct setter rejects unsafe background; direct struct mutation is sanitized on render
+        let mut canvas = SvgCanvas::new(300.0, 200.0);
+        assert!(matches!(
+            canvas.set_background("url(https://evil.test/bg)"),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        assert!(canvas.set_background("rgba(255, 255, 255, 0.9)").is_ok());
+        assert!(matches!(
+            canvas.try_add_item(AnnotationItem::Rect {
+                id: "bad".into(),
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+                stroke: "url(https://evil.test/s.svg)".into(),
+                fill: "none".into(),
+                rx: 0.0,
+            }),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
+        canvas.background = "url(https://evil.test/direct.svg)".into();
+        let svg = canvas.render_svg();
+        assert!(!svg.contains("evil.test"));
+        assert!(!svg.contains("url(https://"));
+
+        // Foreign-namespace XHTML elements inside base_svg are stripped cleanly too
+        let base_foreign = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml" width="200" height="100"><h:body background="https://evil.test/t.png"/><rect width="50" height="50" fill="steelblue"/></svg>"#;
+        let c2 = SvgCanvas::from_base_svg(base_foreign).expect("foreign ns stripped");
+        let r2 = c2.render_svg();
+        assert!(!r2.contains("evil.test"));
+        assert!(!r2.contains("h:body"));
+        assert!(r2.contains("steelblue"));
     }
 }

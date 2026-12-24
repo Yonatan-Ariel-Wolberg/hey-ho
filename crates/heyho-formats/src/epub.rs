@@ -1,5 +1,12 @@
-//! Pure-Rust EPUB 3.0 Exporter & Importer (uncompressed entry 0 `mimetype`,
-//! `META-INF/container.xml`, `OEBPS/content.opf`, `OEBPS/nav.xhtml`, and XHTML5 chapters).
+//! **PressForge** — Native EPUB 3.0 exporter and EPUB 2/3 importer.
+//!
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; uncompressed entry-0 `mimetype` (`ZIP_STORED`), deterministic SHA-256 UUIDv5 identifier, verify-before-overwrite atomic archive writes, and XSS-sanitized XHTML import via hardened `ZipReader`
+//! - **Key Public APIs:** `markdown_to_epub_bytes`, `export_epub_bytes`, `write_epub_file`, `import_epub_to_markdown`
+//!
+//! Builds standards-compliant `.epub` 3.0 packages (`mimetype`, `META-INF/container.xml`, `OEBPS/content.opf`, `OEBPS/nav.xhtml`, XHTML5 chapters with cross-chapter `#anchor` rewriting and RTL language progression) and imports `.epub` spines back to Markdown.
 
 use crate::html::{extract_heading_anchor_html, html_to_markdown, render_blocks_html_with_rewriter};
 use crate::ir::{Block, Document, Inline};
@@ -7,7 +14,7 @@ use crate::markdown::parse_markdown;
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::sha256::sha256_bytes;
 use heyho_core::xml::{extract_attr, xml_escape};
-use heyho_core::zip::{ZipReader, ZipWriter};
+use heyho_core::zip::{reject_xml_dtd_and_entities, ZipReader, ZipWriter};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -65,7 +72,8 @@ pub fn export_epub_bytes(doc: &Document) -> Result<Vec<u8>> {
         chapters.push((cur_title, cur_blocks));
     }
 
-    // Index heading slugs to chapter filenames so cross-chapter `#anchor` links resolve!
+    // Index heading slugs to chapter filenames so intra-book `#anchor` links targeting another
+    // chapter rewrite cleanly to `chapterN.xhtml#anchor` and pass OCF link-integrity validation.
     let mut slug_to_file: HashMap<String, String> = HashMap::new();
     for (idx, (_, blocks)) in chapters.iter().enumerate() {
         let file = format!("chapter{}.xhtml", idx + 1);
@@ -81,7 +89,8 @@ pub fn export_epub_bytes(doc: &Document) -> Result<Vec<u8>> {
     }
 
     let mut zip = ZipWriter::new();
-    // EPUB 3 Mandate: Entry 0 MUST be `mimetype` stored uncompressed (`ZIP_STORED`).
+    // EPUB 3 OCF 3.3 Mandate (§4.3): Entry 0 MUST be `mimetype` stored uncompressed (`ZIP_STORED`)
+    // with zero extra header fields and exact ASCII payload `application/epub+zip` (20 bytes).
     zip.add_stored("mimetype", EPUB_MIMETYPE)?;
     zip.add_deflated("META-INF/container.xml", CONTAINER_XML.as_bytes())?;
     zip.add_deflated("OEBPS/style.css", EPUB_CSS.as_bytes())?;
@@ -112,7 +121,6 @@ pub fn export_epub_bytes(doc: &Document) -> Result<Vec<u8>> {
         content_fingerprint.push_str(&body_html);
         let xhtml = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{lang_esc}" lang="{lang_esc}"{dir_attr}>
 <head>
   <meta charset="utf-8"/>
@@ -144,7 +152,6 @@ pub fn export_epub_bytes(doc: &Document) -> Result<Vec<u8>> {
 
     let nav_xhtml = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="{lang_esc}" lang="{lang_esc}"{dir_attr}>
 <head>
   <meta charset="utf-8"/>
@@ -213,6 +220,18 @@ pub fn write_epub_file(doc: &Document, out_path: &Path) -> Result<()> {
 /// `<manifest>` + `<spine>`, and converting each spine XHTML chapter to Markdown.
 pub fn import_epub_to_markdown(bytes: &[u8]) -> Result<String> {
     let zr = ZipReader::from_bytes(bytes)?;
+    for entry in zr.entries() {
+        let lower = entry.name.to_ascii_lowercase();
+        if lower.ends_with(".xml")
+            || lower.ends_with(".rels")
+            || lower.ends_with(".xhtml")
+            || lower.ends_with(".opf")
+            || lower.ends_with(".ncx")
+            || lower.ends_with(".scrivx")
+        {
+            reject_xml_dtd_and_entities(&entry.data, &entry.name)?;
+        }
+    }
     let opf_path = zr
         .read_text("META-INF/container.xml")
         .ok()
@@ -293,8 +312,9 @@ pub fn import_epub_to_markdown(bytes: &[u8]) -> Result<String> {
 }
 
 fn deterministic_uuid_v5(seed: &[u8]) -> String {
+    // Derive a deterministic content-based UUID from SHA-256 so distinct books never collide
+    // on a static identifier, masking RFC 4122 version 5 (`0101`) and variant 1 (`10xx`) bits.
     let mut hash = sha256_bytes(seed);
-    // Set RFC 4122 version 5 (0101) and variant 1 (10xx)
     hash[6] = (hash[6] & 0x0f) | 0x50;
     hash[8] = (hash[8] & 0x3f) | 0x80;
     format!(
@@ -385,5 +405,56 @@ mod tests {
         let imported = import_epub_to_markdown(&bytes).unwrap();
         assert!(imported.contains("# Chapter One"));
         assert!(imported.contains("Second chapter."));
+    }
+
+    #[test]
+    fn rt2_epub_rejects_dtd_and_entities_across_xml_opf_xhtml_and_ncx() {
+        let clean = markdown_to_epub_bytes("# Ch 1\n\nBody.\n").unwrap();
+        let clean_r = ZipReader::from_bytes(&clean).unwrap();
+
+        let cases = [
+            (
+                "META-INF/container.xml",
+                r#"<?xml version="1.0"?><!DOCTYPE container [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><container/>"#,
+            ),
+            (
+                "OEBPS/content.opf",
+                r#"<?xml version="1.0"?><!DOCTYPE package><package/>"#,
+            ),
+            (
+                "OEBPS/chapter1.xhtml",
+                r#"<?xml version="1.0"?><!ENTITY evil "boom"><html xmlns="http://www.w3.org/1999/xhtml"><body/></html>"#,
+            ),
+            (
+                "OEBPS/toc.ncx",
+                r#"<?xml version="1.0"?><!DOCTYPE ncx SYSTEM "http://evil.example/ncx.dtd"><ncx/>"#,
+            ),
+        ];
+
+        for (target, evil) in cases {
+            let mut zw = ZipWriter::new();
+            let mut replaced = false;
+            for entry in clean_r.entries() {
+                if entry.name == "mimetype" {
+                    zw.add_stored(&entry.name, &entry.data).unwrap();
+                } else if entry.name == target {
+                    zw.add_deflated(&entry.name, evil.as_bytes()).unwrap();
+                    replaced = true;
+                } else {
+                    zw.add_deflated(&entry.name, &entry.data).unwrap();
+                }
+            }
+            if !replaced {
+                zw.add_deflated(target, evil.as_bytes()).unwrap();
+            }
+            let evil_bytes = zw.finish().unwrap();
+            assert!(
+                matches!(
+                    import_epub_to_markdown(&evil_bytes),
+                    Err(HeyHoError::SecurityViolation(_))
+                ),
+                "expected SecurityViolation for XXE/DTD in EPUB member '{target}'"
+            );
+        }
     }
 }

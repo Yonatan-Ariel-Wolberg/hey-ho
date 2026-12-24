@@ -1,4 +1,14 @@
-//! Pure-Rust Okapi BM25 full-text project search indexer.
+//! **`Atlas Explorer` / `QuillBinder` Search** — Offline Okapi BM25 Full-Text Indexer.
+//!
+//! - **Crate / Layer:** `heyho-core` (Workspace Indexing & Retrieval Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Zero `unsafe` code; 100% in-memory offline indexing,
+//!   skips soft-deleted `Trash` items, and maps Unicode case-folding offsets safely to UTF-8 char boundaries.
+//! - **Key Public APIs:** `SearchHit`, `Bm25Index`, `tokenize`.
+//!
+//! Ranks manuscript sections with Okapi BM25 (`k1 = 1.5`, `b = 0.75`, 2x title boost) and generates
+//! contextual Unicode-safe search snippets across `QuillBinder` projects.
 
 use crate::binder::{BinderProject, BinderSection};
 use crate::error::Result;
@@ -135,6 +145,8 @@ impl Bm25Index {
                     continue;
                 }
                 let df = *self.doc_freqs.get(term).unwrap_or(&0) as f64;
+                // Lucene-style `+ 1.0` IDF smoothing guarantees non-negative weights even when a
+                // term occurs in more than half of the indexed binder documents (`df > N / 2`).
                 let idf = (((n - df + 0.5) / (df + 0.5)) + 1.0).ln();
                 let denom = tf + self.k1 * (1.0 - self.b + self.b * (doc.len as f64 / avgdl));
                 score += idf * (tf * (self.k1 + 1.0)) / denom;

@@ -1,4 +1,15 @@
-//! Pure-Rust XML escaping, unescaping, well-formedness validation, and quote-aware attribute extraction.
+//! **`SafeLedger` / `PolyMorph` XML Primitives** — Hardened Escaping, Validation & Attribute Parser.
+//!
+//! - **Crate / Layer:** `heyho-core` (Markup & Serialization Primitives)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Zero `unsafe` code; rejects `<!ENTITY` declarations (XXE
+//!   and billion-laughs defense), strips XML 1.0 illegal C0/C1 control characters and non-characters
+//!   (`U+FFFE`, `U+FFFF`), and uses quote-aware tokenization to defeat spoofed attributes.
+//! - **Key Public APIs:** `xml_escape`, `xml_unescape`, `validate_well_formed_xml`, `extract_attr`.
+//!
+//! Shared across all OOXML (`.docx`/`.pptx`/`.xlsx`), ODF (`.odt`), EPUB 3, `.yw7`, `.scriv`,
+//! and publication SVG emitters/validators.
 
 use crate::error::{HeyHoError, Result};
 use std::collections::HashSet;
@@ -81,8 +92,11 @@ pub fn xml_unescape(input: &str) -> String {
     out
 }
 
+/// Maximum XML element nesting depth permitted by [`validate_well_formed_xml`] (deep-nesting DoS guard).
+const MAX_XML_DEPTH: usize = 512;
+
 /// Validates that an XML document has balanced tags, valid quoted non-duplicate attributes,
-/// valid text-node entities, no XXE `<!ENTITY` declarations, and a single root element.
+/// valid text-node entities, no XXE `<!ENTITY` declarations, bounded nesting depth, and a single root element.
 pub fn validate_well_formed_xml(xml: &str) -> Result<()> {
     let bytes = xml.as_bytes();
     let mut pos = 0usize;
@@ -121,6 +135,8 @@ pub fn validate_well_formed_xml(xml: &str) -> Result<()> {
             continue;
         }
         if bytes[pos..].starts_with(b"<!") {
+            // Scan past any internal DTD subset `[...]` before checking for `<!ENTITY` so nested
+            // entity declarations inside `<!DOCTYPE root [ <!ENTITY ...> ]>` cannot evade detection.
             let end = find_doctype_end(bytes, pos + 2)?;
             let decl = std::str::from_utf8(&bytes[pos..=end])
                 .map_err(|_| HeyHoError::InvalidFormat("invalid UTF-8 in XML declaration".into()))?;
@@ -177,6 +193,11 @@ pub fn validate_well_formed_xml(xml: &str) -> Result<()> {
                 root_count += 1;
             }
             if !self_closing {
+                if stack.len() >= MAX_XML_DEPTH {
+                    return Err(HeyHoError::SecurityViolation(format!(
+                        "XML nesting depth exceeded safety limit ({MAX_XML_DEPTH})"
+                    )));
+                }
                 stack.push(name.to_string());
             }
         }
@@ -273,6 +294,8 @@ fn validate_tag_attributes(attrs: &str) -> Result<()> {
             ));
         }
         let name = &attrs[name_start..i];
+        // XML 1.0 well-formedness constraint (WFC: Unique Att Spec): reject duplicate attribute names
+        // on the same element to prevent parser-differential smuggling across XML consumers.
         if !seen.insert(name) {
             return Err(HeyHoError::InvalidFormat(format!(
                 "duplicate XML attribute '{name}'"

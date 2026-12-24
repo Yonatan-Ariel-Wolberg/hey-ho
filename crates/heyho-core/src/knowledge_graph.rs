@@ -1,10 +1,21 @@
-#![forbid(unsafe_code)]
-//! **NexusGraph** — Bidirectional personal knowledge management (PKM) graph engine.
+//! **`NexusGraph`** — Bidirectional Personal Knowledge Management (PKM) & SVG Knowledge Graph Engine.
 //!
-//! Supports `[[wikilinks]]` (`[[Target|Alias]]`, `[[Target#Heading]]`, `![[Embed]]`),
-//! `#nested/tags`, YAML frontmatter aliases & tags, recursive workspace scanning,
-//! backlinks maps, unlinked-mentions discovery, orphan & hub detection, BFS shortest-path
-//! discovery, Zettelkasten timestamp UIDs, and interactive standalone SVG graph rendering.
+//! - **Crate / Layer:** `heyho-core` (Exclusive `hey-ho` Knowledge-Graph Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Module-level `#![forbid(unsafe_code)]`; recursive directory
+//!   scanning skips `.git`/`target`/`node_modules`/`.heyho` and jails paths via `safe_join`
+//!   (blocking symlink escapes), while emitted SVG graphs pass `xml_escape` + `validate_well_formed_xml`.
+//! - **Key Public APIs:** `NexusGraph` (`KnowledgeGraph`), `NoteInput`, `WikiLink`, `NoteNode`,
+//!   `UnlinkedMention`, `HubNote`, `SvgGraphOptions`, `generate_zettelkasten_uid`,
+//!   `generate_zettelkasten_uid_at`, `generate_unique_zettelkasten_uid`, `extract_wikilinks`,
+//!   `extract_inline_tags`.
+//!
+//! Parses `[[wikilinks]]` (aliases, headings, `![[embeds]]`), `#nested/tags`, and YAML frontmatter
+//! to compute backlinks, word-boundary unlinked mentions, hubs/orphans, BFS shortest paths,
+//! Zettelkasten UTC timestamp UIDs, and interactive standalone SVG knowledge maps.
+
+#![forbid(unsafe_code)]
 
 use crate::error::{HeyHoError, Result};
 use crate::fs_safe::safe_join;
@@ -138,7 +149,9 @@ impl KnowledgeGraph {
                 body,
             };
 
-            // Register resolution keys (prefer explicit ID first, then path stem, title, aliases)
+            // Deterministic resolution precedence: explicit note ID wins first (`insert`), then
+            // path without extension, path stem, title, Zettelkasten UID, and frontmatter aliases
+            // (`or_insert_with`) so ambiguous aliases never hijack canonical note IDs.
             lookup.insert(normalize_key(&input.id), input.id.clone());
             let path_no_ext = strip_markdown_ext(&input.path);
             lookup
@@ -922,6 +935,8 @@ pub fn extract_wikilinks(body: &str) -> Vec<WikiLink> {
                     i = i + 2 + rel_end + 2;
                     continue;
                 }
+                // No closing `]]` remains on this line; abort wikilink scan in O(1).
+                break;
             }
             i += 1;
         }
@@ -1007,6 +1022,7 @@ fn mask_code_and_wikilinks(line: &str) -> String {
     let bytes = line.as_bytes();
     let mut i = 0usize;
     let mut in_code = false;
+    let mut no_close_bracket = false;
     while i < bytes.len() {
         if bytes[i] == b'`' {
             in_code = !in_code;
@@ -1014,12 +1030,13 @@ fn mask_code_and_wikilinks(line: &str) -> String {
             i += 1;
             continue;
         }
-        if !in_code && bytes[i..].starts_with(b"[[") {
+        if !in_code && !no_close_bracket && bytes[i..].starts_with(b"[[") {
             if let Some(rel_end) = line[i + 2..].find("]]") {
                 out.push(' ');
                 i = i + 2 + rel_end + 2;
                 continue;
             }
+            no_close_bracket = true;
         }
         if in_code {
             out.push(' ');
@@ -1282,5 +1299,43 @@ mod tests {
         let empty = KnowledgeGraph::from_notes(&[]);
         let svg = empty.render_svg(&SvgGraphOptions::default()).unwrap();
         assert!(svg.contains("Notes: 0"));
+    }
+
+    #[test]
+    fn rt2_knowledge_graph_linear_on_100k_unclosed_wikilinks() {
+        let hostile = "[[".repeat(100_000);
+        let t0 = std::time::Instant::now();
+        let links = extract_wikilinks(&hostile);
+        let masked = mask_code_and_wikilinks(&hostile);
+        let elapsed_ms = t0.elapsed().as_millis();
+        assert!(links.is_empty());
+        assert_eq!(masked.len(), hostile.len());
+        assert!(
+            elapsed_ms < 50,
+            "100k unclosed `[[` took {elapsed_ms} ms (expected < 50 ms)"
+        );
+
+        // Full KnowledgeGraph construction + unlinked_mentions on hostile note stays linear
+        let notes = vec![
+            NoteInput {
+                id: "target".into(),
+                path: "target.md".into(),
+                content: "# Target\n".into(),
+            },
+            NoteInput {
+                id: "hostile".into(),
+                path: "hostile.md".into(),
+                content: format!("{hostile} Target `Target`"),
+            },
+        ];
+        let t1 = std::time::Instant::now();
+        let graph = KnowledgeGraph::from_notes(&notes);
+        let mentions = graph.unlinked_mentions("target");
+        assert_eq!(mentions.len(), 1);
+        assert!(
+            t1.elapsed().as_millis() < 200,
+            "KnowledgeGraph::from_notes + unlinked_mentions on 100k `[[` took {:?}",
+            t1.elapsed()
+        );
     }
 }

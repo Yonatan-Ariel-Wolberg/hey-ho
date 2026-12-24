@@ -1,5 +1,15 @@
-//! Unified error types, structured diagnostic codes (`HH-E001`..`HH-E012`),
-//! and plain-English remediation hints for `hey-ho`.
+//! **`CareKit` Error Diagnostics** — Unified Error Types, Diagnostic Codes & Remediation Hints.
+//!
+//! - **Crate / Layer:** `heyho-core` (Core Error & Diagnostic Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Zero `unsafe` code; pure deterministic error classification with
+//!   explicit security, lock, air-gap, and rootless policy violation separation (`HH-E005`..`HH-E008`).
+//! - **Key Public APIs:** `Result`, `HeyHoError`, `HeyHoError::code`, `HeyHoError::remediation_hint`,
+//!   `HeyHoError::http_status`, `HeyHoError::formatted_diagnostic`.
+//!
+//! Maps every workspace failure into a stable machine-readable code (`HH-E001`..`HH-E012`),
+//! an HTTP status for local Studio API responses, and a plain-English remediation hint.
 
 use std::fmt;
 use std::io;
@@ -38,6 +48,9 @@ impl HeyHoError {
                 _ => "HH-E004",
             },
             Self::SecurityViolation(msg) => {
+                // Classify security violations into fine-grained CareKit codes:
+                // HH-E006 = network/air-gap/SSRF/replay, HH-E007 = crypto/CSPRNG/privacy/phishing,
+                // HH-E005 = filesystem traversal, symlink escape, archive bomb, or rootless policy violation.
                 let lower = msg.to_ascii_lowercase();
                 if lower.contains("air-gap")
                     || lower.contains("rfc1918")

@@ -1,6 +1,19 @@
+//! **`TrackBoard`** — Offline Kanban Board, WIP-Limit Monitor, Milestone Gantt SVG & Deadline Calculator.
+//!
+//! - **Crate / Layer:** `heyho-core` (Exclusive `hey-ho` Project & Milestone Tracking Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Module-level `#![forbid(unsafe_code)]`; persists Markdown
+//!   and JSON boards atomically via `atomic_write`, validates ISO `YYYY-MM-DD` dates with exact
+//!   proleptic Gregorian arithmetic, and validates generated Gantt SVGs via `xml_escape` + `validate_well_formed_xml`.
+//! - **Key Public APIs:** `TrackBoard` (`KanbanBoard`), `CardPriority`, `DeadlineUrgency`,
+//!   `KanbanCard`, `KanbanColumn`, `WipWarning`, `GanttMilestone`, `DeadlineCountdown`,
+//!   `days_between_dates`, `calculate_deadline_countdown`, `render_gantt_svg`.
+//!
+//! Tracks manuscript/research tasks across WIP-bounded Kanban columns, computes calendar-exact
+//! deadline urgency tiers, and renders standalone dependency-aware milestone Gantt SVG timelines.
+
 #![forbid(unsafe_code)]
-//! **TrackBoard** — Offline Kanban board, WIP-limit monitor, Markdown & JSON persistence,
-//! Milestone Gantt chart SVG generator, and calendar-exact deadline countdown calculator.
 
 use crate::error::{HeyHoError, Result};
 use crate::fs_safe::atomic_write;
@@ -177,6 +190,8 @@ impl KanbanBoard {
                 "target kanban column '{target_column_id}' not found"
             )));
         }
+        // Look up source card position before mutating any column so a missing card ID leaves
+        // the board completely unchanged (atomic move semantics).
         let mut found: Option<(usize, usize)> = None;
         for (ci, col) in self.columns.iter().enumerate() {
             if let Some(ki) = col.cards.iter().position(|k| k.id == card_id) {

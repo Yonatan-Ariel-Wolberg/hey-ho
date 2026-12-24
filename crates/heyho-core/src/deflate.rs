@@ -1,5 +1,14 @@
-//! Pure-Rust RFC 1951 raw DEFLATE encoder (constant-memory 32 KiB sliding window)
-//! and hardened bounded INFLATE decoder (Kraft-validated Huffman trees + RFC 1951 `hdist` 1..=32).
+//! **`PolyMorph` / `SafeLedger` RFC 1951 DEFLATE Codec** — Streaming LZ77 Encoder & Bounded INFLATE Decoder.
+//!
+//! - **Crate / Layer:** `heyho-core` (Compression & Archive Primitives)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Zero `unsafe` code; strict `max_output_bytes` bomb cap,
+//!   Kraft-inequality Huffman validation, and `MAX_CONSECUTIVE_EMPTY_BLOCKS` anti-CPU-DoS guard.
+//! - **Key Public APIs:** `inflate_raw`, `deflate_raw`.
+//!
+//! Provides the raw RFC 1951 compression/decompression core powering ZIP archives (`.docx`, `.odt`,
+//! `.pptx`, `.xlsx`, `.epub`, `.hhbackup.zip`) and PDF `/FlateDecode` stream inspection.
 
 use crate::error::{HeyHoError, Result};
 
@@ -350,6 +359,8 @@ pub fn inflate_raw(input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
                                     "DEFLATE stream exceeded max uncompressed limit ({max_output_bytes} bytes)"
                                 )));
                             }
+                            // Byte-by-byte copy handles overlapping LZ77 runs where `length > dist`
+                            // (run-length repetition reading bytes just appended into `out`).
                             for _ in 0..length {
                                 let b = out[out.len() - dist];
                                 out.push(b);
@@ -414,6 +425,8 @@ impl BitWriter {
     }
 
     fn write_huffman_bits(&mut self, code: u16, len: u8) {
+        // RFC 1951 §3.1.1 packs Huffman codes MSB-first, opposite to non-Huffman data fields
+        // which are packed LSB-first; reverse the `len` bits before pushing to the LSB bit buffer.
         let mut rev = 0u32;
         for i in 0..len {
             if (code & (1 << (len - 1 - i))) != 0 {
@@ -474,6 +487,8 @@ fn hash3(data: &[u8], pos: usize) -> usize {
 /// Compresses bytes into a raw RFC 1951 DEFLATE stream using LZ77 (32 KiB ring buffer) + Fixed Huffman.
 #[must_use]
 pub fn deflate_raw(input: &[u8]) -> Vec<u8> {
+    // Emit a single final (`BFINAL=1`) Fixed-Huffman (`BTYPE=01`) RFC 1951 block using
+    // a constant-memory 32 KiB 3-byte hash-chain ring buffer capped at 32 probe steps per byte.
     let mut bw = BitWriter::new();
     bw.write_bits(1, 1);
     bw.write_bits(1, 2);
@@ -597,7 +612,9 @@ mod tests {
         // Lit lengths (257): 256 zeros (using two sym 18 repeats: 138 + 118 = 256), then sym 256 has len 1
         // Dist lengths (32): 32 zeros (using sym 18 repeat of 32)
         // Body: EOB symbol 256 (bit 0) -> empty valid output!
-        let mut bw = BitWriter::new();
+        // Emit a single final (`BFINAL=1`) Fixed-Huffman (`BTYPE=01`) RFC 1951 block using
+    // a constant-memory 32 KiB 3-byte hash-chain ring buffer capped at 32 probe steps per byte.
+    let mut bw = BitWriter::new();
         bw.write_bits(1, 1); // bfinal = 1
         bw.write_bits(2, 2); // btype = 2 (dynamic)
         bw.write_bits(0, 5); // hlit = 257

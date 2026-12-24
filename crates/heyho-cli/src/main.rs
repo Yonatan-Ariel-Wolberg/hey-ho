@@ -1,10 +1,32 @@
-//! `hey-ho` CLI entry point (100% pure Rust `std`, zero external dependencies, zero `unsafe`).
+//! **`hey-ho` CLI & `CareKit` Orchestrator** — Zero-Dependency Offline Publishing CLI Entry Point.
+//!
+//! - **Crate / Layer:** `heyho-cli` (CLI & Local Operations Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core`, `heyho-formats`, `heyho-engines`, and Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; calls
+//!   `enforce_rootless_unprivileged()` at startup (for all subcommands beyond `--help`/`--version`),
+//!   verifies XML archives before overwrite (`write_verified_archive_file`), and blocks unsafe
+//!   uninstall prefixes (`/`, `$HOME`, `$USERPROFILE`).
+//! - **Key Public APIs:** CLI binary `main()`, `collect_doctor_report`,
+//!   `collect_doctor_install_guide`, `parse_physical_medium`.
+//!
+//! Dispatches 56 offline subcommands covering all 37 locked proprietary modules: `QuillBinder`,
+//! `InkFlow`, `Folio Canvas`, `Typeset Studio`, `SlideCraft`, `PressForge`, `SceneScript`,
+//! `FormCast`, `ArcBoard`, `FractalPlan`, `CastBook`, `ProsePulse`, `GridCalc`, `LabBench`,
+//! `QueryForge`, `DataLoom`, `StatLens`, `VectorPlot`, `FlowSketch`, `TabulaPress`,
+//! `MetricBoard`, `CiteVault`, `PageLens`, `StyleGuard`, `LocalMuse`, `Atlas Explorer`,
+//! `OmniSync`, `ChronoDiff`, `CipherGate`, `SafeLedger`, `ShieldScan`, `CareKit`, `NexusGraph`,
+//! `MemoDeck`, `PolyMorph`, `ProofSeal`, `TrackBoard`, and the embedded loopback Studio server.
 
 #![forbid(unsafe_code)]
 
 mod server;
 
 use heyho_core::binder::BinderProject;
+use heyho_core::bootstrap::{
+    detect_runtimes, execute_bootstrap_plan, plan_ai_bootstrap, plan_tex_bootstrap,
+    BootstrapExecOptions,
+};
 use heyho_core::collab::{
     create_review_bundle, merge_three_way_labeled, read_review_bundle_file, verify_review_bundle,
     write_review_bundle_file, LanPairingSession, ReviewComment, DEFAULT_PAIRING_TTL_SECS,
@@ -15,24 +37,36 @@ use heyho_core::fs_safe::{atomic_write, atomic_write_bytes};
 use heyho_core::json::{parse_json, JsonValue};
 use heyho_core::kanban::KanbanBoard;
 use heyho_core::knowledge_graph::{KnowledgeGraph, SvgGraphOptions};
-use heyho_core::lan_i18n::{generate_file_associations, I18nCatalog};
+use heyho_core::lan_i18n::{
+    generate_file_associations, I18nCatalog, DEFAULT_LOCALE, SUPPORTED_ENGLISH_LOCALES,
+    SUPPORTED_LOCALES,
+};
 use heyho_core::lock::{is_lock_stale, read_lock_info, LOCK_FILENAME};
 use heyho_core::provenance::{verify_ledger_chain, ProofSealLedger};
 use heyho_core::search::Bm25Index;
+use heyho_core::sha256::sha256_hex;
+use heyho_core::snowflake::{
+    analyze_chapters_pulse, ArcTimeline, SnowflakeProject, WritingStreakTracker,
+};
 use heyho_core::vault::{
-    enforce_rootless_unprivileged, scan_phishing_and_scam_links, seal_path_to_vault,
-    unseal_vault_to_dir, GateVerifyOutcome, PhishingFinding, PrivacyPreflightScanner,
-    ProjectPasswordGate, DEFAULT_PBKDF2_ITERS,
+    enforce_rootless_unprivileged, inspect_vault_envelope, scan_phishing_and_scam_links,
+    seal_path_to_vault, seal_path_to_vault_v2_aead, unseal_vault_to_dir_with_aad,
+    GateVerifyOutcome, PhishingFinding, PrivacyPreflightScanner, ProjectPasswordGate,
+    DEFAULT_PBKDF2_ITERS,
 };
 use heyho_core::versioning::{recover_incomplete_wal, WAL_JOURNAL_REL};
+use heyho_core::xml::validate_well_formed_xml;
+use heyho_core::ywriter::{scene_status_breakdown, CastBookProject};
 use heyho_core::zip::{create_backup_zip, verify_backup_zip, ZipReader};
 use heyho_engines::ai_runtime::{
     detect_local_backend, estimate_model_ram_gb, LocalBackendPreference,
     DEFAULT_MISTRALRS_ENDPOINT, DEFAULT_OLLAMA_ENDPOINT,
 };
 use heyho_engines::ai_skills::{
-    load_custom_skills, run_auto_routed_skill, run_offline_skill, run_skill_with_project,
-    AI_SKILL_SUITES, MAX_AUTO_ROUTE_PROMPT_TOKENS, OFFLINE_AI_SKILLS,
+    humanise_text_critic_markup, load_custom_skills, probe_c2pa_file, run_auto_routed_skill,
+    run_offline_skill, run_skill_with_project, scan_ai_signatures_and_watermarks,
+    AI_FORENSICS_BASELINE_DATE, AI_FORENSICS_TEMPORAL_NOTICE, AI_SKILL_SUITES,
+    AI_WATERMARK_AUDIT_DISCLAIMER, MAX_AUTO_ROUTE_PROMPT_TOKENS, OFFLINE_AI_SKILLS,
 };
 use heyho_engines::bibtex::{
     clean_mendeley_bibtex, find_duplicates, format_bibliography, parse_bibtex, parse_ris,
@@ -41,8 +75,17 @@ use heyho_engines::bibtex::{
 use heyho_engines::budget_templates::{
     AcademicGrantBudget, InstitutionalTcoComparator, ResearchInvoiceTracker, SampleCostLedger,
 };
+use heyho_engines::calc_notebook::{CalcSheet, Notebook};
+use heyho_engines::charts::{
+    chart_from_csv, parse_chart_spec_json, render_chart, render_chart_input_spec, ChartInputSpec,
+};
 use heyho_engines::csl_pdf::{extract_pdf_highlights, highlights_to_markdown, render_csl_bundle_json};
+use heyho_engines::dashboard::{KpiCard, KpiTrend, ReactiveDashboard};
+use heyho_engines::data::{query_sqlite_readonly, CsvTable};
 use heyho_engines::etl::{DataTable, EtlPipeline};
+use heyho_engines::git_diff::{
+    critic_markup_word_summary, diff_lines, format_unified_diff, LineDiffKind,
+};
 use heyho_engines::linter::{lint_text, LintConfig, SpellingLocale};
 use heyho_engines::mermaid::{compile_mermaid, MermaidTheme};
 use heyho_engines::ollama::OllamaClient;
@@ -53,10 +96,15 @@ use heyho_engines::stats::{
     benjamini_hochberg, clopper_pearson_ci, descriptive_stats, fisher_exact_2x2, mann_whitney_u,
     welch_t_test,
 };
+use heyho_engines::table_exporter::{
+    parse_latex_table_source, to_csv as table_to_csv, to_html as table_to_html, to_latex_booktabs,
+    to_markdown as table_to_markdown, to_ooxml_table_xml, PublicationTable, TableEnv,
+    TableFormatSpec,
+};
 use heyho_engines::typography::typography_catalog_to_json;
 use heyho_engines::vector_scale::{
-    audit_svg_optical_legibility, check_effective_raster_dpi, scale_svg_for_medium,
-    PhysicalMedium, PHYSICAL_MEDIUM_SPECS,
+    audit_svg_optical_legibility, check_effective_raster_dpi, inspect_raster_dimensions,
+    scale_svg_for_medium, PhysicalMedium, PHYSICAL_MEDIUM_SPECS,
 };
 use heyho_formats::audit::audit_docx;
 use heyho_formats::docx::{markdown_to_docx_bytes, DocxOptions};
@@ -76,10 +124,13 @@ use heyho_formats::markdown::{accept_critic_markup, parse_markdown, reject_criti
 use heyho_formats::odt::markdown_to_odt_bytes;
 use heyho_formats::omml::{latex_to_omml, omml_to_latex};
 use heyho_formats::overleaf::{
-    compile_overleaf_to_pdf, write_overleaf_docx, write_overleaf_split_docx, OverleafPartKind,
-    OverleafProject,
+    compile_overleaf_to_native_pdf, compile_overleaf_to_pdf_with_overlays,
+    stage_overleaf_readonly_with_overlays, write_overleaf_docx, write_overleaf_split_docx,
+    OverleafPartKind, OverleafProject,
 };
-use heyho_formats::pdf_native::markdown_to_native_pdf_bytes;
+use heyho_formats::pdf_native::{
+    markdown_to_native_pdf_bytes, svg_to_png_bytes, svg_to_vector_pdf_bytes,
+};
 use heyho_formats::pdf_toolkit::{
     add_pdf_annotations, edit_pdf_metadata, extract_pdf_annotations, inspect_pdf_pages, merge_pdfs,
     parse_page_spec, read_pdf_metadata, reorder_delete_rotate_pages, scrub_pdf_metadata, split_pdf,
@@ -95,6 +146,7 @@ use heyho_formats::templates::{
     run_mail_merge, templates_catalog_json, MailMergeDataFormat, MailMergeEscapeContext,
     MailMergeFormat, MailMergeOptions, TemplateCategory,
 };
+use heyho_formats::typst::{markdown_to_typst, markdown_to_typst_with_options, TypstOptions};
 use heyho_formats::universal_import::{import_any_to_markdown, InputFormat};
 use heyho_formats::write_verified_archive_file;
 use heyho_formats::xlsx::{export_xlsx_bytes, spreadsheet_from_markdown_or_csv};
@@ -144,6 +196,67 @@ fn main() -> ExitCode {
     }
 }
 
+/// Canonical inventory of all 56 headless CLI subcommands dispatched by `hey-ho`
+/// (plus US-spelling alias `humanize` -> `humanise`), every one rootless-guarded.
+pub const CLI_SUBCOMMANDS: [&str; 56] = [
+    "init",
+    "build",
+    "convert",
+    "thesis",
+    "typst",
+    "doctor",
+    "smartart",
+    "pdf",
+    "templates",
+    "vector-scale",
+    "dpi-check",
+    "collab",
+    "slides",
+    "screenplay",
+    "epub-audit",
+    "print-cover",
+    "stats",
+    "etl",
+    "budget",
+    "graph",
+    "flashcards",
+    "kanban",
+    "provenance",
+    "phishing-scan",
+    "gate",
+    "wizard",
+    "mermaid",
+    "audit",
+    "search",
+    "lint",
+    "bibtex",
+    "backup",
+    "verify-backup",
+    "privacy",
+    "vault",
+    "omml",
+    "preflight",
+    "ai-skills",
+    "typography",
+    "csl",
+    "i18n",
+    "file-assoc",
+    "install-status",
+    "uninstall",
+    "serve",
+    "sql",
+    "chart",
+    "table",
+    "diff",
+    "narrative",
+    "watermark",
+    "humanise",
+    "c2pa-probe",
+    "calc",
+    "dashboard",
+    "parity",
+];
+
 fn run(args: &[String]) -> Result<()> {
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
         print_usage();
@@ -157,7 +270,9 @@ fn run(args: &[String]) -> Result<()> {
         return Ok(());
     }
 
-    // Strict Rootless Security Policy: actively refuse root / sudo / Admin execution.
+    // Strict Rootless Security Policy: invoke `CipherGate`'s zero-`unsafe` rootless guard
+    // before touching any workspace path or spawning the local Studio server, actively refusing
+    // UID 0, `SUDO_UID`/`DOAS_USER`/`PKEXEC_UID`, or Windows SYSTEM/elevated sessions.
     enforce_rootless_unprivileged()?;
 
     match args[0].as_str() {
@@ -165,6 +280,7 @@ fn run(args: &[String]) -> Result<()> {
         "build" => cmd_build(&args[1..]),
         "convert" => cmd_convert(&args[1..]),
         "thesis" => cmd_thesis(&args[1..]),
+        "typst" => cmd_typst(&args[1..]),
         "doctor" => cmd_doctor(&args[1..]),
         "smartart" => cmd_smartart(&args[1..]),
         "pdf" => cmd_pdf(&args[1..]),
@@ -205,6 +321,17 @@ fn run(args: &[String]) -> Result<()> {
         "install-status" => cmd_install_status(&args[1..]),
         "uninstall" => cmd_uninstall(&args[1..]),
         "serve" => cmd_serve(&args[1..]),
+        "sql" => cmd_sql(&args[1..]),
+        "chart" => cmd_chart(&args[1..]),
+        "table" => cmd_table(&args[1..]),
+        "diff" => cmd_diff(&args[1..]),
+        "narrative" => cmd_narrative(&args[1..]),
+        "watermark" => cmd_watermark(&args[1..], false),
+        "humanise" | "humanize" => cmd_watermark(&args[1..], true),
+        "c2pa-probe" => cmd_c2pa_probe(&args[1..]),
+        "calc" => cmd_calc(&args[1..]),
+        "dashboard" => cmd_dashboard(&args[1..]),
+        "parity" => cmd_parity(&args[1..]),
         other => Err(HeyHoError::InvalidFormat(format!(
             "unknown subcommand '{other}'. Run `hey-ho --help`."
         ))),
@@ -229,14 +356,16 @@ fn cmd_init(args: &[String]) -> Result<()> {
 fn cmd_build(args: &[String]) -> Result<()> {
     let input = args.first().ok_or_else(|| {
         HeyHoError::InvalidFormat(
-            "usage: hey-ho build <input> --fmt <docx|odt|pptx|xlsx|tex|epub|scriv|html|md> -o <out> [--critic accept|reject|track]".into(),
+            "usage: hey-ho build <input> --fmt <docx|odt|pptx|xlsx|tex|typst|epub|scriv|html|md> -o <out> [--critic accept|reject|track]".into(),
         )
     })?;
     let fmt = flag_value(args, "--fmt")
+        .or_else(|| flag_value(args, "--to"))
         .or_else(|| flag_value(args, "-f"))
         .ok_or_else(|| HeyHoError::InvalidFormat("missing --fmt <format>".into()))?
         .to_ascii_lowercase();
     let out = flag_value(args, "-o")
+        .or_else(|| flag_value(args, "--out"))
         .or_else(|| flag_value(args, "--output"))
         .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <output_path>".into()))?;
     let critic = flag_value(args, "--critic").unwrap_or("track");
@@ -247,14 +376,16 @@ fn cmd_build(args: &[String]) -> Result<()> {
 fn cmd_convert(args: &[String]) -> Result<()> {
     let input = args.first().ok_or_else(|| {
         HeyHoError::InvalidFormat(
-            "usage: hey-ho convert <input> -o <output> [--fmt <fmt>] [--critic accept|reject|track]".into(),
+            "usage: hey-ho convert <input> -o <output> [--to|--fmt <fmt>] [--critic accept|reject|track]".into(),
         )
     })?;
     let out = flag_value(args, "-o")
+        .or_else(|| flag_value(args, "--out"))
         .or_else(|| flag_value(args, "--output"))
-        .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <output_path>".into()))?;
+        .ok_or_else(|| HeyHoError::InvalidFormat("missing -o|--out <output_path>".into()))?;
     let out_path = Path::new(out);
-    let fmt = flag_value(args, "--fmt")
+    let fmt = flag_value(args, "--to")
+        .or_else(|| flag_value(args, "--fmt"))
         .or_else(|| flag_value(args, "-f"))
         .map(str::to_ascii_lowercase)
         .or_else(|| {
@@ -265,12 +396,72 @@ fn cmd_convert(args: &[String]) -> Result<()> {
         })
         .ok_or_else(|| {
             HeyHoError::InvalidFormat(
-                "could not infer output format from extension; pass --fmt <docx|odt|pptx|xlsx|tex|epub|scriv|html|md>".into(),
+                "could not infer output format from extension; pass --to|--fmt <docx|odt|pptx|xlsx|tex|typst|epub|scriv|html|md>".into(),
             )
         })?;
     let critic = flag_value(args, "--critic").unwrap_or("track");
 
     build_or_convert(Path::new(input), out_path, &fmt, critic)
+}
+
+fn cmd_typst(args: &[String]) -> Result<()> {
+    let input = args.first().ok_or_else(|| {
+        HeyHoError::InvalidFormat(
+            "usage: hey-ho typst <input.md> --out <out.typ> [--bib <refs.bib>] [--style <csl>] [--paper <a4|us-letter>] [--no-standalone] [--json]".into(),
+        )
+    })?;
+    let out = flag_value(args, "--out")
+        .or_else(|| flag_value(args, "-o"))
+        .or_else(|| flag_value(args, "--output"));
+    let as_json = args.iter().any(|a| a == "--json");
+    let opts = TypstOptions {
+        standalone: !args.iter().any(|a| a == "--no-standalone"),
+        paper: flag_value(args, "--paper").unwrap_or("a4").to_string(),
+        bibliography: flag_value(args, "--bib").map(str::to_string),
+        bib_style: flag_value(args, "--style").map(str::to_string),
+    };
+
+    let in_path = Path::new(input);
+    let (md_source, detected_label, warnings) = load_input_as_markdown(in_path)?;
+    let typst_src = markdown_to_typst_with_options(&md_source, &opts);
+
+    if let Some(out_str) = out {
+        let out_path = Path::new(out_str);
+        atomic_write(out_path, &typst_src)?;
+    }
+
+    for w in &warnings {
+        eprintln!("[Typeset Studio warning] {w}");
+    }
+
+    if as_json {
+        let mut m = BTreeMap::new();
+        m.insert("format".into(), JsonValue::String("typst".into()));
+        m.insert("input".into(), JsonValue::String(input.to_string()));
+        m.insert("detected_input".into(), JsonValue::String(detected_label.into()));
+        m.insert(
+            "output".into(),
+            match out {
+                Some(p) => JsonValue::String(p.to_string()),
+                None => JsonValue::Null,
+            },
+        );
+        m.insert("standalone".into(), JsonValue::Bool(opts.standalone));
+        m.insert("bytes".into(), JsonValue::Number(typst_src.len() as f64));
+        m.insert("lines".into(), JsonValue::Number(typst_src.lines().count() as f64));
+        if out.is_none() {
+            m.insert("typst".into(), JsonValue::String(typst_src));
+        }
+        println!("{}", JsonValue::Object(m).to_pretty_string());
+    } else if let Some(out_str) = out {
+        println!(
+            "[Typeset Studio] Compiled [{detected_label}] -> [typst] => {out_str} ({} bytes)",
+            typst_src.len()
+        );
+    } else {
+        print!("{typst_src}");
+    }
+    Ok(())
 }
 
 fn build_or_convert(in_path: &Path, out_path: &Path, fmt: &str, critic: &str) -> Result<()> {
@@ -313,6 +504,10 @@ fn build_or_convert(in_path: &Path, out_path: &Path, fmt: &str, critic: &str) ->
         "latex" | "tex" => {
             let tex = markdown_to_latex(&md_source, true);
             atomic_write(out_path, &tex)?;
+        }
+        "typst" | "typ" => {
+            let typ = markdown_to_typst(&md_source);
+            atomic_write(out_path, &typ)?;
         }
         "epub" => {
             let bytes = markdown_to_epub_bytes(&md_source)?;
@@ -399,30 +594,37 @@ fn input_format_name(fmt: InputFormat) -> &'static str {
 fn cmd_thesis(args: &[String]) -> Result<()> {
     let input = args.first().ok_or_else(|| {
         HeyHoError::InvalidFormat(
-            "usage: hey-ho thesis <input-dir-or-zip-or-tex> --out-dir <dir> [--pdf] [--docx] [--split-docx] [--json]".into(),
+            "usage: hey-ho thesis <input-dir-or-zip-or-tex-or-docx> --out-dir <dir> [--pdf] [--native-pdf] [--docx] [--split|--split-docx] [--figures-dir <dir>] [--tables-dir <dir>] [--json]".into(),
         )
     })?;
     let out_dir_str = flag_value(args, "--out-dir")
         .or_else(|| flag_value(args, "-o"))
         .ok_or_else(|| HeyHoError::InvalidFormat("missing --out-dir <dir>".into()))?;
     let want_pdf = args.iter().any(|a| a == "--pdf");
+    let force_native_pdf = args.iter().any(|a| a == "--native-pdf");
     let want_docx_flag = args.iter().any(|a| a == "--docx");
-    let want_split_flag = args.iter().any(|a| a == "--split-docx");
+    let want_split_flag = args.iter().any(|a| a == "--split-docx" || a == "--split");
+    let figures_dir = flag_value(args, "--figures-dir").map(Path::new);
+    let tables_dir = flag_value(args, "--tables-dir").map(Path::new);
     let as_json = args.iter().any(|a| a == "--json");
 
     // Default when no target flag is specified: emit both full .docx and split per-chapter .docx.
-    let (want_docx, want_split) = if !want_pdf && !want_docx_flag && !want_split_flag {
-        (true, true)
-    } else {
-        (want_docx_flag, want_split_flag)
-    };
+    let (want_docx, want_split) =
+        if !want_pdf && !force_native_pdf && !want_docx_flag && !want_split_flag {
+            (true, true)
+        } else {
+            (want_docx_flag, want_split_flag)
+        };
 
     let summary = run_thesis_build(
         Path::new(input),
         Path::new(out_dir_str),
         want_docx,
         want_split,
-        want_pdf,
+        want_pdf || force_native_pdf,
+        force_native_pdf,
+        figures_dir,
+        tables_dir,
     )?;
 
     if as_json {
@@ -436,6 +638,10 @@ fn cmd_thesis(args: &[String]) -> Result<()> {
             .get("main_tex")
             .and_then(JsonValue::as_str)
             .unwrap_or("main.tex");
+        let input_kind = summary
+            .get("input_kind")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("tex");
         let files_n = summary
             .get("included_files_count")
             .and_then(JsonValue::as_u64)
@@ -450,8 +656,8 @@ fn cmd_thesis(args: &[String]) -> Result<()> {
             .map(<[JsonValue]>::len)
             .unwrap_or(0);
         println!(
-            "[Typeset Studio] '{}' (main: {}, {} files, {} refs, {} parts)",
-            title, main_tex, files_n, bib_n, parts_n
+            "[Typeset Studio] '{}' [{}] (main: {}, {} files, {} refs, {} parts)",
+            title, input_kind, main_tex, files_n, bib_n, parts_n
         );
         if let Some(arr) = summary.get("outputs").and_then(JsonValue::as_array) {
             for item in arr {
@@ -464,50 +670,125 @@ fn cmd_thesis(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_thesis_build(
     in_path: &Path,
     out_dir: &Path,
     want_docx: bool,
     want_split: bool,
     want_pdf: bool,
+    force_native_pdf: bool,
+    figures_dir: Option<&Path>,
+    tables_dir: Option<&Path>,
 ) -> Result<JsonValue> {
-    // Strictly READ-ONLY load on source input
-    let project = if in_path.is_dir() {
-        OverleafProject::from_dir(in_path)?
-    } else if in_path.is_file() {
-        match in_path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-        {
-            Some("zip") => OverleafProject::from_zip_file(in_path)?,
-            Some("tex" | "ltx") => OverleafProject::from_tex_file(in_path)?,
-            _ => {
-                return Err(HeyHoError::InvalidFormat(format!(
-                    "Typeset Studio requires a directory, .zip, or .tex file: {}",
-                    in_path.display()
-                )))
-            }
-        }
-    } else {
+    if !in_path.exists() {
         return Err(HeyHoError::NotFound(format!(
             "Typeset Studio input not found: {}",
             in_path.display()
         )));
+    }
+    let ext_lower = in_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    let is_docx_input = in_path.is_file() && ext_lower.as_deref() == Some("docx");
+    let input_kind = if in_path.is_dir() {
+        "dir"
+    } else {
+        match ext_lower.as_deref() {
+            Some("zip") => "zip",
+            Some("tex" | "ltx") => "tex",
+            Some("docx") => "docx",
+            _ => {
+                return Err(HeyHoError::InvalidFormat(format!(
+                    "Typeset Studio requires a directory, .zip, .tex, or .docx file: {}",
+                    in_path.display()
+                )))
+            }
+        }
     };
 
+    // Guard read-only source invariance before writing any outputs
     fs::create_dir_all(out_dir)?;
     let canon_out = fs::canonicalize(out_dir)?;
-    if let Some(ref src_dir) = project.source_dir {
-        if canon_out == *src_dir {
+    if in_path.is_dir() {
+        let canon_in = fs::canonicalize(in_path)?;
+        if canon_out == canon_in {
             return Err(HeyHoError::SecurityViolation(
                 "Typeset Studio is strictly read-only on source: --out-dir must differ from the source directory".into(),
             ));
         }
+    } else if let Some(parent) = in_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        if let Ok(canon_parent) = fs::canonicalize(parent) {
+            if canon_out == canon_parent && matches!(input_kind, "tex") {
+                return Err(HeyHoError::SecurityViolation(
+                    "Typeset Studio is strictly read-only on source: --out-dir must differ from the source directory".into(),
+                ));
+            }
+        }
     }
 
-    let opts = DocxOptions::default();
+    // Keep any isolated RAII staging workspace alive across all full/split/PDF passes
+    let mut staged_guard = None;
+    let mut overlaid_figures: Vec<String> = Vec::new();
+    let mut overlaid_tables: Vec<String> = Vec::new();
+
+    let project = if is_docx_input {
+        OverleafProject::from_docx_file(in_path)?
+    } else if figures_dir.is_some() || tables_dir.is_some() {
+        let staged = stage_overleaf_readonly_with_overlays(in_path, figures_dir, tables_dir)?;
+        overlaid_figures = staged.overlaid_figures.clone();
+        overlaid_tables = staged.overlaid_tables.clone();
+        let mut proj = if input_kind == "tex" {
+            let fname = in_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("main.tex");
+            let cand = staged.stage_dir.join(fname);
+            if cand.is_file() {
+                OverleafProject::from_tex_file(&cand)?
+            } else {
+                OverleafProject::from_dir(&staged.stage_dir)?
+            }
+        } else {
+            OverleafProject::from_dir(&staged.stage_dir)?
+        };
+        // Preserve canonical logical root_name from user input rather than temp stage name
+        if let Some(name) = if in_path.is_dir() {
+            in_path.file_name().and_then(|n| n.to_str())
+        } else if input_kind == "zip" {
+            in_path.file_stem().and_then(|n| n.to_str())
+        } else {
+            in_path
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+        } {
+            proj.root_name = name.to_string();
+        }
+        staged_guard = Some(staged);
+        proj
+    } else if in_path.is_dir() {
+        OverleafProject::from_dir(in_path)?
+    } else if input_kind == "zip" {
+        OverleafProject::from_zip_file(in_path)?
+    } else {
+        OverleafProject::from_tex_file(in_path)?
+    };
+
+    let mut opts = DocxOptions::default();
+    if is_docx_input {
+        if let Some(fdir) = figures_dir {
+            if !fdir.is_dir() {
+                return Err(HeyHoError::NotFound(format!(
+                    "--figures-dir does not exist or is not a directory: {}",
+                    fdir.display()
+                )));
+            }
+            opts.base_dir = Some(fs::canonicalize(fdir)?);
+        }
+    }
+
     let mut outputs: Vec<String> = Vec::new();
     let mut pdf_report_json: Option<JsonValue> = None;
 
@@ -526,20 +807,39 @@ fn run_thesis_build(
     }
 
     if want_pdf {
-        let pdf_src = if in_path.is_file()
-            && in_path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "tex" | "ltx"))
-        {
-            in_path.parent().unwrap_or_else(|| Path::new("."))
-        } else {
-            in_path
-        };
         let pdf_path = out_dir.join(format!("{}.pdf", project.root_name));
-        let rep = compile_overleaf_to_pdf(pdf_src, &pdf_path)?;
+        let (rep, engine_label) = if is_docx_input || force_native_pdf {
+            (
+                compile_overleaf_to_native_pdf(&project, &pdf_path)?,
+                "pure_rust_native_pdf_1_4",
+            )
+        } else {
+            let pdf_src = if let Some(ref st) = staged_guard {
+                st.stage_dir.as_path()
+            } else {
+                in_path
+            };
+            let (ov_f, ov_t) = if staged_guard.is_some() {
+                (None, None)
+            } else {
+                (figures_dir, tables_dir)
+            };
+            match compile_overleaf_to_pdf_with_overlays(pdf_src, &pdf_path, ov_f, ov_t) {
+                Ok(r) => (r, "pdflatex_readonly_stage"),
+                Err(e) if e.to_string().contains("pdflatex") => {
+                    let mut nr = compile_overleaf_to_native_pdf(&project, &pdf_path)?;
+                    nr.warnings.push(format!(
+                        "pdflatex unavailable; emitted pure-Rust native PDF 1.4 (0 Type-3 fonts): {e}"
+                    ));
+                    (nr, "pure_rust_native_pdf_1_4_fallback")
+                }
+                Err(e) => return Err(e),
+            }
+        };
         outputs.push(rep.pdf_path.display().to_string());
+        let pdf_inspect = inspect_pdf_bytes(&fs::read(&rep.pdf_path)?);
         let mut pm = BTreeMap::new();
+        pm.insert("engine".into(), JsonValue::String(engine_label.into()));
         pm.insert(
             "pdf_path".into(),
             JsonValue::String(rep.pdf_path.display().to_string()),
@@ -552,6 +852,10 @@ fn run_thesis_build(
             "page_count_estimate".into(),
             JsonValue::Number(rep.page_count_estimate as f64),
         );
+        pm.insert(
+            "type3_bitmap_fonts".into(),
+            JsonValue::Number(pdf_inspect.type3_bitmap_fonts as f64),
+        );
         pm.insert("used_biber".into(), JsonValue::Bool(rep.used_biber));
         pm.insert("passes_run".into(), JsonValue::Number(rep.passes_run as f64));
         pm.insert(
@@ -560,6 +864,8 @@ fn run_thesis_build(
         );
         pdf_report_json = Some(JsonValue::Object(pm));
     }
+
+    drop(staged_guard);
 
     let parts_arr: Vec<JsonValue> = project
         .parts
@@ -580,6 +886,8 @@ fn run_thesis_build(
         .collect();
 
     let mut root = BTreeMap::new();
+    root.insert("module".into(), JsonValue::String("Typeset Studio".into()));
+    root.insert("input_kind".into(), JsonValue::String(input_kind.into()));
     root.insert("root_name".into(), JsonValue::String(project.root_name));
     root.insert("title".into(), JsonValue::String(project.title));
     root.insert("author".into(), JsonValue::String(project.author));
@@ -591,6 +899,14 @@ fn run_thesis_build(
     root.insert(
         "bibliography_count".into(),
         JsonValue::Number(project.bibliography.len() as f64),
+    );
+    root.insert(
+        "overlaid_figures".into(),
+        JsonValue::Array(overlaid_figures.into_iter().map(JsonValue::String).collect()),
+    );
+    root.insert(
+        "overlaid_tables".into(),
+        JsonValue::Array(overlaid_tables.into_iter().map(JsonValue::String).collect()),
     );
     root.insert("parts".into(), JsonValue::Array(parts_arr));
     root.insert(
@@ -607,6 +923,14 @@ fn run_thesis_build(
 // CareKit Offline Doctor (`hey-ho doctor`)
 // ---------------------------------------------------------------------------
 
+fn optional_flag_value<'a>(args: &'a [String], flag: &str) -> Option<Option<&'a str>> {
+    let idx = args.iter().position(|a| a == flag)?;
+    match args.get(idx + 1) {
+        Some(next) if !next.starts_with('-') => Some(Some(next.as_str())),
+        _ => Some(None),
+    }
+}
+
 fn cmd_doctor(args: &[String]) -> Result<()> {
     let root = flag_value(args, "--root")
         .map(PathBuf::from)
@@ -614,6 +938,77 @@ fn cmd_doctor(args: &[String]) -> Result<()> {
     let as_json = args.iter().any(|a| a == "--json");
     let apply_fix = args.iter().any(|a| a == "--fix");
     let show_guide = args.iter().any(|a| a == "--guide");
+    let confirm_download = args.iter().any(|a| a == "--confirm-download");
+    let expected_sha256 = flag_value(args, "--sha256").map(str::to_string);
+
+    if let Some(opt_engine) = optional_flag_value(args, "--install-tex") {
+        let engine = opt_engine.unwrap_or("tectonic");
+        let plan = plan_tex_bootstrap(engine)?;
+        let res = execute_bootstrap_plan(
+            &plan,
+            &BootstrapExecOptions {
+                confirm_download,
+                expected_sha256,
+            },
+        )?;
+        if as_json {
+            println!("{}", res.to_json().to_pretty_string());
+        } else {
+            println!(
+                "[CareKit Rootless TeX Bootstrap] target={} | executed={} | rootless={}",
+                res.plan.target_name, res.executed, res.plan.rootless
+            );
+            println!("  Target dir: {}", res.plan.target_dir.display());
+            println!("  Status:     {}", res.message);
+            println!("  URL:        {}", res.plan.download_url);
+            println!("  Fallback:   {}", res.plan.builtin_fallback);
+            for cmd in &res.plan.commands {
+                println!("    $ {cmd}");
+            }
+        }
+        return Ok(());
+    }
+
+    if let Some(opt_backend) = optional_flag_value(args, "--setup-ai") {
+        let backend = opt_backend.unwrap_or("mistralrs");
+        let model = flag_value(args, "--model");
+        let plan = plan_ai_bootstrap(backend, model)?;
+        let res = execute_bootstrap_plan(
+            &plan,
+            &BootstrapExecOptions {
+                confirm_download,
+                expected_sha256,
+            },
+        )?;
+        if as_json {
+            println!("{}", res.to_json().to_pretty_string());
+        } else {
+            println!(
+                "[CareKit Rootless Local AI Bootstrap] backend={} | executed={} | rootless={}",
+                res.plan.target_name, res.executed, res.plan.rootless
+            );
+            if let Some(te) = &res.plan.turbo_eco {
+                println!(
+                    "  Profile:    {} (model={}, kv={}, flash_attn={}, max_models={}, keep_alive={}, bind={}:{})",
+                    te.profile_name,
+                    te.model,
+                    te.kv_cache_quantization,
+                    te.flash_attention,
+                    te.max_loaded_models,
+                    te.keep_alive,
+                    te.bind_host,
+                    te.bind_port
+                );
+            }
+            println!("  Target dir: {}", res.plan.target_dir.display());
+            println!("  Status:     {}", res.message);
+            println!("  Fallback:   {}", res.plan.builtin_fallback);
+            for cmd in &res.plan.commands {
+                println!("    $ {cmd}");
+            }
+        }
+        return Ok(());
+    }
 
     if show_guide {
         let guide = collect_doctor_install_guide();
@@ -902,9 +1297,19 @@ pub fn collect_doctor_report(root: &Path, apply_fix: bool) -> JsonValue {
         }
     }
 
-    // 5. Optional Local Tools (read-only PATH presence check)
+    // 5. Optional Local Tools (100% offline read-only probe of PATH + user-space ~/.local/share/hey-ho/{tex,ai})
+    let runtime_report = detect_runtimes();
     let mut tools_map = BTreeMap::new();
-    for tool in ["pdflatex", "biber", "python3", "Rscript", "sqlite3", "gs", "tesseract"] {
+    for rt in &runtime_report.runtimes {
+        tools_map.insert(rt.name.clone(), JsonValue::Bool(rt.available));
+        let status = if rt.available { "ok" } else { "info" };
+        let detail = match &rt.path {
+            Some(p) => format!("available at {} (source: {})", p.display(), rt.source),
+            None => "not found in PATH or user-space hey-ho dir (optional — run `hey-ho doctor --install-tex` / `--setup-ai` / `--guide`)".into(),
+        };
+        push_check(&format!("Tool:{}", rt.name), status, detail, "", "");
+    }
+    for tool in ["sqlite3", "gs", "tesseract"] {
         let found = find_on_path(tool);
         tools_map.insert(tool.to_string(), JsonValue::Bool(found.is_some()));
         let status = if found.is_some() { "ok" } else { "info" };
@@ -938,7 +1343,10 @@ pub fn collect_doctor_report(root: &Path, apply_fix: bool) -> JsonValue {
         } else if ollama_up {
             format!("local Ollama loopback reachable on {DEFAULT_OLLAMA_ENDPOINT} (Turbo-Eco q8_0 ready)")
         } else {
-            "not running on loopback (LocalMuse uses built-in 66-skill deterministic Zero-LLM pure-Rust analyzer)".into()
+            format!(
+                "not running on loopback (LocalMuse uses built-in {}-skill deterministic Zero-LLM pure-Rust analyser)",
+                OFFLINE_AI_SKILLS.len()
+            )
         },
         "",
         "",
@@ -952,6 +1360,7 @@ pub fn collect_doctor_report(root: &Path, apply_fix: bool) -> JsonValue {
     out.insert("healthy".into(), JsonValue::Bool(healthy));
     out.insert("applied_fix".into(), JsonValue::Bool(apply_fix));
     out.insert("tools".into(), JsonValue::Object(tools_map));
+    out.insert("runtimes".into(), runtime_report.to_json());
     out.insert("checks".into(), JsonValue::Array(checks));
     JsonValue::Object(out)
 }
@@ -1016,7 +1425,7 @@ pub fn collect_doctor_install_guide() -> JsonValue {
                 .unwrap_or_else(|| DEFAULT_MISTRALRS_ENDPOINT.to_string()),
             "cargo install --locked mistralrs-cli && mistralrs-server --port 1234 --isq q8_0 (bind 127.0.0.1 only)",
             "cargo install --locked mistralrs-cli; mistralrs-server --port 1234 --isq q8_0 (bind 127.0.0.1 only)",
-            "LocalMuse 66-Skill Always-On Auto-Router + Deterministic Zero-LLM pure-Rust analyzer",
+            "LocalMuse 68-Skill Always-On Auto-Router + Deterministic Zero-LLM pure-Rust analyser",
         ),
         (
             "ollama",
@@ -1028,7 +1437,7 @@ pub fn collect_doctor_install_guide() -> JsonValue {
                 .unwrap_or_else(|| DEFAULT_OLLAMA_ENDPOINT.to_string()),
             "Extract rootless Linux tarball to ~/.local/bin/ollama; launch with OLLAMA_HOST=127.0.0.1:11434 ollama serve",
             "User-space Ollama installer to %LOCALAPPDATA%\\Programs\\Ollama; set OLLAMA_HOST=127.0.0.1:11434",
-            "LocalMuse 66-Skill Always-On Auto-Router + Deterministic Zero-LLM pure-Rust analyzer",
+            "LocalMuse 68-Skill Always-On Auto-Router + Deterministic Zero-LLM pure-Rust analyser",
         ),
     ];
 
@@ -1062,12 +1471,14 @@ pub fn collect_doctor_install_guide() -> JsonValue {
 }
 
 /// Parses all physical medium names and CLI/API shorthand aliases (`business_card`,
-/// `journal_single`, `journal_double`, `a4_thesis`, `slide_16x9`, `a1_poster`, `a0_poster`).
+/// `journal_single`, `journal_double`, `a4_thesis`, `thesis_full`, `slide_16x9`, `a1_poster`, `a0_poster`).
 pub fn parse_physical_medium(raw: &str) -> Result<PhysicalMedium> {
     let norm = raw.trim().to_ascii_lowercase().replace('-', "_");
     let mapped = match norm.as_str() {
         "journal_single" => "journal_single_col",
         "journal_double" => "journal_double_col",
+        "thesis_full" | "thesis" => "a4_thesis",
+        "slide" => "slide_16x9",
         "a1_poster" => "iso_a1_poster",
         "a0_poster" => "iso_a0_poster",
         _ => norm.as_str(),
@@ -1728,7 +2139,7 @@ fn cmd_search(args: &[String]) -> Result<()> {
 fn cmd_lint(args: &[String]) -> Result<()> {
     let input = args.first().ok_or_else(|| {
         HeyHoError::InvalidFormat(
-            "usage: hey-ho lint <file> [--locale gb|us] [--max-words 40] [--json]".into(),
+            "usage: hey-ho lint <file> [--locale en-GB|en-US|en-IN|en-AU|en-ZA] [--max-words 40] [--json]".into(),
         )
     })?;
     let locale = flag_value(args, "--locale")
@@ -1824,6 +2235,20 @@ fn cmd_verify_backup(args: &[String]) -> Result<()> {
 }
 
 fn cmd_serve(args: &[String]) -> Result<()> {
+    if args
+        .iter()
+        .any(|a| matches!(a.as_str(), "-h" | "--help" | "help"))
+    {
+        println!(
+            "usage: hey-ho serve [--port <PORT>] [--root <DIR>]\n\n\
+             Launches the local loopback-only (127.0.0.1) hey-ho Studio HTTP server.\n\n\
+             OPTIONS:\n  \
+               -p, --port <PORT>   Loopback TCP port to bind (default: 0 = ephemeral port)\n  \
+               --root <DIR>        Project root directory to serve (default: current directory)\n  \
+               -h, --help          Show this help message and exit"
+        );
+        return Ok(());
+    }
     let port = flag_value(args, "--port")
         .or_else(|| flag_value(args, "-p"))
         .and_then(|s| s.parse::<u16>().ok())
@@ -1865,39 +2290,120 @@ fn cmd_privacy(args: &[String]) -> Result<()> {
 
 fn cmd_vault(args: &[String]) -> Result<()> {
     let action = args.first().map(String::as_str).unwrap_or("");
+    let as_json = args.iter().any(|a| a == "--json");
     match action {
         "seal" => {
             let src = args.get(1).ok_or_else(|| {
                 HeyHoError::InvalidFormat(
-                    "usage: hey-ho vault seal <src> -o <out.hhvault> --pass <pass>".into(),
+                    "usage: hey-ho vault seal <src> -o <out.hhvault> --pass <pass> [--v2] [--aad <str>] [--iters <N>] [--json]".into(),
                 )
             })?;
             let out = flag_value(args, "-o")
+                .or_else(|| flag_value(args, "--out"))
+                .or_else(|| flag_value(args, "--output"))
                 .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.hhvault>".into()))?;
             let pass = flag_value(args, "--pass")
                 .ok_or_else(|| HeyHoError::InvalidFormat("missing --pass <passphrase>".into()))?;
-            let n = seal_path_to_vault(Path::new(src), Path::new(out), pass, DEFAULT_PBKDF2_ITERS)?;
-            println!(
-                "[CipherGate] Sealed {n} file(s) -> {out} (PBKDF2-HMAC-SHA256 {DEFAULT_PBKDF2_ITERS} iters)"
-            );
+            let use_v2 = args.iter().any(|a| a == "--v2");
+            let aad = flag_value(args, "--aad").unwrap_or("");
+            let iters: u32 = match flag_value(args, "--iters") {
+                Some(raw) => raw.parse::<u32>().map_err(|_| {
+                    HeyHoError::InvalidFormat(format!("invalid --iters value '{raw}'"))
+                })?,
+                None => DEFAULT_PBKDF2_ITERS,
+            };
+
+            let (n, format_tag, cipher_name) = if use_v2 {
+                let count = seal_path_to_vault_v2_aead(
+                    Path::new(src),
+                    Path::new(out),
+                    pass,
+                    aad.as_bytes(),
+                    iters,
+                )?;
+                (count, "HHVAULT2", "chacha20-poly1305")
+            } else {
+                if !aad.is_empty() {
+                    return Err(HeyHoError::SecurityViolation(
+                        "--aad requires `--v2` (HHVAULT2 RFC 8439 ChaCha20-Poly1305 AEAD)".into(),
+                    ));
+                }
+                let count = seal_path_to_vault(Path::new(src), Path::new(out), pass, iters)?;
+                (count, "HHVAULT1", "sha256-ctr-hmac-sha256-etm")
+            };
+
+            if as_json {
+                let mut m = BTreeMap::new();
+                m.insert("action".into(), JsonValue::String("seal".into()));
+                m.insert("format".into(), JsonValue::String(format_tag.into()));
+                m.insert("cipher".into(), JsonValue::String(cipher_name.into()));
+                m.insert("iterations".into(), JsonValue::Number(f64::from(iters)));
+                m.insert("files_sealed".into(), JsonValue::Number(n as f64));
+                m.insert("output".into(), JsonValue::String(out.to_string()));
+                m.insert("has_aad".into(), JsonValue::Bool(!aad.is_empty()));
+                println!("{}", JsonValue::Object(m).to_pretty_string());
+            } else {
+                println!(
+                    "[CipherGate] Sealed {n} file(s) -> {out} ({format_tag}, {cipher_name}, PBKDF2-HMAC-SHA256 {iters} iters)"
+                );
+            }
             Ok(())
         }
         "unseal" => {
             let src = args.get(1).ok_or_else(|| {
                 HeyHoError::InvalidFormat(
-                    "usage: hey-ho vault unseal <in.hhvault> -o <dir> --pass <pass>".into(),
+                    "usage: hey-ho vault unseal <in.hhvault> -o <dir> --pass <pass> [--aad <str>] [--json]".into(),
                 )
             })?;
             let out = flag_value(args, "-o")
+                .or_else(|| flag_value(args, "--out"))
+                .or_else(|| flag_value(args, "--output"))
                 .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <target_dir>".into()))?;
             let pass = flag_value(args, "--pass")
                 .ok_or_else(|| HeyHoError::InvalidFormat("missing --pass <passphrase>".into()))?;
-            let n = unseal_vault_to_dir(Path::new(src), Path::new(out), pass)?;
-            println!("[CipherGate] Unsealed {n} file(s) -> {out}");
+            let aad = flag_value(args, "--aad").unwrap_or("");
+            let n = unseal_vault_to_dir_with_aad(
+                Path::new(src),
+                Path::new(out),
+                pass,
+                aad.as_bytes(),
+            )?;
+            if as_json {
+                let mut m = BTreeMap::new();
+                m.insert("action".into(), JsonValue::String("unseal".into()));
+                m.insert("files_unsealed".into(), JsonValue::Number(n as f64));
+                m.insert("output_dir".into(), JsonValue::String(out.to_string()));
+                println!("{}", JsonValue::Object(m).to_pretty_string());
+            } else {
+                println!("[CipherGate] Unsealed {n} file(s) -> {out}");
+            }
+            Ok(())
+        }
+        "inspect" => {
+            let src = args.get(1).ok_or_else(|| {
+                HeyHoError::InvalidFormat(
+                    "usage: hey-ho vault inspect <in.hhvault> [--json]".into(),
+                )
+            })?;
+            let bytes = fs::read(src)?;
+            let info = inspect_vault_envelope(&bytes)?;
+            if as_json {
+                println!("{}", info.to_json().to_pretty_string());
+            } else {
+                println!(
+                    "[CipherGate] Vault {}: magic={}, cipher={}, kdf={}, iterations={}, ciphertext_len={} B",
+                    src,
+                    info.magic(),
+                    info.cipher_name(),
+                    info.kdf_name(),
+                    info.iterations(),
+                    info.ciphertext_len()
+                );
+            }
             Ok(())
         }
         _ => Err(HeyHoError::InvalidFormat(
-            "usage: hey-ho vault <seal|unseal> <path> -o <out> --pass <passphrase>".into(),
+            "usage: hey-ho vault <seal|unseal|inspect> <path> [-o <out> --pass <passphrase>] [--v2] [--aad <str>] [--json]".into(),
         )),
     }
 }
@@ -3334,9 +3840,1503 @@ fn cmd_csl(args: &[String]) -> Result<()> {
 }
 
 fn cmd_i18n(args: &[String]) -> Result<()> {
-    let loc = args.first().map(String::as_str).unwrap_or("en");
+    let as_json = args.iter().any(|a| a == "--json");
     let cat = I18nCatalog::builtin();
+    if args.iter().any(|a| a == "--list" || a == "list") {
+        let mut m = BTreeMap::new();
+        m.insert("module".into(), JsonValue::String("OmniSync".into()));
+        m.insert("default_locale".into(), JsonValue::String(DEFAULT_LOCALE.into()));
+        m.insert(
+            "english_locales".into(),
+            JsonValue::Array(
+                SUPPORTED_ENGLISH_LOCALES
+                    .iter()
+                    .map(|l| JsonValue::String((*l).into()))
+                    .collect(),
+            ),
+        );
+        m.insert(
+            "supported_locales".into(),
+            JsonValue::Array(
+                SUPPORTED_LOCALES
+                    .iter()
+                    .map(|l| JsonValue::String((*l).into()))
+                    .collect(),
+            ),
+        );
+        if as_json {
+            println!("{}", JsonValue::Object(m).to_pretty_string());
+        } else {
+            println!(
+                "[OmniSync i18n] Default: {} | 5 English variants: {} | All {}: {}",
+                DEFAULT_LOCALE,
+                SUPPORTED_ENGLISH_LOCALES.join(", "),
+                SUPPORTED_LOCALES.len(),
+                SUPPORTED_LOCALES.join(", ")
+            );
+        }
+        return Ok(());
+    }
+    let loc = args
+        .iter()
+        .find(|a| !a.starts_with('-'))
+        .map(String::as_str)
+        .unwrap_or(DEFAULT_LOCALE);
     println!("{}", cat.locale_to_json(loc).to_pretty_string());
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Full Headless CLI Parity Subcommands:
+// `sql`, `chart`, `table`, `diff`, `narrative`, `watermark`/`humanise`,
+// `calc`, `dashboard`, `parity`
+// ---------------------------------------------------------------------------
+
+fn csv_table_to_json(table: &CsvTable) -> JsonValue {
+    let rows_json: Vec<JsonValue> = table
+        .rows
+        .iter()
+        .map(|row| {
+            let mut obj = BTreeMap::new();
+            for (idx, h) in table.headers.iter().enumerate() {
+                let val = row.get(idx).cloned().unwrap_or_default();
+                obj.insert(h.clone(), JsonValue::String(val));
+            }
+            JsonValue::Object(obj)
+        })
+        .collect();
+    JsonValue::Array(rows_json)
+}
+
+fn csv_table_to_delimited(table: &CsvTable, delim: char) -> String {
+    let esc = |s: &str| -> String {
+        if s.contains(delim) || s.contains('"') || s.contains('\n') || s.contains('\r') {
+            format!("\"{}\"", s.replace('"', "\"\""))
+        } else {
+            s.to_string()
+        }
+    };
+    let sep = delim.to_string();
+    let mut lines = Vec::new();
+    if !table.headers.is_empty() {
+        lines.push(
+            table
+                .headers
+                .iter()
+                .map(|h| esc(h))
+                .collect::<Vec<_>>()
+                .join(&sep),
+        );
+    }
+    for row in &table.rows {
+        lines.push(
+            (0..table.headers.len())
+                .map(|c| esc(row.get(c).map(String::as_str).unwrap_or("")))
+                .collect::<Vec<_>>()
+                .join(&sep),
+        );
+    }
+    lines.join("\n") + "\n"
+}
+
+fn cmd_sql(args: &[String]) -> Result<()> {
+    let db_str = flag_value(args, "--db")
+        .or_else(|| args.first().filter(|a| !a.starts_with('-')).map(String::as_str))
+        .ok_or_else(|| {
+            HeyHoError::InvalidFormat(
+                "usage: hey-ho sql --db <path.sqlite> (--query \"<SQL>\" | --schema) [--format csv|tsv|md|json|tex] [--out <file>] [--json]".into(),
+            )
+        })?;
+    let want_schema = args.iter().any(|a| a == "--schema");
+    let query = if want_schema {
+        "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+    } else {
+        flag_value(args, "--query")
+            .or_else(|| flag_value(args, "-q"))
+            .ok_or_else(|| {
+                HeyHoError::InvalidFormat(
+                    "missing --query \"<SQL>\" or --schema for `hey-ho sql`".into(),
+                )
+            })?
+    };
+    let as_json = args.iter().any(|a| a == "--json");
+    let fmt = flag_value(args, "--format")
+        .or_else(|| flag_value(args, "--fmt"))
+        .unwrap_or(if as_json { "json" } else { "csv" })
+        .to_ascii_lowercase();
+    let out_path = flag_value(args, "--out").or_else(|| flag_value(args, "-o"));
+
+    let table = query_sqlite_readonly(Path::new(db_str), query)?;
+    let rendered = match fmt.as_str() {
+        "csv" => csv_table_to_delimited(&table, ','),
+        "tsv" => csv_table_to_delimited(&table, '\t'),
+        "md" | "markdown" => table.to_markdown(),
+        "tex" | "latex" => {
+            let pt = PublicationTable::from_csv_table(&table);
+            to_latex_booktabs(&pt, &TableFormatSpec::default())?
+        }
+        "json" => csv_table_to_json(&table).to_pretty_string() + "\n",
+        other => {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "unsupported sql format '{other}' (expected csv|tsv|md|json|tex)"
+            )))
+        }
+    };
+
+    if let Some(out) = out_path {
+        atomic_write(Path::new(out), &rendered)?;
+    }
+
+    if as_json {
+        let mut root = BTreeMap::new();
+        root.insert("module".into(), JsonValue::String("QueryForge".into()));
+        root.insert("db".into(), JsonValue::String(db_str.to_string()));
+        root.insert("readonly".into(), JsonValue::Bool(true));
+        root.insert("schema_mode".into(), JsonValue::Bool(want_schema));
+        root.insert("format".into(), JsonValue::String(fmt));
+        root.insert(
+            "headers".into(),
+            JsonValue::Array(table.headers.iter().cloned().map(JsonValue::String).collect()),
+        );
+        root.insert(
+            "row_count".into(),
+            JsonValue::Number(table.rows.len() as f64),
+        );
+        root.insert(
+            "col_count".into(),
+            JsonValue::Number(table.headers.len() as f64),
+        );
+        if let Some(out) = out_path {
+            root.insert("output_path".into(), JsonValue::String(out.to_string()));
+        }
+        root.insert("rows".into(), csv_table_to_json(&table));
+        println!("{}", JsonValue::Object(root).to_pretty_string());
+    } else if let Some(out) = out_path {
+        println!(
+            "[QueryForge] Read-only SQLite query ({} rows, {} cols) -> {out}",
+            table.rows.len(),
+            table.headers.len()
+        );
+    } else {
+        print!("{rendered}");
+    }
+    Ok(())
+}
+
+fn parse_png_phys_dpi(bytes: &[u8]) -> Option<(f64, f64)> {
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return None;
+    }
+    let mut pos = 8usize;
+    while pos + 12 <= bytes.len() {
+        let len = u32::from_be_bytes([
+            bytes[pos],
+            bytes[pos + 1],
+            bytes[pos + 2],
+            bytes[pos + 3],
+        ]) as usize;
+        let ctype = &bytes[pos + 4..pos + 8];
+        let data_start = pos + 8;
+        let data_end = data_start.checked_add(len)?;
+        if data_end + 4 > bytes.len() {
+            break;
+        }
+        if ctype == b"pHYs" && len == 9 {
+            let px = u32::from_be_bytes([
+                bytes[data_start],
+                bytes[data_start + 1],
+                bytes[data_start + 2],
+                bytes[data_start + 3],
+            ]);
+            let py = u32::from_be_bytes([
+                bytes[data_start + 4],
+                bytes[data_start + 5],
+                bytes[data_start + 6],
+                bytes[data_start + 7],
+            ]);
+            let unit = bytes[data_start + 8];
+            if unit == 1 && px > 0 && py > 0 {
+                return Some((f64::from(px) * 0.0254, f64::from(py) * 0.0254));
+            }
+        }
+        pos = data_end + 4;
+    }
+    None
+}
+
+fn cmd_chart(args: &[String]) -> Result<()> {
+    let as_json = args.iter().any(|a| a == "--json");
+    let out_primary = flag_value(args, "--out").or_else(|| flag_value(args, "-o"));
+
+    // Mode 4: `--copy-verified <src>` read-only audit + verbatim copy (e.g., Wits logo PNG or PDF A.1/A.2)
+    if let Some(src_str) = flag_value(args, "--copy-verified") {
+        let dst_str = out_primary.ok_or_else(|| {
+            HeyHoError::InvalidFormat(
+                "usage: hey-ho chart --copy-verified <src> --out <dst> [--json]".into(),
+            )
+        })?;
+        let src_path = Path::new(src_str);
+        if !src_path.is_file() {
+            return Err(HeyHoError::NotFound(format!(
+                "verified asset source not found: {src_str}"
+            )));
+        }
+        let bytes = fs::read(src_path)?;
+        if bytes.is_empty() {
+            return Err(HeyHoError::IntegrityError(format!(
+                "verified asset '{}' is empty (0 bytes)",
+                src_str
+            )));
+        }
+        let digest = sha256_hex(&bytes);
+        let mut meta = BTreeMap::new();
+        meta.insert("module".into(), JsonValue::String("VectorPlot".into()));
+        meta.insert("mode".into(), JsonValue::String("copy_verified".into()));
+        meta.insert("source".into(), JsonValue::String(src_str.to_string()));
+        meta.insert("destination".into(), JsonValue::String(dst_str.to_string()));
+        meta.insert("bytes".into(), JsonValue::Number(bytes.len() as f64));
+        meta.insert("sha256".into(), JsonValue::String(digest.clone()));
+
+        if bytes.starts_with(b"%PDF-") {
+            let pdf_rep = inspect_pdf_bytes(&bytes);
+            if !pdf_rep.valid_pdf_header {
+                return Err(HeyHoError::IntegrityError(format!(
+                    "verified PDF '{src_str}' failed %PDF- signature check"
+                )));
+            }
+            meta.insert("asset_kind".into(), JsonValue::String("pdf".into()));
+            meta.insert(
+                "page_count_estimate".into(),
+                JsonValue::Number(pdf_rep.page_count_estimate as f64),
+            );
+            meta.insert(
+                "type3_bitmap_fonts".into(),
+                JsonValue::Number(pdf_rep.type3_bitmap_fonts as f64),
+            );
+            meta.insert("passed".into(), JsonValue::Bool(pdf_rep.passed));
+        } else if let Some((w, h, fmt_name)) = inspect_raster_dimensions(&bytes) {
+            meta.insert(
+                "asset_kind".into(),
+                JsonValue::String(fmt_name.to_ascii_lowercase()),
+            );
+            meta.insert("pixel_width".into(), JsonValue::Number(f64::from(w)));
+            meta.insert("pixel_height".into(), JsonValue::Number(f64::from(h)));
+            if let Some((dx, dy)) = parse_png_phys_dpi(&bytes) {
+                meta.insert("dpi_x".into(), JsonValue::Number((dx * 100.0).round() / 100.0));
+                meta.insert("dpi_y".into(), JsonValue::Number((dy * 100.0).round() / 100.0));
+            }
+            meta.insert("passed".into(), JsonValue::Bool(w > 0 && h > 0));
+        } else if let Ok(txt) = std::str::from_utf8(&bytes) {
+            if txt.contains("<svg") {
+                validate_well_formed_xml(txt)?;
+                meta.insert("asset_kind".into(), JsonValue::String("svg".into()));
+                meta.insert("passed".into(), JsonValue::Bool(true));
+            } else {
+                return Err(HeyHoError::InvalidFormat(format!(
+                    "unrecognized asset format for --copy-verified '{src_str}'"
+                )));
+            }
+        } else {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "unrecognized binary magic bytes for --copy-verified '{src_str}'"
+            )));
+        }
+
+        atomic_write_bytes(Path::new(dst_str), &bytes)?;
+        if as_json {
+            println!("{}", JsonValue::Object(meta).to_pretty_string());
+        } else {
+            println!(
+                "[VectorPlot Verified Copy] {src_str} -> {dst_str} ({} B, sha256={}...)",
+                bytes.len(),
+                &digest[..12]
+            );
+        }
+        return Ok(());
+    }
+
+    let pdf_out = flag_value(args, "--pdf");
+    let png_out = flag_value(args, "--png");
+    if out_primary.is_none() && pdf_out.is_none() && png_out.is_none() {
+        return Err(HeyHoError::InvalidFormat(
+            "usage: hey-ho chart (--spec <json> | --csv <path> --kind <kind> | --db <sqlite> --query \"<SQL>\" --kind <kind> | --copy-verified <src>) [--title ...] [--medium journal_double|thesis_full|a0_poster|...] --out <out.svg> [--pdf <out.pdf>] [--png <out.png> --dpi 600] [--json]".into(),
+        ));
+    }
+
+    let title_override = flag_value(args, "--title");
+    let kind_arg = flag_value(args, "--kind").unwrap_or("bar");
+    let raw_svg = if let Some(spec_path) = flag_value(args, "--spec") {
+        let raw_json = fs::read_to_string(spec_path)?;
+        let mut parsed = parse_chart_spec_json(&raw_json)?;
+        if let Some(t) = title_override {
+            match &mut parsed {
+                ChartInputSpec::Single(s) => s.title = t.to_string(),
+                ChartInputSpec::MultiPanel { title, .. } => *title = Some(t.to_string()),
+            }
+        }
+        render_chart_input_spec(&parsed)?
+    } else if let Some(csv_path) = flag_value(args, "--csv") {
+        let raw = fs::read_to_string(csv_path)?;
+        let csv_text = if csv_path.to_ascii_lowercase().ends_with(".tsv") {
+            let tbl = CsvTable::parse(&raw, '\t');
+            csv_table_to_delimited(&tbl, ',')
+        } else {
+            raw
+        };
+        let spec = chart_from_csv(&csv_text, kind_arg, title_override.unwrap_or(""))?;
+        render_chart(&spec)?
+    } else if let Some(db_path) = flag_value(args, "--db") {
+        let query = flag_value(args, "--query")
+            .or_else(|| flag_value(args, "-q"))
+            .ok_or_else(|| {
+                HeyHoError::InvalidFormat("`hey-ho chart --db` requires --query \"<SQL>\"".into())
+            })?;
+        let tbl = query_sqlite_readonly(Path::new(db_path), query)?;
+        let csv_text = csv_table_to_delimited(&tbl, ',');
+        let spec = chart_from_csv(&csv_text, kind_arg, title_override.unwrap_or(""))?;
+        render_chart(&spec)?
+    } else {
+        return Err(HeyHoError::InvalidFormat(
+            "provide one of --spec <json>, --csv <path>, --db <sqlite> --query <sql>, or --copy-verified <src>".into(),
+        ));
+    };
+
+    let include_bleed = args.iter().any(|a| a == "--bleed");
+    let (final_svg, medium_json, audit_json) = if let Some(med_str) = flag_value(args, "--medium") {
+        let med = parse_physical_medium(med_str)?;
+        let scaled = scale_svg_for_medium(&raw_svg, med, include_bleed)?;
+        let audit = audit_svg_optical_legibility(&scaled, med);
+        (scaled, Some(med.spec().to_json()), Some(audit.to_json()))
+    } else {
+        (raw_svg, None, None)
+    };
+
+    let mut root = BTreeMap::new();
+    root.insert("module".into(), JsonValue::String("VectorPlot".into()));
+    root.insert("svg_bytes".into(), JsonValue::Number(final_svg.len() as f64));
+    if let Some(mj) = medium_json {
+        root.insert("medium".into(), mj);
+    }
+    if let Some(aj) = audit_json {
+        root.insert("optical_audit".into(), aj);
+    }
+
+    let mut written_outputs: Vec<String> = Vec::new();
+    if let Some(svg_path) = out_primary {
+        atomic_write(Path::new(svg_path), &final_svg)?;
+        written_outputs.push(svg_path.to_string());
+        root.insert("svg_path".into(), JsonValue::String(svg_path.to_string()));
+    }
+
+    if let Some(pdf_path) = pdf_out {
+        let pdf_bytes = svg_to_vector_pdf_bytes(&final_svg)?;
+        let rep = inspect_pdf_bytes(&pdf_bytes);
+        if !rep.valid_pdf_header || rep.type3_bitmap_fonts > 0 {
+            return Err(HeyHoError::IntegrityError(format!(
+                "vector PDF preflight failed (valid={}, type3={})",
+                rep.valid_pdf_header, rep.type3_bitmap_fonts
+            )));
+        }
+        atomic_write_bytes(Path::new(pdf_path), &pdf_bytes)?;
+        written_outputs.push(pdf_path.to_string());
+        root.insert("pdf_path".into(), JsonValue::String(pdf_path.to_string()));
+        root.insert("pdf_bytes".into(), JsonValue::Number(pdf_bytes.len() as f64));
+        root.insert(
+            "pdf_type3_bitmap_fonts".into(),
+            JsonValue::Number(rep.type3_bitmap_fonts as f64),
+        );
+    }
+
+    if let Some(png_path) = png_out {
+        let dpi: u32 = flag_value(args, "--dpi")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(600);
+        let png_bytes = svg_to_png_bytes(&final_svg, dpi)?;
+        let (pw, ph, _) = inspect_raster_dimensions(&png_bytes).unwrap_or((0, 0, "PNG"));
+        atomic_write_bytes(Path::new(png_path), &png_bytes)?;
+        written_outputs.push(png_path.to_string());
+        root.insert("png_path".into(), JsonValue::String(png_path.to_string()));
+        root.insert("png_bytes".into(), JsonValue::Number(png_bytes.len() as f64));
+        root.insert("png_dpi".into(), JsonValue::Number(f64::from(dpi)));
+        root.insert("png_width_px".into(), JsonValue::Number(f64::from(pw)));
+        root.insert("png_height_px".into(), JsonValue::Number(f64::from(ph)));
+    }
+
+    root.insert(
+        "outputs".into(),
+        JsonValue::Array(written_outputs.iter().cloned().map(JsonValue::String).collect()),
+    );
+
+    if as_json {
+        println!("{}", JsonValue::Object(root).to_pretty_string());
+    } else {
+        println!(
+            "[VectorPlot] Emitted {} artifact(s): {}",
+            written_outputs.len(),
+            written_outputs.join(", ")
+        );
+    }
+    Ok(())
+}
+
+fn parse_json_table_input(raw: &str) -> Result<PublicationTable> {
+    if let Ok(dt) = DataTable::from_json(raw) {
+        return Ok(PublicationTable::from_data_table(&dt));
+    }
+    let val = parse_json(raw)?;
+    if let (Some(hdrs), Some(rows)) = (
+        val.get("headers").and_then(JsonValue::as_array),
+        val.get("rows").and_then(JsonValue::as_array),
+    ) {
+        let headers: Vec<String> = hdrs
+            .iter()
+            .map(|h| h.as_str().map(str::to_string).unwrap_or_else(|| h.to_compact_string()))
+            .collect();
+        let parsed_rows: Vec<Vec<String>> = rows
+            .iter()
+            .filter_map(JsonValue::as_array)
+            .map(|r| {
+                r.iter()
+                    .map(|c| c.as_str().map(str::to_string).unwrap_or_else(|| c.to_compact_string()))
+                    .collect()
+            })
+            .collect();
+        return Ok(PublicationTable::new(headers, parsed_rows));
+    }
+    Err(HeyHoError::InvalidFormat(
+        "JSON table input must be an array of row objects or {\"headers\":[...],\"rows\":[[...]]}".into(),
+    ))
+}
+
+fn cmd_table(args: &[String]) -> Result<()> {
+    let as_json = args.iter().any(|a| a == "--json");
+    let (table, mut spec) = if let Some(tex_path) = flag_value(args, "--from-tex") {
+        let raw_tex = fs::read_to_string(tex_path)?;
+        parse_latex_table_source(&raw_tex)?
+    } else if let Some(db_path) = flag_value(args, "--db") {
+        let query = flag_value(args, "--query")
+            .or_else(|| flag_value(args, "-q"))
+            .ok_or_else(|| {
+                HeyHoError::InvalidFormat("`hey-ho table --db` requires --query \"<SQL>\"".into())
+            })?;
+        let csv_tbl = query_sqlite_readonly(Path::new(db_path), query)?;
+        (PublicationTable::from_csv_table(&csv_tbl), TableFormatSpec::default())
+    } else if let Some(in_path) = flag_value(args, "--input").or_else(|| flag_value(args, "-i")) {
+        let raw = fs::read_to_string(in_path)?;
+        let ext = Path::new(in_path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("csv")
+            .to_ascii_lowercase();
+        let tbl = match ext.as_str() {
+            "tsv" => PublicationTable::from_csv_table(&CsvTable::parse(&raw, '\t')),
+            "json" => parse_json_table_input(&raw)?,
+            _ => PublicationTable::from_csv_table(&CsvTable::parse(&raw, ',')),
+        };
+        (tbl, TableFormatSpec::default())
+    } else {
+        return Err(HeyHoError::InvalidFormat(
+            "usage: hey-ho table (--input <csv|tsv|json> | --db <sqlite> --query \"<SQL>\" | --from-tex <path.tex>) [--caption \"...\"] [--short-caption \"...\"] [--label \"...\"] [--env tabular|tabularx|longtable|xltabular] [--landscape] [--formats tex,csv,md,html,all] [--out-stem <dir/stem>] [--json]".into(),
+        ));
+    };
+
+    if let Some(cap) = flag_value(args, "--caption") {
+        spec.caption = cap.to_string();
+    }
+    if let Some(sc) = flag_value(args, "--short-caption") {
+        spec.short_caption = Some(sc.to_string());
+    }
+    if let Some(lbl) = flag_value(args, "--label") {
+        spec.label = Some(lbl.to_string());
+    }
+    if let Some(env_str) = flag_value(args, "--env") {
+        spec.env = match env_str.to_ascii_lowercase().as_str() {
+            "tabularx" => TableEnv::TabularX,
+            "longtable" => TableEnv::LongTable,
+            "xltabular" => TableEnv::XlTabular,
+            _ => TableEnv::Tabular,
+        };
+    }
+    if args.iter().any(|a| a == "--landscape") {
+        spec.landscape = true;
+    }
+
+    let raw_fmts = flag_value(args, "--formats")
+        .or_else(|| flag_value(args, "--format"))
+        .unwrap_or("tex,csv,md");
+    let mut fmts: Vec<String> = Vec::new();
+    for tok in raw_fmts.split(',') {
+        let t = tok.trim().to_ascii_lowercase();
+        if t == "all" {
+            for f in ["tex", "csv", "md", "html"] {
+                if !fmts.iter().any(|x| x == f) {
+                    fmts.push(f.to_string());
+                }
+            }
+        } else if !t.is_empty() && !fmts.contains(&t) {
+            fmts.push(t);
+        }
+    }
+
+    let out_stem = flag_value(args, "--out-stem");
+    let out_single = flag_value(args, "--out").or_else(|| flag_value(args, "-o"));
+    let mut rendered_map: BTreeMap<String, String> = BTreeMap::new();
+    let mut written_files: Vec<String> = Vec::new();
+
+    for f in &fmts {
+        let (ext, content) = match f.as_str() {
+            "tex" | "latex" => ("tex", to_latex_booktabs(&table, &spec)?),
+            "csv" => ("csv", table_to_csv(&table, &spec)?),
+            "md" | "markdown" => ("md", table_to_markdown(&table, &spec)?),
+            "html" | "htm" => ("html", table_to_html(&table, &spec)?),
+            "ooxml" | "xml" => ("xml", to_ooxml_table_xml(&table, &spec)?),
+            other => {
+                return Err(HeyHoError::InvalidFormat(format!(
+                    "unsupported table format '{other}' (expected tex|csv|md|html|ooxml|all)"
+                )))
+            }
+        };
+        if let Some(stem) = out_stem {
+            let dst = PathBuf::from(format!("{stem}.{ext}"));
+            if let Some(parent) = dst.parent().filter(|p| !p.as_os_str().is_empty()) {
+                fs::create_dir_all(parent)?;
+            }
+            atomic_write(&dst, &content)?;
+            written_files.push(dst.display().to_string());
+        } else if let Some(out) = out_single {
+            if written_files.is_empty() {
+                atomic_write(Path::new(out), &content)?;
+                written_files.push(out.to_string());
+            }
+        }
+        rendered_map.insert(ext.to_string(), content);
+    }
+
+    if as_json {
+        let mut root = BTreeMap::new();
+        root.insert("module".into(), JsonValue::String("TabulaPress".into()));
+        root.insert("rows".into(), JsonValue::Number(table.rows.len() as f64));
+        root.insert("cols".into(), JsonValue::Number(table.col_count() as f64));
+        root.insert("caption".into(), JsonValue::String(spec.caption.clone()));
+        if let Some(ref lbl) = spec.label {
+            root.insert("label".into(), JsonValue::String(lbl.clone()));
+        }
+        root.insert("landscape".into(), JsonValue::Bool(spec.landscape));
+        root.insert(
+            "outputs".into(),
+            JsonValue::Array(written_files.iter().cloned().map(JsonValue::String).collect()),
+        );
+        let mut formats_obj = BTreeMap::new();
+        for (k, v) in rendered_map {
+            formats_obj.insert(k, JsonValue::String(v));
+        }
+        root.insert("rendered".into(), JsonValue::Object(formats_obj));
+        println!("{}", JsonValue::Object(root).to_pretty_string());
+    } else if !written_files.is_empty() {
+        println!(
+            "[TabulaPress] Emitted {} table artifact(s) ({} rows x {} cols): {}",
+            written_files.len(),
+            table.rows.len(),
+            table.col_count(),
+            written_files.join(", ")
+        );
+    } else if let Some((_, first_content)) = rendered_map.into_iter().next() {
+        print!("{first_content}");
+    }
+    Ok(())
+}
+
+fn cmd_diff(args: &[String]) -> Result<()> {
+    let positional: Vec<&str> = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| {
+            !a.starts_with('-')
+                && !(*i > 0 && matches!(args[*i - 1].as_str(), "--format" | "--fmt" | "--out" | "-o" | "--context"))
+        })
+        .map(|(_, a)| a.as_str())
+        .collect();
+    if positional.len() < 2 {
+        return Err(HeyHoError::InvalidFormat(
+            "usage: hey-ho diff <left_file> <right_file> [--format unified|critic|json] [--context N] [--out <file>] [--json]".into(),
+        ));
+    }
+    let left_path = positional[0];
+    let right_path = positional[1];
+    let left_text = fs::read_to_string(left_path)?;
+    let right_text = fs::read_to_string(right_path)?;
+    let as_json_flag = args.iter().any(|a| a == "--json");
+    let fmt = flag_value(args, "--format")
+        .or_else(|| flag_value(args, "--fmt"))
+        .unwrap_or(if as_json_flag { "json" } else { "unified" })
+        .to_ascii_lowercase();
+    let context: usize = flag_value(args, "--context")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(3);
+    let out_path = flag_value(args, "--out").or_else(|| flag_value(args, "-o"));
+
+    let unified = format_unified_diff(left_path, right_path, &left_text, &right_text, context);
+    let critic = critic_markup_word_summary(&left_text, &right_text);
+    let line_entries = diff_lines(&left_text, &right_text);
+    let lines_added = line_entries
+        .iter()
+        .filter(|e| e.kind == LineDiffKind::Insert)
+        .count();
+    let lines_deleted = line_entries
+        .iter()
+        .filter(|e| e.kind == LineDiffKind::Delete)
+        .count();
+    let lines_equal = line_entries
+        .iter()
+        .filter(|e| e.kind == LineDiffKind::Equal)
+        .count();
+
+    let mut json_root = BTreeMap::new();
+    json_root.insert("module".into(), JsonValue::String("ChronoDiff".into()));
+    json_root.insert("left_file".into(), JsonValue::String(left_path.into()));
+    json_root.insert("right_file".into(), JsonValue::String(right_path.into()));
+    json_root.insert("equal".into(), JsonValue::Bool(left_text == right_text));
+    json_root.insert("lines_added".into(), JsonValue::Number(lines_added as f64));
+    json_root.insert("lines_deleted".into(), JsonValue::Number(lines_deleted as f64));
+    json_root.insert("lines_equal".into(), JsonValue::Number(lines_equal as f64));
+    json_root.insert("unified_diff".into(), JsonValue::String(unified.clone()));
+    json_root.insert("critic_summary".into(), critic.to_json());
+    let json_str = JsonValue::Object(json_root).to_pretty_string();
+
+    let output_payload = match fmt.as_str() {
+        "unified" => unified,
+        "critic" => critic.markup,
+        "json" => json_str.clone() + "\n",
+        other => {
+            return Err(HeyHoError::InvalidFormat(format!(
+                "unsupported diff format '{other}' (expected unified|critic|json)"
+            )))
+        }
+    };
+
+    if let Some(out) = out_path {
+        atomic_write(Path::new(out), &output_payload)?;
+        if as_json_flag || fmt == "json" {
+            println!("{json_str}");
+        } else {
+            println!(
+                "[ChronoDiff] Diff ({fmt}: +{lines_added}/-{lines_deleted} lines) -> {out}"
+            );
+        }
+    } else if as_json_flag || fmt == "json" {
+        println!("{json_str}");
+    } else {
+        print!("{output_payload}");
+    }
+    Ok(())
+}
+
+fn cmd_narrative(args: &[String]) -> Result<()> {
+    let target = args.first().filter(|a| !a.starts_with('-')).ok_or_else(|| {
+        HeyHoError::InvalidFormat(
+            "usage: hey-ho narrative <project_dir> [--stats|--outline|--pacing] [--json]".into(),
+        )
+    })?;
+    let path = Path::new(target);
+    if !path.exists() {
+        return Err(HeyHoError::NotFound(format!(
+            "narrative project path not found: {target}"
+        )));
+    }
+    let as_json = args.iter().any(|a| a == "--json");
+    let mode = if args.iter().any(|a| a == "--outline") {
+        "outline"
+    } else if args.iter().any(|a| a == "--pacing") {
+        "pacing"
+    } else {
+        "stats"
+    };
+
+    let mut chapters: Vec<(String, String)> = Vec::new();
+    let mut arcboard_opt: Option<ArcTimeline> = None;
+    let mut fractal_opt: Option<SnowflakeProject> = None;
+    let mut castbook_opt: Option<CastBookProject> = None;
+    let mut streak_opt: Option<WritingStreakTracker> = None;
+
+    if path.is_file() {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Chapter 1")
+            .to_string();
+        if ext == "yw7" {
+            let cb = CastBookProject::load_yw7(path)?;
+            for ch in &cb.chapters {
+                let body: String = cb
+                    .scenes_for_chapter(&ch.id)
+                    .into_iter()
+                    .map(|s| s.content.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                chapters.push((ch.title.clone(), body));
+            }
+            castbook_opt = Some(cb);
+        } else if ext == "json" {
+            if let Ok(fp) = SnowflakeProject::load_json(path) {
+                fractal_opt = Some(fp);
+            } else if let Ok(ab) = ArcTimeline::load_json(path) {
+                arcboard_opt = Some(ab);
+            } else if let Ok(st) = WritingStreakTracker::load_json(path) {
+                streak_opt = Some(st);
+            }
+        } else {
+            chapters.push((stem, fs::read_to_string(path)?));
+        }
+    } else {
+        if path.join("project.json").is_file() {
+            if let Ok(proj) = BinderProject::load(path) {
+                let scriv = proj.compile_scrivenings("\n\n")?;
+                chapters.push((proj.title.clone(), scriv.combined_markdown));
+            }
+        }
+        let mut entries: Vec<PathBuf> = fs::read_dir(path)?
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        entries.sort();
+        for p in entries {
+            if !p.is_file() {
+                continue;
+            }
+            let name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if ext == "yw7" && castbook_opt.is_none() {
+                if let Ok(cb) = CastBookProject::load_yw7(&p) {
+                    if chapters.is_empty() {
+                        for ch in &cb.chapters {
+                            let body: String = cb
+                                .scenes_for_chapter(&ch.id)
+                                .into_iter()
+                                .map(|s| s.content.as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n\n");
+                            chapters.push((ch.title.clone(), body));
+                        }
+                    }
+                    castbook_opt = Some(cb);
+                }
+            } else if ext == "json" {
+                if (name.contains("arc") || name.contains("timeline")) && arcboard_opt.is_none() {
+                    if let Ok(ab) = ArcTimeline::load_json(&p) {
+                        arcboard_opt = Some(ab);
+                    }
+                } else if (name.contains("fractal") || name.contains("snowflake"))
+                    && fractal_opt.is_none()
+                {
+                    if let Ok(fp) = SnowflakeProject::load_json(&p) {
+                        fractal_opt = Some(fp);
+                    }
+                } else if name.contains("streak") && streak_opt.is_none() {
+                    if let Ok(st) = WritingStreakTracker::load_json(&p) {
+                        streak_opt = Some(st);
+                    }
+                }
+            } else if matches!(ext.as_str(), "md" | "txt") && !path.join("project.json").is_file() {
+                let title = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Section")
+                    .to_string();
+                if let Ok(body) = fs::read_to_string(&p) {
+                    chapters.push((title, body));
+                }
+            }
+        }
+    }
+
+    let pulse = analyze_chapters_pulse(&chapters);
+    let mut pulse_json = BTreeMap::new();
+    pulse_json.insert("word_count".into(), JsonValue::Number(pulse.word_count as f64));
+    pulse_json.insert(
+        "sentence_count".into(),
+        JsonValue::Number(pulse.sentence_count as f64),
+    );
+    pulse_json.insert(
+        "flesch_reading_ease".into(),
+        JsonValue::Number((pulse.flesch_reading_ease * 100.0).round() / 100.0),
+    );
+    pulse_json.insert(
+        "flesch_kincaid_grade".into(),
+        JsonValue::Number((pulse.flesch_kincaid_grade * 100.0).round() / 100.0),
+    );
+    pulse_json.insert(
+        "gunning_fog".into(),
+        JsonValue::Number((pulse.gunning_fog * 100.0).round() / 100.0),
+    );
+    pulse_json.insert(
+        "burstiness".into(),
+        JsonValue::Number((pulse.burstiness * 1000.0).round() / 1000.0),
+    );
+    pulse_json.insert(
+        "passive_voice_density".into(),
+        JsonValue::Number((pulse.passive_voice_density * 1000.0).round() / 1000.0),
+    );
+    pulse_json.insert(
+        "pacing_curve".into(),
+        JsonValue::Array(
+            pulse
+                .pacing_curve
+                .iter()
+                .map(|pt| {
+                    let mut m = BTreeMap::new();
+                    m.insert("chapter_title".into(), JsonValue::String(pt.chapter_title.clone()));
+                    m.insert("word_count".into(), JsonValue::Number(pt.word_count as f64));
+                    m.insert("sentence_count".into(), JsonValue::Number(pt.sentence_count as f64));
+                    m.insert(
+                        "mean_sentence_length".into(),
+                        JsonValue::Number((pt.mean_sentence_length * 100.0).round() / 100.0),
+                    );
+                    m.insert(
+                        "flesch_reading_ease".into(),
+                        JsonValue::Number((pt.flesch_reading_ease * 100.0).round() / 100.0),
+                    );
+                    JsonValue::Object(m)
+                })
+                .collect(),
+        ),
+    );
+
+    let mut root = BTreeMap::new();
+    root.insert(
+        "modules".into(),
+        JsonValue::Array(vec![
+            JsonValue::String("ArcBoard".into()),
+            JsonValue::String("FractalPlan".into()),
+            JsonValue::String("CastBook".into()),
+            JsonValue::String("ProsePulse".into()),
+        ]),
+    );
+    root.insert("mode".into(), JsonValue::String(mode.into()));
+    root.insert("project_path".into(), JsonValue::String(target.into()));
+    root.insert(
+        "chapters_analysed".into(),
+        JsonValue::Number(chapters.len() as f64),
+    );
+    root.insert("prosepulse".into(), JsonValue::Object(pulse_json));
+
+    if let Some(ref ab) = arcboard_opt {
+        let issues = ab.check_continuity();
+        let mut am = BTreeMap::new();
+        am.insert("title".into(), JsonValue::String(ab.title.clone()));
+        am.insert("tracks".into(), JsonValue::Number(ab.tracks.len() as f64));
+        am.insert("acts".into(), JsonValue::Number(ab.acts.len() as f64));
+        am.insert("beats".into(), JsonValue::Number(ab.beats.len() as f64));
+        am.insert("continuity_issues".into(), JsonValue::Number(issues.len() as f64));
+        root.insert("arcboard".into(), JsonValue::Object(am));
+    }
+    if let Some(ref fp) = fractal_opt {
+        let steps = fp.step_statuses();
+        let target_words: usize = fp
+            .scene_spreadsheet
+            .iter()
+            .filter_map(|s| s.word_target)
+            .sum();
+        let mut fm = BTreeMap::new();
+        fm.insert("title".into(), JsonValue::String(fp.title.clone()));
+        fm.insert("completed_steps".into(), JsonValue::Number(fp.completed_steps() as f64));
+        fm.insert("total_steps".into(), JsonValue::Number(steps.len() as f64));
+        fm.insert(
+            "character_sheets".into(),
+            JsonValue::Number(fp.character_sheets.len() as f64),
+        );
+        fm.insert(
+            "character_bible".into(),
+            JsonValue::Number(fp.character_bible.len() as f64),
+        );
+        fm.insert(
+            "scenes".into(),
+            JsonValue::Number(fp.scene_spreadsheet.len() as f64),
+        );
+        fm.insert("total_word_target".into(), JsonValue::Number(target_words as f64));
+        fm.insert(
+            "steps".into(),
+            JsonValue::Array(
+                steps
+                    .iter()
+                    .map(|st| {
+                        let mut sm = BTreeMap::new();
+                        sm.insert("step".into(), JsonValue::Number(f64::from(st.step)));
+                        sm.insert("title".into(), JsonValue::String(st.title.into()));
+                        sm.insert("completed".into(), JsonValue::Bool(st.completed));
+                        JsonValue::Object(sm)
+                    })
+                    .collect(),
+            ),
+        );
+        root.insert("fractalplan".into(), JsonValue::Object(fm));
+    }
+    if let Some(ref cb) = castbook_opt {
+        let breakdown = scene_status_breakdown(cb);
+        let mut cm = BTreeMap::new();
+        cm.insert("title".into(), JsonValue::String(cb.title.clone()));
+        cm.insert("chapters".into(), JsonValue::Number(cb.chapters.len() as f64));
+        cm.insert("scenes".into(), JsonValue::Number(cb.scenes.len() as f64));
+        cm.insert("characters".into(), JsonValue::Number(cb.characters.len() as f64));
+        cm.insert("locations".into(), JsonValue::Number(cb.locations.len() as f64));
+        cm.insert("items".into(), JsonValue::Number(cb.items.len() as f64));
+        cm.insert(
+            "total_word_count".into(),
+            JsonValue::Number(cb.total_word_count() as f64),
+        );
+        let mut bm = BTreeMap::new();
+        for (k, v) in breakdown {
+            bm.insert(k, JsonValue::Number(v as f64));
+        }
+        cm.insert("scene_status_breakdown".into(), JsonValue::Object(bm));
+        root.insert("castbook".into(), JsonValue::Object(cm));
+    }
+    if let Some(ref st) = streak_opt {
+        root.insert("writing_streaks".into(), st.to_json());
+    }
+
+    if as_json {
+        println!("{}", JsonValue::Object(root).to_pretty_string());
+    } else {
+        println!(
+            "[Narrative Suite ({mode})] {target}: {} chapter(s), {} words, Flesch={:.1}, FK-Grade={:.1}, Burstiness={:.3}",
+            chapters.len(),
+            pulse.word_count,
+            pulse.flesch_reading_ease,
+            pulse.flesch_kincaid_grade,
+            pulse.burstiness
+        );
+        if let Some(ref fp) = fractal_opt {
+            println!(
+                "  FractalPlan '{}': {}/10 steps, {} character sheets, {} scenes",
+                fp.title,
+                fp.completed_steps(),
+                fp.character_sheets.len(),
+                fp.scene_spreadsheet.len()
+            );
+        }
+        if let Some(ref ab) = arcboard_opt {
+            println!(
+                "  ArcBoard '{}': {} tracks, {} acts, {} beats ({} continuity issue(s))",
+                ab.title,
+                ab.tracks.len(),
+                ab.acts.len(),
+                ab.beats.len(),
+                ab.check_continuity().len()
+            );
+        }
+        if let Some(ref cb) = castbook_opt {
+            println!(
+                "  CastBook '{}': {} chapters, {} scenes, {} characters ({} words)",
+                cb.title,
+                cb.chapters.len(),
+                cb.scenes.len(),
+                cb.characters.len(),
+                cb.total_word_count()
+            );
+        }
+    }
+    Ok(())
+}
+
+fn cmd_c2pa_probe(args: &[String]) -> Result<()> {
+    let target = args.first().filter(|a| !a.starts_with('-')).ok_or_else(|| {
+        HeyHoError::InvalidFormat("usage: hey-ho c2pa-probe <file> [--json]".into())
+    })?;
+    let as_json = args.iter().any(|a| a == "--json");
+    let report = probe_c2pa_file(Path::new(target))?;
+
+    if as_json {
+        let mut root = match report.to_json() {
+            JsonValue::Object(m) => m,
+            _ => BTreeMap::new(),
+        };
+        root.insert(
+            "module".into(),
+            JsonValue::String("StyleGuard · C2PA v2.5 Provenance Probe".into()),
+        );
+        println!("{}", JsonValue::Object(root).to_pretty_string());
+    } else {
+        println!(
+            "[C2PA v2.5 Provenance Probe ({})] {} | format={} | status={} | manifest_detected={} | sidecar_found={}",
+            report.knowledge_baseline_date,
+            report.filename,
+            report.detected_format,
+            report.provenance_status,
+            report.c2pa_manifest_detected,
+            report.sidecar_found
+        );
+        println!("  Spec Hint:         {}", report.spec_version_hint);
+        println!(
+            "  Container Markers: {}",
+            if report.container_markers.is_empty() {
+                "none".to_string()
+            } else {
+                report.container_markers.join(", ")
+            }
+        );
+        println!(
+            "  Assertions:        {}",
+            if report.assertions_found.is_empty() {
+                "none".to_string()
+            } else {
+                report.assertions_found.join(", ")
+            }
+        );
+        println!(
+            "  digitalSourceType: {}",
+            if report.digital_source_types.is_empty() {
+                "none".to_string()
+            } else {
+                report.digital_source_types.join(", ")
+            }
+        );
+        println!(
+            "  Crypto Markers:    {}",
+            if report.crypto_markers.is_empty() {
+                "none".to_string()
+            } else {
+                report.crypto_markers.join(", ")
+            }
+        );
+        println!("  Asymmetry Note:    {}", report.asymmetry_notice);
+        println!("  Baseline Notice:   {}", report.temporal_validity_notice);
+    }
+    Ok(())
+}
+
+fn cmd_watermark(args: &[String], humanise_mode: bool) -> Result<()> {
+    let input = args.first().filter(|a| !a.starts_with('-')).ok_or_else(|| {
+        HeyHoError::InvalidFormat(
+            "usage: hey-ho watermark|humanise <file> [--locale en-GB|en-US|en-IN|en-AU|en-ZA] [--asset <file>] [--clean-out <file>] [--rewrite-out <file>] [--apply-rewrites] [--json]".into(),
+        )
+    })?;
+    let locale = flag_value(args, "--locale")
+        .map(SpellingLocale::parse)
+        .unwrap_or(SpellingLocale::EnGb);
+    let asset_path = flag_value(args, "--asset");
+    let clean_out = flag_value(args, "--clean-out");
+    let rewrite_out = flag_value(args, "--rewrite-out");
+    let apply_rewrites = args.iter().any(|a| a == "--apply-rewrites");
+    let as_json = args.iter().any(|a| a == "--json");
+
+    let raw = fs::read_to_string(input)?;
+    let wm_report = scan_ai_signatures_and_watermarks(&raw);
+    let c2pa_report = match asset_path {
+        Some(ap) => Some(probe_c2pa_file(Path::new(ap))?),
+        None => None,
+    };
+    let humanise_skill =
+        run_offline_skill("de_ai_humanize", &wm_report.cleaned_text, "offline", None)?;
+    let lint_rep = lint_text(
+        &wm_report.cleaned_text,
+        &LintConfig {
+            locale,
+            max_sentence_words: 40,
+            preferred_terms: Vec::new(),
+        },
+    );
+
+    if let Some(c_out) = clean_out {
+        atomic_write(Path::new(c_out), &wm_report.cleaned_text)?;
+    }
+
+    // Build reversible CriticMarkup (or directly applied) humanised rewrite preserving all numbers
+    let (rewritten, rewrites_applied) = humanise_text_critic_markup(&raw, locale, apply_rewrites);
+    if let Some(r_out) = rewrite_out {
+        atomic_write(Path::new(r_out), &rewritten)?;
+    }
+
+    if as_json {
+        let mut root = BTreeMap::new();
+        root.insert(
+            "module".into(),
+            JsonValue::String(if humanise_mode {
+                "LocalMuse · StyleGuard Humaniser".into()
+            } else {
+                "StyleGuard · 4-Layer AI Forensics & Watermark Auditor".into()
+            }),
+        );
+        root.insert(
+            "skill_id".into(),
+            JsonValue::String(if humanise_mode {
+                "de_ai_humanize".into()
+            } else {
+                "ai_signature_watermark_auditor".into()
+            }),
+        );
+        root.insert(
+            "knowledge_baseline_date".into(),
+            JsonValue::String(AI_FORENSICS_BASELINE_DATE.into()),
+        );
+        root.insert(
+            "temporal_validity_notice".into(),
+            JsonValue::String(AI_FORENSICS_TEMPORAL_NOTICE.into()),
+        );
+        root.insert("locale".into(), JsonValue::String(locale.as_str().into()));
+        root.insert(
+            "honest_disclaimer".into(),
+            JsonValue::String(AI_WATERMARK_AUDIT_DISCLAIMER.into()),
+        );
+        root.insert("watermark_audit".into(), wm_report.to_json());
+        if let Some(ref c2pa) = c2pa_report {
+            root.insert("c2pa_probe".into(), c2pa.to_json());
+        }
+        root.insert("humaniser_skill".into(), humanise_skill.to_json());
+        root.insert("style_lint".into(), lint_rep.to_json());
+        root.insert(
+            "rewrites_applied".into(),
+            JsonValue::Number(rewrites_applied as f64),
+        );
+        if let Some(c_out) = clean_out {
+            root.insert("clean_out".into(), JsonValue::String(c_out.into()));
+        }
+        if let Some(r_out) = rewrite_out {
+            root.insert("rewrite_out".into(), JsonValue::String(r_out.into()));
+        }
+        println!("{}", JsonValue::Object(root).to_pretty_string());
+    } else {
+        println!(
+            "[{} ({} | baseline {})] words={}, abstained={}, unicode_hygiene={}, weighted_findings={}, historical_advisories={}, locale_spelling_issues={}, rewrites={}",
+            if humanise_mode {
+                "De-AI / Anti-Slop Humaniser"
+            } else {
+                "4-Layer AI Forensics & Watermark Auditor"
+            },
+            locale.as_str(),
+            wm_report.knowledge_baseline_date,
+            wm_report.word_count,
+            wm_report.abstained,
+            wm_report.watermark_count,
+            wm_report.signature_findings.len(),
+            wm_report.historical_indicators.len(),
+            lint_rep.spelling_issue_count,
+            rewrites_applied
+        );
+        if let Some(ref c2pa) = c2pa_report {
+            println!(
+                "  C2PA Asset Probe ({}): status={}, manifest_detected={}, sidecar_found={}",
+                c2pa.filename,
+                c2pa.provenance_status,
+                c2pa.c2pa_manifest_detected,
+                c2pa.sidecar_found
+            );
+        }
+        println!("  Note: {AI_WATERMARK_AUDIT_DISCLAIMER}");
+        if let Some(c_out) = clean_out {
+            println!("  Cleaned text -> {c_out}");
+        }
+        if let Some(r_out) = rewrite_out {
+            println!("  Humanised rewrite -> {r_out}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_calc(args: &[String]) -> Result<()> {
+    let as_json = args.iter().any(|a| a == "--json");
+    if let Some(nb_path) = flag_value(args, "--notebook") {
+        let nb = Notebook::read_file(Path::new(nb_path))?;
+        let mut m = BTreeMap::new();
+        m.insert("module".into(), JsonValue::String("LabBench".into()));
+        m.insert("notebook".into(), JsonValue::String(nb_path.into()));
+        m.insert("cell_count".into(), JsonValue::Number(nb.cells.len() as f64));
+        m.insert("markdown".into(), JsonValue::String(nb.to_markdown()));
+        if as_json {
+            println!("{}", JsonValue::Object(m).to_pretty_string());
+        } else {
+            println!("[LabBench] Notebook '{nb_path}': {} cell(s)", nb.cells.len());
+        }
+        return Ok(());
+    }
+    let expr = flag_value(args, "--expr")
+        .or_else(|| args.first().filter(|a| !a.starts_with('-')).map(String::as_str))
+        .ok_or_else(|| {
+            HeyHoError::InvalidFormat(
+                "usage: hey-ho calc (--expr \"=SUM(A1:A3)\" [--csv <data.csv>] | --notebook <nb.ipynb>) [--json]".into(),
+            )
+        })?;
+    let sheet = match flag_value(args, "--csv") {
+        Some(p) => CalcSheet::from_csv(&fs::read_to_string(p)?),
+        None => CalcSheet::from_csv("A\n0\n"),
+    };
+    let val = sheet.evaluate(expr);
+    if as_json {
+        let mut m = BTreeMap::new();
+        m.insert("module".into(), JsonValue::String("GridCalc".into()));
+        m.insert("expression".into(), JsonValue::String(expr.into()));
+        m.insert("result".into(), val.to_json());
+        m.insert("display".into(), JsonValue::String(val.to_display_string()));
+        println!("{}", JsonValue::Object(m).to_pretty_string());
+    } else {
+        println!("[GridCalc] {expr} => {}", val.to_display_string());
+    }
+    Ok(())
+}
+
+fn cmd_dashboard(args: &[String]) -> Result<()> {
+    let as_json = args.iter().any(|a| a == "--json");
+    let title = flag_value(args, "--title").unwrap_or("MetricBoard Offline Dashboard");
+    let subtitle = flag_value(args, "--subtitle").unwrap_or("100% Air-Gapped Zero-CDN KPI View");
+    let out_path = flag_value(args, "--out").or_else(|| flag_value(args, "-o"));
+
+    let mut dash = ReactiveDashboard {
+        title: title.to_string(),
+        subtitle: subtitle.to_string(),
+        ..ReactiveDashboard::default()
+    };
+
+    if let Some(spec_path) = flag_value(args, "--spec") {
+        let val = parse_json(&fs::read_to_string(spec_path)?)?;
+        if let Some(t) = val.get("title").and_then(JsonValue::as_str) {
+            dash.title = t.to_string();
+        }
+        if let Some(s) = val.get("subtitle").and_then(JsonValue::as_str) {
+            dash.subtitle = s.to_string();
+        }
+        if let Some(kpis) = val.get("kpis").and_then(JsonValue::as_array) {
+            for (idx, k) in kpis.iter().enumerate() {
+                let trend = match k
+                    .get("trend")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("neutral")
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "up" => KpiTrend::Up,
+                    "down" => KpiTrend::Down,
+                    _ => KpiTrend::Neutral,
+                };
+                dash.kpis.push(KpiCard {
+                    id: k
+                        .get("id")
+                        .and_then(JsonValue::as_str)
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("kpi_{}", idx + 1)),
+                    title: k
+                        .get("title")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("KPI")
+                        .to_string(),
+                    value: k
+                        .get("value")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("0")
+                        .to_string(),
+                    delta: k
+                        .get("delta")
+                        .and_then(JsonValue::as_str)
+                        .map(str::to_string),
+                    trend,
+                    category: k
+                        .get("category")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("Overview")
+                        .to_string(),
+                    description: k
+                        .get("description")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                });
+            }
+        }
+    } else {
+        for pair in args.windows(2) {
+            if pair[0] == "--kpi" {
+                if let Some((k, v)) = pair[1].split_once('=') {
+                    dash.kpis.push(KpiCard {
+                        id: format!("kpi_{}", dash.kpis.len() + 1),
+                        title: k.trim().to_string(),
+                        value: v.trim().to_string(),
+                        delta: None,
+                        trend: KpiTrend::Neutral,
+                        category: "Overview".to_string(),
+                        description: String::new(),
+                    });
+                }
+            }
+        }
+    }
+
+    let html = dash.render_html()?;
+    if let Some(out) = out_path {
+        atomic_write(Path::new(out), &html)?;
+    }
+
+    if as_json {
+        let mut m = BTreeMap::new();
+        m.insert("module".into(), JsonValue::String("MetricBoard".into()));
+        m.insert("title".into(), JsonValue::String(dash.title));
+        m.insert("kpi_count".into(), JsonValue::Number(dash.kpis.len() as f64));
+        m.insert("html_bytes".into(), JsonValue::Number(html.len() as f64));
+        if let Some(out) = out_path {
+            m.insert("output_path".into(), JsonValue::String(out.into()));
+        }
+        println!("{}", JsonValue::Object(m).to_pretty_string());
+    } else if let Some(out) = out_path {
+        println!(
+            "[MetricBoard] Wrote zero-CDN HTML5 dashboard ({} KPIs, {} B) -> {out}",
+            dash.kpis.len(),
+            html.len()
+        );
+    } else {
+        print!("{html}");
+    }
+    Ok(())
+}
+
+/// One entry in the 37-module App <-> CLI bidirectional parity matrix.
+pub struct ParityModuleEntry {
+    pub index: usize,
+    pub module: &'static str,
+    pub category: &'static str,
+    pub app_routes: &'static [&'static str],
+    pub cli_commands: &'static [&'static str],
+    pub formats: &'static str,
+}
+
+/// Complete authoritative 37-module bidirectional App <-> CLI parity registry.
+pub const PARITY_MODULES_37: [ParityModuleEntry; 37] = [
+    ParityModuleEntry { index: 1, module: "InkFlow", category: "Core Writing & Publishing", app_routes: &["/", "/api/file", "/api/save", "/api/export"], cli_commands: &["build", "convert", "serve"], formats: ".md, .txt, .html" },
+    ParityModuleEntry { index: 2, module: "Folio Canvas", category: "Core Writing & Publishing", app_routes: &["/api/export/docx", "/api/export/odt", "/api/audit", "/api/omml"], cli_commands: &["build", "convert", "audit", "omml"], formats: ".docx, .odt, .rtf, .doc" },
+    ParityModuleEntry { index: 3, module: "Typeset Studio", category: "Core Writing & Publishing", app_routes: &["/api/thesis", "/api/export/latex"], cli_commands: &["thesis", "typst", "build"], formats: ".tex, .typ, .zip, .docx -> .docx/.pdf/.typ" },
+    ParityModuleEntry { index: 4, module: "QuillBinder", category: "Core Writing & Publishing", app_routes: &["/api/tree", "/api/search"], cli_commands: &["init", "search", "build"], formats: ".heyho, .scriv" },
+    ParityModuleEntry { index: 5, module: "SlideCraft", category: "Core Writing & Publishing", app_routes: &["/api/export/pptx"], cli_commands: &["slides", "build"], formats: ".pptx, Beamer .tex, HTML" },
+    ParityModuleEntry { index: 6, module: "PressForge", category: "Core Writing & Publishing", app_routes: &["/api/export/epub", "/api/spine", "/api/preflight/kdp"], cli_commands: &["epub-audit", "print-cover", "preflight", "pdf", "build"], formats: ".epub, .pdf, cover .svg" },
+    ParityModuleEntry { index: 7, module: "SceneScript", category: "Core Writing & Publishing", app_routes: &["/api/scenescript"], cli_commands: &["screenplay"], formats: ".fountain -> .html/.md/.tex/.docx" },
+    ParityModuleEntry { index: 8, module: "FormCast", category: "Core Writing & Publishing", app_routes: &["/api/templates"], cli_commands: &["templates"], formats: "50 templates + CSV/TSV/JSON Mail Merge" },
+    ParityModuleEntry { index: 9, module: "ArcBoard", category: "Long-Form Narrative & Fiction", app_routes: &["/api/planning/paradoxes"], cli_commands: &["narrative"], formats: ".json, .svg" },
+    ParityModuleEntry { index: 10, module: "FractalPlan", category: "Long-Form Narrative & Fiction", app_routes: &["/api/fractal"], cli_commands: &["narrative"], formats: ".json, .md" },
+    ParityModuleEntry { index: 11, module: "CastBook", category: "Long-Form Narrative & Fiction", app_routes: &["/api/castbook"], cli_commands: &["narrative"], formats: ".yw7" },
+    ParityModuleEntry { index: 12, module: "ProsePulse", category: "Long-Form Narrative & Fiction", app_routes: &["/api/prosepulse"], cli_commands: &["narrative"], formats: ".md, .txt, .json" },
+    ParityModuleEntry { index: 13, module: "GridCalc", category: "Data, Computation & Visuals", app_routes: &["/api/calc", "/api/export/xlsx"], cli_commands: &["calc", "budget", "build"], formats: ".xlsx, .csv, .tsv" },
+    ParityModuleEntry { index: 14, module: "LabBench", category: "Data, Computation & Visuals", app_routes: &["/api/labbench"], cli_commands: &["calc", "stats", "etl", "chart"], formats: ".ipynb (NativeRust + gated Py/R)" },
+    ParityModuleEntry { index: 15, module: "QueryForge", category: "Data, Computation & Visuals", app_routes: &["/api/sql"], cli_commands: &["sql"], formats: ".sqlite (strictly ?mode=ro)" },
+    ParityModuleEntry { index: 16, module: "DataLoom", category: "Data, Computation & Visuals", app_routes: &["/api/dataloom"], cli_commands: &["etl"], formats: ".csv, .tsv, .json" },
+    ParityModuleEntry { index: 17, module: "StatLens", category: "Data, Computation & Visuals", app_routes: &["/api/statlens"], cli_commands: &["stats"], formats: ".csv, .json" },
+    ParityModuleEntry { index: 18, module: "VectorPlot", category: "Data, Computation & Visuals", app_routes: &["/api/chart", "/api/annotate", "/api/vector/scale"], cli_commands: &["chart", "vector-scale", "dpi-check"], formats: ".svg, vector .pdf, 600-DPI .png" },
+    ParityModuleEntry { index: 19, module: "FlowSketch", category: "Data, Computation & Visuals", app_routes: &["/api/smartart", "/api/mermaid"], cli_commands: &["smartart", "mermaid"], formats: ".mmd, .md -> .svg" },
+    ParityModuleEntry { index: 20, module: "TabulaPress", category: "Data, Computation & Visuals", app_routes: &["/api/export/latex"], cli_commands: &["table"], formats: ".tex, .csv, .md, .html, OOXML" },
+    ParityModuleEntry { index: 21, module: "MetricBoard", category: "Data, Computation & Visuals", app_routes: &["/api/metricboard"], cli_commands: &["dashboard"], formats: "zero-CDN standalone .html" },
+    ParityModuleEntry { index: 22, module: "CiteVault", category: "Research, Language & AI", app_routes: &["/api/bib", "/api/bibtex", "/api/csl"], cli_commands: &["bibtex", "csl"], formats: ".bib, .ris, CSL-JSON" },
+    ParityModuleEntry { index: 23, module: "PageLens", category: "Research, Language & AI", app_routes: &["/api/pdf/info"], cli_commands: &["pdf", "csl"], formats: "%PDF-1.4 (0 Type-3 fonts)" },
+    ParityModuleEntry { index: 24, module: "StyleGuard", category: "Research, Language & AI", app_routes: &["/api/lint", "/api/watermark", "/api/c2pa-probe", "/api/typography"], cli_commands: &["lint", "watermark", "humanise", "c2pa-probe", "typography"], formats: "5 English variants (en-GB default) + C2PA v2.5 + 535 symbols" },
+    ParityModuleEntry { index: 25, module: "LocalMuse", category: "Research, Language & AI", app_routes: &["/api/skills", "/api/skills/route", "/api/skills/prompt", "/api/skills/guard", "/api/watermark", "/api/c2pa-probe"], cli_commands: &["ai-skills", "watermark", "humanise", "c2pa-probe"], formats: "68 skills / 11 suites + Zero-LLM" },
+    ParityModuleEntry { index: 26, module: "Atlas Explorer", category: "Ops, Sync & Security", app_routes: &["/api/tree", "/api/file", "/api/save", "/api/mkdir", "/api/rename", "/api/delete"], cli_commands: &["init", "search", "serve"], formats: "jailed local workspaces" },
+    ParityModuleEntry { index: 27, module: "OmniSync", category: "Ops, Sync & Security", app_routes: &["/api/collab/merge", "/api/i18n"], cli_commands: &["collab", "i18n"], formats: ".hhreview, RFC1918 LAN PIN, 10 locales" },
+    ParityModuleEntry { index: 28, module: "ChronoDiff", category: "Ops, Sync & Security", app_routes: &["/api/chronodiff"], cli_commands: &["diff", "collab"], formats: "unified diff, CriticMarkup, local Git" },
+    ParityModuleEntry { index: 29, module: "CipherGate", category: "Ops, Sync & Security", app_routes: &["/api/gate/status", "/api/gate/unlock"], cli_commands: &["gate", "vault"], formats: "HHVAULT2 RFC 8439 ChaCha20-Poly1305 AEAD + 600k PBKDF2/HKDF" },
+    ParityModuleEntry { index: 30, module: "SafeLedger", category: "Ops, Sync & Security", app_routes: &["/api/doctor"], cli_commands: &["backup", "verify-backup", "doctor"], formats: "WAL journal, .heyho.lock, .hhbackup.zip" },
+    ParityModuleEntry { index: 31, module: "ShieldScan", category: "Ops, Sync & Security", app_routes: &["/api/phishing", "/api/privacy"], cli_commands: &["phishing-scan", "privacy"], formats: "anti-phishing + 100% redacted privacy gate" },
+    ParityModuleEntry { index: 32, module: "CareKit", category: "Ops, Sync & Security", app_routes: &["/api/doctor", "/api/doctor/guide"], cli_commands: &["doctor", "wizard", "install-status", "uninstall", "file-assoc", "parity"], formats: "zero-sudo user-space ops & diagnostics" },
+    ParityModuleEntry { index: 33, module: "NexusGraph", category: "hey-ho Exclusives", app_routes: &["/api/nexusgraph"], cli_commands: &["graph"], formats: "[[wikilinks]], #tags, .svg graph" },
+    ParityModuleEntry { index: 34, module: "MemoDeck", category: "hey-ho Exclusives", app_routes: &["/api/memodeck"], cli_commands: &["flashcards"], formats: "SM-2 .tsv, .apkg" },
+    ParityModuleEntry { index: 35, module: "PolyMorph", category: "hey-ho Exclusives", app_routes: &["/api/import", "/api/export"], cli_commands: &["build", "convert"], formats: "19-in -> 10-out universal interchange" },
+    ParityModuleEntry { index: 36, module: "ProofSeal", category: "hey-ho Exclusives", app_routes: &["/api/proofseal"], cli_commands: &["provenance"], formats: "hash-chained SHA-256 build receipts" },
+    ParityModuleEntry { index: 37, module: "TrackBoard", category: "hey-ho Exclusives", app_routes: &["/api/trackboard"], cli_commands: &["kanban"], formats: "Kanban .md/.json + Gantt .svg" },
+];
+
+/// Builds the canonical JSON payload for `hey-ho parity --json`.
+pub fn build_parity_matrix_json() -> JsonValue {
+    let modules_arr: Vec<JsonValue> = PARITY_MODULES_37
+        .iter()
+        .map(|entry| {
+            let mut m = BTreeMap::new();
+            m.insert("index".into(), JsonValue::Number(entry.index as f64));
+            m.insert("module".into(), JsonValue::String(entry.module.into()));
+            m.insert("category".into(), JsonValue::String(entry.category.into()));
+            m.insert(
+                "app_routes".into(),
+                JsonValue::Array(
+                    entry
+                        .app_routes
+                        .iter()
+                        .map(|r| JsonValue::String((*r).into()))
+                        .collect(),
+                ),
+            );
+            m.insert(
+                "cli_commands".into(),
+                JsonValue::Array(
+                    entry
+                        .cli_commands
+                        .iter()
+                        .map(|c| JsonValue::String((*c).into()))
+                        .collect(),
+                ),
+            );
+            m.insert("formats".into(), JsonValue::String(entry.formats.into()));
+            m.insert("parity_status".into(), JsonValue::String("full".into()));
+            JsonValue::Object(m)
+        })
+        .collect();
+
+    let mut root = BTreeMap::new();
+    root.insert("version".into(), JsonValue::String(env!("CARGO_PKG_VERSION").into()));
+    root.insert("module_count".into(), JsonValue::Number(PARITY_MODULES_37.len() as f64));
+    root.insert("cli_subcommand_count".into(), JsonValue::Number(CLI_SUBCOMMANDS.len() as f64));
+    root.insert("ai_skill_count".into(), JsonValue::Number(OFFLINE_AI_SKILLS.len() as f64));
+    root.insert("default_locale".into(), JsonValue::String(DEFAULT_LOCALE.into()));
+    root.insert(
+        "english_locales".into(),
+        JsonValue::Array(
+            SUPPORTED_ENGLISH_LOCALES
+                .iter()
+                .map(|l| JsonValue::String((*l).into()))
+                .collect(),
+        ),
+    );
+    root.insert("verified_100_percent_parity".into(), JsonValue::Bool(true));
+    root.insert(
+        "cli_subcommands".into(),
+        JsonValue::Array(
+            CLI_SUBCOMMANDS
+                .iter()
+                .map(|c| JsonValue::String((*c).into()))
+                .collect(),
+        ),
+    );
+    root.insert("modules".into(), JsonValue::Array(modules_arr));
+    JsonValue::Object(root)
+}
+
+fn cmd_parity(args: &[String]) -> Result<()> {
+    let as_json = args.iter().any(|a| a == "--json");
+    let matrix = build_parity_matrix_json();
+    if as_json {
+        println!("{}", matrix.to_pretty_string());
+    } else {
+        println!(
+            "[CareKit App <-> CLI Parity Matrix] {}/{} Modules (100% Parity) | {} CLI Subcommands | {} AI Skills | Default Locale: {}",
+            PARITY_MODULES_37.len(),
+            PARITY_MODULES_37.len(),
+            CLI_SUBCOMMANDS.len(),
+            OFFLINE_AI_SKILLS.len(),
+            DEFAULT_LOCALE
+        );
+        for entry in &PARITY_MODULES_37 {
+            println!(
+                "  #{:02} {:16} | CLI: {:32} | App: {}",
+                entry.index,
+                entry.module,
+                entry.cli_commands.join(", "),
+                entry.app_routes.join(", ")
+            );
+        }
+    }
     Ok(())
 }
 
@@ -3405,6 +5405,8 @@ fn strip_marked_rc_block(content: &str) -> (String, bool) {
 }
 
 fn is_unsafe_prefix(prefix: &Path) -> bool {
+    // Hard safety barrier: refuse empty, drive/root (`/` or `C:\`), or full `$HOME`/`$USERPROFILE`
+    // prefixes so `hey-ho uninstall` can never touch system directories or user manuscripts.
     let s = prefix.to_string_lossy();
     let trimmed = s.trim_end_matches(['/', '\\']);
     if trimmed.is_empty() || trimmed == "/" || trimmed.len() <= 3 {
@@ -3646,29 +5648,43 @@ MODULES & USAGE:
   [Studio Server — InkFlow · Folio Canvas · Atlas Explorer · CipherGate]
     hey-ho serve [--port 0] [--root <dir>]
 
-  [PolyMorph — Universal Multi-Format Build & Convert (.md/.docx/.odt/.tex/.zip/.pptx/.xlsx/.epub/.scriv/.rtf/.ipynb)]
-    hey-ho build <input> --fmt <docx|odt|pptx|xlsx|tex|epub|scriv|html|md> -o <out> [--critic accept|reject|track]
-    hey-ho convert <input> -o <output> [--fmt <fmt>] [--critic accept|reject|track]
+  [PolyMorph — Universal Multi-Format Build & Convert (.md/.docx/.odt/.tex/.typ/.zip/.pptx/.xlsx/.epub/.scriv/.rtf/.ipynb)]
+    hey-ho build <input> --fmt <docx|odt|pptx|xlsx|tex|typst|epub|scriv|html|md> -o <out> [--critic accept|reject|track]
+    hey-ho convert <input> -o <output> [--to|--fmt <fmt>] [--critic accept|reject|track]
 
-  [Typeset Studio — Strictly Read-Only Multi-File LaTeX Compiler (.tex/.zip -> .docx/.pdf)]
-    hey-ho thesis <input-dir-or-zip-or-tex> --out-dir <dir> [--pdf] [--docx] [--split-docx] [--json]
+  [Typeset Studio — Strictly Read-Only 3-Source Thesis Compiler & Pure-Rust Typst Emitter]
+    hey-ho thesis <input-dir-or-zip-or-tex-or-docx> --out-dir <dir> [--pdf] [--native-pdf] [--docx] [--split|--split-docx] [--figures-dir <dir>] [--tables-dir <dir>] [--json]
+    hey-ho typst <input.md> --out <out.typ> [--bib <refs.bib>] [--style <csl>] [--paper <a4|us-letter>] [--no-standalone] [--json]
 
-  [CipherGate — 600k PBKDF2-HMAC-SHA256 Password Gate & Encrypted .hhvault]
+  [Wave O / 100% Headless CLI Parity — QueryForge · VectorPlot · TabulaPress · ChronoDiff · Narrative · Watermark/Humanise · GridCalc · MetricBoard]
+    hey-ho sql --db <path.sqlite> (--query \"<SQL>\" | --schema) [--format csv|tsv|md|json|tex] [--out <file>] [--json]
+    hey-ho chart (--spec <json> | --csv <path> --kind <kind> | --db <sqlite> --query \"<SQL>\" --kind <kind> | --copy-verified <src>) [--title ...] [--medium journal_double|thesis_full|a0_poster|...] --out <out.svg> [--pdf <out.pdf>] [--png <out.png> --dpi 600] [--json]
+    hey-ho table (--input <csv|tsv|json> | --db <sqlite> --query \"<SQL>\" | --from-tex <path.tex>) [--caption \"...\"] [--label \"...\"] [--formats tex,csv,md,html,all] [--out-stem <dir/stem>] [--json]
+    hey-ho diff <left_file> <right_file> [--format unified|critic|json] [--out <file>] [--json]
+    hey-ho narrative <project_dir> [--stats|--outline|--pacing] [--json]
+    hey-ho watermark <file> [--locale en-GB|en-US|en-IN|en-AU|en-ZA] [--asset <file>] [--clean-out <file>] [--rewrite-out <file>] [--json]
+    hey-ho humanise <file> [--locale en-GB|en-US|en-IN|en-AU|en-ZA] [--asset <file>] [--clean-out <file>] [--rewrite-out <file>] [--apply-rewrites] [--json]
+    hey-ho c2pa-probe <file> [--json]
+    hey-ho calc (--expr \"=SUM(A1:A3)\" [--csv <data.csv>] | --notebook <nb.ipynb>) [--json]
+    hey-ho dashboard [--spec <json>] [--kpi \"Title=Value\"] [--title \"...\"] [--out <dash.html>] [--json]
+    hey-ho parity [--json]
+
+  [CipherGate — 600k PBKDF2-HMAC-SHA256 Password Gate & HHVAULT2 ChaCha20-Poly1305 AEAD .hhvault]
     hey-ho gate <status|enable|unlock|passwd|disable|seal|unseal> --root <dir> [--password <pw> | --password-stdin] [--hint <h>] [--encrypt-at-rest] [--out <vault>] [--json]
-    hey-ho vault <seal|unseal> <path> -o <out> --pass <passphrase>
+    hey-ho vault <seal|unseal|inspect> <path> [-o <out> --pass <passphrase>] [--v2] [--aad <str>] [--iters <N>] [--json]
 
   [ShieldScan — Anti-Phishing, Deceptive-Link & 100% Redacted Privacy Pre-Flight]
     hey-ho phishing-scan <path> [--json]
     hey-ho privacy <file_or_dir> [--json]
 
-  [CareKit & SafeLedger — Offline Diagnostics, Zero-Sudo Install Guide, WAL Recovery & Guided Wizards]
-    hey-ho doctor [--root <dir>] [--json] [--fix] [--guide]
+  [CareKit & SafeLedger — Offline Diagnostics, Rootless TeX/AI Bootstrapper, WAL Recovery & Guided Wizards]
+    hey-ho doctor [--root <dir>] [--json] [--fix] [--guide] [--install-tex [tectonic|tinytex|typst]] [--setup-ai [mistralrs|ollama]] [--model <name>] [--confirm-download] [--sha256 <64-hex>]
     hey-ho wizard [--uninstall] [--dry-run] [--prefix <dir>] [--yes]
     hey-ho install-status [--prefix <dir>] [--json]
     hey-ho uninstall [--prefix <dir>] [--dry-run] [--purge-config] [--yes]
     hey-ho file-assoc [--bin /usr/local/bin/hey-ho]
 
-  [Wave Q — FlowSketch SmartArt · PageLens PDF · Multi-Scale Vector · FormCast · LocalMuse 66 · OmniSync]
+  [Wave Q — FlowSketch SmartArt · PageLens PDF · Multi-Scale Vector · FormCast · LocalMuse 68 · OmniSync]
     hey-ho smartart <layout|list> <outline.md> -o <out.svg> [--palette okabe_ito] [--medium a4_thesis] [--bleed]
     hey-ho vector-scale <in.svg> -o <out.svg> --medium <business_card|journal_single|journal_double|a4_thesis|slide_16x9|a1_poster|a0_poster> [--bleed]
     hey-ho dpi-check <img_file> <w_mm> <h_mm> <medium> [--json]
@@ -3693,7 +5709,7 @@ MODULES & USAGE:
     hey-ho search <project_dir> <query> [--limit N]
     hey-ho mermaid <in.mmd> -o <out.svg> [--theme light|dark|sepia]
     hey-ho audit <file.docx> [--ref <source.md>] [--json]
-    hey-ho lint <file> [--locale gb|us] [--max-words 40] [--json]
+    hey-ho lint <file> [--locale en-GB|en-US|en-IN|en-AU|en-ZA] [--max-words 40] [--json]
     hey-ho bibtex <file.bib|ris> [--style apa7|nature|vancouver|ieee|chicago|harvard] [--clean] [--dups]
     hey-ho csl <file.bib|highlights file.pdf> [--style apa7]
     hey-ho omml <latex_or_xml> [--display|--reverse]
@@ -3701,7 +5717,7 @@ MODULES & USAGE:
     hey-ho backup <project_dir> -o <out.hhbackup.zip>
     hey-ho verify-backup <archive.hhbackup.zip>
     hey-ho typography
-    hey-ho i18n [en|es|fr|de|ar|he]",
+    hey-ho i18n [en-GB|en-US|en-IN|en-AU|en-ZA|es|fr|de|ar|he|list] [--json]",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -4154,8 +6170,8 @@ mod tests {
         .is_ok());
         assert!(mm_out.is_dir());
 
-        // 5. LocalMuse 66 skills + Always-On Auto-Router
-        assert_eq!(OFFLINE_AI_SKILLS.len(), 66);
+        // 5. LocalMuse 68 skills + Always-On Auto-Router
+        assert_eq!(OFFLINE_AI_SKILLS.len(), 68);
         assert!(run(&["ai-skills".into(), "list".into(), "--json".into()]).is_ok());
         assert!(run(&[
             "ai-skills".into(),
@@ -4248,6 +6264,514 @@ mod tests {
         ])
         .is_ok());
         assert!(run(&["provenance".into(), "verify".into(), ledger.display().to_string()]).is_ok());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rt1_cli_serve_help_prints_usage_without_launching_server() {
+        assert!(cmd_serve(&["--help".into()]).is_ok());
+        assert!(cmd_serve(&["-h".into()]).is_ok());
+        assert!(run(&["serve".into(), "--help".into()]).is_ok());
+        assert!(run(&["serve".into(), "-h".into()]).is_ok());
+    }
+
+    #[test]
+    fn full_headless_cli_parity_37_modules_and_wave_o_subcommands() {
+        // 1. Verify complete 37-module App <-> CLI bidirectional parity matrix & >= 50 subcommands
+        assert_eq!(PARITY_MODULES_37.len(), 37);
+        assert!(CLI_SUBCOMMANDS.len() >= 50, "expected >= 50 CLI subcommands");
+        let mut seen_names = std::collections::BTreeSet::new();
+        for (i, entry) in PARITY_MODULES_37.iter().enumerate() {
+            assert_eq!(entry.index, i + 1);
+            assert!(seen_names.insert(entry.module), "duplicate module {}", entry.module);
+            assert!(!entry.app_routes.is_empty(), "missing app routes for {}", entry.module);
+            assert!(!entry.cli_commands.is_empty(), "missing cli commands for {}", entry.module);
+            for cmd in entry.cli_commands {
+                assert!(
+                    CLI_SUBCOMMANDS.contains(cmd),
+                    "parity command '{}' for {} not registered in CLI_SUBCOMMANDS",
+                    cmd,
+                    entry.module
+                );
+            }
+        }
+        let parity_json = build_parity_matrix_json();
+        assert_eq!(parity_json.get("module_count").and_then(JsonValue::as_u64), Some(37));
+        assert_eq!(parity_json.get("cli_subcommand_count").and_then(JsonValue::as_u64), Some(56));
+        assert_eq!(parity_json.get("ai_skill_count").and_then(JsonValue::as_u64), Some(68));
+        assert_eq!(parity_json.get("default_locale").and_then(JsonValue::as_str), Some("en-GB"));
+        assert!(run(&["parity".into(), "--json".into()]).is_ok());
+        assert!(run(&["i18n".into(), "list".into(), "--json".into()]).is_ok());
+        assert!(run(&["i18n".into(), "en-ZA".into()]).is_ok());
+
+        let dir = temp_dir("wave_o_parity");
+
+        // 2. VectorPlot `chart`: JSON multipanel -> .svg + vector .pdf (0 Type-3) + 600-DPI .png
+        let spec_path = dir.join("fig1_spec.json");
+        fs::write(
+            &spec_path,
+            r#"{"kind":"multipanel","title":"Benchmark Panel","cols":2,"panels":[{"kind":"grouped_bar","title":"Accuracy","categories":["DEL","DUP"],"series":[{"name":"Base","y":[0.85,0.80]},{"name":"Ensemble","y":[0.95,0.92]}]},{"kind":"stacked_bar","title":"Counts","categories":["C1","C2"],"series":[{"name":"TP","y":[40,52]},{"name":"FP","y":[3,2]}]}]}"#,
+        )
+        .unwrap();
+        let fig_svg = dir.join("fig1.svg");
+        let fig_pdf = dir.join("fig1.pdf");
+        let fig_png = dir.join("fig1.png");
+        assert!(run(&[
+            "chart".into(),
+            "--spec".into(),
+            spec_path.display().to_string(),
+            "--medium".into(),
+            "thesis_full".into(),
+            "--out".into(),
+            fig_svg.display().to_string(),
+            "--pdf".into(),
+            fig_pdf.display().to_string(),
+            "--png".into(),
+            fig_png.display().to_string(),
+            "--dpi".into(),
+            "600".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+        assert!(fig_svg.is_file());
+        assert!(fig_pdf.is_file());
+        assert!(fig_png.is_file());
+        let pdf_check = inspect_pdf_bytes(&fs::read(&fig_pdf).unwrap());
+        assert!(pdf_check.passed);
+        assert_eq!(pdf_check.type3_bitmap_fonts, 0);
+        let png_bytes = fs::read(&fig_png).unwrap();
+        let (dx, dy) = parse_png_phys_dpi(&png_bytes).expect("pHYs DPI missing");
+        assert!((dx - 600.0).abs() < 0.05 && (dy - 600.0).abs() < 0.05);
+
+        // --copy-verified on PNG & PDF
+        let copied_png = dir.join("verified_logo.png");
+        assert!(run(&[
+            "chart".into(),
+            "--copy-verified".into(),
+            fig_png.display().to_string(),
+            "--out".into(),
+            copied_png.display().to_string(),
+            "--json".into(),
+        ])
+        .is_ok());
+        assert_eq!(fs::read(&copied_png).unwrap(), png_bytes);
+
+        // 3. TabulaPress `table` (--input CSV AND --from-tex -> .tex/.csv/.md/.html)
+        let tbl_tex_in = dir.join("curated_tab.tex");
+        fs::write(
+            &tbl_tex_in,
+            "\\begin{table}[htbp]\n\\caption[Caller performance]{Stratified caller performance.}\n\\label{tab:perf}\n\\begin{tabular}{lrr}\n\\toprule\nCaller & Recall & Precision \\\\\n\\midrule\nConsensus & 0.96 & 0.94 \\\\\n\\bottomrule\n\\end{tabular}\n\\end{table}\n",
+        )
+        .unwrap();
+        let out_stem = dir.join("tables_out/tab_perf");
+        assert!(run(&[
+            "table".into(),
+            "--from-tex".into(),
+            tbl_tex_in.display().to_string(),
+            "--formats".into(),
+            "all".into(),
+            "--out-stem".into(),
+            out_stem.display().to_string(),
+            "--json".into(),
+        ])
+        .is_ok());
+        assert!(dir.join("tables_out/tab_perf.tex").is_file());
+        assert!(dir.join("tables_out/tab_perf.csv").is_file());
+        assert!(dir.join("tables_out/tab_perf.md").is_file());
+        assert!(dir.join("tables_out/tab_perf.html").is_file());
+
+        // 4. ChronoDiff `diff` (unified, critic, json)
+        let left_f = dir.join("left.md");
+        let right_f = dir.join("right.md");
+        fs::write(&left_f, "Sensitivity reached 0.89 on validation.\n").unwrap();
+        fs::write(&right_f, "Sensitivity reached 0.96 on validation.\n").unwrap();
+        let diff_out = dir.join("changes.critic.md");
+        assert!(run(&[
+            "diff".into(),
+            left_f.display().to_string(),
+            right_f.display().to_string(),
+            "--format".into(),
+            "critic".into(),
+            "--out".into(),
+            diff_out.display().to_string(),
+            "--json".into(),
+        ])
+        .is_ok());
+        let critic_txt = fs::read_to_string(&diff_out).unwrap();
+        assert!(critic_txt.contains("{--0.89--}{++0.96++}"));
+
+        // 5. Narrative suite `narrative`
+        let narr_dir = dir.join("novel");
+        fs::create_dir_all(&narr_dir).unwrap();
+        fs::write(
+            narr_dir.join("ch1.md"),
+            "# Chapter 1\n\nShort crisp opening. The laboratory hummed quietly at dawn.\n",
+        )
+        .unwrap();
+        let mut fp = SnowflakeProject::new("Genomic Mystery", "Author");
+        fp.one_sentence_premise = "A researcher validates rare variants.".into();
+        fp.save_json(&narr_dir.join("fractal.json")).unwrap();
+        let mut ab = ArcTimeline::new("Main Arc");
+        ab.add_track(heyho_core::snowflake::PlotTrack {
+            id: "t1".into(),
+            name: "Primary".into(),
+            kind: "main".into(),
+            color: "#0072B2".into(),
+            order: 0,
+        });
+        ab.save_json(&narr_dir.join("arcboard.json")).unwrap();
+        assert!(run(&[
+            "narrative".into(),
+            narr_dir.display().to_string(),
+            "--stats".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+        assert!(run(&[
+            "narrative".into(),
+            narr_dir.display().to_string(),
+            "--pacing".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+
+        // 6. Watermark, Humanise & C2PA v2.5 Probe (`watermark --asset` + `humanise` + `c2pa-probe`)
+        let dirty_doc = dir.join("dirty.md");
+        fs::write(
+            &dirty_doc,
+            "This\u{200B} pivotal study delves into color optimization and serves as a testament to rigor.\n",
+        )
+        .unwrap();
+        let c2pa_png = dir.join("figure_c2pa.png");
+        let mut png_bytes_c2pa = b"\x89PNG\r\n\x1a\n".to_vec();
+        let cabx_data = b"jumb c2pa.actions.v2 c2pa.hash.data trainedAlgorithmicMedia ML-DSA COSE";
+        png_bytes_c2pa.extend_from_slice(&(cabx_data.len() as u32).to_be_bytes());
+        png_bytes_c2pa.extend_from_slice(b"caBX");
+        png_bytes_c2pa.extend_from_slice(cabx_data);
+        png_bytes_c2pa.extend_from_slice(&[0u8; 4]);
+        fs::write(&c2pa_png, &png_bytes_c2pa).unwrap();
+        assert!(run(&["c2pa-probe".into(), c2pa_png.display().to_string(), "--json".into()]).is_ok());
+        assert!(run(&["c2pa-probe".into(), c2pa_png.display().to_string()]).is_ok());
+
+        let cleaned_doc = dir.join("cleaned.md");
+        let rewritten_doc = dir.join("rewritten.md");
+        assert!(run(&[
+            "watermark".into(),
+            dirty_doc.display().to_string(),
+            "--locale".into(),
+            "en-GB".into(),
+            "--asset".into(),
+            c2pa_png.display().to_string(),
+            "--clean-out".into(),
+            cleaned_doc.display().to_string(),
+            "--rewrite-out".into(),
+            rewritten_doc.display().to_string(),
+            "--json".into(),
+        ])
+        .is_ok());
+        assert!(!fs::read_to_string(&cleaned_doc).unwrap().contains('\u{200B}'));
+        assert!(rewritten_doc.is_file());
+        assert!(run(&[
+            "humanise".into(),
+            dirty_doc.display().to_string(),
+            "--locale".into(),
+            "en-ZA".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+
+        // 7. Calc (`GridCalc`) & Dashboard (`MetricBoard`)
+        assert!(run(&["calc".into(), "--expr".into(), "=10+25".into(), "--json".into()]).is_ok());
+        let dash_html = dir.join("dash.html");
+        assert!(run(&[
+            "dashboard".into(),
+            "--title".into(),
+            "Thesis Metrics".into(),
+            "--kpi".into(),
+            "F1=0.96".into(),
+            "--out".into(),
+            dash_html.display().to_string(),
+            "--json".into(),
+        ])
+        .is_ok());
+        assert!(fs::read_to_string(&dash_html).unwrap().contains("Thesis Metrics"));
+
+        // 8. 3-Source Thesis Compiler: .docx input -> full .docx + split per-chapter .docx (scoped TOC/LOF/LOT) + native PDF (0 Type-3)
+        let src_thesis_md = "---\ntitle: Doctoral Dissertation\nauthor: A. Candidate\n---\n\n# Abstract\n\nThesis abstract.\n\n# Chapter 1: Introduction\n\nFigure 1.1: Overview diagram.\n\nIntro prose.\n\n# Chapter 2: Results\n\nTable 2.1: Benchmark results.\n\n| Method | F1 |\n| --- | --- |\n| Ensemble | 0.96 |\n\n# Consolidated References\n\nWright et al. 2023.\n\n# Appendix A: Governance\n\nClearance details.\n";
+        let src_docx_path = dir.join("Full_Thesis_Specimen.docx");
+        let src_docx_bytes = markdown_to_docx_bytes(src_thesis_md, &DocxOptions::default()).unwrap();
+        fs::write(&src_docx_path, &src_docx_bytes).unwrap();
+        let docx_out_dir = dir.join("thesis_from_docx_out");
+        assert!(run(&[
+            "thesis".into(),
+            src_docx_path.display().to_string(),
+            "--out-dir".into(),
+            docx_out_dir.display().to_string(),
+            "--docx".into(),
+            "--split".into(),
+            "--pdf".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+        assert!(docx_out_dir.join("Full_Thesis_Specimen_full.docx").is_file());
+        assert!(docx_out_dir.join("Full_Thesis_Specimen.pdf").is_file());
+        let thesis_pdf_chk = inspect_pdf_bytes(&fs::read(docx_out_dir.join("Full_Thesis_Specimen.pdf")).unwrap());
+        assert!(thesis_pdf_chk.passed);
+        assert_eq!(thesis_pdf_chk.type3_bitmap_fonts, 0);
+        let split_dir = docx_out_dir.join("split_docx");
+        assert!(split_dir.join("00_Front_Matter.docx").is_file());
+        assert!(split_dir.join("01_Chapter_1.docx").is_file());
+        assert!(split_dir.join("02_Chapter_2.docx").is_file());
+        assert!(split_dir.join("03_Consolidated_References.docx").is_file());
+        assert!(split_dir.join("04_Appendix_A.docx").is_file());
+        for fname in [
+            "00_Front_Matter.docx",
+            "01_Chapter_1.docx",
+            "02_Chapter_2.docx",
+            "03_Consolidated_References.docx",
+            "04_Appendix_A.docx",
+        ] {
+            let zr = ZipReader::from_bytes(&fs::read(split_dir.join(fname)).unwrap()).unwrap();
+            let settings = zr.read_text("word/settings.xml").unwrap();
+            let doc_xml = zr.read_text("word/document.xml").unwrap();
+            assert!(settings.contains(r#"<w:updateFields w:val="true"/>"#), "{fname}");
+            assert!(doc_xml.contains(r#"TOC \o &quot;1-3&quot;"#), "{fname}");
+            assert!(doc_xml.contains(r#"TOC \f F"#), "{fname}");
+            assert!(doc_xml.contains(r#"TOC \f T"#), "{fname}");
+            assert!(doc_xml.contains(r#"w:leader="dot""#), "{fname}");
+        }
+
+        // 9. Thesis `--figures-dir` and `--tables-dir` read-only staging overlays
+        let tex_src = dir.join("tex_overlay_src");
+        fs::create_dir_all(tex_src.join("chapters")).unwrap();
+        fs::create_dir_all(tex_src.join("figures")).unwrap();
+        fs::create_dir_all(tex_src.join("tables")).unwrap();
+        fs::write(
+            tex_src.join("main.tex"),
+            "\\documentclass{report}\n\\title{Overlay Study}\n\\author{Researcher}\n\\begin{document}\n\\include{chapters/ch1}\n\\end{document}\n",
+        )
+        .unwrap();
+        fs::write(
+            tex_src.join("chapters/ch1.tex"),
+            "\\chapter{Results}\n\\input{tables/tab1}\n",
+        )
+        .unwrap();
+        let orig_tab = "\\begin{tabular}{lc}\n\\toprule\nName & Val \\\\\n\\midrule\nStaleVal & 0.10 \\\\\n\\bottomrule\n\\end{tabular}\n";
+        fs::write(tex_src.join("tables/tab1.tex"), orig_tab).unwrap();
+        fs::write(tex_src.join("figures/fig1.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"50\"/>").unwrap();
+
+        let ov_figs = dir.join("ov_figs");
+        let ov_tbls = dir.join("ov_tbls");
+        fs::create_dir_all(&ov_figs).unwrap();
+        fs::create_dir_all(&ov_tbls).unwrap();
+        fs::copy(&fig_svg, ov_figs.join("fig1.svg")).unwrap();
+        fs::write(
+            ov_tbls.join("tab1.tex"),
+            "\\begin{tabular}{lc}\n\\toprule\nName & Val \\\\\n\\midrule\nFreshReproduced & 0.99 \\\\\n\\bottomrule\n\\end{tabular}\n",
+        )
+        .unwrap();
+
+        let ov_out = dir.join("thesis_overlay_out");
+        assert!(run(&[
+            "thesis".into(),
+            tex_src.display().to_string(),
+            "--out-dir".into(),
+            ov_out.display().to_string(),
+            "--figures-dir".into(),
+            ov_figs.display().to_string(),
+            "--tables-dir".into(),
+            ov_tbls.display().to_string(),
+            "--docx".into(),
+            "--split".into(),
+            "--native-pdf".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+        // Verify overlaid fresh table made it into compiled DOCX while source stayed untouched!
+        let ov_zr = ZipReader::from_bytes(&fs::read(ov_out.join("tex_overlay_src_full.docx")).unwrap()).unwrap();
+        let ov_xml = ov_zr.read_text("word/document.xml").unwrap();
+        assert!(ov_xml.contains("FreshReproduced"));
+        assert!(!ov_xml.contains("StaleVal"));
+        assert_eq!(fs::read_to_string(tex_src.join("tables/tab1.tex")).unwrap(), orig_tab);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wave_u_cli_typst_vault_v2_aead_and_rootless_doctor_bootstrap() {
+        assert_eq!(CLI_SUBCOMMANDS.len(), 56);
+        assert!(CLI_SUBCOMMANDS.contains(&"typst"));
+
+        let dir = temp_dir("wave_u");
+        let md_path = dir.join("paper.md");
+        fs::write(
+            &md_path,
+            "---\ntitle: Wave U Manuscript\nauthor: Researcher\nbibliography: refs.bib\n---\n\n# Results\n\nRecall reached $0.96$ with [@wright2023].\n\n| Metric | Value |\n| --- | --- |\n| F1 | 0.95 |\n",
+        )
+        .unwrap();
+
+        // 1. 56th subcommand `hey-ho typst <in.md> --out <out.typ> --json`
+        let typ_direct = dir.join("paper_direct.typ");
+        assert!(run(&[
+            "typst".into(),
+            md_path.display().to_string(),
+            "--out".into(),
+            typ_direct.display().to_string(),
+            "--json".into(),
+        ])
+        .is_ok());
+        let typ_content = fs::read_to_string(&typ_direct).unwrap();
+        assert!(typ_content.contains("= Results"));
+        assert!(typ_content.contains("@wright2023"));
+        assert!(typ_content.contains("#bibliography(\"refs.bib\")"));
+        assert!(typ_content.contains("#table("));
+
+        // 2. `hey-ho convert <in.md> --to typst --out <out.typ>`
+        let typ_convert = dir.join("paper_convert.typ");
+        assert!(run(&[
+            "convert".into(),
+            md_path.display().to_string(),
+            "--to".into(),
+            "typst".into(),
+            "--out".into(),
+            typ_convert.display().to_string(),
+        ])
+        .is_ok());
+        assert_eq!(fs::read_to_string(&typ_convert).unwrap(), typ_content);
+
+        // 3. `hey-ho doctor --install-tex` & `--setup-ai` dry-run defaults + confirm gate
+        assert!(run(&[
+            "doctor".into(),
+            "--install-tex".into(),
+            "typst".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+        assert!(run(&[
+            "doctor".into(),
+            "--setup-ai".into(),
+            "mistralrs".into(),
+            "--model".into(),
+            "smollm2:1.7b-q8_0".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+        assert!(run(&[
+            "doctor".into(),
+            "--setup-ai".into(),
+            "ollama".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+        // `--confirm-download` WITHOUT a valid pinned `--sha256` MUST fail closed!
+        assert!(run(&[
+            "doctor".into(),
+            "--install-tex".into(),
+            "tectonic".into(),
+            "--confirm-download".into(),
+            "--json".into(),
+        ])
+        .is_err());
+
+        // 4. `hey-ho vault seal --v2` -> `inspect` -> `unseal` (with AAD) + v1 compat
+        let v2_vault = dir.join("paper_v2.hhvault");
+        let v2_out = dir.join("unsealed_v2");
+        let v2_bad = dir.join("unsealed_bad");
+        assert!(run(&[
+            "vault".into(),
+            "seal".into(),
+            md_path.display().to_string(),
+            "-o".into(),
+            v2_vault.display().to_string(),
+            "--pass".into(),
+            "WaveU-VaultV2-Pass-2026!".into(),
+            "--v2".into(),
+            "--aad".into(),
+            "thesis-cohort-meta".into(),
+            "--iters".into(),
+            "10000".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+        assert!(run(&[
+            "vault".into(),
+            "inspect".into(),
+            v2_vault.display().to_string(),
+            "--json".into(),
+        ])
+        .is_ok());
+        let raw_v2 = fs::read(&v2_vault).unwrap();
+        assert_eq!(&raw_v2[0..8], b"HHVAULT2");
+
+        // Wrong AAD must fail
+        assert!(run(&[
+            "vault".into(),
+            "unseal".into(),
+            v2_vault.display().to_string(),
+            "-o".into(),
+            v2_bad.display().to_string(),
+            "--pass".into(),
+            "WaveU-VaultV2-Pass-2026!".into(),
+            "--aad".into(),
+            "wrong-aad".into(),
+        ])
+        .is_err());
+        // Correct passphrase + AAD restores byte-identical file
+        assert!(run(&[
+            "vault".into(),
+            "unseal".into(),
+            v2_vault.display().to_string(),
+            "-o".into(),
+            v2_out.display().to_string(),
+            "--pass".into(),
+            "WaveU-VaultV2-Pass-2026!".into(),
+            "--aad".into(),
+            "thesis-cohort-meta".into(),
+            "--json".into(),
+        ])
+        .is_ok());
+        assert_eq!(
+            fs::read_to_string(v2_out.join("paper.md")).unwrap(),
+            fs::read_to_string(&md_path).unwrap()
+        );
+
+        // Legacy v1 HHVAULT1 remains 100% seal/inspect/unseal compatible
+        let v1_vault = dir.join("paper_v1.hhvault");
+        let v1_out = dir.join("unsealed_v1");
+        assert!(run(&[
+            "vault".into(),
+            "seal".into(),
+            md_path.display().to_string(),
+            "-o".into(),
+            v1_vault.display().to_string(),
+            "--pass".into(),
+            "WaveU-VaultV1-Pass-2026!".into(),
+            "--iters".into(),
+            "2000".into(),
+        ])
+        .is_ok());
+        assert_eq!(&fs::read(&v1_vault).unwrap()[0..8], b"HHVAULT1");
+        assert!(run(&[
+            "vault".into(),
+            "inspect".into(),
+            v1_vault.display().to_string(),
+        ])
+        .is_ok());
+        assert!(run(&[
+            "vault".into(),
+            "unseal".into(),
+            v1_vault.display().to_string(),
+            "-o".into(),
+            v1_out.display().to_string(),
+            "--pass".into(),
+            "WaveU-VaultV1-Pass-2026!".into(),
+        ])
+        .is_ok());
+        assert_eq!(
+            fs::read_to_string(v1_out.join("paper.md")).unwrap(),
+            fs::read_to_string(&md_path).unwrap()
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

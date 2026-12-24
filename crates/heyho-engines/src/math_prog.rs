@@ -1,23 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **StatLens Math & Optimization** — Pure-Rust Mathematical Programming,
-//! Numerical Optimization, Linear Algebra, Quadrature, and ODE Integration.
+//! **StatLens** — Mathematical Programming, Optimization, Dense Linear Algebra, Quadrature & ODE Solvers.
 //!
-//! Zero external crates.io dependencies. All solvers strictly validate finite
-//! inputs and matrix/vector dimensions.
+//! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory numerical solvers with zero I/O or subprocesses; validates finite scalars/vectors, matrix dimensions, symmetry, singularity thresholds, and bounded iteration caps.
+//! - **Key Public APIs:** `LpSense`, `ConstraintSense`, `LpConstraint`, `LpProblem`, `LpStatus`, `LpSolution`, `solve_lp_simplex`, `NelderMeadConfig`, `OptimizationResult`, `nelder_mead`, `ScalarOptResult`, `golden_section_min`, `RootResult`, `newton_raphson`, `brent_root`, `DenseMatrix`, `LuDecomposition`, `EigenDecomposition`, `simpson_integrate`, `IntegrationResult`, `adaptive_simpson`, `OdeTrajectory`, `rk4_solve`
 //!
-//! Includes:
-//! - Two-Phase Linear Programming Simplex solver (`solve_lp_simplex`) with
-//!   Bland's anti-cycling rule supporting `<=`, `>=`, `=` constraints and
-//!   `Maximize`/`Minimize` objectives (with infeasible & unbounded detection).
-//! - Nelder-Mead derivative-free multidimensional minimization (`nelder_mead`).
-//! - Golden-section 1D minimization (`golden_section_min`).
-//! - Newton-Raphson (`newton_raphson`) and Brent (`brent_root`) root-finding.
-//! - Dense linear algebra (`DenseMatrix`): LU decomposition with partial
-//!   pivoting, linear system solver `Ax = b`, matrix inverse, determinant, and
-//!   symmetric Jacobi eigendecomposition.
-//! - Numerical integration: composite Simpson's 1/3 rule (`simpson_integrate`)
-//!   and adaptive Simpson quadrature (`adaptive_simpson`).
-//! - 4th-order Runge-Kutta (`rk4_solve`) coupled ODE integrator.
+//! Implements Two-Phase Simplex LP with Bland's anti-cycling rule, Nelder-Mead & golden-section
+//! optimization, Newton-Raphson & Brent root-finding, partial-pivoting LU & symmetric Jacobi
+//! eigendecomposition, adaptive Simpson quadrature, and classical 4th-order Runge-Kutta ODEs.
 
 use heyho_core::error::{HeyHoError, Result};
 use std::cmp::Ordering;
@@ -209,7 +201,9 @@ pub fn solve_lp_simplex(problem: &LpProblem) -> Result<LpSolution> {
     let max_iters = (m + total_vars + 10) * 50;
     let mut total_iters = 0usize;
 
-    // Phase I if artificial variables exist: maximize -sum(artificials).
+    // Phase I (auxiliary LP): introduce artificial variables for `>=`/`=` constraints and
+    // maximize `-sum(artificials)`. Optimal objective != 0 proves primal infeasibility; any
+    // remaining degenerate zero-valued artificials are pivoted out before Phase II starts.
     if n_art > 0 {
         for j in n_non_art..total_vars {
             tab[m][j] = 1.0; // z + sum(a_k) = 0 -> reduced cost +1 before canonicalization
@@ -222,7 +216,8 @@ pub fn solve_lp_simplex(problem: &LpProblem) -> Result<LpSolution> {
                 }
             }
         }
-        let (status_p1, iters_p1) = run_simplex_pivots(&mut tab, &mut basis, total_vars, max_iters);
+        let (status_p1, iters_p1) =
+            run_simplex_pivots(&mut tab, &mut basis, total_vars, max_iters)?;
         total_iters += iters_p1;
         if status_p1 != LpStatus::Optimal || tab[m][rhs_col].abs() > 1e-7 {
             return Ok(LpSolution {
@@ -263,7 +258,7 @@ pub fn solve_lp_simplex(problem: &LpProblem) -> Result<LpSolution> {
         }
     }
 
-    let (status, iters_p2) = run_simplex_pivots(&mut tab, &mut basis, n_non_art, max_iters);
+    let (status, iters_p2) = run_simplex_pivots(&mut tab, &mut basis, n_non_art, max_iters)?;
     total_iters += iters_p2;
 
     if status == LpStatus::Unbounded {
@@ -318,13 +313,15 @@ fn run_simplex_pivots(
     basis: &mut [usize],
     active_cols: usize,
     max_iters: usize,
-) -> (LpStatus, usize) {
+) -> Result<(LpStatus, usize)> {
     let m = basis.len();
     let rhs_col = tab[0].len() - 1;
     let eps = 1e-10;
 
     for iter in 0..max_iters {
-        // Bland's rule: pick smallest entering variable index with negative reduced cost.
+        // Bland's anti-cycling rule: choose the smallest variable index with negative reduced
+        // cost to enter, and break minimum-ratio ties by smallest leaving basis index,
+        // guaranteeing finite termination on degenerate vertices. `leave == None` => unbounded.
         let mut enter = None;
         for j in 0..active_cols {
             if tab[m][j] < -eps {
@@ -333,7 +330,7 @@ fn run_simplex_pivots(
             }
         }
         let Some(piv_col) = enter else {
-            return (LpStatus::Optimal, iter);
+            return Ok((LpStatus::Optimal, iter));
         };
 
         // Ratio test with Bland's tie-breaking on smallest basis index.
@@ -355,14 +352,16 @@ fn run_simplex_pivots(
             }
         }
         let Some((piv_row, _)) = leave else {
-            return (LpStatus::Unbounded, iter);
+            return Ok((LpStatus::Unbounded, iter));
         };
 
         pivot(tab, piv_row, piv_col);
         basis[piv_row] = piv_col;
     }
 
-    (LpStatus::Optimal, max_iters)
+    Err(HeyHoError::InvalidFormat(
+        "Simplex iteration limit reached".into(),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -490,7 +489,9 @@ where
             *c /= n as f64;
         }
 
-        // Reflection.
+        // Nelder-Mead simplex update: reflect worst vertex through best-`n` centroid; expand
+        // if new global best, accept if better than second-worst, otherwise try outside/inside
+        // contraction and finally shrink all vertices toward `simplex[0]` if contraction fails.
         let xr: Vec<f64> = (0..n)
             .map(|j| centroid[j] + config.alpha * (centroid[j] - simplex[n].0[j]))
             .collect();
@@ -724,7 +725,7 @@ where
     if fb == 0.0 {
         return Ok(RootResult { root: b, f_val: 0.0, iterations: 0, converged: true });
     }
-    if fa * fb > 0.0 {
+    if fa.signum() == fb.signum() {
         return Err(HeyHoError::InvalidFormat(
             "brent_root requires f(a) and f(b) to bracket a sign change".into(),
         ));
@@ -760,6 +761,9 @@ where
                 converged: true,
             });
         }
+        // Brent hybrid step: attempt secant (when `a == c`) or inverse quadratic interpolation
+        // (`p / q`), falling back to guaranteed-progress bisection `xm` whenever the step leaves
+        // the tightened bracket or shrinks slower than half the previous step `e`.
         if e.abs() >= tol1 && fa.abs() > fb.abs() {
             let s = fb / fa;
             let (p, q) = if (a - c).abs() < 1e-15 {
@@ -843,10 +847,14 @@ impl DenseMatrix {
                 "DenseMatrix dimensions must be non-zero".into(),
             ));
         }
-        if data.len() != rows * cols {
+        let expected = rows.checked_mul(cols).ok_or_else(|| {
+            HeyHoError::InvalidFormat(format!(
+                "DenseMatrix dimensions overflow: {rows} x {cols}"
+            ))
+        })?;
+        if data.len() != expected {
             return Err(HeyHoError::InvalidFormat(format!(
-                "DenseMatrix expected {} elements, got {}",
-                rows * cols,
+                "DenseMatrix expected {expected} elements, got {}",
                 data.len()
             )));
         }
@@ -863,7 +871,12 @@ impl DenseMatrix {
         }
         let rows = rows_vec.len();
         let cols = rows_vec[0].len();
-        let mut data = Vec::with_capacity(rows * cols);
+        let total = rows.checked_mul(cols).ok_or_else(|| {
+            HeyHoError::InvalidFormat(format!(
+                "DenseMatrix::from_rows dimensions overflow: {rows} x {cols}"
+            ))
+        })?;
+        let mut data = Vec::with_capacity(total);
         for r in rows_vec {
             if r.len() != cols {
                 return Err(HeyHoError::InvalidFormat(
@@ -880,7 +893,10 @@ impl DenseMatrix {
         if n == 0 {
             return Err(HeyHoError::InvalidFormat("identity size must be >= 1".into()));
         }
-        let mut data = vec![0.0; n * n];
+        let total = n.checked_mul(n).ok_or_else(|| {
+            HeyHoError::InvalidFormat(format!("DenseMatrix::identity size overflow: {n} x {n}"))
+        })?;
+        let mut data = vec![0.0; total];
         for i in 0..n {
             data[i * n + i] = 1.0;
         }
@@ -920,7 +936,13 @@ impl DenseMatrix {
                 self.rows, self.cols, rhs.rows, rhs.cols
             )));
         }
-        let mut data = vec![0.0; self.rows * rhs.cols];
+        let total = self.rows.checked_mul(rhs.cols).ok_or_else(|| {
+            HeyHoError::InvalidFormat(format!(
+                "matmul output dimensions overflow: {} x {}",
+                self.rows, rhs.cols
+            ))
+        })?;
+        let mut data = vec![0.0; total];
         for i in 0..self.rows {
             for k in 0..self.cols {
                 let aik = self.get(i, k);
@@ -965,6 +987,8 @@ impl DenseMatrix {
         let mut perm: Vec<usize> = (0..n).collect();
         let mut sign = 1.0_f64;
 
+        // Doolittle LU with partial pivoting: swap the largest-magnitude entry in column `k`
+        // onto the diagonal to limit growth factors, flipping `sign` per swap for exact `det(A)`.
         for k in 0..n {
             let mut piv = k;
             let mut max_v = lu.get(k, k).abs();
@@ -1116,6 +1140,9 @@ impl DenseMatrix {
                     }
                     let app = a.get(p, p);
                     let aqq = a.get(q, q);
+                    // Compute the smaller root `t = sgn(tau) / (|tau| + sqrt(1 + tau^2))` of the
+                    // Jacobi Givens rotation quadratic `t^2 + 2*tau*t - 1 = 0` to avoid cancellation
+                    // while annihilating `a[p, q]` and orthogonally rotating `A` and eigenvectors `V`.
                     let tau = (aqq - app) / (2.0 * apq);
                     let t = if tau >= 0.0 {
                         1.0 / (tau + (1.0 + tau * tau).sqrt())
@@ -1211,6 +1238,11 @@ fn solve_from_lu(lu: &LuDecomposition, b: &[f64]) -> Result<Vec<f64>> {
 // 5. Numerical Integration (Composite & Adaptive Simpson)
 // ---------------------------------------------------------------------------
 
+const MAX_QUADRATURE_INTERVALS: usize = 1_000_000;
+const MAX_ADAPTIVE_DEPTH: usize = 20;
+const MAX_ADAPTIVE_EVALS: usize = 1_000_000;
+const MAX_ODE_STEPS: usize = 1_000_000;
+
 /// Composite Simpson's 1/3 numerical quadrature over `[a, b]` with an even number of `intervals`.
 pub fn simpson_integrate<F>(mut f: F, a: f64, b: f64, intervals: usize) -> Result<f64>
 where
@@ -1218,12 +1250,15 @@ where
 {
     check_scalar(a, "a")?;
     check_scalar(b, "b")?;
-    if intervals < 2 || intervals % 2 != 0 {
-        return Err(HeyHoError::InvalidFormat(
-            "simpson_integrate requires an even number of intervals >= 2".into(),
-        ));
+    let span = b - a;
+    check_scalar(span, "b - a")?;
+    if intervals < 2 || intervals % 2 != 0 || intervals > MAX_QUADRATURE_INTERVALS {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "simpson_integrate requires an even number of intervals in 2..={MAX_QUADRATURE_INTERVALS}, got {intervals}"
+        )));
     }
-    let h = (b - a) / intervals as f64;
+    let h = span / intervals as f64;
+    check_scalar(h, "h")?;
     let fa = f(a);
     let fb = f(b);
     check_scalar(fa, "f(a)")?;
@@ -1235,7 +1270,9 @@ where
         check_scalar(fx, "f(x)")?;
         sum += if i % 2 == 1 { 4.0 * fx } else { 2.0 * fx };
     }
-    Ok(sum * h / 3.0)
+    let result = sum * h / 3.0;
+    check_scalar(result, "simpson_integrate result")?;
+    Ok(result)
 }
 
 /// Result of adaptive Simpson quadrature.
@@ -1260,19 +1297,22 @@ where
     check_scalar(a, "a")?;
     check_scalar(b, "b")?;
     check_scalar(tol, "tol")?;
-    if tol <= 0.0 || max_depth == 0 {
-        return Err(HeyHoError::InvalidFormat(
-            "adaptive_simpson requires tol > 0 and max_depth >= 1".into(),
-        ));
+    let span = b - a;
+    check_scalar(span, "b - a")?;
+    if tol <= 0.0 || max_depth == 0 || max_depth > MAX_ADAPTIVE_DEPTH {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "adaptive_simpson requires tol > 0 and max_depth in 1..={MAX_ADAPTIVE_DEPTH}, got max_depth={max_depth}"
+        )));
     }
-    let m = 0.5 * (a + b);
+    let m = a + 0.5 * span;
     let fa = f(a);
     let fm = f(m);
     let fb = f(b);
     check_scalar(fa, "f(a)")?;
     check_scalar(fm, "f(m)")?;
     check_scalar(fb, "f(b)")?;
-    let whole = (b - a) * (fa + 4.0 * fm + fb) / 6.0;
+    let whole = span * (fa + 4.0 * fm + fb) / 6.0;
+    check_scalar(whole, "whole")?;
     let mut evals = 3usize;
     let mut err_accum = 0.0;
 
@@ -1289,6 +1329,8 @@ where
         &mut evals,
         &mut err_accum,
     )?;
+    check_scalar(val, "adaptive_simpson value")?;
+    check_scalar(err_accum, "adaptive_simpson error_estimate")?;
 
     Ok(IntegrationResult {
         value: val,
@@ -1311,9 +1353,16 @@ fn adaptive_simpson_rec<F: FnMut(f64) -> f64>(
     evals: &mut usize,
     err_accum: &mut f64,
 ) -> Result<f64> {
-    let m = 0.5 * (a + b);
-    let lm = 0.5 * (a + m);
-    let rm = 0.5 * (m + b);
+    if *evals + 2 > MAX_ADAPTIVE_EVALS {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "adaptive_simpson exceeded maximum evaluation cap ({MAX_ADAPTIVE_EVALS})"
+        )));
+    }
+    let span = b - a;
+    check_scalar(span, "subinterval span")?;
+    let m = a + 0.5 * span;
+    let lm = a + 0.5 * (m - a);
+    let rm = m + 0.5 * (b - m);
     let flm = f(lm);
     let frm = f(rm);
     *evals += 2;
@@ -1322,7 +1371,12 @@ fn adaptive_simpson_rec<F: FnMut(f64) -> f64>(
 
     let left = (m - a) * (fa + 4.0 * flm + fm) / 6.0;
     let right = (b - m) * (fm + 4.0 * frm + fb) / 6.0;
+    check_scalar(left, "left")?;
+    check_scalar(right, "right")?;
+    // Simpson's rule is O(h^4), so halving `h` reduces error by 2^4 = 16; thus `delta / 15`
+    // estimates the remaining error and gives one order of Richardson extrapolation for free.
     let delta = left + right - whole;
+    check_scalar(delta, "delta")?;
     if depth == 0 || delta.abs() <= 15.0 * tol {
         *err_accum += delta.abs() / 15.0;
         return Ok(left + right + delta / 15.0);
@@ -1380,14 +1434,17 @@ where
 {
     check_scalar(t0, "t0")?;
     check_scalar(t_end, "t_end")?;
+    let span = t_end - t0;
+    check_scalar(span, "t_end - t0")?;
     check_finite(y0, "y0")?;
-    if y0.is_empty() || steps == 0 {
-        return Err(HeyHoError::InvalidFormat(
-            "rk4_solve requires non-empty initial state y0 and steps >= 1".into(),
-        ));
+    if y0.is_empty() || steps == 0 || steps > MAX_ODE_STEPS {
+        return Err(HeyHoError::InvalidFormat(format!(
+            "rk4_solve requires non-empty initial state y0 and steps in 1..={MAX_ODE_STEPS}, got {steps}"
+        )));
     }
     let dim = y0.len();
-    let h = (t_end - t0) / steps as f64;
+    let h = span / steps as f64;
+    check_scalar(h, "h")?;
 
     let mut times = Vec::with_capacity(steps + 1);
     let mut states = Vec::with_capacity(steps + 1);
@@ -1397,6 +1454,8 @@ where
     states.push(y.clone());
 
     let mut tmp = vec![0.0; dim];
+    // Classical 4-stage RK4 step combining start (`k1`), two midpoint (`k2`, `k3`), and
+    // endpoint (`k4`) derivatives with weights `(1, 2, 2, 1) / 6` for O(h^4) global accuracy.
     for step in 1..=steps {
         let k1 = deriv(t, &y);
         if k1.len() != dim {
@@ -1599,5 +1658,111 @@ mod tests {
         let last = traj.states.last().unwrap();
         assert!((last[0] - (-1.0)).abs() < 1e-7);
         assert!(last[1].abs() < 1e-7);
+    }
+
+    #[test]
+    fn rt1_dense_matrix_checked_mul_prevents_usize_overflow() {
+        assert!(matches!(
+            DenseMatrix::new((usize::MAX / 2) + 1, 2, vec![]),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            DenseMatrix::new(usize::MAX, usize::MAX, vec![]),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            DenseMatrix::identity(usize::MAX),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+    }
+
+    #[test]
+    fn rt1_brent_root_sign_underflow_and_simplex_iteration_limit_handled_cleanly() {
+        // Same-sign tiny values (1e-200 * 1e-200 underflows to 0.0) MUST be rejected as no sign change.
+        assert!(matches!(
+            brent_root(|_| 1e-200, 0.0, 1.0, 1e-12, 100),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            brent_root(|_| -1e-200, 0.0, 1.0, 1e-12, 100),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+
+        // Opposite-sign tiny values still bracket cleanly and converge to the true root.
+        let tiny_root = brent_root(|x| 1e-200 * (x - 0.5), 0.0, 1.0, 1e-12, 100)
+            .expect("opposite-sign tiny bracket should converge");
+        assert!(tiny_root.converged);
+        assert!((tiny_root.root - 0.5).abs() < 1e-11);
+
+        // Exhausting max_iters in run_simplex_pivots must return Err, never fake LpStatus::Optimal.
+        let mut tab = vec![
+            vec![1.0, 1.0, 1.0, 0.0, 4.0],
+            vec![2.0, 1.0, 0.0, 1.0, 5.0],
+            vec![-3.0, -2.0, 0.0, 0.0, 0.0],
+        ];
+        let mut basis = vec![2, 3];
+        let lim = run_simplex_pivots(&mut tab, &mut basis, 4, 1);
+        assert!(matches!(lim, Err(HeyHoError::InvalidFormat(_))));
+    }
+
+    #[test]
+    fn rt2_math_prog_caps_numerical_dos_oom_and_infinite_spans() {
+        // Hard step/interval/depth caps fail immediately without OOM or hang.
+        assert!(matches!(
+            rk4_solve(|_, y| y.to_vec(), 0.0, &[1.0], 1.0, 0),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            rk4_solve(|_, y| y.to_vec(), 0.0, &[1.0], 1.0, 1_000_001),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            rk4_solve(|_, y| y.to_vec(), 0.0, &[1.0], 1.0, usize::MAX),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            rk4_solve(|_, y| y.to_vec(), -1e308, &[1.0], 1e308, 10),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+
+        assert!(matches!(
+            simpson_integrate(|x| x, 0.0, 1.0, 0),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            simpson_integrate(|x| x, 0.0, 1.0, 1_000_002),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            simpson_integrate(|x| x, -1e308, 1e308, 4),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+
+        assert!(matches!(
+            adaptive_simpson(|x| x, 0.0, 1.0, 1e-6, 0),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            adaptive_simpson(|x| x, 0.0, 1.0, 1e-6, 21),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            adaptive_simpson(|x| x, 0.0, 1.0, 1e-6, 1000),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+        assert!(matches!(
+            adaptive_simpson(|x| x, -1e308, 1e308, 1e-6, 10),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
+
+        // Pathological high-frequency oscillation at max_depth=20 hits the 1_000_000 eval cap.
+        let capped = adaptive_simpson(
+            |x| (x * 1.0e7).sin() + if ((x * 1.0e6) as i64) % 2 == 0 { 1.0 } else { -1.0 },
+            0.0,
+            1.0,
+            1e-15,
+            20,
+        );
+        assert!(matches!(capped, Err(HeyHoError::InvalidFormat(_))));
     }
 }

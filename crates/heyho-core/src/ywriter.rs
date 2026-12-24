@@ -1,9 +1,19 @@
-#![forbid(unsafe_code)]
-//! **CastBook** — Full yWriter 7 (`.yw7`) XML story-bible, chapter, and scene importer/exporter.
+//! **`CastBook`** — Story-Bible, Chapter & Scene Codec (`.yw7` XML Format Compatible).
 //!
-//! Preserves chapters, scenes, POV characters, scene status and word-count targets,
-//! goal/conflict/outcome beats, character sheets, locations, and items using strict
-//! XML 1.0 escaping and XXE-free parsing (`<!ENTITY` rejected as a security violation).
+//! - **Crate / Layer:** `heyho-core` (Long-Form Narrative & Story-Bible Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
+//! - **Rootless & Safety Invariants:** Module-level `#![forbid(unsafe_code)]`; enforces XML 1.0
+//!   escaping, rejects XXE `<!ENTITY` declarations via `validate_well_formed_xml`, caps element
+//!   nesting at `MAX_XML_NESTING_DEPTH = 64`, and persists files via `atomic_write`.
+//! - **Key Public APIs:** `CastBook`, `CastBookProject`, `SceneStatus`, `ChapterSheet`, `SceneCard`,
+//!   `CharacterSheet`, `LocationSheet`, `ItemSheet`, `import_yw7_xml`, `export_yw7_xml`,
+//!   `scene_status_breakdown`.
+//!
+//! Round-trips chapters, scenes, POV characters, scene status/word targets, goal/conflict/outcome
+//! beats, characters, locations, and items in `.yw7`-compatible XML and compiles active chapters to Markdown.
+
+#![forbid(unsafe_code)]
 
 use crate::error::{HeyHoError, Result};
 use crate::fs_safe::atomic_write;
@@ -268,11 +278,13 @@ impl CastBookProject {
     }
 }
 
-/// Imports a yWriter 7 (`.yw7`) XML document into a [`CastBookProject`].
+/// Imports a `.yw7`-compatible XML document into a [`CastBookProject`].
 ///
 /// Strictly validates XML well-formedness and rejects XXE `<!ENTITY` declarations
 /// and deep nesting attacks before parsing.
 pub fn import_yw7_xml(xml: &str) -> Result<CastBookProject> {
+    // Two-stage defense: verify well-formedness and block `<!ENTITY` XXE declarations before
+    // building the depth-bounded DOM (`MAX_XML_NESTING_DEPTH = 64`).
     validate_well_formed_xml(xml)?;
     let root = parse_xml_document(xml)?;
     let root_upper = root.name.to_ascii_uppercase();

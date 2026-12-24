@@ -1,5 +1,12 @@
-//! Format-independent Intermediate Representation (IR) for documents, sections,
-//! slides, and spreadsheets.
+//! **Core Document IR** (shared across InkFlow, Folio Canvas, Typeset Studio, SlideCraft, GridCalc, PressForge) — Format-independent AST for documents, sections, slides, and spreadsheets.
+//!
+//! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
+//! - **License:** `MIT OR Apache-2.0`
+//! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
+//! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory value types with zero I/O, bounded Roman/alphabetic page formatters, and code/math-isolated prose extraction for leak auditing
+//! - **Key Public APIs:** `Document`, `Block`, `Inline`, `Table`, `TableCellSpan`, `VerticalMerge`, `SectionDirective`, `SectionOrientation`, `PageNumberFormat`, `TocFieldKind`, `Slide`, `Spreadsheet`, `Sheet`, `CellValue`, `to_roman`, `to_alpha`
+//!
+//! Defines the canonical intermediate representation consumed and emitted by all codecs across `.md`, `.html`, `.tex`, `.docx`, `.odt`, `.epub`, `.pdf`, `.pptx`, and `.xlsx` compatibility pipelines.
 
 use std::collections::BTreeMap;
 
@@ -125,9 +132,11 @@ impl PageNumberFormat {
 /// Dynamic uppercase Roman numeral conversion for `1..=3999` (falls back to decimal outside range).
 #[must_use]
 pub fn to_roman(mut n: u32) -> String {
+    // Standard subtractive Roman notation spans 1..=3999; fall back to decimal outside range.
     if n == 0 || n > 3999 {
         return n.to_string();
     }
+    // Descending greedy table including subtractive pairs (CM, CD, XC, XL, IX, IV).
     const TABLE: [(u32, &str); 13] = [
         (1000, "M"),
         (900, "CM"),
@@ -159,6 +168,7 @@ pub fn to_alpha(mut n: u32) -> String {
     if n == 0 {
         return String::new();
     }
+    // Bijective base-26 (1-indexed, no zero digit): subtract 1 before mod/div so 26 -> Z, 27 -> AA.
     let mut chars = Vec::new();
     while n > 0 {
         let rem = ((n - 1) % 26) as u8;
@@ -348,6 +358,8 @@ impl Document {
     #[must_use]
     pub fn prose_text_for_audit(&self) -> String {
         let mut out = Vec::new();
+        // Exclude inline code/math spans alongside fenced code/math blocks so intentional LaTeX
+        // documentation examples do not trigger false-positive raw-LaTeX leak audit failures.
         let collect_non_code = |inlines: &[Inline]| -> String {
             inlines
                 .iter()
