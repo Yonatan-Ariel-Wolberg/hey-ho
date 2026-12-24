@@ -291,9 +291,34 @@
     font-family: var(--mono-font); font-size: 11.5px; color: var(--text);
     overflow-x: auto; white-space: nowrap;
   }
-  .qs-meta { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--muted); }
+  .qs-meta { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--muted); gap: 8px; flex-wrap: wrap; }
   .qs-meta a { color: var(--accent-2); text-decoration: none; font-weight: 600; }
   .qs-meta a:hover { text-decoration: underline; }
+  .hh-dl-bar {
+    margin-bottom: 9px; padding-bottom: 9px; border-bottom: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .hh-dl-top {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .hh-dl-main {
+    display: inline-flex; align-items: center; gap: 7px; text-decoration: none;
+    padding: 6px 12px; border-radius: var(--radius-sm);
+    background: var(--accent); color: #FFFFFF; font-size: 12.5px; font-weight: 700;
+    border: 1px solid var(--accent); transition: background 0.14s ease, transform 0.1s ease;
+  }
+  .hh-dl-main:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: #FFFFFF; }
+  .hh-dl-sub { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .hh-dl-sub a { color: var(--accent-2); text-decoration: none; font-weight: 600; }
+  .hh-dl-sub a:hover { text-decoration: underline; }
+  .hh-dl-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+  .hh-dl-pill {
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--muted);
+    font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px; cursor: pointer;
+    transition: all 0.12s ease;
+  }
+  .hh-dl-pill:hover { color: var(--text); border-color: var(--accent-2); }
+  .hh-dl-pill.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 
   /* Focus Presets + Workspace Tabs Bar */
   .studio-nav {
@@ -1452,7 +1477,11 @@
         <span class="pill-badge ok">100% Offline &amp; Air-Gapped</span>
       </div>
       <div class="hero-ctas">
-        <button class="btn btn-primary" id="btn-hero-launch">
+        <a class="btn btn-primary" id="btn-hero-download-os" href="https://github.com/Yonatan-Ariel-Wolberg/hey-ho/releases/latest/download/hey-ho-x86_64-unknown-linux-gnu.tar.gz" download style="text-decoration:none;">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span id="lbl-hero-download-os">Download Hey-Ho</span>
+        </a>
+        <button class="btn" id="btn-hero-launch">
           <svg class="ic" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
           <span data-i18n="cta_try_studio">Try Live Studio (Full Screen)</span>
         </button>
@@ -1472,6 +1501,26 @@
     </div>
 
     <div class="quickstart-card">
+      <div class="hh-dl-bar" id="hh-dl-bar" aria-label="Direct Native Binary Downloads">
+        <div class="hh-dl-top">
+          <a class="hh-dl-main" id="hh-dl-primary-btn" href="https://github.com/Yonatan-Ariel-Wolberg/hey-ho/releases/latest/download/hey-ho-x86_64-unknown-linux-gnu.tar.gz" download>
+            <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span id="hh-dl-primary-label">Download for Linux x64 (.tar.gz)</span>
+          </a>
+          <span class="pill-badge ok" id="hh-dl-detect-badge">Auto-detected</span>
+        </div>
+        <div class="hh-dl-pills" role="group" aria-label="Choose Operating System and CPU Architecture">
+          <button type="button" class="hh-dl-pill" data-dl-target="win-x64">Windows x64 (AMD/Intel)</button>
+          <button type="button" class="hh-dl-pill" data-dl-target="win-arm64">Windows ARM64</button>
+          <button type="button" class="hh-dl-pill" data-dl-target="macos-arm64">macOS Apple Silicon</button>
+          <button type="button" class="hh-dl-pill" data-dl-target="macos-x64">macOS Intel</button>
+          <button type="button" class="hh-dl-pill" data-dl-target="linux-x64">Linux x64</button>
+        </div>
+        <div class="hh-dl-sub">
+          <span id="hh-dl-target-meta">Pure-Rust native binary · 0 external deps · MIT OR Apache-2.0</span>
+          <span>· <a id="hh-dl-sha-link" href="https://github.com/Yonatan-Ariel-Wolberg/hey-ho/releases/latest/download/hey-ho-x86_64-unknown-linux-gnu.tar.gz.sha256" target="_blank" rel="noopener">.sha256</a> · <a href="https://github.com/Yonatan-Ariel-Wolberg/hey-ho/releases/latest/download/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a> · <a href="https://github.com/Yonatan-Ariel-Wolberg/hey-ho/releases" target="_blank" rel="noopener">All Releases</a></span>
+        </div>
+      </div>
       <div class="qs-head">
         <div class="qs-tabs" role="tablist">
           <button class="qs-tab active" data-qs="unix">Install (Linux/macOS)</button>
@@ -16211,7 +16260,111 @@ window.HH_APP = (function () {
       uninst_win: 'irm ' + baseUrl + 'uninstall-wizard.ps1 | iex  # or: Windows Settings -> Installed Apps -> Hey-Ho -> Uninstall',
       cargo: 'git clone https://github.com/Yonatan-Ariel-Wolberg/hey-ho && cd hey-ho && cargo build --release --offline'
     };
-    if ($('qs-cmd-text')) $('qs-cmd-text').textContent = qsCmds.unix;
+    const HH_REL_BASE = 'https://github.com/Yonatan-Ariel-Wolberg/hey-ho/releases/latest/download/';
+    const HH_DL_TARGETS = {
+      'win-x64': {
+        label: 'Download for Windows x64 (.zip)',
+        heroLabel: 'Download for Windows x64',
+        file: 'hey-ho-x86_64-pc-windows-msvc.zip',
+        meta: 'Windows 10/11 64-bit (AMD & Intel) · Native x86_64 · Zero UAC · MIT OR Apache-2.0',
+        qsKey: 'win'
+      },
+      'win-arm64': {
+        label: 'Download for Windows ARM64 (.zip)',
+        heroLabel: 'Download for Windows ARM64',
+        file: 'hey-ho-aarch64-pc-windows-msvc.zip',
+        meta: 'Windows 11 ARM64 (Snapdragon / Surface) · Native ARM64 · Zero UAC · MIT OR Apache-2.0',
+        qsKey: 'win'
+      },
+      'macos-arm64': {
+        label: 'Download for macOS Apple Silicon (.tar.gz)',
+        heroLabel: 'Download for macOS (Apple Silicon)',
+        file: 'hey-ho-aarch64-apple-darwin.tar.gz',
+        meta: 'macOS 12+ Apple Silicon (M1–M5+) · Native arm64 · Zero sudo · MIT OR Apache-2.0',
+        qsKey: 'unix'
+      },
+      'macos-x64': {
+        label: 'Download for macOS Intel (.tar.gz)',
+        heroLabel: 'Download for macOS (Intel)',
+        file: 'hey-ho-x86_64-apple-darwin.tar.gz',
+        meta: 'macOS 12+ Intel Mac · Native x86_64 · Zero sudo · MIT OR Apache-2.0',
+        qsKey: 'unix'
+      },
+      'linux-x64': {
+        label: 'Download for Linux x64 (.tar.gz)',
+        heroLabel: 'Download for Linux x64',
+        file: 'hey-ho-x86_64-unknown-linux-gnu.tar.gz',
+        meta: 'Ubuntu, Fedora, Debian, Arch (64-bit) · Native x86_64 · Zero sudo · MIT OR Apache-2.0',
+        qsKey: 'unix'
+      }
+    };
+    let hhDetectedTarget = 'linux-x64';
+    function detectInitialHeyHoTarget() {
+      const ua = (navigator.userAgent || '').toLowerCase();
+      const plat = (navigator.platform || '').toLowerCase();
+      if (ua.includes('win') || plat.includes('win')) {
+        if (ua.includes('arm64') || ua.includes('aarch64') || ua.includes('wow64; arm')) return 'win-arm64';
+        return 'win-x64';
+      }
+      if (ua.includes('mac') || plat.includes('mac')) {
+        // Heuristic for Apple Silicon vs Intel before async userAgentData resolves
+        try {
+          const cv = document.createElement('canvas');
+          const gl = cv.getContext && (cv.getContext('webgl') || cv.getContext('experimental-webgl'));
+          if (gl) {
+            const ext = gl.getExtension('WEBGL_debug_renderer_info');
+            const renderer = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '').toLowerCase();
+            if (renderer.includes('apple')) return 'macos-arm64';
+            if (renderer.includes('intel') || renderer.includes('amd') || renderer.includes('radeon')) return 'macos-x64';
+          }
+        } catch (_e) {}
+        return 'macos-arm64';
+      }
+      return 'linux-x64';
+    }
+    function selectHeyHoDownloadTarget(key, isAuto) {
+      const spec = HH_DL_TARGETS[key] || HH_DL_TARGETS['linux-x64'];
+      const url = HH_REL_BASE + spec.file;
+      const heroA = $('btn-hero-download-os');
+      const heroLbl = $('lbl-hero-download-os');
+      const mainA = $('hh-dl-primary-btn');
+      const mainLbl = $('hh-dl-primary-label');
+      const metaEl = $('hh-dl-target-meta');
+      const shaA = $('hh-dl-sha-link');
+      const badge = $('hh-dl-detect-badge');
+      if (heroA) heroA.href = url;
+      if (heroLbl) heroLbl.textContent = spec.heroLabel;
+      if (mainA) mainA.href = url;
+      if (mainLbl) mainLbl.textContent = spec.label;
+      if (metaEl) metaEl.textContent = spec.meta;
+      if (shaA) shaA.href = url + '.sha256';
+      if (badge) badge.textContent = (isAuto || key === hhDetectedTarget) ? 'Detected for your machine' : 'Selected target';
+      qsa('[data-dl-target]').forEach(p => p.classList.toggle('active', p.getAttribute('data-dl-target') === key));
+      const qsBtn = document.querySelector('[data-qs="' + spec.qsKey + '"]');
+      if (qsBtn) {
+        qsa('[data-qs]').forEach(x => x.classList.toggle('active', x === qsBtn));
+        if ($('qs-cmd-text')) $('qs-cmd-text').textContent = qsCmds[spec.qsKey] || qsCmds.unix;
+      }
+    }
+    hhDetectedTarget = detectInitialHeyHoTarget();
+    selectHeyHoDownloadTarget(hhDetectedTarget, true);
+    if (navigator.userAgentData && typeof navigator.userAgentData.getHighEntropyValues === 'function') {
+      navigator.userAgentData.getHighEntropyValues(['architecture', 'platform']).then(vals => {
+        const p = String((vals && vals.platform) || '').toLowerCase();
+        const a = String((vals && vals.architecture) || '').toLowerCase();
+        let refined = hhDetectedTarget;
+        if (p.includes('win')) refined = a.includes('arm') ? 'win-arm64' : 'win-x64';
+        else if (p.includes('mac')) refined = a.includes('arm') ? 'macos-arm64' : 'macos-x64';
+        else if (p.includes('linux')) refined = 'linux-x64';
+        if (refined !== hhDetectedTarget) {
+          hhDetectedTarget = refined;
+          selectHeyHoDownloadTarget(refined, true);
+        }
+      }).catch(() => {});
+    }
+    qsa('[data-dl-target]').forEach(p => p.addEventListener('click', () => {
+      selectHeyHoDownloadTarget(p.getAttribute('data-dl-target'), false);
+    }));
     qsa('[data-qs]').forEach(b => b.addEventListener('click', () => {
       qsa('[data-qs]').forEach(x => x.classList.toggle('active', x === b));
       if ($('qs-cmd-text')) $('qs-cmd-text').textContent = qsCmds[b.getAttribute('data-qs')] || qsCmds.unix;

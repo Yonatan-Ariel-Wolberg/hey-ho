@@ -357,6 +357,10 @@ try {
         $installedExe = Install-HeyHoBinary -SourceExe (Join-Path $workDir "hey-ho.exe") -InstallPrefix $Prefix
     } else {
         $installedExe = Try-InstallRelease -WorkDir $workDir -Target $target
+        if (-not $installedExe -and $target -eq "aarch64-pc-windows-msvc") {
+            Write-Log "No native ARM64 asset found for $Version; trying x86_64-pc-windows-msvc (Windows 11 Prism compatible)..."
+            $installedExe = Try-InstallRelease -WorkDir $workDir -Target "x86_64-pc-windows-msvc"
+        }
         if (-not $installedExe) {
             Write-Log "No prebuilt release asset found for $target; falling back to pure-Rust source build..."
             $installedExe = Install-FromSource -WorkDir $workDir

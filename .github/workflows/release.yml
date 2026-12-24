@@ -39,6 +39,11 @@ jobs:
             archive_ext: zip
             bin_name: hey-ho.exe
             native_test: true
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            archive_ext: zip
+            bin_name: hey-ho.exe
+            native_test: true
           - os: macos-latest
             target: aarch64-apple-darwin
             archive_ext: tar.gz
