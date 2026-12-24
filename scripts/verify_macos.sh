@@ -194,7 +194,7 @@ verify_installer_uninstaller_dry_run() {
       --no-path \
       --desktop-entry \
       --dry-run 2>&1)"
-    printf '%s\n' "$install_out" | grep -Fq '[dry-run]' || fail "install.sh --dry-run missing [dry-run] output"
+    [[ "$install_out" == *'[dry-run]'* ]] || fail "install.sh --dry-run missing [dry-run] output"
     [[ ! -e "$sim_prefix" ]] || fail "install.sh --dry-run unexpectedly created ${sim_prefix}"
     pass "install.sh --dry-run passed with zero filesystem writes"
   fi
@@ -242,8 +242,8 @@ verify_binary_and_doctor() {
 
   local ver_out
   ver_out="$("$BINARY_PATH" --version)"
-  printf '%s' "$ver_out" | grep -Eq 'hey-ho [0-9]+\.[0-9]+\.[0-9]+' || fail "Unexpected --version output: ${ver_out}"
-  printf '%s' "$ver_out" | grep -Fq 'MIT OR Apache-2.0' || fail "--version missing license declaration: ${ver_out}"
+  grep -Eq 'hey-ho [0-9]+\.[0-9]+\.[0-9]+' <<< "$ver_out" || fail "Unexpected --version output: ${ver_out}"
+  [[ "$ver_out" == *'MIT OR Apache-2.0'* ]] || fail "--version missing license declaration: ${ver_out}"
   pass "hey-ho --version -> ${ver_out}"
 
   local proj_dir="${WORKDIR}/doctor-workspace"
@@ -251,7 +251,7 @@ verify_binary_and_doctor() {
 
   local doc_out
   doc_out="$("$BINARY_PATH" doctor --root "$proj_dir" --json)"
-  printf '%s' "$doc_out" | grep -Fq '"healthy": true' || fail "CareKit doctor reported unhealthy status: ${doc_out}"
+  [[ "$doc_out" == *'"healthy": true'* ]] || fail "CareKit doctor reported unhealthy status: ${doc_out}"
   pass "CareKit doctor --root <tmp> --json reported healthy=true"
 
   if [[ "$DRY_RUN" != "1" ]]; then

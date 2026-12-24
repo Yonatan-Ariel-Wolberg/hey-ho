@@ -10,6 +10,11 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  MACOSX_DEPLOYMENT_TARGET: "12.0"
+
+concurrency:
+  group: heyho-ci-cross-os-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   cross-os-matrix:
@@ -77,25 +82,31 @@ jobs:
           PROJ="${WORK}/project"
           "$BIN" init "$PROJ" --title "Cross-OS Lifecycle Smoke" >/dev/null
           DOC_JSON="$("$BIN" doctor --root "$PROJ" --json)"
-          printf '%s' "$DOC_JSON" | grep -Fq '"healthy": true'
-          "$BIN" doctor --install-tex typst --json | grep -Fq '"executed": false'
-          "$BIN" doctor --setup-ai mistralrs --json | grep -Fq '"executed": false'
+          [[ "$DOC_JSON" == *'"healthy": true'* ]]
+          TEX_JSON="$("$BIN" doctor --install-tex typst --json)"
+          [[ "$TEX_JSON" == *'"executed": false'* ]]
+          AI_JSON="$("$BIN" doctor --setup-ai mistralrs --json)"
+          [[ "$AI_JSON" == *'"executed": false'* ]]
 
           TYP_OUT="${WORK}/preserved_thesis.typ"
-          "$BIN" typst "$USER_DOC" --out "$TYP_OUT" --json | grep -Fq '"format": "typst"'
+          TYP_JSON="$("$BIN" typst "$USER_DOC" --out "$TYP_OUT" --json)"
+          [[ "$TYP_JSON" == *'"format": "typst"'* ]]
           grep -Fq '= Preserved Manuscript' "$TYP_OUT"
 
           # CipherGate Vault v2 AEAD (HHVAULT2, RFC 8439 ChaCha20-Poly1305) live seal/inspect/unseal
           VAULT_V2="${WORK}/smoke_v2.hhvault"
           UNSEAL_DIR="${WORK}/unsealed_v2"
           PASS="CI-Lifecycle-HHVAULT2-2026!"
-          "$BIN" vault seal "$USER_DOC" -o "$VAULT_V2" --pass "$PASS" --v2 --aad "ci-cross-os" --iters 10000 --json | grep -Fq '"format": "HHVAULT2"'
-          "$BIN" vault inspect "$VAULT_V2" --json | grep -Fq '"cipher": "chacha20-poly1305"'
+          SEAL_JSON="$("$BIN" vault seal "$USER_DOC" -o "$VAULT_V2" --pass "$PASS" --v2 --aad "ci-cross-os" --iters 10000 --json)"
+          [[ "$SEAL_JSON" == *'"format": "HHVAULT2"'* ]]
+          INSP_JSON="$("$BIN" vault inspect "$VAULT_V2" --json)"
+          [[ "$INSP_JSON" == *'"cipher": "chacha20-poly1305"'* ]]
           if "$BIN" vault unseal "$VAULT_V2" -o "${WORK}/bad_unseal" --pass "Wrong-Pass-999!" --aad "ci-cross-os" >/dev/null 2>&1; then
             echo "Vault v2 unseal unexpectedly accepted wrong passphrase" >&2
             exit 1
           fi
-          "$BIN" vault unseal "$VAULT_V2" -o "$UNSEAL_DIR" --pass "$PASS" --aad "ci-cross-os" --json | grep -Fq '"files_unsealed": 1'
+          UNSEAL_JSON="$("$BIN" vault unseal "$VAULT_V2" -o "$UNSEAL_DIR" --pass "$PASS" --aad "ci-cross-os" --json)"
+          [[ "$UNSEAL_JSON" == *'"files_unsealed": 1'* ]]
           cmp -s "$USER_DOC" "${UNSEAL_DIR}/preserved_thesis.md"
 
           # Live loopback HTTP server /api/health smoke

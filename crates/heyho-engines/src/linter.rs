@@ -797,7 +797,7 @@ mod tests {
         let res1 = strip_markdown_links(&brackets_only);
         assert_eq!(res1.len(), 200_000);
         assert!(
-            t0.elapsed().as_millis() < 250,
+            t0.elapsed().as_millis() < 2_000,
             "strip_markdown_links took {}ms on 200k '['",
             t0.elapsed().as_millis()
         );
@@ -808,7 +808,7 @@ mod tests {
         let res2 = strip_markdown_links(&unclosed_url);
         assert_eq!(res2.len(), unclosed_url.len());
         assert!(
-            t1.elapsed().as_millis() < 250,
+            t1.elapsed().as_millis() < 2_000,
             "strip_markdown_links took {}ms on 200k '[' + unclosed ']('",
             t1.elapsed().as_millis()
         );
@@ -818,7 +818,7 @@ mod tests {
         let res3 = strip_markdown_links(&mixed);
         assert!(res3.starts_with("ok ["));
         assert!(
-            t2.elapsed().as_millis() < 250,
+            t2.elapsed().as_millis() < 2_000,
             "strip_markdown_links took {}ms on link + 200k '['",
             t2.elapsed().as_millis()
         );

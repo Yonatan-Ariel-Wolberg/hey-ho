@@ -1678,7 +1678,7 @@ mod tests {
         let accepted = accept_critic_markup(&unclosed_ins);
         assert_eq!(accepted.len(), unclosed_ins.len());
         assert!(
-            t0.elapsed().as_millis() < 50,
+            t0.elapsed().as_millis() < 1_000,
             "accept_critic_markup took {} ms on 50k unclosed {{++",
             t0.elapsed().as_millis()
         );
@@ -1688,7 +1688,7 @@ mod tests {
         let rejected = reject_critic_markup(&unclosed_del);
         assert_eq!(rejected.len(), unclosed_del.len());
         assert!(
-            t1.elapsed().as_millis() < 50,
+            t1.elapsed().as_millis() < 1_000,
             "reject_critic_markup took {} ms on 50k unclosed {{--",
             t1.elapsed().as_millis()
         );

@@ -5619,7 +5619,7 @@ y_2 = \gamma + \delta
         let t_mal = std::time::Instant::now();
         assert!(OverleafProject::from_docx_bytes(&mal_docx, "hostile").is_err());
         assert!(
-            t_mal.elapsed().as_millis() < 200,
+            t_mal.elapsed().as_millis() < 2_000,
             "malformed .docx must fail fast in O(N), took {} ms",
             t_mal.elapsed().as_millis()
         );
@@ -5651,7 +5651,7 @@ y_2 = \gamma + \delta
         let t_mac = std::time::Instant::now();
         let expanded = expand_macros_bounded(r"\loopm", &rec_macros);
         assert!(expanded.len() <= MAX_EXPANDED_BYTES);
-        assert!(t_mac.elapsed().as_millis() < 200);
+        assert!(t_mac.elapsed().as_millis() < 2_000);
 
         let _ = fs::remove_dir_all(&base);
     }

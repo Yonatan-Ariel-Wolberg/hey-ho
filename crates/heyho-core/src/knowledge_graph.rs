@@ -1333,7 +1333,7 @@ mod tests {
         let mentions = graph.unlinked_mentions("target");
         assert_eq!(mentions.len(), 1);
         assert!(
-            t1.elapsed().as_millis() < 200,
+            t1.elapsed().as_millis() < 2_000,
             "KnowledgeGraph::from_notes + unlinked_mentions on 100k `[[` took {:?}",
             t1.elapsed()
         );

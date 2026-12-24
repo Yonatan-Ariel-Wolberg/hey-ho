@@ -16,6 +16,11 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  MACOSX_DEPLOYMENT_TARGET: "12.0"
+
+concurrency:
+  group: heyho-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -83,6 +88,23 @@ jobs:
           BIN="./target/${{ matrix.target }}/release/${{ matrix.bin_name }}"
           "${BIN}" --version
           "${BIN}" parity --json > /dev/null
+
+      - name: Verify macOS 12.0+ Mach-O deployment target (Intel x86_64 & Apple Silicon arm64)
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="./target/${{ matrix.target }}/release/${{ matrix.bin_name }}"
+          otool -l "${BIN}" | grep -A4 -E 'LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX'
+          MINOS="$(otool -l "${BIN}" | awk '/minos /{print $2; exit}')"
+          echo "Detected Mach-O minos for ${{ matrix.target }}: ${MINOS:-unknown}"
+          if [[ -n "${MINOS}" ]]; then
+            MAJOR="${MINOS%%.*}"
+            if (( MAJOR > 12 )); then
+              echo "ERROR: Mach-O minos (${MINOS}) exceeds macOS 12.0 floor for ${{ matrix.target }}!" >&2
+              exit 1
+            fi
+          fi
 
       - name: Package Unix release archive (.tar.gz + .sha256)
         if: matrix.archive_ext == 'tar.gz'

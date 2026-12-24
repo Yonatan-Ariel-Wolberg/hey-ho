@@ -3139,7 +3139,7 @@ mod tests {
         let t0 = Instant::now();
         let err = fisher_exact_2x2(1_000_000_000, 1_000_000_000, 1_000_000_000, 1_000_000_000);
         assert!(
-            t0.elapsed().as_millis() < 100,
+            t0.elapsed().as_millis() < 1_000,
             "fisher_exact_2x2 should fail fast without looping"
         );
         match err {

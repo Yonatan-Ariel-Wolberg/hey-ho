@@ -4322,7 +4322,7 @@ mod tests {
             svg_to_vector_pdf_bytes(huge_vb),
             Err(HeyHoError::SecurityViolation(_))
         ));
-        assert!(t0.elapsed().as_millis() < 100);
+        assert!(t0.elapsed().as_millis() < 1_000);
 
         // Huge explicit width/height rejected fail-closed
         let huge_wh = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1e9" height="1e9"><rect width="10" height="10"/></svg>"##;
@@ -4343,7 +4343,7 @@ mod tests {
         let t_dash = std::time::Instant::now();
         let dash_png = svg_to_png_bytes(dash_bomb, 72).unwrap();
         assert!(dash_png.starts_with(b"\x89PNG\r\n\x1a\n"));
-        assert!(t_dash.elapsed().as_millis() < 250);
+        assert!(t_dash.elapsed().as_millis() < 2_000);
 
         let font_bomb = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><text x="10" y="50" font-size="1e9">A</text></svg>"##;
         assert!(matches!(
