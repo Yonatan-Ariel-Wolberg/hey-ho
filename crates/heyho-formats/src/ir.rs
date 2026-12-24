@@ -282,11 +282,20 @@ pub enum TocFieldKind {
 /// Block-level document element.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Block {
-    Heading { level: u8, inlines: Vec<Inline> },
+    Heading {
+        level: u8,
+        inlines: Vec<Inline>,
+    },
     Paragraph(Vec<Inline>),
-    CodeBlock { lang: String, code: String },
+    CodeBlock {
+        lang: String,
+        code: String,
+    },
     BlockQuote(Vec<Inline>),
-    List { ordered: bool, items: Vec<Vec<Inline>> },
+    List {
+        ordered: bool,
+        items: Vec<Vec<Inline>>,
+    },
     Table(Table),
     HorizontalRule,
     SectionBreak(SectionDirective),

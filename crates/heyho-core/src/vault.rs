@@ -38,7 +38,10 @@ use crate::json::{parse_json, JsonValue};
 use crate::sha256::Sha256;
 use crate::zip::{ZipReader, ZipWriter};
 use std::collections::{BTreeMap, HashSet};
-use std::fs::{self, File};
+use std::fs;
+#[cfg(unix)]
+use std::fs::File;
+#[cfg(unix)]
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{compiler_fence, Ordering};
@@ -273,7 +276,10 @@ pub fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], okm_len: usize) -> Resu
 
 /// Derives CipherGate v2 domain-separated encryption and MAC subkeys via RFC 5869 HKDF-SHA256
 /// using `heyho-ciphergate-v2-enc` and `heyho-ciphergate-v2-mac`.
-pub fn derive_ciphergate_v2_subkeys(master_key: &[u8], salt: &[u8]) -> Result<([u8; 32], [u8; 32])> {
+pub fn derive_ciphergate_v2_subkeys(
+    master_key: &[u8],
+    salt: &[u8],
+) -> Result<([u8; 32], [u8; 32])> {
     // Domain separation invariant: extract once from `(salt, master_key)` into a single PRK,
     // then expand two cryptographically independent 32-byte subkeys under distinct `info` labels
     // so CTR keystream blocks can never collide with Encrypt-then-MAC authentication tags.
@@ -307,14 +313,10 @@ pub fn random_bytes<const N: usize>() -> Result<[u8; N]> {
     #[cfg(unix)]
     {
         let mut f = File::open("/dev/urandom").map_err(|e| {
-            HeyHoError::SecurityViolation(format!(
-                "OS CSPRNG /dev/urandom unavailable: {e}"
-            ))
+            HeyHoError::SecurityViolation(format!("OS CSPRNG /dev/urandom unavailable: {e}"))
         })?;
         f.read_exact(&mut buf).map_err(|e| {
-            HeyHoError::SecurityViolation(format!(
-                "OS CSPRNG /dev/urandom read failed: {e}"
-            ))
+            HeyHoError::SecurityViolation(format!("OS CSPRNG /dev/urandom read failed: {e}"))
         })?;
         Ok(buf)
     }
@@ -528,9 +530,7 @@ pub fn parse_vault_header(vault_bytes: &[u8]) -> Result<VaultHeader> {
     ]);
     let ct_len = usize::try_from(ct_len_u64)
         .map_err(|_| HeyHoError::InvalidFormat("vault ciphertext length overflow".into()))?;
-    let expected_total = 54usize
-        .checked_add(ct_len)
-        .and_then(|v| v.checked_add(32));
+    let expected_total = 54usize.checked_add(ct_len).and_then(|v| v.checked_add(32));
     if expected_total != Some(vault_bytes.len()) {
         return Err(HeyHoError::IntegrityError(
             "vault envelope length mismatch (truncated or trailing bytes)".into(),
@@ -675,9 +675,7 @@ impl VaultEnvelopeInfo {
     #[must_use]
     pub fn cipher_name(&self) -> &'static str {
         match self {
-            Self::LegacyV1(h) if h.version == VAULT_VERSION_V2 => {
-                "sha256-ctr-hmac-sha256-hkdf-etm"
-            }
+            Self::LegacyV1(h) if h.version == VAULT_VERSION_V2 => "sha256-ctr-hmac-sha256-hkdf-etm",
             Self::LegacyV1(_) => "sha256-ctr-hmac-sha256-etm",
             Self::AeadV2(_) => "chacha20-poly1305",
         }
@@ -687,9 +685,7 @@ impl VaultEnvelopeInfo {
     #[must_use]
     pub fn kdf_name(&self) -> &'static str {
         match self {
-            Self::LegacyV1(h) if h.version == VAULT_VERSION_V2 => {
-                "pbkdf2-hmac-sha256+hkdf-sha256"
-            }
+            Self::LegacyV1(h) if h.version == VAULT_VERSION_V2 => "pbkdf2-hmac-sha256+hkdf-sha256",
             Self::LegacyV1(_) => "pbkdf2-hmac-sha256",
             Self::AeadV2(_) => "pbkdf2-hmac-sha256+hkdf-sha256",
         }
@@ -718,7 +714,10 @@ impl VaultEnvelopeInfo {
     pub fn to_json(&self) -> JsonValue {
         let mut m = BTreeMap::new();
         m.insert("magic".into(), JsonValue::String(self.magic().into()));
-        m.insert("cipher".into(), JsonValue::String(self.cipher_name().into()));
+        m.insert(
+            "cipher".into(),
+            JsonValue::String(self.cipher_name().into()),
+        );
         m.insert("kdf".into(), JsonValue::String(self.kdf_name().into()));
         m.insert(
             "iterations".into(),
@@ -736,18 +735,33 @@ impl VaultEnvelopeInfo {
                 m.insert("nonce_len".into(), JsonValue::Number(16.0));
                 m.insert("tag_len".into(), JsonValue::Number(32.0));
                 m.insert("salt_hex".into(), JsonValue::String(bytes_to_hex(&h.salt)));
-                m.insert("nonce_hex".into(), JsonValue::String(bytes_to_hex(&h.nonce)));
+                m.insert(
+                    "nonce_hex".into(),
+                    JsonValue::String(bytes_to_hex(&h.nonce)),
+                );
             }
             Self::AeadV2(h) => {
                 m.insert("version".into(), JsonValue::Number(f64::from(h.version)));
-                m.insert("cipher_id".into(), JsonValue::Number(f64::from(h.cipher_id)));
+                m.insert(
+                    "cipher_id".into(),
+                    JsonValue::Number(f64::from(h.cipher_id)),
+                );
                 m.insert("kdf_id".into(), JsonValue::Number(f64::from(h.kdf_id)));
                 m.insert("aead".into(), JsonValue::Bool(true));
                 m.insert("salt_len".into(), JsonValue::Number(16.0));
-                m.insert("nonce_len".into(), JsonValue::Number(AEAD_NONCE_SIZE as f64));
-                m.insert("tag_len".into(), JsonValue::Number(VAULT_V2_AEAD_TAG_SIZE as f64));
+                m.insert(
+                    "nonce_len".into(),
+                    JsonValue::Number(AEAD_NONCE_SIZE as f64),
+                );
+                m.insert(
+                    "tag_len".into(),
+                    JsonValue::Number(VAULT_V2_AEAD_TAG_SIZE as f64),
+                );
                 m.insert("salt_hex".into(), JsonValue::String(bytes_to_hex(&h.salt)));
-                m.insert("nonce_hex".into(), JsonValue::String(bytes_to_hex(&h.nonce)));
+                m.insert(
+                    "nonce_hex".into(),
+                    JsonValue::String(bytes_to_hex(&h.nonce)),
+                );
             }
         }
         JsonValue::Object(m)
@@ -761,7 +775,9 @@ pub fn inspect_vault_envelope(vault_bytes: &[u8]) -> Result<VaultEnvelopeInfo> {
             vault_bytes,
         )?))
     } else {
-        Ok(VaultEnvelopeInfo::LegacyV1(parse_vault_header(vault_bytes)?))
+        Ok(VaultEnvelopeInfo::LegacyV1(parse_vault_header(
+            vault_bytes,
+        )?))
     }
 }
 
@@ -947,7 +963,8 @@ pub fn encrypt_vault_v2_aead_with_iters(
     let full_aad = compose_vault_v2_aad(&header, external_aad)?;
     let (ciphertext, tag) = chacha_aead_encrypt(key.as_bytes(), &nonce, &full_aad, plaintext)?;
 
-    let mut out = Vec::with_capacity(VAULT_V2_HEADER_SIZE + ciphertext.len() + VAULT_V2_AEAD_TAG_SIZE);
+    let mut out =
+        Vec::with_capacity(VAULT_V2_HEADER_SIZE + ciphertext.len() + VAULT_V2_AEAD_TAG_SIZE);
     out.extend_from_slice(&header);
     out.extend_from_slice(&ciphertext);
     out.extend_from_slice(&tag);
@@ -1060,11 +1077,7 @@ fn build_vault_zip_archive(input_path: &Path, out_vault: &Path) -> Result<(Vec<u
 
 /// Authenticates, decrypts, and safely extracts a `.hhvault` archive (`HHVAULT1` or `HHVAULT2`)
 /// into `out_dir`. Returns the number of extracted files.
-pub fn unseal_vault_to_dir(
-    vault_path: &Path,
-    out_dir: &Path,
-    passphrase: &str,
-) -> Result<usize> {
+pub fn unseal_vault_to_dir(vault_path: &Path, out_dir: &Path, passphrase: &str) -> Result<usize> {
     unseal_vault_to_dir_with_aad(vault_path, out_dir, passphrase, &[])
 }
 
@@ -1470,14 +1483,14 @@ const BIP39_CORE_WORDS: &[&str] = &[
     "abandon", "ability", "able", "about", "above", "absent", "absorb", "abstract", "absurd",
     "abuse", "access", "accident", "account", "accuse", "achieve", "acid", "acoustic", "acquire",
     "across", "act", "action", "actor", "actual", "adapt", "add", "addict", "address", "adjust",
-    "admit", "adult", "advance", "advice", "aerobic", "affair", "afford", "afraid", "again",
-    "age", "agent", "agree", "ahead", "aim", "air", "airport", "aisle", "alarm", "album",
-    "alcohol", "alert", "alien", "all", "alley", "allow", "almost", "alone", "alpha", "already",
-    "also", "alter", "always", "amateur", "amazing", "among", "amount", "amused", "analyst",
-    "anchor", "ancient", "anger", "angle", "angry", "animal", "ankle", "announce", "annual",
-    "another", "answer", "antenna", "antique", "anxiety", "any", "apart", "apology", "appear",
-    "apple", "approve", "april", "arch", "arctic", "area", "arena", "argue", "arm", "armed",
-    "armor", "army", "around", "arrange", "arrest", "arrive", "arrow", "art", "artefact", "artist",
+    "admit", "adult", "advance", "advice", "aerobic", "affair", "afford", "afraid", "again", "age",
+    "agent", "agree", "ahead", "aim", "air", "airport", "aisle", "alarm", "album", "alcohol",
+    "alert", "alien", "all", "alley", "allow", "almost", "alone", "alpha", "already", "also",
+    "alter", "always", "amateur", "amazing", "among", "amount", "amused", "analyst", "anchor",
+    "ancient", "anger", "angle", "angry", "animal", "ankle", "announce", "annual", "another",
+    "answer", "antenna", "antique", "anxiety", "any", "apart", "apology", "appear", "apple",
+    "approve", "april", "arch", "arctic", "area", "arena", "argue", "arm", "armed", "armor",
+    "army", "around", "arrange", "arrest", "arrive", "arrow", "art", "artefact", "artist",
     "artwork", "ask", "aspect", "assault", "asset", "assist", "assume", "asthma", "athlete",
     "atom", "attack", "attend", "attitude", "attract", "auction", "audit", "august", "aunt",
     "author", "auto", "autumn", "average", "avocado", "avoid", "awake", "aware", "away", "awesome",
@@ -1493,8 +1506,8 @@ const BIP39_CORE_WORDS: &[&str] = &[
     "bright", "bring", "brisk", "broccoli", "broken", "bronze", "broom", "brother", "brown",
     "brush", "bubble", "buddy", "budget", "buffalo", "build", "bulb", "bulk", "bullet", "bundle",
     "bunker", "burden", "burger", "burst", "bus", "business", "busy", "butter", "buyer", "buzz",
-    "cabbage", "cabin", "cable", "cactus", "cage", "cake", "call", "calm", "camera", "camp",
-    "can", "canal", "cancel", "candy", "cannon", "canoe", "canvas", "canyon", "capable", "capital",
+    "cabbage", "cabin", "cable", "cactus", "cage", "cake", "call", "calm", "camera", "camp", "can",
+    "canal", "cancel", "candy", "cannon", "canoe", "canvas", "canyon", "capable", "capital",
     "captain", "car", "carbon", "card", "cargo", "carpet", "carry", "cart", "case", "cash",
     "casino", "castle", "casual", "cat", "catalog", "catch", "category", "cattle", "caught",
     "cause", "caution", "cave", "ceiling", "celery", "cement", "census", "century", "cereal",
@@ -1694,8 +1707,7 @@ fn detect_sensitive_spans(
             if left_ok {
                 let mut end = start + prefix.len();
                 while end < bytes.len()
-                    && (bytes[end].is_ascii_alphanumeric()
-                        || matches!(bytes[end], b'_' | b'-'))
+                    && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'_' | b'-'))
                 {
                     end += 1;
                 }
@@ -1946,17 +1958,18 @@ pub fn scan_phishing_and_scam_links(text: &str) -> Vec<PhishingFinding> {
     let mut findings = Vec::new();
     let mut seen: HashSet<(usize, PhishingCategory, String)> = HashSet::new();
 
-    let mut push_unique = |line: usize, cat: PhishingCategory, matched: String, explanation: String| {
-        if seen.insert((line, cat, matched.clone())) {
-            findings.push(PhishingFinding {
-                category: cat,
-                severity: cat.severity().to_string(),
-                line,
-                matched,
-                explanation,
-            });
-        }
-    };
+    let mut push_unique =
+        |line: usize, cat: PhishingCategory, matched: String, explanation: String| {
+            if seen.insert((line, cat, matched.clone())) {
+                findings.push(PhishingFinding {
+                    category: cat,
+                    severity: cat.severity().to_string(),
+                    line,
+                    matched,
+                    explanation,
+                });
+            }
+        };
 
     for (idx, line) in text.lines().enumerate() {
         let line_no = idx + 1;
@@ -2070,9 +2083,7 @@ where
             .find("://")
             .map(|p| &trimmed[p + 3..])
             .unwrap_or(after_scheme);
-        let auth_end = orig_after
-            .find(|c| matches!(c, '/' | '?' | '#'))
-            .unwrap_or(orig_after.len());
+        let auth_end = orig_after.find(['/', '?', '#']).unwrap_or(orig_after.len());
         let authority = &orig_after[..auth_end];
 
         // Credential-stuffed URL (`https://bank.com@evil.tld`)
@@ -2135,8 +2146,7 @@ where
         let mut search = 0usize;
         while let Some(rel) = lower[search..].find(scheme) {
             let start = search + rel;
-            let left_ok = start == 0
-                || !line.as_bytes()[start - 1].is_ascii_alphanumeric();
+            let left_ok = start == 0 || !line.as_bytes()[start - 1].is_ascii_alphanumeric();
             if left_ok {
                 let mut end = start + scheme.len();
                 let bytes = line.as_bytes();
@@ -2203,10 +2213,7 @@ fn extract_markdown_links(line: &str) -> Vec<(&str, &str)> {
                         let visible = &line[i + 1..br_end];
                         let raw_target = line[br_end + 2..close_par].trim();
                         // Strip optional Markdown title: `(https://x "title")`
-                        let target = raw_target
-                            .split_whitespace()
-                            .next()
-                            .unwrap_or(raw_target);
+                        let target = raw_target.split_whitespace().next().unwrap_or(raw_target);
                         out.push((visible, target));
                         i = close_par + 1;
                         continue;
@@ -2311,9 +2318,7 @@ fn extract_url_like_host(s: &str) -> Option<String> {
             return None;
         }
         let after = &trimmed[pos + 3..];
-        let auth_end = after
-            .find(|c| matches!(c, '/' | '?' | '#'))
-            .unwrap_or(after.len());
+        let auth_end = after.find(['/', '?', '#']).unwrap_or(after.len());
         let auth = &after[..auth_end];
         let host_port = auth.rsplit('@').next().unwrap_or(auth);
         let host = strip_port_from_host(host_port);
@@ -2324,19 +2329,35 @@ fn extract_url_like_host(s: &str) -> Option<String> {
         }
     } else if !trimmed.contains(char::is_whitespace) && trimmed.contains('.') {
         // Bare domain like `www.trusted.org` or `trusted.org/login`
-        let host_part = trimmed
-            .split(|c| matches!(c, '/' | '?' | '#'))
-            .next()
-            .unwrap_or("");
+        let host_part = trimmed.split(['/', '?', '#']).next().unwrap_or("");
         let host = strip_port_from_host(host_part);
         let labels: Vec<&str> = host.split('.').collect();
         if labels.len() >= 2 {
             let tld = labels.last().copied().unwrap_or("").to_ascii_lowercase();
             let looks_like_tld = matches!(
                 tld.as_str(),
-                "com" | "org" | "net" | "edu" | "gov" | "io" | "co" | "za" | "uk" | "de"
-                    | "fr" | "au" | "ca" | "xyz" | "info" | "biz" | "app" | "dev" | "ai"
-                    | "ac" | "bank" | "tld"
+                "com"
+                    | "org"
+                    | "net"
+                    | "edu"
+                    | "gov"
+                    | "io"
+                    | "co"
+                    | "za"
+                    | "uk"
+                    | "de"
+                    | "fr"
+                    | "au"
+                    | "ca"
+                    | "xyz"
+                    | "info"
+                    | "biz"
+                    | "app"
+                    | "dev"
+                    | "ai"
+                    | "ac"
+                    | "bank"
+                    | "tld"
             );
             if looks_like_tld
                 && labels
@@ -2383,12 +2404,10 @@ fn is_ip_literal_host(host: &str) -> bool {
             return true;
         }
     }
-    if host.len() >= 7 && host.len() <= 10 && host.bytes().all(|b| b.is_ascii_digit()) {
-        if host.parse::<u32>().is_ok() {
-            return true;
-        }
-    }
-    false
+    host.len() >= 7
+        && host.len() <= 10
+        && host.bytes().all(|b| b.is_ascii_digit())
+        && host.parse::<u32>().is_ok()
 }
 
 fn detect_host_homograph_or_punycode(host: &str) -> Option<String> {
@@ -2508,7 +2527,9 @@ impl ProjectGateConfig {
             .get("version")
             .and_then(JsonValue::as_u64)
             .ok_or_else(|| {
-                HeyHoError::InvalidFormat("project gate config missing valid integer 'version'".into())
+                HeyHoError::InvalidFormat(
+                    "project gate config missing valid integer 'version'".into(),
+                )
             })?;
         let version = u32::try_from(version_u64).map_err(|_| {
             HeyHoError::InvalidFormat("project gate config 'version' out of range".into())
@@ -3064,11 +3085,7 @@ impl ProjectPasswordGate {
         Ok(config.to_status(now_epoch))
     }
 
-    fn verify_at(
-        project_dir: &Path,
-        password: &str,
-        now_epoch: u64,
-    ) -> Result<GateVerifyOutcome> {
+    fn verify_at(project_dir: &Path, password: &str, now_epoch: u64) -> Result<GateVerifyOutcome> {
         let gate_path = resolve_gate_path(project_dir)?;
         if !gate_file_exists(&gate_path)? {
             return Ok(GateVerifyOutcome::NotEnabled);
@@ -3432,7 +3449,10 @@ pub fn validate_rootless_environment(
             }
         }
         if let Some(dir) = cwd {
-            let norm = dir.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
+            let norm = dir
+                .to_string_lossy()
+                .replace('/', "\\")
+                .to_ascii_lowercase();
             if is_windows_admin_system_dir(&norm) {
                 return Err(HeyHoError::SecurityViolation(format!(
                     "rootless policy violation: refusing execution inside admin-only Windows system directory '{}'",
@@ -3447,7 +3467,7 @@ pub fn validate_rootless_environment(
     // filesystem UIDs) in pure safe Rust; if ANY of the 4 kernel UID slots is 0, refuse immediately.
     if let Some(status_text) = proc_self_status {
         if let Some(uids) = parse_proc_status_uids(status_text) {
-            if uids.iter().any(|&uid| uid == 0) {
+            if uids.contains(&0) {
                 return Err(HeyHoError::SecurityViolation(format!(
                     "rootless policy violation: refusing root execution (/proc/self/status Uid={uids:?})"
                 )));
@@ -3610,7 +3630,8 @@ mod tests {
         let api_key = "ghp_1234567890abcdefghijklmnopQRSTUV";
         let pem = "-----BEGIN RSA PRIVATE KEY-----";
         let cc = "4532-0151-1283-0366"; // Valid Visa Luhn test card
-        let seed = "abandon ability able about above absent absorb abstract absurd abuse access accident";
+        let seed =
+            "abandon ability able about above absent absorb abstract absurd abuse access accident";
 
         // Regression test for vault.rs:641 PEM early-return leak: SA ID BEFORE PEM on same line MUST ALSO be redacted!
         let sample = format!(
@@ -3671,10 +3692,12 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
         // Verify both Punycode and mixed Latin+Cyrillic homograph were caught
         assert!(findings
             .iter()
-            .any(|f| f.category == PhishingCategory::PunycodeOrHomograph && f.matched.contains("xn--")));
+            .any(|f| f.category == PhishingCategory::PunycodeOrHomograph
+                && f.matched.contains("xn--")));
         assert!(findings
             .iter()
-            .any(|f| f.category == PhishingCategory::PunycodeOrHomograph && f.explanation.contains("Cyrillic")));
+            .any(|f| f.category == PhishingCategory::PunycodeOrHomograph
+                && f.explanation.contains("Cyrillic")));
 
         // Verify all 6 dangerous schemes were caught
         for scheme in [
@@ -3703,7 +3726,9 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let rand = csprng_bytes::<4>().map(|b| bytes_to_hex(&b)).unwrap_or_default();
+        let rand = csprng_bytes::<4>()
+            .map(|b| bytes_to_hex(&b))
+            .unwrap_or_default();
         let dir = std::env::temp_dir().join(format!(
             "heyho_gate_{tag}_{}_{}_{}",
             std::process::id(),
@@ -3826,14 +3851,9 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
         ));
 
         // Change password succeeds, rotates salt, preserves encrypt_at_rest & created_epoch, resets failures
-        let st2 = ProjectPasswordGate::change_password(
-            &dir,
-            pw1,
-            pw2,
-            Some("Updated hint"),
-            Some(2_500),
-        )
-        .unwrap();
+        let st2 =
+            ProjectPasswordGate::change_password(&dir, pw1, pw2, Some("Updated hint"), Some(2_500))
+                .unwrap();
         assert!(st2.enabled);
         assert_eq!(st2.iterations, 2_500);
         assert_eq!(st2.hint.as_deref(), Some("Updated hint"));
@@ -3860,7 +3880,10 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
             ProjectPasswordGate::verify(&dir, pw2).unwrap(),
             GateVerifyOutcome::Unlocked
         );
-        assert_eq!(ProjectPasswordGate::status(&dir).unwrap().failed_attempts, 0);
+        assert_eq!(
+            ProjectPasswordGate::status(&dir).unwrap().failed_attempts,
+            0
+        );
 
         // Disable rejects wrong password and leaves gate active
         assert!(matches!(
@@ -4038,7 +4061,13 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
             Err(HeyHoError::SecurityViolation(_))
         ));
         assert!(matches!(
-            ProjectPasswordGate::change_password(&dir, pw, "Another-Strong-Pass!", None, Some(1_000)),
+            ProjectPasswordGate::change_password(
+                &dir,
+                pw,
+                "Another-Strong-Pass!",
+                None,
+                Some(1_000)
+            ),
             Err(HeyHoError::SecurityViolation(_))
         ));
 
@@ -4056,7 +4085,8 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
         );
 
         let dir = temp_gate_dir("clamp_tamper");
-        let st = ProjectPasswordGate::enable(&dir, "ValidPass1234!", None, false, Some(10)).unwrap();
+        let st =
+            ProjectPasswordGate::enable(&dir, "ValidPass1234!", None, false, Some(10)).unwrap();
         assert_eq!(st.iterations, MIN_PBKDF2_ITERS);
 
         // Tamper iterations below MIN_PBKDF2_ITERS -> fail closed with SecurityViolation
@@ -4106,22 +4136,34 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
         let gate_path = dir.join(PROJECT_GATE_FILE);
 
         ProjectPasswordGate::enable(&dir, pw1, Some("mode test"), false, Some(1_000)).unwrap();
-        assert_eq!(fs::metadata(&gate_path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&gate_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
 
         // After failed attempt atomic rewrite -> still 0600
         let _ = ProjectPasswordGate::verify(&dir, "WrongPass123").unwrap();
-        assert_eq!(fs::metadata(&gate_path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&gate_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
 
         // After unlock reset atomic rewrite -> still 0600
         assert_eq!(
             ProjectPasswordGate::verify(&dir, pw1).unwrap(),
             GateVerifyOutcome::Unlocked
         );
-        assert_eq!(fs::metadata(&gate_path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&gate_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
 
         // After change_password atomic rewrite -> still 0600 and zero leftover temp files
         ProjectPasswordGate::change_password(&dir, pw1, pw2, None, Some(1_000)).unwrap();
-        assert_eq!(fs::metadata(&gate_path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&gate_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         let entries: Vec<String> = fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
@@ -4140,7 +4182,11 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
         let pw = "Vault-Sealing-Pass-2026!";
 
         fs::create_dir_all(src_dir.join("chapters")).unwrap();
-        fs::write(src_dir.join("chapters/ch1.md"), "# Chapter 1\nConfidential draft.\n").unwrap();
+        fs::write(
+            src_dir.join("chapters/ch1.md"),
+            "# Chapter 1\nConfidential draft.\n",
+        )
+        .unwrap();
         fs::write(src_dir.join("notes.txt"), "Research notes.\n").unwrap();
 
         ProjectPasswordGate::enable(&src_dir, pw, Some("vault test"), true, Some(2_000)).unwrap();
@@ -4360,11 +4406,9 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
         let pass = "CipherGate-V2-Strong-Passphrase!";
 
         // Verify v2 domain-separated subkeys are strictly distinct
-        let (k_enc, k_mac) = derive_ciphergate_v2_subkeys(
-            b"master-key-material-32bytes!!!!!",
-            b"0123456789abcdef",
-        )
-        .unwrap();
+        let (k_enc, k_mac) =
+            derive_ciphergate_v2_subkeys(b"master-key-material-32bytes!!!!!", b"0123456789abcdef")
+                .unwrap();
         assert_ne!(k_enc, k_mac);
 
         // v1 vault remains 100% decryptable
@@ -4409,7 +4453,11 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
         let out_dir = temp_gate_dir("v2_file_dst");
         let vault_path = out_dir.join("v2.hhvault");
         let restored = out_dir.join("restored");
-        fs::write(src_dir.join("draft.md"), "# CipherGate v2\nHKDF verified.\n").unwrap();
+        fs::write(
+            src_dir.join("draft.md"),
+            "# CipherGate v2\nHKDF verified.\n",
+        )
+        .unwrap();
 
         let n = seal_path_to_vault_v2(&src_dir, &vault_path, pass, 2_000).unwrap();
         assert_eq!(n, 1);
@@ -4522,7 +4570,10 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
         let b = encrypt_vault_v2_aead_with_iters(plaintext, pass, ext_aad, 10_000).unwrap();
         assert_ne!(a, b);
         assert_eq!(&a[0..8], VAULT_V2_MAGIC);
-        assert_eq!(a.len(), VAULT_V2_HEADER_SIZE + plaintext.len() + VAULT_V2_AEAD_TAG_SIZE);
+        assert_eq!(
+            a.len(),
+            VAULT_V2_HEADER_SIZE + plaintext.len() + VAULT_V2_AEAD_TAG_SIZE
+        );
 
         // 3. Read-only envelope inspection works transparently for HHVAULT2 AND HHVAULT1
         let info_v2 = inspect_vault_envelope(&a).unwrap();
@@ -4568,8 +4619,12 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
         let tag_start = a.len() - VAULT_V2_AEAD_TAG_SIZE;
         let mut region_indices: Vec<usize> = (0..20).collect(); // every header metadata byte
         region_indices.extend_from_slice(&[
-            20, 27, 35, // salt region
-            36, 41, 47, // nonce region
+            20,
+            27,
+            35, // salt region
+            36,
+            41,
+            47, // nonce region
             VAULT_V2_HEADER_SIZE,
             VAULT_V2_HEADER_SIZE + 63,
             VAULT_V2_HEADER_SIZE + 64,
@@ -4598,7 +4653,11 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
         let out_dir = temp_gate_dir("hhvault2_dst");
         let vault_path = out_dir.join("aead_v2.hhvault");
         let restored = out_dir.join("restored");
-        fs::write(src_dir.join("chapter.md"), "# Vault v2 AEAD\nRFC 8439 verified.\n").unwrap();
+        fs::write(
+            src_dir.join("chapter.md"),
+            "# Vault v2 AEAD\nRFC 8439 verified.\n",
+        )
+        .unwrap();
 
         let sealed_n =
             seal_path_to_vault_v2_aead(&src_dir, &vault_path, pass, ext_aad, 10_000).unwrap();
@@ -4621,8 +4680,8 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
     fn rt4_hhvault2_blocks_truncated_headers_extreme_kdf_dos_aad_tamper_and_counter_overflow() {
         let pass = "RT4-ChaCha20-Poly1305-Audit!";
         let aad = b"tenant=research|doc=manuscript";
-        let env = encrypt_vault_v2_aead_with_iters(b"confidential-payload", pass, aad, 10_000)
-            .unwrap();
+        let env =
+            encrypt_vault_v2_aead_with_iters(b"confidential-payload", pass, aad, 10_000).unwrap();
 
         // 1. Every truncated envelope length 0..64 MUST fail closed immediately
         for len in 0..(VAULT_V2_HEADER_SIZE + VAULT_V2_AEAD_TAG_SIZE) {
@@ -4638,7 +4697,12 @@ Safe benign link: [https://docs.rs/std](https://docs.rs/std/fs) and [Wits](https
         }
 
         // 2. Extreme KDF iterations DoS (u32::MAX, MAX+1, 0, MIN-1) MUST fail closed BEFORE PBKDF2 (<25 ms!)
-        for evil_iters in [u32::MAX, MAX_PBKDF2_ITERS + 1, 0, MIN_VAULT_V2_PBKDF2_ITERS - 1] {
+        for evil_iters in [
+            u32::MAX,
+            MAX_PBKDF2_ITERS + 1,
+            0,
+            MIN_VAULT_V2_PBKDF2_ITERS - 1,
+        ] {
             let mut crafted = env.clone();
             crafted[12..16].copy_from_slice(&evil_iters.to_be_bytes());
             let t0 = std::time::Instant::now();

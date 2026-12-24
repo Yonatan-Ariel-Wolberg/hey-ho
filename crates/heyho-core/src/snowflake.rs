@@ -230,7 +230,11 @@ impl SnowflakeProject {
                 out.push_str(draft.trim());
                 out.push_str("\n\n");
             } else if !row.summary.trim().is_empty() {
-                out.push_str(&format!("*[Scene outline — POV: {}]* {}\n\n", row.pov_character, row.summary.trim()));
+                out.push_str(&format!(
+                    "*[Scene outline — POV: {}]* {}\n\n",
+                    row.pov_character,
+                    row.summary.trim()
+                ));
             }
         }
         out
@@ -292,7 +296,10 @@ impl SnowflakeProject {
                 .unwrap_or_else(|| format!("# {title}\n\n{}\n", row.summary));
             let mut tags = vec![format!("chapter-{}", row.chapter)];
             if !row.pov_character.trim().is_empty() {
-                tags.push(format!("pov-{}", row.pov_character.trim().to_ascii_lowercase()));
+                tags.push(format!(
+                    "pov-{}",
+                    row.pov_character.trim().to_ascii_lowercase()
+                ));
             }
             binder.add_item(
                 &item_id,
@@ -305,7 +312,8 @@ impl SnowflakeProject {
             if let Some(last) = binder.items.last_mut() {
                 last.synopsis = row.summary.clone();
                 if !row.conflict.is_empty() {
-                    last.metadata.insert("conflict".into(), row.conflict.clone());
+                    last.metadata
+                        .insert("conflict".into(), row.conflict.clone());
                 }
             }
         }
@@ -360,7 +368,10 @@ impl SnowflakeProject {
     #[must_use]
     pub fn to_json(&self) -> JsonValue {
         let mut root = BTreeMap::new();
-        root.insert("schema".into(), JsonValue::String("heyho-fractalplan-v1".into()));
+        root.insert(
+            "schema".into(),
+            JsonValue::String("heyho-fractalplan-v1".into()),
+        );
         root.insert("title".into(), JsonValue::String(self.title.clone()));
         root.insert("author".into(), JsonValue::String(self.author.clone()));
         root.insert(
@@ -412,7 +423,10 @@ impl SnowflakeProject {
                     .iter()
                     .map(|b| {
                         let mut m = BTreeMap::new();
-                        m.insert("character_id".into(), JsonValue::String(b.character_id.clone()));
+                        m.insert(
+                            "character_id".into(),
+                            JsonValue::String(b.character_id.clone()),
+                        );
                         m.insert("name".into(), JsonValue::String(b.name.clone()));
                         m.insert("birth_date".into(), JsonValue::String(b.birth_date.clone()));
                         m.insert(
@@ -424,7 +438,10 @@ impl SnowflakeProject {
                         m.insert("goal".into(), JsonValue::String(b.goal.clone()));
                         m.insert("conflict".into(), JsonValue::String(b.conflict.clone()));
                         m.insert("epiphany".into(), JsonValue::String(b.epiphany.clone()));
-                        m.insert("voice_notes".into(), JsonValue::String(b.voice_notes.clone()));
+                        m.insert(
+                            "voice_notes".into(),
+                            JsonValue::String(b.voice_notes.clone()),
+                        );
                         m.insert("relationships".into(), str_map_to_json(&b.relationships));
                         JsonValue::Object(m)
                     })
@@ -441,11 +458,17 @@ impl SnowflakeProject {
                         m.insert("id".into(), JsonValue::String(s.id.clone()));
                         m.insert("chapter".into(), JsonValue::Number(s.chapter as f64));
                         m.insert("order".into(), JsonValue::Number(s.order as f64));
-                        m.insert("pov_character".into(), JsonValue::String(s.pov_character.clone()));
+                        m.insert(
+                            "pov_character".into(),
+                            JsonValue::String(s.pov_character.clone()),
+                        );
                         m.insert("title".into(), JsonValue::String(s.title.clone()));
                         m.insert("summary".into(), JsonValue::String(s.summary.clone()));
                         m.insert("conflict".into(), JsonValue::String(s.conflict.clone()));
-                        m.insert("estimated_pages".into(), JsonValue::Number(s.estimated_pages));
+                        m.insert(
+                            "estimated_pages".into(),
+                            JsonValue::Number(s.estimated_pages),
+                        );
                         if let Some(wt) = s.word_target {
                             m.insert("word_target".into(), JsonValue::Number(wt as f64));
                         }
@@ -761,7 +784,9 @@ impl ArcTimeline {
         }
         for pair in sorted_acts.windows(2) {
             let (a, b) = (pair[0], pair[1]);
-            if a.start_slot <= a.end_slot && b.start_slot <= b.end_slot && b.start_slot <= a.end_slot
+            if a.start_slot <= a.end_slot
+                && b.start_slot <= b.end_slot
+                && b.start_slot <= a.end_slot
             {
                 issues.push(TimelineContinuityIssue {
                     severity: "warning".into(),
@@ -778,7 +803,7 @@ impl ArcTimeline {
         // 3. Simultaneous character bilocation conflict (same slot, different locations)
         let mut slot_char_loc: BTreeMap<(usize, String), Vec<(String, String)>> = BTreeMap::new();
         for beat in &self.beats {
-            let Some(ref loc) = beat.location.as_ref().filter(|l| !l.trim().is_empty()) else {
+            let Some(loc) = beat.location.as_ref().filter(|l| !l.trim().is_empty()) else {
                 continue;
             };
             let mut involved: BTreeSet<String> = beat
@@ -849,7 +874,9 @@ impl ArcTimeline {
             xml_escape(&self.title)
         ));
         svg.push_str("  <style>\n");
-        svg.push_str("    text { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }\n");
+        svg.push_str(
+            "    text { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }\n",
+        );
         svg.push_str("    .title { font-size: 18px; font-weight: 700; fill: #0f172a; }\n");
         svg.push_str("    .act-label { font-size: 12px; font-weight: 700; fill: #1e293b; }\n");
         svg.push_str("    .track-label { font-size: 13px; font-weight: 600; fill: #0f172a; }\n");
@@ -872,7 +899,8 @@ impl ArcTimeline {
             }
             let x = left_margin + act.start_slot * col_width;
             let w = (act.end_slot - act.start_slot + 1) * col_width;
-            let fill = sanitize_svg_color(&act.color, if idx % 2 == 0 { "#e2e8f0" } else { "#dbeafe" });
+            let fill =
+                sanitize_svg_color(&act.color, if idx % 2 == 0 { "#e2e8f0" } else { "#dbeafe" });
             svg.push_str(&format!(
                 "  <rect x=\"{x}\" y=\"46\" width=\"{w}\" height=\"28\" rx=\"4\" fill=\"{fill}\" opacity=\"0.85\"/>\n"
             ));
@@ -890,7 +918,11 @@ impl ArcTimeline {
         // Swimlanes
         for (row_idx, track) in tracks.iter().enumerate() {
             let y = top_header + row_idx * lane_height;
-            let bg = if row_idx % 2 == 0 { "#ffffff" } else { "#f1f5f9" };
+            let bg = if row_idx % 2 == 0 {
+                "#ffffff"
+            } else {
+                "#f1f5f9"
+            };
             let accent = sanitize_svg_color(&track.color, "#2563eb");
             svg.push_str(&format!(
                 "  <rect x=\"12\" y=\"{y}\" width=\"{}\" height=\"{}\" rx=\"6\" fill=\"{bg}\" stroke=\"#cbd5e1\" stroke-width=\"1\"/>\n",
@@ -968,7 +1000,10 @@ impl ArcTimeline {
     #[must_use]
     pub fn to_json(&self) -> JsonValue {
         let mut root = BTreeMap::new();
-        root.insert("schema".into(), JsonValue::String("heyho-arcboard-v1".into()));
+        root.insert(
+            "schema".into(),
+            JsonValue::String("heyho-arcboard-v1".into()),
+        );
         root.insert("title".into(), JsonValue::String(self.title.clone()));
         root.insert(
             "tracks".into(),
@@ -1060,7 +1095,8 @@ impl ArcTimeline {
                 tl.acts.push(ActMarker {
                     id: get_str(a, "id"),
                     label: get_str(a, "label"),
-                    start_slot: a.get("start_slot").and_then(JsonValue::as_u64).unwrap_or(0) as usize,
+                    start_slot: a.get("start_slot").and_then(JsonValue::as_u64).unwrap_or(0)
+                        as usize,
                     end_slot: a.get("end_slot").and_then(JsonValue::as_u64).unwrap_or(0) as usize,
                     color: get_str(a, "color"),
                 });
@@ -1480,8 +1516,8 @@ fn split_markdown_chapters(text: &str) -> Vec<(String, String)> {
 
 fn split_sentences(text: &str) -> Vec<String> {
     const ABBREVS: &[&str] = &[
-        "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "e.g", "i.e", "fig",
-        "eq", "al", "no", "vol",
+        "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "e.g", "i.e", "fig", "eq",
+        "al", "no", "vol",
     ];
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -1504,7 +1540,10 @@ fn split_sentences(text: &str) -> Vec<String> {
         }
         cur.push(ch);
         if matches!(ch, '.' | '!' | '?') {
-            let next_is_digit = chars.get(i + 1).map(|c| c.is_ascii_digit()).unwrap_or(false);
+            let next_is_digit = chars
+                .get(i + 1)
+                .map(|c| c.is_ascii_digit())
+                .unwrap_or(false);
             let prev_is_digit = i > 0 && chars[i - 1].is_ascii_digit();
             let is_decimal = ch == '.' && prev_is_digit && next_is_digit;
             let is_ellipsis = ch == '.' && chars.get(i + 1) == Some(&'.');
@@ -1598,9 +1637,8 @@ pub fn count_syllables(word: &str) -> usize {
 
     // Silent trailing 'e' unless preceded by consonant + 'l' (e.g. "table", "simple")
     if cleaned.ends_with('e') && count > 1 {
-        let is_consonant_le = bytes.len() >= 3
-            && bytes[bytes.len() - 2] == b'l'
-            && !is_vowel(bytes[bytes.len() - 3]);
+        let is_consonant_le =
+            bytes.len() >= 3 && bytes[bytes.len() - 2] == b'l' && !is_vowel(bytes[bytes.len() - 3]);
         if !is_consonant_le {
             count -= 1;
         }
@@ -1619,18 +1657,98 @@ pub fn count_syllables(word: &str) -> usize {
 fn sentence_has_passive_voice(words: &[String]) -> bool {
     const BE_AUX: &[&str] = &["am", "is", "are", "was", "were", "be", "been", "being"];
     const IRREGULAR_PARTICIPLES: &[&str] = &[
-        "begun", "broken", "brought", "built", "bought", "caught", "chosen", "cut", "done",
-        "drawn", "driven", "eaten", "fallen", "felt", "fought", "found", "forgotten", "forgiven",
-        "frozen", "given", "gotten", "grown", "heard", "held", "hidden", "hit", "hurt", "kept",
-        "known", "laid", "led", "left", "lent", "lit", "lost", "made", "meant", "met", "paid",
-        "proven", "put", "read", "ridden", "risen", "run", "said", "seen", "sent", "set",
-        "shaken", "shot", "shown", "shut", "slept", "sold", "spent", "spoken", "stolen",
-        "struck", "sung", "sunk", "sworn", "swept", "taken", "taught", "thought", "thrown",
-        "told", "torn", "understood", "won", "worn", "woven", "written",
+        "begun",
+        "broken",
+        "brought",
+        "built",
+        "bought",
+        "caught",
+        "chosen",
+        "cut",
+        "done",
+        "drawn",
+        "driven",
+        "eaten",
+        "fallen",
+        "felt",
+        "fought",
+        "found",
+        "forgotten",
+        "forgiven",
+        "frozen",
+        "given",
+        "gotten",
+        "grown",
+        "heard",
+        "held",
+        "hidden",
+        "hit",
+        "hurt",
+        "kept",
+        "known",
+        "laid",
+        "led",
+        "left",
+        "lent",
+        "lit",
+        "lost",
+        "made",
+        "meant",
+        "met",
+        "paid",
+        "proven",
+        "put",
+        "read",
+        "ridden",
+        "risen",
+        "run",
+        "said",
+        "seen",
+        "sent",
+        "set",
+        "shaken",
+        "shot",
+        "shown",
+        "shut",
+        "slept",
+        "sold",
+        "spent",
+        "spoken",
+        "stolen",
+        "struck",
+        "sung",
+        "sunk",
+        "sworn",
+        "swept",
+        "taken",
+        "taught",
+        "thought",
+        "thrown",
+        "told",
+        "torn",
+        "understood",
+        "won",
+        "worn",
+        "woven",
+        "written",
     ];
     const NON_PARTICIPLE_ED: &[&str] = &[
-        "bed", "red", "fed", "shed", "sled", "need", "seed", "speed", "hundred", "naked",
-        "wicked", "sacred", "tired", "excited", "bored", "interested",
+        "bed",
+        "red",
+        "fed",
+        "shed",
+        "sled",
+        "need",
+        "seed",
+        "speed",
+        "hundred",
+        "naked",
+        "wicked",
+        "sacred",
+        "tired",
+        "excited",
+        "bored",
+        "interested",
     ];
 
     let lower: Vec<String> = words.iter().map(|w| w.to_ascii_lowercase()).collect();
@@ -1641,7 +1759,12 @@ fn sentence_has_passive_voice(words: &[String]) -> bool {
                 let Some(next) = lower.get(i + offset) else {
                     break;
                 };
-                if next == "not" || next == "never" || next == "already" || next == "often" || next.ends_with("ly") {
+                if next == "not"
+                    || next == "never"
+                    || next == "already"
+                    || next == "often"
+                    || next.ends_with("ly")
+                {
                     continue;
                 }
                 let is_participle = IRREGULAR_PARTICIPLES.contains(&next.as_str())
@@ -1844,8 +1967,14 @@ impl WritingStreakTracker {
     #[must_use]
     pub fn to_json(&self) -> JsonValue {
         let mut root = BTreeMap::new();
-        root.insert("schema".into(), JsonValue::String("heyho-prosepulse-streaks-v1".into()));
-        root.insert("daily_goal".into(), JsonValue::Number(self.daily_goal as f64));
+        root.insert(
+            "schema".into(),
+            JsonValue::String("heyho-prosepulse-streaks-v1".into()),
+        );
+        root.insert(
+            "daily_goal".into(),
+            JsonValue::Number(self.daily_goal as f64),
+        );
         root.insert(
             "sessions".into(),
             JsonValue::Array(
@@ -1854,7 +1983,10 @@ impl WritingStreakTracker {
                     .map(|s| {
                         let mut m = BTreeMap::new();
                         m.insert("date_ymd".into(), JsonValue::String(s.date_ymd.clone()));
-                        m.insert("words_written".into(), JsonValue::Number(s.words_written as f64));
+                        m.insert(
+                            "words_written".into(),
+                            JsonValue::Number(s.words_written as f64),
+                        );
                         m.insert(
                             "duration_minutes".into(),
                             JsonValue::Number(f64::from(s.duration_minutes)),
@@ -1869,13 +2001,22 @@ impl WritingStreakTracker {
 
     /// Parses tracker state from [`JsonValue`].
     pub fn from_json(val: &JsonValue) -> Result<Self> {
-        let goal = val.get("daily_goal").and_then(JsonValue::as_u64).unwrap_or(0) as usize;
+        let goal = val
+            .get("daily_goal")
+            .and_then(JsonValue::as_u64)
+            .unwrap_or(0) as usize;
         let mut tracker = Self::new(goal);
         if let Some(arr) = val.get("sessions").and_then(JsonValue::as_array) {
             for s in arr {
                 let date = get_str(s, "date_ymd");
-                let words = s.get("words_written").and_then(JsonValue::as_u64).unwrap_or(0) as usize;
-                let mins = s.get("duration_minutes").and_then(JsonValue::as_u64).unwrap_or(0) as u32;
+                let words = s
+                    .get("words_written")
+                    .and_then(JsonValue::as_u64)
+                    .unwrap_or(0) as usize;
+                let mins = s
+                    .get("duration_minutes")
+                    .and_then(JsonValue::as_u64)
+                    .unwrap_or(0) as u32;
                 tracker.log_session(&date, words, mins)?;
             }
         }
@@ -2039,7 +2180,8 @@ mod tests {
     fn fractalplan_10_steps_json_roundtrip_and_binder_compilation() {
         let dir = tmp_dir("fractal");
         let mut fp = SnowflakeProject::new("Solar Drift", "K. Ndlovu");
-        fp.one_sentence_premise = "A botanist aboard a failing orbital greenhouse races to seed Mars.".into();
+        fp.one_sentence_premise =
+            "A botanist aboard a failing orbital greenhouse races to seed Mars.".into();
         fp.one_paragraph_pitch = "Setup, three crises, and a daring orbital landing.".into();
         fp.character_sheets.push(SnowflakeCharacter {
             id: "c1".into(),
@@ -2051,7 +2193,8 @@ mod tests {
             epiphany: "Survival demands shared governance, not solitary heroism.".into(),
         });
         fp.one_page_synopsis = "Expanded five-paragraph arc.".into();
-        fp.character_synopses.insert("c1".into(), "Lindiwe's POV arc.".into());
+        fp.character_synopses
+            .insert("c1".into(), "Lindiwe's POV arc.".into());
         fp.four_page_synopsis = "Detailed four-page narrative breakdown.".into();
         fp.character_bible.push(SnowflakeCharacterBible {
             character_id: "c1".into(),
@@ -2098,10 +2241,19 @@ mod tests {
         let binder_dir = dir.join("compiled_binder");
         let binder = loaded.compile_to_binder(&binder_dir).unwrap();
         assert_eq!(binder.title, "Solar Drift");
-        assert!(binder.items.iter().any(|i| i.id == "sc01" && i.section == BinderSection::Draft));
-        assert!(binder.items.iter().any(|i| i.id == "fractal_synopses" && i.section == BinderSection::Research));
+        assert!(binder
+            .items
+            .iter()
+            .any(|i| i.id == "sc01" && i.section == BinderSection::Draft));
+        assert!(binder
+            .items
+            .iter()
+            .any(|i| i.id == "fractal_synopses" && i.section == BinderSection::Research));
         let reloaded_binder = BinderProject::load(&binder_dir).unwrap();
-        assert_eq!(reloaded_binder.read_item("sc01").unwrap(), "Frost feathered across dome three before the alarm sounded.");
+        assert_eq!(
+            reloaded_binder.read_item("sc01").unwrap(),
+            "Frost feathered across dome three before the alarm sounded."
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -2159,7 +2311,9 @@ mod tests {
 
         // Simultaneous bilocation conflict at slot 0 must be caught!
         let issues = board.check_continuity();
-        assert!(issues.iter().any(|i| i.kind == "character_bilocation_conflict"));
+        assert!(issues
+            .iter()
+            .any(|i| i.kind == "character_bilocation_conflict"));
 
         // Moving b2 to slot 2 resolves the bilocation conflict
         board.reorder_beat("b2", "sub", 2).unwrap();
@@ -2204,7 +2358,10 @@ She sprinted down the dark alley. "Run!" Mara shouted. Boots hammered wet cobble
         assert!(report.passive_voice_density > 0.0);
         assert!(report.nominalisation_count >= 5);
         assert!(report.nominalisation_per_1000_words > 0.0);
-        assert!(report.top_repeated_ngrams.iter().any(|g| g.ngram == "red lantern"));
+        assert!(report
+            .top_repeated_ngrams
+            .iter()
+            .any(|g| g.ngram == "red lantern"));
         assert_eq!(report.pacing_curve.len(), 2);
         assert!(
             report.pacing_curve[1].action_pace_score > report.pacing_curve[0].action_pace_score,
@@ -2215,7 +2372,9 @@ She sprinted down the dark alley. "Run!" Mara shouted. Boots hammered wet cobble
         assert!(report.pacing_curve[1].dialogue_ratio > report.pacing_curve[0].dialogue_ratio);
 
         // Simple prose must score easier (higher FRE, lower grade levels) than dense academic prose
-        let simple = analyze_prose_pulse("The cat sat on the mat. The dog ran fast. Sun shines bright today.");
+        let simple = analyze_prose_pulse(
+            "The cat sat on the mat. The dog ran fast. Sun shines bright today.",
+        );
         let dense = analyze_prose_pulse(
             "Methodological institutionalisation necessitates comprehensive operationalisation of interdisciplinary computational infrastructure. Notwithstanding methodological constraints, algorithmic prioritisation demonstrates substantial reclassification improvements."
         );
@@ -2227,8 +2386,14 @@ She sprinted down the dark alley. "Run!" Mara shouted. Boots hammered wet cobble
 
         // Explicit chapter pacing via analyze_chapters_pulse
         let explicit = analyze_chapters_pulse(&[
-            ("Prologue".into(), "Cold wind blew across the ridge. Snow fell fast.".into()),
-            ("Epilogue".into(), "\"We made it,\" she said. \"Finally!\"".into()),
+            (
+                "Prologue".into(),
+                "Cold wind blew across the ridge. Snow fell fast.".into(),
+            ),
+            (
+                "Epilogue".into(),
+                "\"We made it,\" she said. \"Finally!\"".into(),
+            ),
         ]);
         assert_eq!(explicit.pacing_curve.len(), 2);
         assert_eq!(explicit.pacing_curve[0].chapter_title, "Prologue");
@@ -2250,8 +2415,14 @@ She sprinted down the dark alley. "Run!" Mara shouted. Boots hammered wet cobble
         assert_eq!(streak.goal_met_days, 3);
 
         // Yesterday-anchored streak still alive on 2024-03-02, broken on 2024-03-03
-        assert_eq!(tracker.summary("2024-03-02").unwrap().current_streak_days, 3);
-        assert_eq!(tracker.summary("2024-03-03").unwrap().current_streak_days, 0);
+        assert_eq!(
+            tracker.summary("2024-03-02").unwrap().current_streak_days,
+            3
+        );
+        assert_eq!(
+            tracker.summary("2024-03-03").unwrap().current_streak_days,
+            0
+        );
 
         // Atomic JSON roundtrip for writing streaks
         let path = dir.join("streaks.json");

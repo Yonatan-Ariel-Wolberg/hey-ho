@@ -120,10 +120,7 @@ pub fn export_pptx_bytes_with_locale(slides: &[Slide], lang: &str) -> Result<Vec
     let count = effective.len();
 
     let mut zip = ZipWriter::new();
-    zip.add_deflated(
-        "[Content_Types].xml",
-        build_content_types(count).as_bytes(),
-    )?;
+    zip.add_deflated("[Content_Types].xml", build_content_types(count).as_bytes())?;
     zip.add_deflated("_rels/.rels", ROOT_RELS.as_bytes())?;
     zip.add_deflated(
         "ppt/presentation.xml",

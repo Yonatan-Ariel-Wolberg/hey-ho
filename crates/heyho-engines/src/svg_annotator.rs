@@ -17,28 +17,157 @@ use std::collections::{BTreeMap, HashSet};
 
 /// Standard W3C CSS Color Module Level 4 named colors plus `none`, `transparent`, `currentcolor`.
 const SAFE_CSS_NAMED_COLORS: &[&str] = &[
-    "aliceblue", "antiquewhite", "aqua", "aquamarine", "azure", "beige", "bisque", "black",
-    "blanchedalmond", "blue", "blueviolet", "brown", "burlywood", "cadetblue", "chartreuse",
-    "chocolate", "coral", "cornflowerblue", "cornsilk", "crimson", "currentcolor", "cyan",
-    "darkblue", "darkcyan", "darkgoldenrod", "darkgray", "darkgreen", "darkgrey", "darkkhaki",
-    "darkmagenta", "darkolivegreen", "darkorange", "darkorchid", "darkred", "darksalmon",
-    "darkseagreen", "darkslateblue", "darkslategray", "darkslategrey", "darkturquoise",
-    "darkviolet", "deeppink", "deepskyblue", "dimgray", "dimgrey", "dodgerblue", "firebrick",
-    "floralwhite", "forestgreen", "fuchsia", "gainsboro", "ghostwhite", "gold", "goldenrod",
-    "gray", "green", "greenyellow", "grey", "honeydew", "hotpink", "indianred", "indigo", "ivory",
-    "khaki", "lavender", "lavenderblush", "lawngreen", "lemonchiffon", "lightblue", "lightcoral",
-    "lightcyan", "lightgoldenrodyellow", "lightgray", "lightgreen", "lightgrey", "lightpink",
-    "lightsalmon", "lightseagreen", "lightskyblue", "lightslategray", "lightslategrey",
-    "lightsteelblue", "lightyellow", "lime", "limegreen", "linen", "magenta", "maroon",
-    "mediumaquamarine", "mediumblue", "mediumorchid", "mediumpurple", "mediumseagreen",
-    "mediumslateblue", "mediumspringgreen", "mediumturquoise", "mediumvioletred", "midnightblue",
-    "mintcream", "mistyrose", "moccasin", "navajowhite", "navy", "none", "oldlace", "olive",
-    "olivedrab", "orange", "orangered", "orchid", "palegoldenrod", "palegreen", "paleturquoise",
-    "palevioletred", "papayawhip", "peachpuff", "peru", "pink", "plum", "powderblue", "purple",
-    "rebeccapurple", "red", "rosybrown", "royalblue", "saddlebrown", "salmon", "sandybrown",
-    "seagreen", "seashell", "sienna", "silver", "skyblue", "slateblue", "slategray", "slategrey",
-    "snow", "springgreen", "steelblue", "tan", "teal", "thistle", "tomato", "transparent",
-    "turquoise", "violet", "wheat", "white", "whitesmoke", "yellow", "yellowgreen",
+    "aliceblue",
+    "antiquewhite",
+    "aqua",
+    "aquamarine",
+    "azure",
+    "beige",
+    "bisque",
+    "black",
+    "blanchedalmond",
+    "blue",
+    "blueviolet",
+    "brown",
+    "burlywood",
+    "cadetblue",
+    "chartreuse",
+    "chocolate",
+    "coral",
+    "cornflowerblue",
+    "cornsilk",
+    "crimson",
+    "currentcolor",
+    "cyan",
+    "darkblue",
+    "darkcyan",
+    "darkgoldenrod",
+    "darkgray",
+    "darkgreen",
+    "darkgrey",
+    "darkkhaki",
+    "darkmagenta",
+    "darkolivegreen",
+    "darkorange",
+    "darkorchid",
+    "darkred",
+    "darksalmon",
+    "darkseagreen",
+    "darkslateblue",
+    "darkslategray",
+    "darkslategrey",
+    "darkturquoise",
+    "darkviolet",
+    "deeppink",
+    "deepskyblue",
+    "dimgray",
+    "dimgrey",
+    "dodgerblue",
+    "firebrick",
+    "floralwhite",
+    "forestgreen",
+    "fuchsia",
+    "gainsboro",
+    "ghostwhite",
+    "gold",
+    "goldenrod",
+    "gray",
+    "green",
+    "greenyellow",
+    "grey",
+    "honeydew",
+    "hotpink",
+    "indianred",
+    "indigo",
+    "ivory",
+    "khaki",
+    "lavender",
+    "lavenderblush",
+    "lawngreen",
+    "lemonchiffon",
+    "lightblue",
+    "lightcoral",
+    "lightcyan",
+    "lightgoldenrodyellow",
+    "lightgray",
+    "lightgreen",
+    "lightgrey",
+    "lightpink",
+    "lightsalmon",
+    "lightseagreen",
+    "lightskyblue",
+    "lightslategray",
+    "lightslategrey",
+    "lightsteelblue",
+    "lightyellow",
+    "lime",
+    "limegreen",
+    "linen",
+    "magenta",
+    "maroon",
+    "mediumaquamarine",
+    "mediumblue",
+    "mediumorchid",
+    "mediumpurple",
+    "mediumseagreen",
+    "mediumslateblue",
+    "mediumspringgreen",
+    "mediumturquoise",
+    "mediumvioletred",
+    "midnightblue",
+    "mintcream",
+    "mistyrose",
+    "moccasin",
+    "navajowhite",
+    "navy",
+    "none",
+    "oldlace",
+    "olive",
+    "olivedrab",
+    "orange",
+    "orangered",
+    "orchid",
+    "palegoldenrod",
+    "palegreen",
+    "paleturquoise",
+    "palevioletred",
+    "papayawhip",
+    "peachpuff",
+    "peru",
+    "pink",
+    "plum",
+    "powderblue",
+    "purple",
+    "rebeccapurple",
+    "red",
+    "rosybrown",
+    "royalblue",
+    "saddlebrown",
+    "salmon",
+    "sandybrown",
+    "seagreen",
+    "seashell",
+    "sienna",
+    "silver",
+    "skyblue",
+    "slateblue",
+    "slategray",
+    "slategrey",
+    "snow",
+    "springgreen",
+    "steelblue",
+    "tan",
+    "teal",
+    "thistle",
+    "tomato",
+    "transparent",
+    "turquoise",
+    "violet",
+    "wheat",
+    "white",
+    "whitesmoke",
+    "yellow",
+    "yellowgreen",
 ];
 
 fn is_valid_css_number_token(tok: &str, allow_pct: bool, allow_angle: bool) -> bool {
@@ -90,17 +219,24 @@ pub fn is_safe_svg_color(raw: &str) -> bool {
     if SAFE_CSS_NAMED_COLORS.binary_search(&lower.as_str()).is_ok() {
         return true;
     }
-    let (is_hsl, inner) = if let Some(rest) = lower.strip_prefix("rgb(").and_then(|s| s.strip_suffix(')')) {
-        (false, rest)
-    } else if let Some(rest) = lower.strip_prefix("rgba(").and_then(|s| s.strip_suffix(')')) {
-        (false, rest)
-    } else if let Some(rest) = lower.strip_prefix("hsl(").and_then(|s| s.strip_suffix(')')) {
-        (true, rest)
-    } else if let Some(rest) = lower.strip_prefix("hsla(").and_then(|s| s.strip_suffix(')')) {
-        (true, rest)
-    } else {
-        return false;
-    };
+    let (is_hsl, inner) =
+        if let Some(rest) = lower.strip_prefix("rgb(").and_then(|s| s.strip_suffix(')')) {
+            (false, rest)
+        } else if let Some(rest) = lower
+            .strip_prefix("rgba(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            (false, rest)
+        } else if let Some(rest) = lower.strip_prefix("hsl(").and_then(|s| s.strip_suffix(')')) {
+            (true, rest)
+        } else if let Some(rest) = lower
+            .strip_prefix("hsla(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            (true, rest)
+        } else {
+            return false;
+        };
     // Reject any nested parens, quotes, colons, backslashes, comments, or semicolons.
     if inner.contains('(')
         || inner.contains(')')
@@ -372,22 +508,36 @@ impl AnnotationItem {
     #[must_use]
     pub fn bounds(&self) -> (f64, f64, f64, f64) {
         match self {
-            Self::Arrow { x1, y1, x2, y2, .. } => (x1.min(*x2), y1.min(*y2), x1.max(*x2), y1.max(*y2)),
+            Self::Arrow { x1, y1, x2, y2, .. } => {
+                (x1.min(*x2), y1.min(*y2), x1.max(*x2), y1.max(*y2))
+            }
             Self::CubicBezier { x0, y0, x1, y1, .. } => {
                 (x0.min(*x1), y0.min(*y1), x0.max(*x1), y0.max(*y1))
             }
-            Self::TextLabel { x, y, text, font_size, .. } => {
-                (
-                    *x,
-                    *y - *font_size,
-                    *x + text.chars().count() as f64 * font_size * 0.6,
-                    *y,
-                )
-            }
+            Self::TextLabel {
+                x,
+                y,
+                text,
+                font_size,
+                ..
+            } => (
+                *x,
+                *y - *font_size,
+                *x + text.chars().count() as f64 * font_size * 0.6,
+                *y,
+            ),
             Self::PanelBadge { x, y, size, .. } => (*x, *y, *x + *size, *y + *size),
-            Self::Rect { x, y, width, height, .. } => (*x, *y, *x + *width, *y + *height),
+            Self::Rect {
+                x,
+                y,
+                width,
+                height,
+                ..
+            } => (*x, *y, *x + *width, *y + *height),
             Self::Ellipse { cx, cy, rx, ry, .. } => (*cx - *rx, *cy - *ry, *cx + *rx, *cy + *ry),
-            Self::ScaleBar { x, y, length_px, .. } => (*x, *y - 6.0, *x + *length_px, *y + 18.0),
+            Self::ScaleBar {
+                x, y, length_px, ..
+            } => (*x, *y - 6.0, *x + *length_px, *y + 18.0),
             Self::Stencil { x, y, scale, .. } => (*x, *y, *x + 64.0 * *scale, *y + 64.0 * *scale),
         }
     }
@@ -402,7 +552,15 @@ impl AnnotationItem {
                 *y2 += dy;
             }
             Self::CubicBezier {
-                x0, y0, cx1, cy1, cx2, cy2, x1, y1, ..
+                x0,
+                y0,
+                cx1,
+                cy1,
+                cx2,
+                cy2,
+                x1,
+                y1,
+                ..
             } => {
                 *x0 += dx;
                 *y0 += dy;
@@ -452,8 +610,16 @@ impl SvgCanvas {
     /// Creates a clean white vector annotation canvas.
     #[must_use]
     pub fn new(width: f64, height: f64) -> Self {
-        let w = if width.is_finite() { width.max(64.0) } else { 640.0 };
-        let h = if height.is_finite() { height.max(64.0) } else { 400.0 };
+        let w = if width.is_finite() {
+            width.max(64.0)
+        } else {
+            640.0
+        };
+        let h = if height.is_finite() {
+            height.max(64.0)
+        } else {
+            400.0
+        };
         Self {
             width: w,
             height: h,
@@ -484,13 +650,15 @@ impl SvgCanvas {
             ));
         };
         let Some(open_gt) = svg_xml[svg_start..].find('>') else {
-            return Err(HeyHoError::InvalidFormat("unterminated <svg> open tag".into()));
+            return Err(HeyHoError::InvalidFormat(
+                "unterminated <svg> open tag".into(),
+            ));
         };
         let content_start = svg_start + open_gt + 1;
         let open_tag = &svg_xml[svg_start..content_start];
-        let close_pos = svg_xml
-            .rfind("</svg>")
-            .ok_or_else(|| HeyHoError::InvalidFormat("base SVG missing </svg> closing tag".into()))?;
+        let close_pos = svg_xml.rfind("</svg>").ok_or_else(|| {
+            HeyHoError::InvalidFormat("base SVG missing </svg> closing tag".into())
+        })?;
 
         if close_pos < content_start
             || !svg_xml.is_char_boundary(content_start)
@@ -612,13 +780,19 @@ impl SvgCanvas {
         }
         let anchor = match axis {
             AlignAxis::Left => targets.iter().map(|t| t.1 .0).fold(f64::INFINITY, f64::min),
-            AlignAxis::Right => targets.iter().map(|t| t.1 .2).fold(f64::NEG_INFINITY, f64::max),
+            AlignAxis::Right => targets
+                .iter()
+                .map(|t| t.1 .2)
+                .fold(f64::NEG_INFINITY, f64::max),
             AlignAxis::CenterX => {
                 let sum: f64 = targets.iter().map(|t| (t.1 .0 + t.1 .2) * 0.5).sum();
                 sum / targets.len() as f64
             }
             AlignAxis::Top => targets.iter().map(|t| t.1 .1).fold(f64::INFINITY, f64::min),
-            AlignAxis::Bottom => targets.iter().map(|t| t.1 .3).fold(f64::NEG_INFINITY, f64::max),
+            AlignAxis::Bottom => targets
+                .iter()
+                .map(|t| t.1 .3)
+                .fold(f64::NEG_INFINITY, f64::max),
             AlignAxis::CenterY => {
                 let sum: f64 = targets.iter().map(|t| (t.1 .1 + t.1 .3) * 0.5).sum();
                 sum / targets.len() as f64
@@ -717,7 +891,10 @@ impl SvgCanvas {
                         y1: f("y1", 120.0),
                         color: c("color", "#D55E00")?,
                         stroke_width: f("stroke_width", 2.0),
-                        dashed: it.get("dashed").and_then(JsonValue::as_bool).unwrap_or(false),
+                        dashed: it
+                            .get("dashed")
+                            .and_then(JsonValue::as_bool)
+                            .unwrap_or(false),
                         arrow_end: it
                             .get("arrow_end")
                             .and_then(JsonValue::as_bool)
@@ -1274,7 +1451,10 @@ mod tests {
             "#fff; background: url(https://evil.test)",
             "https://evil.test/a.png",
         ] {
-            assert!(!is_safe_svg_color(bad), "expected unsafe color '{bad}' to fail");
+            assert!(
+                !is_safe_svg_color(bad),
+                "expected unsafe color '{bad}' to fail"
+            );
         }
 
         // JSON specs with hostile background/fill/stroke/color must fail closed with SecurityViolation

@@ -79,7 +79,9 @@ use heyho_engines::calc_notebook::{CalcSheet, Notebook};
 use heyho_engines::charts::{
     chart_from_csv, parse_chart_spec_json, render_chart, render_chart_input_spec, ChartInputSpec,
 };
-use heyho_engines::csl_pdf::{extract_pdf_highlights, highlights_to_markdown, render_csl_bundle_json};
+use heyho_engines::csl_pdf::{
+    extract_pdf_highlights, highlights_to_markdown, render_csl_bundle_json,
+};
 use heyho_engines::dashboard::{KpiCard, KpiTrend, ReactiveDashboard};
 use heyho_engines::data::{query_sqlite_readonly, CsvTable};
 use heyho_engines::etl::{DataTable, EtlPipeline};
@@ -438,7 +440,10 @@ fn cmd_typst(args: &[String]) -> Result<()> {
         let mut m = BTreeMap::new();
         m.insert("format".into(), JsonValue::String("typst".into()));
         m.insert("input".into(), JsonValue::String(input.to_string()));
-        m.insert("detected_input".into(), JsonValue::String(detected_label.into()));
+        m.insert(
+            "detected_input".into(),
+            JsonValue::String(detected_label.into()),
+        );
         m.insert(
             "output".into(),
             match out {
@@ -448,7 +453,10 @@ fn cmd_typst(args: &[String]) -> Result<()> {
         );
         m.insert("standalone".into(), JsonValue::Bool(opts.standalone));
         m.insert("bytes".into(), JsonValue::Number(typst_src.len() as f64));
-        m.insert("lines".into(), JsonValue::Number(typst_src.lines().count() as f64));
+        m.insert(
+            "lines".into(),
+            JsonValue::Number(typst_src.lines().count() as f64),
+        );
         if out.is_none() {
             m.insert("typst".into(), JsonValue::String(typst_src));
         }
@@ -867,7 +875,10 @@ fn run_thesis_build(
             JsonValue::Number(pdf_inspect.type3_bitmap_fonts as f64),
         );
         pm.insert("used_biber".into(), JsonValue::Bool(rep.used_biber));
-        pm.insert("passes_run".into(), JsonValue::Number(rep.passes_run as f64));
+        pm.insert(
+            "passes_run".into(),
+            JsonValue::Number(rep.passes_run as f64),
+        );
         pm.insert(
             "warnings".into(),
             JsonValue::Array(rep.warnings.into_iter().map(JsonValue::String).collect()),
@@ -912,7 +923,12 @@ fn run_thesis_build(
     );
     root.insert(
         "overlaid_figures".into(),
-        JsonValue::Array(overlaid_figures.into_iter().map(JsonValue::String).collect()),
+        JsonValue::Array(
+            overlaid_figures
+                .into_iter()
+                .map(JsonValue::String)
+                .collect(),
+        ),
     );
     root.insert(
         "overlaid_tables".into(),
@@ -1034,13 +1050,29 @@ fn cmd_doctor(args: &[String]) -> Result<()> {
                 for t in items {
                     let name = t.get("tool").and_then(JsonValue::as_str).unwrap_or("");
                     let module = t.get("module").and_then(JsonValue::as_str).unwrap_or("");
-                    let ok = t.get("installed").and_then(JsonValue::as_bool).unwrap_or(false);
-                    let unix_cmd = t.get("linux_macos_cmd").and_then(JsonValue::as_str).unwrap_or("");
-                    let win_cmd = t.get("windows_cmd").and_then(JsonValue::as_str).unwrap_or("");
-                    let fallback = t.get("fallback_when_absent").and_then(JsonValue::as_str).unwrap_or("");
+                    let ok = t
+                        .get("installed")
+                        .and_then(JsonValue::as_bool)
+                        .unwrap_or(false);
+                    let unix_cmd = t
+                        .get("linux_macos_cmd")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("");
+                    let win_cmd = t
+                        .get("windows_cmd")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("");
+                    let fallback = t
+                        .get("fallback_when_absent")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("");
                     println!(
                         "\n  * {name} [{module}] — {}",
-                        if ok { "INSTALLED" } else { "OPTIONAL (not detected)" }
+                        if ok {
+                            "INSTALLED"
+                        } else {
+                            "OPTIONAL (not detected)"
+                        }
                     );
                     println!("    Linux/macOS (user-space): {unix_cmd}");
                     println!("    Windows (user-space):     {win_cmd}");
@@ -1062,11 +1094,18 @@ fn cmd_doctor(args: &[String]) -> Result<()> {
         println!(
             "[CareKit Doctor] hey-ho {} — Status: {}",
             env!("CARGO_PKG_VERSION"),
-            if healthy { "HEALTHY" } else { "ACTION RECOMMENDED" }
+            if healthy {
+                "HEALTHY"
+            } else {
+                "ACTION RECOMMENDED"
+            }
         );
         if let Some(checks) = report.get("checks").and_then(JsonValue::as_array) {
             for c in checks {
-                let status = c.get("status").and_then(JsonValue::as_str).unwrap_or("info");
+                let status = c
+                    .get("status")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("info");
                 let name = c.get("name").and_then(JsonValue::as_str).unwrap_or("");
                 let detail = c.get("detail").and_then(JsonValue::as_str).unwrap_or("");
                 let code = c.get("code").and_then(JsonValue::as_str).unwrap_or("");
@@ -1160,7 +1199,11 @@ pub fn collect_doctor_report(root: &Path, apply_fix: bool) -> JsonValue {
             && fs::read_to_string(&journal_path)
                 .ok()
                 .and_then(|s| parse_json(&s).ok())
-                .and_then(|v| v.get("state").and_then(JsonValue::as_str).map(str::to_string))
+                .and_then(|v| {
+                    v.get("state")
+                        .and_then(JsonValue::as_str)
+                        .map(str::to_string)
+                })
                 .as_deref()
                 == Some("IN_PROGRESS");
 
@@ -1268,13 +1311,7 @@ pub fn collect_doctor_report(root: &Path, apply_fix: bool) -> JsonValue {
                 );
             }
         } else {
-            push_check(
-                "Project Lock",
-                "ok",
-                "no active lock file".into(),
-                "",
-                "",
-            );
+            push_check("Project Lock", "ok", "no active lock file".into(), "", "");
         }
 
         // 4. CipherGate Status
@@ -1347,7 +1384,11 @@ pub fn collect_doctor_report(root: &Path, apply_fix: bool) -> JsonValue {
     tools_map.insert("ollama".into(), JsonValue::Bool(ollama_up));
     push_check(
         "LocalMuse Loopback",
-        if mistral_up || ollama_up { "ok" } else { "info" },
+        if mistral_up || ollama_up {
+            "ok"
+        } else {
+            "info"
+        },
         if mistral_up {
             format!("native Rust mistral.rs OpenAI loopback reachable on {DEFAULT_MISTRALRS_ENDPOINT} (Turbo-Eco q8_0 ready)")
         } else if ollama_up {
@@ -1453,29 +1494,46 @@ pub fn collect_doctor_install_guide() -> JsonValue {
 
     let tools_json: Vec<JsonValue> = entries
         .into_iter()
-        .map(|(tool, module, installed, path, unix_cmd, win_cmd, fallback)| {
-            let mut m = BTreeMap::new();
-            m.insert("tool".into(), JsonValue::String(tool.into()));
-            m.insert("module".into(), JsonValue::String(module.into()));
-            m.insert("installed".into(), JsonValue::Bool(installed));
-            m.insert("location".into(), JsonValue::String(path));
-            m.insert("rootless_no_sudo".into(), JsonValue::Bool(true));
-            m.insert("linux_macos_cmd".into(), JsonValue::String(unix_cmd.into()));
-            m.insert("windows_cmd".into(), JsonValue::String(win_cmd.into()));
-            m.insert("fallback_when_absent".into(), JsonValue::String(fallback.into()));
-            JsonValue::Object(m)
-        })
+        .map(
+            |(tool, module, installed, path, unix_cmd, win_cmd, fallback)| {
+                let mut m = BTreeMap::new();
+                m.insert("tool".into(), JsonValue::String(tool.into()));
+                m.insert("module".into(), JsonValue::String(module.into()));
+                m.insert("installed".into(), JsonValue::Bool(installed));
+                m.insert("location".into(), JsonValue::String(path));
+                m.insert("rootless_no_sudo".into(), JsonValue::Bool(true));
+                m.insert("linux_macos_cmd".into(), JsonValue::String(unix_cmd.into()));
+                m.insert("windows_cmd".into(), JsonValue::String(win_cmd.into()));
+                m.insert(
+                    "fallback_when_absent".into(),
+                    JsonValue::String(fallback.into()),
+                );
+                JsonValue::Object(m)
+            },
+        )
         .collect();
 
     let mut root = BTreeMap::new();
     root.insert("module".into(), JsonValue::String("CareKit".into()));
-    root.insert("version".into(), JsonValue::String(env!("CARGO_PKG_VERSION").into()));
-    root.insert("rootless_policy".into(), JsonValue::String("strict_unprivileged_zero_sudo".into()));
-    root.insert("recommended_quantization".into(), JsonValue::String("q8_0 (Turbo-Eco, <=16 GB RAM)".into()));
+    root.insert(
+        "version".into(),
+        JsonValue::String(env!("CARGO_PKG_VERSION").into()),
+    );
+    root.insert(
+        "rootless_policy".into(),
+        JsonValue::String("strict_unprivileged_zero_sudo".into()),
+    );
+    root.insert(
+        "recommended_quantization".into(),
+        JsonValue::String("q8_0 (Turbo-Eco, <=16 GB RAM)".into()),
+    );
     if let Some(b) = backend {
         root.insert("detected_ai_backend".into(), b.to_json());
     }
-    root.insert("tool_count".into(), JsonValue::Number(tools_json.len() as f64));
+    root.insert(
+        "tool_count".into(),
+        JsonValue::Number(tools_json.len() as f64),
+    );
     root.insert("tools".into(), JsonValue::Array(tools_json));
     JsonValue::Object(root)
 }
@@ -1586,7 +1644,11 @@ fn cmd_phishing_scan(args: &[String]) -> Result<()> {
     } else {
         println!(
             "[ShieldScan Anti-Phishing] {}: files={}, findings={}",
-            if findings.is_empty() { "CLEAN" } else { "BLOCKED" },
+            if findings.is_empty() {
+                "CLEAN"
+            } else {
+                "BLOCKED"
+            },
             files_scanned,
             findings.len()
         );
@@ -1758,7 +1820,8 @@ fn read_passwords_for_gate(args: &[String], need_two: bool) -> Result<(String, O
         let s = flag_value(args, "--new-password")
             .ok_or_else(|| {
                 HeyHoError::InvalidFormat(
-                    "supply new passphrase via --new-password <pw> or --password-stdin (2 lines)".into(),
+                    "supply new passphrase via --new-password <pw> or --password-stdin (2 lines)"
+                        .into(),
                 )
             })?
             .to_string();
@@ -1976,7 +2039,11 @@ fn cmd_wizard(args: &[String]) -> Result<()> {
         )));
     }
 
-    let bin_name = if cfg!(windows) { "hey-ho.exe" } else { "hey-ho" };
+    let bin_name = if cfg!(windows) {
+        "hey-ho.exe"
+    } else {
+        "hey-ho"
+    };
     let target_bin = prefix.join("bin").join(bin_name);
     let manifest_path = if cfg!(windows) {
         prefix.join("install-manifest.json")
@@ -1995,7 +2062,8 @@ fn cmd_wizard(args: &[String]) -> Result<()> {
     println!("  1. Install prefix: {}", prefix.display());
     println!("  2. Target binary:  {}", target_bin.display());
     println!("  3. Manifest file:  {}", manifest_path.display());
-    println!("  4. Optional tools: pdflatex={}, biber={}, python3={}, sqlite3={}",
+    println!(
+        "  4. Optional tools: pdflatex={}, biber={}, python3={}, sqlite3={}",
         find_on_path("pdflatex").is_some(),
         find_on_path("biber").is_some(),
         find_on_path("python3").is_some(),
@@ -2005,7 +2073,11 @@ fn cmd_wizard(args: &[String]) -> Result<()> {
     if dry_run || !assume_yes {
         println!(
             "[CareKit Wizard] {} — zero files modified. Pass `--yes` to install into {}.",
-            if dry_run { "Dry-run complete" } else { "Preview mode" },
+            if dry_run {
+                "Dry-run complete"
+            } else {
+                "Preview mode"
+            },
             prefix.display()
         );
         return Ok(());
@@ -2087,7 +2159,10 @@ fn cmd_mermaid(args: &[String]) -> Result<()> {
 
     let mut root = BTreeMap::new();
     root.insert("module".into(), JsonValue::String("FlowSketch".into()));
-    root.insert("svg_bytes".into(), JsonValue::Number(final_svg.len() as f64));
+    root.insert(
+        "svg_bytes".into(),
+        JsonValue::Number(final_svg.len() as f64),
+    );
     if let Some(aj) = audit_json {
         root.insert("optical_audit".into(), aj);
     }
@@ -2109,7 +2184,10 @@ fn cmd_mermaid(args: &[String]) -> Result<()> {
         atomic_write_bytes(Path::new(pdf_path), &pdf_bytes)?;
         written_outputs.push(pdf_path.to_string());
         root.insert("pdf_path".into(), JsonValue::String(pdf_path.to_string()));
-        root.insert("pdf_bytes".into(), JsonValue::Number(pdf_bytes.len() as f64));
+        root.insert(
+            "pdf_bytes".into(),
+            JsonValue::Number(pdf_bytes.len() as f64),
+        );
         root.insert(
             "pdf_type3_bitmap_fonts".into(),
             JsonValue::Number(rep.type3_bitmap_fonts as f64),
@@ -2124,19 +2202,31 @@ fn cmd_mermaid(args: &[String]) -> Result<()> {
         atomic_write_bytes(Path::new(png_path), &png_bytes)?;
         written_outputs.push(png_path.to_string());
         root.insert("png_path".into(), JsonValue::String(png_path.to_string()));
-        root.insert("png_bytes".into(), JsonValue::Number(png_bytes.len() as f64));
+        root.insert(
+            "png_bytes".into(),
+            JsonValue::Number(png_bytes.len() as f64),
+        );
         root.insert("png_dpi".into(), JsonValue::Number(f64::from(dpi)));
         root.insert("png_width_px".into(), JsonValue::Number(f64::from(pw)));
         root.insert("png_height_px".into(), JsonValue::Number(f64::from(ph)));
     }
     root.insert(
         "outputs".into(),
-        JsonValue::Array(written_outputs.iter().cloned().map(JsonValue::String).collect()),
+        JsonValue::Array(
+            written_outputs
+                .iter()
+                .cloned()
+                .map(JsonValue::String)
+                .collect(),
+        ),
     );
     if as_json {
         println!("{}", JsonValue::Object(root).to_pretty_string());
     } else if written_outputs.len() == 1 && svg_out.is_some() {
-        println!("[FlowSketch] Compiled diagram SVG -> {}", written_outputs[0]);
+        println!(
+            "[FlowSketch] Compiled diagram SVG -> {}",
+            written_outputs[0]
+        );
     } else {
         println!(
             "[FlowSketch] Compiled diagram artifact(s): {}",
@@ -2494,14 +2584,9 @@ fn cmd_vault(args: &[String]) -> Result<()> {
 fn cmd_omml(args: &[String]) -> Result<()> {
     let reverse = args.iter().any(|a| a == "--reverse");
     let display = args.iter().any(|a| a == "--display");
-    let expr = args
-        .iter()
-        .find(|a| !a.starts_with("--"))
-        .ok_or_else(|| {
-            HeyHoError::InvalidFormat(
-                "usage: hey-ho omml <latex_or_xml> [--display|--reverse]".into(),
-            )
-        })?;
+    let expr = args.iter().find(|a| !a.starts_with("--")).ok_or_else(|| {
+        HeyHoError::InvalidFormat("usage: hey-ho omml <latex_or_xml> [--display|--reverse]".into())
+    })?;
     if reverse {
         println!("{}", omml_to_latex(expr));
     } else {
@@ -2563,7 +2648,12 @@ fn cmd_ai_skills(args: &[String]) -> Result<()> {
             .enumerate()
             .filter(|(_, s)| {
                 suite_filter
-                    .map(|sf| s.suite.eq_ignore_ascii_case(sf) || s.category.to_ascii_lowercase().contains(&sf.to_ascii_lowercase()))
+                    .map(|sf| {
+                        s.suite.eq_ignore_ascii_case(sf)
+                            || s.category
+                                .to_ascii_lowercase()
+                                .contains(&sf.to_ascii_lowercase())
+                    })
                     .unwrap_or(true)
             })
             .collect();
@@ -2571,9 +2661,18 @@ fn cmd_ai_skills(args: &[String]) -> Result<()> {
             let mut root = BTreeMap::new();
             root.insert("module".into(), JsonValue::String("LocalMuse".into()));
             root.insert("count".into(), JsonValue::Number(filtered.len() as f64));
-            root.insert("total_builtin".into(), JsonValue::Number(OFFLINE_AI_SKILLS.len() as f64));
-            root.insert("suite_count".into(), JsonValue::Number(AI_SKILL_SUITES.len() as f64));
-            root.insert("turbo_eco_quantization".into(), JsonValue::String("q8_0".into()));
+            root.insert(
+                "total_builtin".into(),
+                JsonValue::Number(OFFLINE_AI_SKILLS.len() as f64),
+            );
+            root.insert(
+                "suite_count".into(),
+                JsonValue::Number(AI_SKILL_SUITES.len() as f64),
+            );
+            root.insert(
+                "turbo_eco_quantization".into(),
+                JsonValue::String("q8_0".into()),
+            );
             root.insert(
                 "suites".into(),
                 JsonValue::Array(
@@ -2583,7 +2682,10 @@ fn cmd_ai_skills(args: &[String]) -> Result<()> {
                             let mut sm = BTreeMap::new();
                             sm.insert("code".into(), JsonValue::String(su.code.into()));
                             sm.insert("title".into(), JsonValue::String(su.title.into()));
-                            sm.insert("skill_count".into(), JsonValue::Number(su.skill_count as f64));
+                            sm.insert(
+                                "skill_count".into(),
+                                JsonValue::Number(su.skill_count as f64),
+                            );
                             JsonValue::Object(sm)
                         })
                         .collect(),
@@ -2601,7 +2703,14 @@ fn cmd_ai_skills(args: &[String]) -> Result<()> {
                 AI_SKILL_SUITES.len()
             );
             for (idx, s) in filtered {
-                println!("  #{:02} {:34} [{} · {}] {}", idx + 1, s.id, s.suite, s.category, s.name);
+                println!(
+                    "  #{:02} {:34} [{} · {}] {}",
+                    idx + 1,
+                    s.id,
+                    s.suite,
+                    s.category,
+                    s.name
+                );
             }
         }
         return Ok(());
@@ -2654,13 +2763,25 @@ fn cmd_ai_skills(args: &[String]) -> Result<()> {
             _ => BTreeMap::new(),
         };
         obj.insert("module".into(), JsonValue::String("LocalMuse".into()));
-        obj.insert("max_prompt_tokens".into(), JsonValue::Number(MAX_AUTO_ROUTE_PROMPT_TOKENS as f64));
+        obj.insert(
+            "max_prompt_tokens".into(),
+            JsonValue::Number(MAX_AUTO_ROUTE_PROMPT_TOKENS as f64),
+        );
         obj.insert("backend".into(), detected.to_json());
         let mut rm = BTreeMap::new();
         rm.insert("model".into(), JsonValue::String(ram.model));
-        rm.insert("estimated_ram_gb".into(), JsonValue::Number((ram.estimated_ram_gb * 100.0).round() / 100.0));
-        rm.insert("fits_default_16gb".into(), JsonValue::Bool(ram.fits_default_16gb));
-        rm.insert("turbo_eco_quantization".into(), JsonValue::String("q8_0".into()));
+        rm.insert(
+            "estimated_ram_gb".into(),
+            JsonValue::Number((ram.estimated_ram_gb * 100.0).round() / 100.0),
+        );
+        rm.insert(
+            "fits_default_16gb".into(),
+            JsonValue::Bool(ram.fits_default_16gb),
+        );
+        rm.insert(
+            "turbo_eco_quantization".into(),
+            JsonValue::String("q8_0".into()),
+        );
         obj.insert("ram_estimate".into(), JsonValue::Object(rm));
         println!("{}", JsonValue::Object(obj).to_pretty_string());
         return Ok(());
@@ -2681,9 +2802,7 @@ fn cmd_ai_skills(args: &[String]) -> Result<()> {
     } else {
         let sid = args[0].as_str();
         let f = args.get(1).ok_or_else(|| {
-            HeyHoError::InvalidFormat(
-                "usage: hey-ho ai-skills <list|auto|run> ...".into(),
-            )
+            HeyHoError::InvalidFormat("usage: hey-ho ai-skills <list|auto|run> ...".into())
         })?;
         (sid, f.as_str())
     };
@@ -2724,7 +2843,10 @@ fn cmd_smartart(args: &[String]) -> Result<()> {
         if as_json {
             let mut m = BTreeMap::new();
             m.insert("module".into(), JsonValue::String("FlowSketch".into()));
-            m.insert("layout_count".into(), JsonValue::Number(layouts.len() as f64));
+            m.insert(
+                "layout_count".into(),
+                JsonValue::Number(layouts.len() as f64),
+            );
             m.insert("layouts".into(), JsonValue::Array(layouts));
             m.insert("palettes".into(), JsonValue::Array(palettes));
             println!("{}", JsonValue::Object(m).to_pretty_string());
@@ -2780,7 +2902,10 @@ fn cmd_smartart(args: &[String]) -> Result<()> {
     if let Some(svg_path) = out_path {
         atomic_write(Path::new(svg_path), &final_svg)?;
         written_outputs.push(svg_path.to_string());
-        obj.insert("output_path".into(), JsonValue::String(svg_path.to_string()));
+        obj.insert(
+            "output_path".into(),
+            JsonValue::String(svg_path.to_string()),
+        );
         obj.insert("svg_path".into(), JsonValue::String(svg_path.to_string()));
     }
     if let Some(pdf_path) = pdf_out {
@@ -2795,7 +2920,10 @@ fn cmd_smartart(args: &[String]) -> Result<()> {
         atomic_write_bytes(Path::new(pdf_path), &pdf_bytes)?;
         written_outputs.push(pdf_path.to_string());
         obj.insert("pdf_path".into(), JsonValue::String(pdf_path.to_string()));
-        obj.insert("pdf_bytes".into(), JsonValue::Number(pdf_bytes.len() as f64));
+        obj.insert(
+            "pdf_bytes".into(),
+            JsonValue::Number(pdf_bytes.len() as f64),
+        );
         obj.insert(
             "pdf_type3_bitmap_fonts".into(),
             JsonValue::Number(rep.type3_bitmap_fonts as f64),
@@ -2810,14 +2938,23 @@ fn cmd_smartart(args: &[String]) -> Result<()> {
         atomic_write_bytes(Path::new(png_path), &png_bytes)?;
         written_outputs.push(png_path.to_string());
         obj.insert("png_path".into(), JsonValue::String(png_path.to_string()));
-        obj.insert("png_bytes".into(), JsonValue::Number(png_bytes.len() as f64));
+        obj.insert(
+            "png_bytes".into(),
+            JsonValue::Number(png_bytes.len() as f64),
+        );
         obj.insert("png_dpi".into(), JsonValue::Number(f64::from(dpi)));
         obj.insert("png_width_px".into(), JsonValue::Number(f64::from(pw)));
         obj.insert("png_height_px".into(), JsonValue::Number(f64::from(ph)));
     }
     obj.insert(
         "outputs".into(),
-        JsonValue::Array(written_outputs.iter().cloned().map(JsonValue::String).collect()),
+        JsonValue::Array(
+            written_outputs
+                .iter()
+                .cloned()
+                .map(JsonValue::String)
+                .collect(),
+        ),
     );
     if let Some(aj) = audit_json {
         obj.insert("optical_audit".into(), aj);
@@ -2942,7 +3079,9 @@ fn cmd_pdf(args: &[String]) -> Result<()> {
     match sub {
         "native" => {
             let input = args.get(1).ok_or_else(|| {
-                HeyHoError::InvalidFormat("usage: hey-ho pdf native <in.md> -o <out.pdf> [--title TITLE]".into())
+                HeyHoError::InvalidFormat(
+                    "usage: hey-ho pdf native <in.md> -o <out.pdf> [--title TITLE]".into(),
+                )
             })?;
             let out = flag_value(args, "-o")
                 .or_else(|| flag_value(args, "--output"))
@@ -2955,7 +3094,10 @@ fn cmd_pdf(args: &[String]) -> Result<()> {
             let title = flag_value(args, "--title").unwrap_or(default_title);
             let bytes = markdown_to_native_pdf_bytes(&md, title)?;
             atomic_write_bytes(Path::new(out), &bytes)?;
-            println!("[PageLens Zero-TeX PDF] Wrote native PDF 1.4 -> {out} ({} bytes)", bytes.len());
+            println!(
+                "[PageLens Zero-TeX PDF] Wrote native PDF 1.4 -> {out} ({} bytes)",
+                bytes.len()
+            );
             Ok(())
         }
         "info" => {
@@ -2982,7 +3124,10 @@ fn cmd_pdf(args: &[String]) -> Result<()> {
             );
             m.insert("bytes".into(), JsonValue::Number(bytes.len() as f64));
             m.insert("metadata".into(), pdf_metadata_to_json(&meta));
-            m.insert("annotations_count".into(), JsonValue::Number(annots.len() as f64));
+            m.insert(
+                "annotations_count".into(),
+                JsonValue::Number(annots.len() as f64),
+            );
             m.insert(
                 "pages".into(),
                 JsonValue::Array(
@@ -2990,11 +3135,23 @@ fn cmd_pdf(args: &[String]) -> Result<()> {
                         .iter()
                         .map(|p| {
                             let mut pm = BTreeMap::new();
-                            pm.insert("page_number".into(), JsonValue::Number(p.page_number as f64));
-                            pm.insert("width_pt".into(), JsonValue::Number((p.media_box[2] - p.media_box[0]).abs()));
-                            pm.insert("height_pt".into(), JsonValue::Number((p.media_box[3] - p.media_box[1]).abs()));
+                            pm.insert(
+                                "page_number".into(),
+                                JsonValue::Number(p.page_number as f64),
+                            );
+                            pm.insert(
+                                "width_pt".into(),
+                                JsonValue::Number((p.media_box[2] - p.media_box[0]).abs()),
+                            );
+                            pm.insert(
+                                "height_pt".into(),
+                                JsonValue::Number((p.media_box[3] - p.media_box[1]).abs()),
+                            );
                             pm.insert("rotate".into(), JsonValue::Number(f64::from(p.rotate)));
-                            pm.insert("annotation_count".into(), JsonValue::Number(p.annotation_count as f64));
+                            pm.insert(
+                                "annotation_count".into(),
+                                JsonValue::Number(p.annotation_count as f64),
+                            );
                             JsonValue::Object(pm)
                         })
                         .collect(),
@@ -3014,7 +3171,11 @@ fn cmd_pdf(args: &[String]) -> Result<()> {
         "merge" => {
             let out = flag_value(args, "-o")
                 .or_else(|| flag_value(args, "--output"))
-                .ok_or_else(|| HeyHoError::InvalidFormat("usage: hey-ho pdf merge <a.pdf> <b.pdf> [...] -o <out.pdf>".into()))?;
+                .ok_or_else(|| {
+                    HeyHoError::InvalidFormat(
+                        "usage: hey-ho pdf merge <a.pdf> <b.pdf> [...] -o <out.pdf>".into(),
+                    )
+                })?;
             let mut input_paths = Vec::new();
             let mut i = 1usize;
             while i < args.len() {
@@ -3028,7 +3189,9 @@ fn cmd_pdf(args: &[String]) -> Result<()> {
                 i += 1;
             }
             if input_paths.len() < 2 {
-                return Err(HeyHoError::InvalidFormat("pdf merge requires at least 2 input PDFs".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "pdf merge requires at least 2 input PDFs".into(),
+                ));
             }
             let buffers: Vec<Vec<u8>> = input_paths
                 .iter()
@@ -3037,15 +3200,25 @@ fn cmd_pdf(args: &[String]) -> Result<()> {
             let slices: Vec<&[u8]> = buffers.iter().map(Vec::as_slice).collect();
             let merged = merge_pdfs(&slices)?;
             atomic_write_bytes(Path::new(out), &merged)?;
-            println!("[PageLens] Merged {} PDFs -> {out} ({} bytes)", slices.len(), merged.len());
+            println!(
+                "[PageLens] Merged {} PDFs -> {out} ({} bytes)",
+                slices.len(),
+                merged.len()
+            );
             Ok(())
         }
         "split" => {
             let input = args.get(1).ok_or_else(|| {
-                HeyHoError::InvalidFormat("usage: hey-ho pdf split <in.pdf> --pages <1-3,5> -o <out.pdf>".into())
+                HeyHoError::InvalidFormat(
+                    "usage: hey-ho pdf split <in.pdf> --pages <1-3,5> -o <out.pdf>".into(),
+                )
             })?;
             let spec = flag_value(args, "--pages")
-                .or_else(|| args.get(2).filter(|s| !s.starts_with('-')).map(String::as_str))
+                .or_else(|| {
+                    args.get(2)
+                        .filter(|s| !s.starts_with('-'))
+                        .map(String::as_str)
+                })
                 .ok_or_else(|| HeyHoError::InvalidFormat("missing --pages <page_spec>".into()))?;
             let out = flag_value(args, "-o")
                 .or_else(|| flag_value(args, "--output"))
@@ -3053,7 +3226,10 @@ fn cmd_pdf(args: &[String]) -> Result<()> {
             let bytes = fs::read(input)?;
             let split_bytes = split_pdf(&bytes, spec)?;
             atomic_write_bytes(Path::new(out), &split_bytes)?;
-            println!("[PageLens] Split pages '{spec}' -> {out} ({} bytes)", split_bytes.len());
+            println!(
+                "[PageLens] Split pages '{spec}' -> {out} ({} bytes)",
+                split_bytes.len()
+            );
             Ok(())
         }
         "rotate" => {
@@ -3090,7 +3266,10 @@ fn cmd_pdf(args: &[String]) -> Result<()> {
                 .collect();
             let rotated = reorder_delete_rotate_pages(&bytes, &ops)?;
             atomic_write_bytes(Path::new(out), &rotated)?;
-            println!("[PageLens] Rotated {} page(s) by {degrees} deg -> {out}", selected.len());
+            println!(
+                "[PageLens] Rotated {} page(s) by {degrees} deg -> {out}",
+                selected.len()
+            );
             Ok(())
         }
         "annotate" => {
@@ -3142,7 +3321,10 @@ fn cmd_pdf(args: &[String]) -> Result<()> {
             let bytes = fs::read(input)?;
             let out_bytes = stamp_pdf(&bytes, &opts)?;
             atomic_write_bytes(Path::new(out), &out_bytes)?;
-            println!("[PageLens] Stamped PDF -> {out} ({} bytes)", out_bytes.len());
+            println!(
+                "[PageLens] Stamped PDF -> {out} ({} bytes)",
+                out_bytes.len()
+            );
             Ok(())
         }
         "metadata" => {
@@ -3183,11 +3365,15 @@ fn cmd_pdf(args: &[String]) -> Result<()> {
             let bytes = fs::read(input)?;
             let scrubbed = scrub_pdf_metadata(&bytes)?;
             atomic_write_bytes(Path::new(out), &scrubbed)?;
-            println!("[PageLens] Scrubbed PDF metadata -> {out} ({} bytes)", scrubbed.len());
+            println!(
+                "[PageLens] Scrubbed PDF metadata -> {out} ({} bytes)",
+                scrubbed.len()
+            );
             Ok(())
         }
         _ => Err(HeyHoError::InvalidFormat(
-            "usage: hey-ho pdf <info|merge|split|rotate|annotate|stamp|metadata|scrub|native> ...".into(),
+            "usage: hey-ho pdf <info|merge|split|rotate|annotate|stamp|metadata|scrub|native> ..."
+                .into(),
         )),
     }
 }
@@ -3202,7 +3388,9 @@ fn cmd_templates(args: &[String]) -> Result<()> {
                 let cat = TemplateCategory::all()
                     .into_iter()
                     .find(|c| c.label().to_ascii_lowercase().contains(&needle))
-                    .ok_or_else(|| HeyHoError::InvalidFormat(format!("unknown template category '{cat_str}'")))?;
+                    .ok_or_else(|| {
+                        HeyHoError::InvalidFormat(format!("unknown template category '{cat_str}'"))
+                    })?;
                 let items = list_templates_by_category(cat);
                 if as_json {
                     println!(
@@ -3220,7 +3408,10 @@ fn cmd_templates(args: &[String]) -> Result<()> {
                 println!("{}", templates_catalog_json().to_pretty_string());
             } else {
                 let all = list_templates();
-                println!("[FormCast] {} Built-In Commercially-Safe Templates:", all.len());
+                println!(
+                    "[FormCast] {} Built-In Commercially-Safe Templates:",
+                    all.len()
+                );
                 for t in all {
                     println!("  {:30} [{}] {}", t.id, t.category.label(), t.name);
                 }
@@ -3231,8 +3422,9 @@ fn cmd_templates(args: &[String]) -> Result<()> {
             let id = args.get(1).ok_or_else(|| {
                 HeyHoError::InvalidFormat("usage: hey-ho templates render <template_id> [-o <out>] [--var key=val] [--json]".into())
             })?;
-            let tpl = get_template(id)
-                .ok_or_else(|| HeyHoError::NotFound(format!("FormCast template '{id}' not found")))?;
+            let tpl = get_template(id).ok_or_else(|| {
+                HeyHoError::NotFound(format!("FormCast template '{id}' not found"))
+            })?;
             let mut vars = BTreeMap::new();
             for pair in args.windows(2) {
                 if pair[0] == "--var" {
@@ -3272,7 +3464,9 @@ fn cmd_templates(args: &[String]) -> Result<()> {
             } else if let Some(t) = get_template(tpl_arg) {
                 t.content.to_string()
             } else {
-                return Err(HeyHoError::NotFound(format!("template file or id '{tpl_arg}' not found")));
+                return Err(HeyHoError::NotFound(format!(
+                    "template file or id '{tpl_arg}' not found"
+                )));
             };
             let data_text = fs::read_to_string(data_path)?;
             let output_format = match flag_value(args, "--fmt").unwrap_or("md") {
@@ -3292,7 +3486,10 @@ fn cmd_templates(args: &[String]) -> Result<()> {
             let rep = run_mail_merge(&tpl_text, &data_text, &opts)?;
             fs::create_dir_all(out_dir)?;
             for rec in &rep.outputs {
-                atomic_write_bytes(&Path::new(out_dir).join(&rec.suggested_filename), &rec.rendered_bytes)?;
+                atomic_write_bytes(
+                    &Path::new(out_dir).join(&rec.suggested_filename),
+                    &rec.rendered_bytes,
+                )?;
             }
             if as_json {
                 println!("{}", rep.to_json().to_pretty_string());
@@ -3427,12 +3624,27 @@ fn cmd_collab(args: &[String]) -> Result<()> {
             let sess = LanPairingSession::initiate(peer, ip, ttl)?;
             let mut m = BTreeMap::new();
             m.insert("module".into(), JsonValue::String("OmniSync".into()));
-            m.insert("session_id".into(), JsonValue::String(sess.session_id().into()));
-            m.insert("host_peer_id".into(), JsonValue::String(sess.host_peer_id().into()));
-            m.insert("host_ip".into(), JsonValue::String(sess.host_ip().to_string()));
+            m.insert(
+                "session_id".into(),
+                JsonValue::String(sess.session_id().into()),
+            );
+            m.insert(
+                "host_peer_id".into(),
+                JsonValue::String(sess.host_peer_id().into()),
+            );
+            m.insert(
+                "host_ip".into(),
+                JsonValue::String(sess.host_ip().to_string()),
+            );
             m.insert("pin".into(), JsonValue::String(sess.pin().into()));
-            m.insert("challenge_nonce_hex".into(), JsonValue::String(sess.challenge_nonce_hex().into()));
-            m.insert("expires_epoch".into(), JsonValue::Number(sess.expires_epoch() as f64));
+            m.insert(
+                "challenge_nonce_hex".into(),
+                JsonValue::String(sess.challenge_nonce_hex().into()),
+            );
+            m.insert(
+                "expires_epoch".into(),
+                JsonValue::Number(sess.expires_epoch() as f64),
+            );
             if as_json {
                 println!("{}", JsonValue::Object(m).to_pretty_string());
             } else {
@@ -3455,12 +3667,15 @@ fn cmd_collab(args: &[String]) -> Result<()> {
 fn cmd_slides(args: &[String]) -> Result<()> {
     let input = args.first().ok_or_else(|| {
         HeyHoError::InvalidFormat(
-            "usage: hey-ho slides <in.md> [--fmt pptx|beamer|html|pacing] [-o <out>] [--json]".into(),
+            "usage: hey-ho slides <in.md> [--fmt pptx|beamer|html|pacing] [-o <out>] [--json]"
+                .into(),
         )
     })?;
     let src = fs::read_to_string(input)?;
     let deck = parse_slide_deck(&src);
-    let fmt = flag_value(args, "--fmt").unwrap_or("pacing").to_ascii_lowercase();
+    let fmt = flag_value(args, "--fmt")
+        .unwrap_or("pacing")
+        .to_ascii_lowercase();
     match fmt.as_str() {
         "pptx" => {
             let out = flag_value(args, "-o")
@@ -3468,7 +3683,10 @@ fn cmd_slides(args: &[String]) -> Result<()> {
                 .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <out.pptx>".into()))?;
             let bytes = export_slides_pptx(&deck)?;
             write_verified_archive_file(Path::new(out), &bytes)?;
-            println!("[SlideCraft] Exported {} slide(s) -> {out}", deck.slides.len());
+            println!(
+                "[SlideCraft] Exported {} slide(s) -> {out}",
+                deck.slides.len()
+            );
         }
         "beamer" | "tex" => {
             let tex = export_beamer_tex(&deck);
@@ -3504,7 +3722,9 @@ fn cmd_screenplay(args: &[String]) -> Result<()> {
     })?;
     let src = fs::read_to_string(input)?;
     let script = parse_fountain(&src);
-    let fmt = flag_value(args, "--fmt").unwrap_or("html").to_ascii_lowercase();
+    let fmt = flag_value(args, "--fmt")
+        .unwrap_or("html")
+        .to_ascii_lowercase();
     match fmt.as_str() {
         "docx" => {
             let out = flag_value(args, "-o")
@@ -3618,7 +3838,9 @@ fn cmd_stats(args: &[String]) -> Result<()> {
         }
         "ttest" => {
             if args.len() < 3 {
-                return Err(HeyHoError::InvalidFormat("usage: hey-ho stats ttest <x1,x2,...> <y1,y2,...>".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "usage: hey-ho stats ttest <x1,x2,...> <y1,y2,...>".into(),
+                ));
             }
             let x = parse_csv_f64_list(&args[1])?;
             let y = parse_csv_f64_list(&args[2])?;
@@ -3634,7 +3856,9 @@ fn cmd_stats(args: &[String]) -> Result<()> {
         }
         "mann-whitney" => {
             if args.len() < 3 {
-                return Err(HeyHoError::InvalidFormat("usage: hey-ho stats mann-whitney <x1,x2,...> <y1,y2,...>".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "usage: hey-ho stats mann-whitney <x1,x2,...> <y1,y2,...>".into(),
+                ));
             }
             let x = parse_csv_f64_list(&args[1])?;
             let y = parse_csv_f64_list(&args[2])?;
@@ -3649,12 +3873,22 @@ fn cmd_stats(args: &[String]) -> Result<()> {
         }
         "fisher" => {
             if args.len() < 5 {
-                return Err(HeyHoError::InvalidFormat("usage: hey-ho stats fisher <a> <b> <c> <d>".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "usage: hey-ho stats fisher <a> <b> <c> <d>".into(),
+                ));
             }
-            let a: u64 = args[1].parse().map_err(|_| HeyHoError::InvalidFormat("invalid a".into()))?;
-            let b: u64 = args[2].parse().map_err(|_| HeyHoError::InvalidFormat("invalid b".into()))?;
-            let c: u64 = args[3].parse().map_err(|_| HeyHoError::InvalidFormat("invalid c".into()))?;
-            let d: u64 = args[4].parse().map_err(|_| HeyHoError::InvalidFormat("invalid d".into()))?;
+            let a: u64 = args[1]
+                .parse()
+                .map_err(|_| HeyHoError::InvalidFormat("invalid a".into()))?;
+            let b: u64 = args[2]
+                .parse()
+                .map_err(|_| HeyHoError::InvalidFormat("invalid b".into()))?;
+            let c: u64 = args[3]
+                .parse()
+                .map_err(|_| HeyHoError::InvalidFormat("invalid c".into()))?;
+            let d: u64 = args[4]
+                .parse()
+                .map_err(|_| HeyHoError::InvalidFormat("invalid d".into()))?;
             let r = fisher_exact_2x2(a, b, c, d)?;
             let mut m = BTreeMap::new();
             m.insert("module".into(), JsonValue::String("StatLens".into()));
@@ -3669,10 +3903,16 @@ fn cmd_stats(args: &[String]) -> Result<()> {
         }
         "clopper-pearson" => {
             if args.len() < 3 {
-                return Err(HeyHoError::InvalidFormat("usage: hey-ho stats clopper-pearson <k> <n> [--confidence 0.95]".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "usage: hey-ho stats clopper-pearson <k> <n> [--confidence 0.95]".into(),
+                ));
             }
-            let k: u64 = args[1].parse().map_err(|_| HeyHoError::InvalidFormat("invalid k".into()))?;
-            let n: u64 = args[2].parse().map_err(|_| HeyHoError::InvalidFormat("invalid n".into()))?;
+            let k: u64 = args[1]
+                .parse()
+                .map_err(|_| HeyHoError::InvalidFormat("invalid k".into()))?;
+            let n: u64 = args[2]
+                .parse()
+                .map_err(|_| HeyHoError::InvalidFormat("invalid n".into()))?;
             let conf: f64 = flag_value(args, "--confidence")
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(0.95);
@@ -3702,7 +3942,8 @@ fn cmd_stats(args: &[String]) -> Result<()> {
             Ok(())
         }
         _ => Err(HeyHoError::InvalidFormat(
-            "usage: hey-ho stats <descriptive|ttest|mann-whitney|fisher|clopper-pearson|bh> ...".into(),
+            "usage: hey-ho stats <descriptive|ttest|mann-whitney|fisher|clopper-pearson|bh> ..."
+                .into(),
         )),
     }
 }
@@ -3729,17 +3970,27 @@ fn cmd_etl(args: &[String]) -> Result<()> {
             m.insert("module".into(), JsonValue::String("DataLoom".into()));
             m.insert("rows".into(), JsonValue::Number(table.row_count() as f64));
             m.insert("cols".into(), JsonValue::Number(table.col_count() as f64));
-            m.insert("sha256".into(), JsonValue::String(table.fingerprint_sha256()));
+            m.insert(
+                "sha256".into(),
+                JsonValue::String(table.fingerprint_sha256()),
+            );
             m.insert(
                 "columns".into(),
-                JsonValue::Array(table.column_names().into_iter().map(JsonValue::String).collect()),
+                JsonValue::Array(
+                    table
+                        .column_names()
+                        .into_iter()
+                        .map(JsonValue::String)
+                        .collect(),
+                ),
             );
             println!("{}", JsonValue::Object(m).to_pretty_string());
             Ok(())
         }
         "run" => {
-            let pipe_path = flag_value(args, "--pipeline")
-                .ok_or_else(|| HeyHoError::InvalidFormat("missing --pipeline <pipe.json>".into()))?;
+            let pipe_path = flag_value(args, "--pipeline").ok_or_else(|| {
+                HeyHoError::InvalidFormat("missing --pipeline <pipe.json>".into())
+            })?;
             let pipe = EtlPipeline::from_json(&fs::read_to_string(pipe_path)?)?;
             let rep = pipe.execute(&table)?;
             let out_fmt = flag_value(args, "--fmt").unwrap_or("csv");
@@ -3759,7 +4010,9 @@ fn cmd_etl(args: &[String]) -> Result<()> {
             }
             Ok(())
         }
-        _ => Err(HeyHoError::InvalidFormat("usage: hey-ho etl <inspect|run> <file> ...".into())),
+        _ => Err(HeyHoError::InvalidFormat(
+            "usage: hey-ho etl <inspect|run> <file> ...".into(),
+        )),
     }
 }
 
@@ -3785,7 +4038,10 @@ fn cmd_budget(args: &[String]) -> Result<()> {
     };
     if let Some(out) = flag_value(args, "-o").or_else(|| flag_value(args, "--output")) {
         atomic_write(Path::new(out), &content)?;
-        println!("[GridCalc Budget] Wrote '{}' ({fmt}) -> {out}", export.template_name);
+        println!(
+            "[GridCalc Budget] Wrote '{}' ({fmt}) -> {out}",
+            export.template_name
+        );
     } else {
         println!("{content}");
     }
@@ -3794,7 +4050,9 @@ fn cmd_budget(args: &[String]) -> Result<()> {
 
 fn cmd_graph(args: &[String]) -> Result<()> {
     let dir = args.first().ok_or_else(|| {
-        HeyHoError::InvalidFormat("usage: hey-ho graph <notes_dir> [--svg-out <out.svg>] [--json]".into())
+        HeyHoError::InvalidFormat(
+            "usage: hey-ho graph <notes_dir> [--svg-out <out.svg>] [--json]".into(),
+        )
     })?;
     let graph = KnowledgeGraph::scan_dir(Path::new(dir))?;
     if let Some(svg_out) = flag_value(args, "--svg-out").or_else(|| flag_value(args, "-o")) {
@@ -3805,9 +4063,18 @@ fn cmd_graph(args: &[String]) -> Result<()> {
     let hubs = graph.hub_notes(1);
     let mut m = BTreeMap::new();
     m.insert("module".into(), JsonValue::String("NexusGraph".into()));
-    m.insert("note_count".into(), JsonValue::Number(graph.notes.len() as f64));
-    m.insert("tag_count".into(), JsonValue::Number(graph.tag_index().len() as f64));
-    m.insert("orphan_count".into(), JsonValue::Number(orphans.len() as f64));
+    m.insert(
+        "note_count".into(),
+        JsonValue::Number(graph.notes.len() as f64),
+    );
+    m.insert(
+        "tag_count".into(),
+        JsonValue::Number(graph.tag_index().len() as f64),
+    );
+    m.insert(
+        "orphan_count".into(),
+        JsonValue::Number(orphans.len() as f64),
+    );
     m.insert("hub_count".into(), JsonValue::Number(hubs.len() as f64));
     println!("{}", JsonValue::Object(m).to_pretty_string());
     Ok(())
@@ -3932,9 +4199,18 @@ fn cmd_provenance(args: &[String]) -> Result<()> {
             let mut m = BTreeMap::new();
             m.insert("module".into(), JsonValue::String("ProofSeal".into()));
             m.insert("is_valid".into(), JsonValue::Bool(ver.is_valid));
-            m.insert("checked_receipts".into(), JsonValue::Number(ver.checked_receipts as f64));
-            m.insert("checked_files".into(), JsonValue::Number(ver.checked_files as f64));
-            m.insert("finding_count".into(), JsonValue::Number(ver.findings.len() as f64));
+            m.insert(
+                "checked_receipts".into(),
+                JsonValue::Number(ver.checked_receipts as f64),
+            );
+            m.insert(
+                "checked_files".into(),
+                JsonValue::Number(ver.checked_files as f64),
+            );
+            m.insert(
+                "finding_count".into(),
+                JsonValue::Number(ver.findings.len() as f64),
+            );
             println!("{}", JsonValue::Object(m).to_pretty_string());
             if ver.is_valid {
                 Ok(())
@@ -3987,7 +4263,10 @@ fn cmd_i18n(args: &[String]) -> Result<()> {
     if args.iter().any(|a| a == "--list" || a == "list") {
         let mut m = BTreeMap::new();
         m.insert("module".into(), JsonValue::String("OmniSync".into()));
-        m.insert("default_locale".into(), JsonValue::String(DEFAULT_LOCALE.into()));
+        m.insert(
+            "default_locale".into(),
+            JsonValue::String(DEFAULT_LOCALE.into()),
+        );
         m.insert(
             "english_locales".into(),
             JsonValue::Array(
@@ -4138,7 +4417,14 @@ fn cmd_sql(args: &[String]) -> Result<()> {
         root.insert("format".into(), JsonValue::String(fmt));
         root.insert(
             "headers".into(),
-            JsonValue::Array(table.headers.iter().cloned().map(JsonValue::String).collect()),
+            JsonValue::Array(
+                table
+                    .headers
+                    .iter()
+                    .cloned()
+                    .map(JsonValue::String)
+                    .collect(),
+            ),
         );
         root.insert(
             "row_count".into(),
@@ -4171,12 +4457,8 @@ fn parse_png_phys_dpi(bytes: &[u8]) -> Option<(f64, f64)> {
     }
     let mut pos = 8usize;
     while pos + 12 <= bytes.len() {
-        let len = u32::from_be_bytes([
-            bytes[pos],
-            bytes[pos + 1],
-            bytes[pos + 2],
-            bytes[pos + 3],
-        ]) as usize;
+        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+            as usize;
         let ctype = &bytes[pos + 4..pos + 8];
         let data_start = pos + 8;
         let data_end = data_start.checked_add(len)?;
@@ -4264,8 +4546,14 @@ fn cmd_chart(args: &[String]) -> Result<()> {
             meta.insert("pixel_width".into(), JsonValue::Number(f64::from(w)));
             meta.insert("pixel_height".into(), JsonValue::Number(f64::from(h)));
             if let Some((dx, dy)) = parse_png_phys_dpi(&bytes) {
-                meta.insert("dpi_x".into(), JsonValue::Number((dx * 100.0).round() / 100.0));
-                meta.insert("dpi_y".into(), JsonValue::Number((dy * 100.0).round() / 100.0));
+                meta.insert(
+                    "dpi_x".into(),
+                    JsonValue::Number((dx * 100.0).round() / 100.0),
+                );
+                meta.insert(
+                    "dpi_y".into(),
+                    JsonValue::Number((dy * 100.0).round() / 100.0),
+                );
             }
             meta.insert("passed".into(), JsonValue::Bool(w > 0 && h > 0));
         } else if let Ok(txt) = std::str::from_utf8(&bytes) {
@@ -4364,7 +4652,10 @@ fn cmd_chart(args: &[String]) -> Result<()> {
 
     let mut root = BTreeMap::new();
     root.insert("module".into(), JsonValue::String("VectorPlot".into()));
-    root.insert("svg_bytes".into(), JsonValue::Number(final_svg.len() as f64));
+    root.insert(
+        "svg_bytes".into(),
+        JsonValue::Number(final_svg.len() as f64),
+    );
     if let Some(mj) = medium_json {
         root.insert("medium".into(), mj);
     }
@@ -4391,7 +4682,10 @@ fn cmd_chart(args: &[String]) -> Result<()> {
         atomic_write_bytes(Path::new(pdf_path), &pdf_bytes)?;
         written_outputs.push(pdf_path.to_string());
         root.insert("pdf_path".into(), JsonValue::String(pdf_path.to_string()));
-        root.insert("pdf_bytes".into(), JsonValue::Number(pdf_bytes.len() as f64));
+        root.insert(
+            "pdf_bytes".into(),
+            JsonValue::Number(pdf_bytes.len() as f64),
+        );
         root.insert(
             "pdf_type3_bitmap_fonts".into(),
             JsonValue::Number(rep.type3_bitmap_fonts as f64),
@@ -4407,7 +4701,10 @@ fn cmd_chart(args: &[String]) -> Result<()> {
         atomic_write_bytes(Path::new(png_path), &png_bytes)?;
         written_outputs.push(png_path.to_string());
         root.insert("png_path".into(), JsonValue::String(png_path.to_string()));
-        root.insert("png_bytes".into(), JsonValue::Number(png_bytes.len() as f64));
+        root.insert(
+            "png_bytes".into(),
+            JsonValue::Number(png_bytes.len() as f64),
+        );
         root.insert("png_dpi".into(), JsonValue::Number(f64::from(dpi)));
         root.insert("png_width_px".into(), JsonValue::Number(f64::from(pw)));
         root.insert("png_height_px".into(), JsonValue::Number(f64::from(ph)));
@@ -4415,7 +4712,13 @@ fn cmd_chart(args: &[String]) -> Result<()> {
 
     root.insert(
         "outputs".into(),
-        JsonValue::Array(written_outputs.iter().cloned().map(JsonValue::String).collect()),
+        JsonValue::Array(
+            written_outputs
+                .iter()
+                .cloned()
+                .map(JsonValue::String)
+                .collect(),
+        ),
     );
 
     if as_json {
@@ -4441,21 +4744,30 @@ fn parse_json_table_input(raw: &str) -> Result<PublicationTable> {
     ) {
         let headers: Vec<String> = hdrs
             .iter()
-            .map(|h| h.as_str().map(str::to_string).unwrap_or_else(|| h.to_compact_string()))
+            .map(|h| {
+                h.as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| h.to_compact_string())
+            })
             .collect();
         let parsed_rows: Vec<Vec<String>> = rows
             .iter()
             .filter_map(JsonValue::as_array)
             .map(|r| {
                 r.iter()
-                    .map(|c| c.as_str().map(str::to_string).unwrap_or_else(|| c.to_compact_string()))
+                    .map(|c| {
+                        c.as_str()
+                            .map(str::to_string)
+                            .unwrap_or_else(|| c.to_compact_string())
+                    })
                     .collect()
             })
             .collect();
         return Ok(PublicationTable::new(headers, parsed_rows));
     }
     Err(HeyHoError::InvalidFormat(
-        "JSON table input must be an array of row objects or {\"headers\":[...],\"rows\":[[...]]}".into(),
+        "JSON table input must be an array of row objects or {\"headers\":[...],\"rows\":[[...]]}"
+            .into(),
     ))
 }
 
@@ -4465,7 +4777,9 @@ fn cmd_table(args: &[String]) -> Result<()> {
     let use_threeparttable = args.iter().any(|a| a == "--threeparttable");
     let table_index_opt: Option<usize> = match flag_value(args, "--table-index") {
         Some(raw) => Some(raw.parse::<usize>().map_err(|_| {
-            HeyHoError::InvalidFormat(format!("invalid --table-index '{raw}' (expected non-negative integer)"))
+            HeyHoError::InvalidFormat(format!(
+                "invalid --table-index '{raw}' (expected non-negative integer)"
+            ))
         })?),
         None => None,
     };
@@ -4562,19 +4876,21 @@ fn cmd_table(args: &[String]) -> Result<()> {
         }
     }
 
-    let render_one =
-        |f: &str, table: &PublicationTable, spec: &TableFormatSpec| -> Result<(&'static str, String)> {
-            match f {
-                "tex" | "latex" => Ok(("tex", to_latex_booktabs(table, spec)?)),
-                "csv" => Ok(("csv", table_to_csv(table, spec)?)),
-                "md" | "markdown" => Ok(("md", table_to_markdown(table, spec)?)),
-                "html" | "htm" => Ok(("html", table_to_html(table, spec)?)),
-                "ooxml" | "xml" => Ok(("xml", to_ooxml_table_xml(table, spec)?)),
-                other => Err(HeyHoError::InvalidFormat(format!(
-                    "unsupported table format '{other}' (expected tex|csv|md|html|ooxml|all)"
-                ))),
-            }
-        };
+    let render_one = |f: &str,
+                      table: &PublicationTable,
+                      spec: &TableFormatSpec|
+     -> Result<(&'static str, String)> {
+        match f {
+            "tex" | "latex" => Ok(("tex", to_latex_booktabs(table, spec)?)),
+            "csv" => Ok(("csv", table_to_csv(table, spec)?)),
+            "md" | "markdown" => Ok(("md", table_to_markdown(table, spec)?)),
+            "html" | "htm" => Ok(("html", table_to_html(table, spec)?)),
+            "ooxml" | "xml" => Ok(("xml", to_ooxml_table_xml(table, spec)?)),
+            other => Err(HeyHoError::InvalidFormat(format!(
+                "unsupported table format '{other}' (expected tex|csv|md|html|ooxml|all)"
+            ))),
+        }
+    };
 
     let out_stem = flag_value(args, "--out-stem");
     let out_single = flag_value(args, "--out").or_else(|| flag_value(args, "-o"));
@@ -4618,7 +4934,13 @@ fn cmd_table(args: &[String]) -> Result<()> {
             root.insert("landscape".into(), JsonValue::Bool(spec.landscape));
             root.insert(
                 "outputs".into(),
-                JsonValue::Array(written_files.iter().cloned().map(JsonValue::String).collect()),
+                JsonValue::Array(
+                    written_files
+                        .iter()
+                        .cloned()
+                        .map(JsonValue::String)
+                        .collect(),
+                ),
             );
             let mut formats_obj = BTreeMap::new();
             for (k, v) in rendered_map {
@@ -4722,7 +5044,13 @@ fn cmd_table(args: &[String]) -> Result<()> {
         root.insert("tables".into(), JsonValue::Array(per_table_json));
         root.insert(
             "outputs".into(),
-            JsonValue::Array(written_files.iter().cloned().map(JsonValue::String).collect()),
+            JsonValue::Array(
+                written_files
+                    .iter()
+                    .cloned()
+                    .map(JsonValue::String)
+                    .collect(),
+            ),
         );
         let mut formats_obj = BTreeMap::new();
         for (k, v) in combined_rendered {
@@ -4749,7 +5077,11 @@ fn cmd_diff(args: &[String]) -> Result<()> {
         .enumerate()
         .filter(|(i, a)| {
             !a.starts_with('-')
-                && !(*i > 0 && matches!(args[*i - 1].as_str(), "--format" | "--fmt" | "--out" | "-o" | "--context"))
+                && !(*i > 0
+                    && matches!(
+                        args[*i - 1].as_str(),
+                        "--format" | "--fmt" | "--out" | "-o" | "--context"
+                    ))
         })
         .map(|(_, a)| a.as_str())
         .collect();
@@ -4794,7 +5126,10 @@ fn cmd_diff(args: &[String]) -> Result<()> {
     json_root.insert("right_file".into(), JsonValue::String(right_path.into()));
     json_root.insert("equal".into(), JsonValue::Bool(left_text == right_text));
     json_root.insert("lines_added".into(), JsonValue::Number(lines_added as f64));
-    json_root.insert("lines_deleted".into(), JsonValue::Number(lines_deleted as f64));
+    json_root.insert(
+        "lines_deleted".into(),
+        JsonValue::Number(lines_deleted as f64),
+    );
     json_root.insert("lines_equal".into(), JsonValue::Number(lines_equal as f64));
     json_root.insert("unified_diff".into(), JsonValue::String(unified.clone()));
     json_root.insert("critic_summary".into(), critic.to_json());
@@ -4816,9 +5151,7 @@ fn cmd_diff(args: &[String]) -> Result<()> {
         if as_json_flag || fmt == "json" {
             println!("{json_str}");
         } else {
-            println!(
-                "[ChronoDiff] Diff ({fmt}: +{lines_added}/-{lines_deleted} lines) -> {out}"
-            );
+            println!("[ChronoDiff] Diff ({fmt}: +{lines_added}/-{lines_deleted} lines) -> {out}");
         }
     } else if as_json_flag || fmt == "json" {
         println!("{json_str}");
@@ -4829,11 +5162,15 @@ fn cmd_diff(args: &[String]) -> Result<()> {
 }
 
 fn cmd_narrative(args: &[String]) -> Result<()> {
-    let target = args.first().filter(|a| !a.starts_with('-')).ok_or_else(|| {
-        HeyHoError::InvalidFormat(
-            "usage: hey-ho narrative <project_dir> [--stats|--outline|--pacing] [--json]".into(),
-        )
-    })?;
+    let target = args
+        .first()
+        .filter(|a| !a.starts_with('-'))
+        .ok_or_else(|| {
+            HeyHoError::InvalidFormat(
+                "usage: hey-ho narrative <project_dir> [--stats|--outline|--pacing] [--json]"
+                    .into(),
+            )
+        })?;
     let path = Path::new(target);
     if !path.exists() {
         return Err(HeyHoError::NotFound(format!(
@@ -4896,10 +5233,7 @@ fn cmd_narrative(args: &[String]) -> Result<()> {
                 chapters.push((proj.title.clone(), scriv.combined_markdown));
             }
         }
-        let mut entries: Vec<PathBuf> = fs::read_dir(path)?
-            .flatten()
-            .map(|e| e.path())
-            .collect();
+        let mut entries: Vec<PathBuf> = fs::read_dir(path)?.flatten().map(|e| e.path()).collect();
         entries.sort();
         for p in entries {
             if !p.is_file() {
@@ -4961,7 +5295,10 @@ fn cmd_narrative(args: &[String]) -> Result<()> {
 
     let pulse = analyze_chapters_pulse(&chapters);
     let mut pulse_json = BTreeMap::new();
-    pulse_json.insert("word_count".into(), JsonValue::Number(pulse.word_count as f64));
+    pulse_json.insert(
+        "word_count".into(),
+        JsonValue::Number(pulse.word_count as f64),
+    );
     pulse_json.insert(
         "sentence_count".into(),
         JsonValue::Number(pulse.sentence_count as f64),
@@ -4994,9 +5331,15 @@ fn cmd_narrative(args: &[String]) -> Result<()> {
                 .iter()
                 .map(|pt| {
                     let mut m = BTreeMap::new();
-                    m.insert("chapter_title".into(), JsonValue::String(pt.chapter_title.clone()));
+                    m.insert(
+                        "chapter_title".into(),
+                        JsonValue::String(pt.chapter_title.clone()),
+                    );
                     m.insert("word_count".into(), JsonValue::Number(pt.word_count as f64));
-                    m.insert("sentence_count".into(), JsonValue::Number(pt.sentence_count as f64));
+                    m.insert(
+                        "sentence_count".into(),
+                        JsonValue::Number(pt.sentence_count as f64),
+                    );
                     m.insert(
                         "mean_sentence_length".into(),
                         JsonValue::Number((pt.mean_sentence_length * 100.0).round() / 100.0),
@@ -5036,7 +5379,10 @@ fn cmd_narrative(args: &[String]) -> Result<()> {
         am.insert("tracks".into(), JsonValue::Number(ab.tracks.len() as f64));
         am.insert("acts".into(), JsonValue::Number(ab.acts.len() as f64));
         am.insert("beats".into(), JsonValue::Number(ab.beats.len() as f64));
-        am.insert("continuity_issues".into(), JsonValue::Number(issues.len() as f64));
+        am.insert(
+            "continuity_issues".into(),
+            JsonValue::Number(issues.len() as f64),
+        );
         root.insert("arcboard".into(), JsonValue::Object(am));
     }
     if let Some(ref fp) = fractal_opt {
@@ -5048,7 +5394,10 @@ fn cmd_narrative(args: &[String]) -> Result<()> {
             .sum();
         let mut fm = BTreeMap::new();
         fm.insert("title".into(), JsonValue::String(fp.title.clone()));
-        fm.insert("completed_steps".into(), JsonValue::Number(fp.completed_steps() as f64));
+        fm.insert(
+            "completed_steps".into(),
+            JsonValue::Number(fp.completed_steps() as f64),
+        );
         fm.insert("total_steps".into(), JsonValue::Number(steps.len() as f64));
         fm.insert(
             "character_sheets".into(),
@@ -5062,7 +5411,10 @@ fn cmd_narrative(args: &[String]) -> Result<()> {
             "scenes".into(),
             JsonValue::Number(fp.scene_spreadsheet.len() as f64),
         );
-        fm.insert("total_word_target".into(), JsonValue::Number(target_words as f64));
+        fm.insert(
+            "total_word_target".into(),
+            JsonValue::Number(target_words as f64),
+        );
         fm.insert(
             "steps".into(),
             JsonValue::Array(
@@ -5084,10 +5436,19 @@ fn cmd_narrative(args: &[String]) -> Result<()> {
         let breakdown = scene_status_breakdown(cb);
         let mut cm = BTreeMap::new();
         cm.insert("title".into(), JsonValue::String(cb.title.clone()));
-        cm.insert("chapters".into(), JsonValue::Number(cb.chapters.len() as f64));
+        cm.insert(
+            "chapters".into(),
+            JsonValue::Number(cb.chapters.len() as f64),
+        );
         cm.insert("scenes".into(), JsonValue::Number(cb.scenes.len() as f64));
-        cm.insert("characters".into(), JsonValue::Number(cb.characters.len() as f64));
-        cm.insert("locations".into(), JsonValue::Number(cb.locations.len() as f64));
+        cm.insert(
+            "characters".into(),
+            JsonValue::Number(cb.characters.len() as f64),
+        );
+        cm.insert(
+            "locations".into(),
+            JsonValue::Number(cb.locations.len() as f64),
+        );
         cm.insert("items".into(), JsonValue::Number(cb.items.len() as f64));
         cm.insert(
             "total_word_count".into(),
@@ -5149,9 +5510,12 @@ fn cmd_narrative(args: &[String]) -> Result<()> {
 }
 
 fn cmd_c2pa_probe(args: &[String]) -> Result<()> {
-    let target = args.first().filter(|a| !a.starts_with('-')).ok_or_else(|| {
-        HeyHoError::InvalidFormat("usage: hey-ho c2pa-probe <file> [--json]".into())
-    })?;
+    let target = args
+        .first()
+        .filter(|a| !a.starts_with('-'))
+        .ok_or_else(|| {
+            HeyHoError::InvalidFormat("usage: hey-ho c2pa-probe <file> [--json]".into())
+        })?;
     let as_json = args.iter().any(|a| a == "--json");
     let report = probe_c2pa_file(Path::new(target))?;
 
@@ -5349,12 +5713,18 @@ fn cmd_calc(args: &[String]) -> Result<()> {
         let mut m = BTreeMap::new();
         m.insert("module".into(), JsonValue::String("LabBench".into()));
         m.insert("notebook".into(), JsonValue::String(nb_path.into()));
-        m.insert("cell_count".into(), JsonValue::Number(nb.cells.len() as f64));
+        m.insert(
+            "cell_count".into(),
+            JsonValue::Number(nb.cells.len() as f64),
+        );
         m.insert("markdown".into(), JsonValue::String(nb.to_markdown()));
         if as_json {
             println!("{}", JsonValue::Object(m).to_pretty_string());
         } else {
-            println!("[LabBench] Notebook '{nb_path}': {} cell(s)", nb.cells.len());
+            println!(
+                "[LabBench] Notebook '{nb_path}': {} cell(s)",
+                nb.cells.len()
+            );
         }
         return Ok(());
     }
@@ -5477,7 +5847,10 @@ fn cmd_dashboard(args: &[String]) -> Result<()> {
         let mut m = BTreeMap::new();
         m.insert("module".into(), JsonValue::String("MetricBoard".into()));
         m.insert("title".into(), JsonValue::String(dash.title));
-        m.insert("kpi_count".into(), JsonValue::Number(dash.kpis.len() as f64));
+        m.insert(
+            "kpi_count".into(),
+            JsonValue::Number(dash.kpis.len() as f64),
+        );
         m.insert("html_bytes".into(), JsonValue::Number(html.len() as f64));
         if let Some(out) = out_path {
             m.insert("output_path".into(), JsonValue::String(out.into()));
@@ -5507,43 +5880,333 @@ pub struct ParityModuleEntry {
 
 /// Complete authoritative 37-module bidirectional App <-> CLI parity registry.
 pub const PARITY_MODULES_37: [ParityModuleEntry; 37] = [
-    ParityModuleEntry { index: 1, module: "InkFlow", category: "Core Writing & Publishing", app_routes: &["/", "/api/file", "/api/save", "/api/export"], cli_commands: &["build", "convert", "serve"], formats: ".md, .txt, .html" },
-    ParityModuleEntry { index: 2, module: "Folio Canvas", category: "Core Writing & Publishing", app_routes: &["/api/export/docx", "/api/export/odt", "/api/audit", "/api/omml"], cli_commands: &["build", "convert", "audit", "omml"], formats: ".docx, .odt, .rtf, .doc" },
-    ParityModuleEntry { index: 3, module: "Typeset Studio", category: "Core Writing & Publishing", app_routes: &["/api/thesis", "/api/export/latex"], cli_commands: &["thesis", "typst", "build"], formats: ".tex, .typ, .zip, .docx -> .docx/.pdf/.typ" },
-    ParityModuleEntry { index: 4, module: "QuillBinder", category: "Core Writing & Publishing", app_routes: &["/api/tree", "/api/search"], cli_commands: &["init", "search", "build"], formats: ".heyho, .scriv" },
-    ParityModuleEntry { index: 5, module: "SlideCraft", category: "Core Writing & Publishing", app_routes: &["/api/export/pptx"], cli_commands: &["slides", "build"], formats: ".pptx, Beamer .tex, HTML" },
-    ParityModuleEntry { index: 6, module: "PressForge", category: "Core Writing & Publishing", app_routes: &["/api/export/epub", "/api/spine", "/api/preflight/kdp"], cli_commands: &["epub-audit", "print-cover", "preflight", "pdf", "build"], formats: ".epub, .pdf, cover .svg" },
-    ParityModuleEntry { index: 7, module: "SceneScript", category: "Core Writing & Publishing", app_routes: &["/api/scenescript"], cli_commands: &["screenplay"], formats: ".fountain -> .html/.md/.tex/.docx" },
-    ParityModuleEntry { index: 8, module: "FormCast", category: "Core Writing & Publishing", app_routes: &["/api/templates"], cli_commands: &["templates"], formats: "50 templates + CSV/TSV/JSON Mail Merge" },
-    ParityModuleEntry { index: 9, module: "ArcBoard", category: "Long-Form Narrative & Fiction", app_routes: &["/api/planning/paradoxes"], cli_commands: &["narrative"], formats: ".json, .svg" },
-    ParityModuleEntry { index: 10, module: "FractalPlan", category: "Long-Form Narrative & Fiction", app_routes: &["/api/fractal"], cli_commands: &["narrative"], formats: ".json, .md" },
-    ParityModuleEntry { index: 11, module: "CastBook", category: "Long-Form Narrative & Fiction", app_routes: &["/api/castbook"], cli_commands: &["narrative"], formats: ".yw7" },
-    ParityModuleEntry { index: 12, module: "ProsePulse", category: "Long-Form Narrative & Fiction", app_routes: &["/api/prosepulse"], cli_commands: &["narrative"], formats: ".md, .txt, .json" },
-    ParityModuleEntry { index: 13, module: "GridCalc", category: "Data, Computation & Visuals", app_routes: &["/api/calc", "/api/export/xlsx"], cli_commands: &["calc", "budget", "build"], formats: ".xlsx, .csv, .tsv" },
-    ParityModuleEntry { index: 14, module: "LabBench", category: "Data, Computation & Visuals", app_routes: &["/api/labbench"], cli_commands: &["calc", "stats", "etl", "chart"], formats: ".ipynb (NativeRust + gated Py/R)" },
-    ParityModuleEntry { index: 15, module: "QueryForge", category: "Data, Computation & Visuals", app_routes: &["/api/sql"], cli_commands: &["sql"], formats: ".sqlite (strictly ?mode=ro)" },
-    ParityModuleEntry { index: 16, module: "DataLoom", category: "Data, Computation & Visuals", app_routes: &["/api/dataloom"], cli_commands: &["etl"], formats: ".csv, .tsv, .json" },
-    ParityModuleEntry { index: 17, module: "StatLens", category: "Data, Computation & Visuals", app_routes: &["/api/statlens"], cli_commands: &["stats"], formats: ".csv, .json" },
-    ParityModuleEntry { index: 18, module: "VectorPlot", category: "Data, Computation & Visuals", app_routes: &["/api/chart", "/api/annotate", "/api/vector/scale"], cli_commands: &["chart", "vector-scale", "dpi-check"], formats: ".svg, vector .pdf, 600-DPI .png" },
-    ParityModuleEntry { index: 19, module: "FlowSketch", category: "Data, Computation & Visuals", app_routes: &["/api/smartart", "/api/mermaid"], cli_commands: &["smartart", "mermaid"], formats: ".mmd, .md -> .svg" },
-    ParityModuleEntry { index: 20, module: "TabulaPress", category: "Data, Computation & Visuals", app_routes: &["/api/export/latex"], cli_commands: &["table"], formats: ".tex, .csv, .md, .html, OOXML" },
-    ParityModuleEntry { index: 21, module: "MetricBoard", category: "Data, Computation & Visuals", app_routes: &["/api/metricboard"], cli_commands: &["dashboard"], formats: "zero-CDN standalone .html" },
-    ParityModuleEntry { index: 22, module: "CiteVault", category: "Research, Language & AI", app_routes: &["/api/bib", "/api/bibtex", "/api/csl"], cli_commands: &["bibtex", "csl"], formats: ".bib, .ris, CSL-JSON" },
-    ParityModuleEntry { index: 23, module: "PageLens", category: "Research, Language & AI", app_routes: &["/api/pdf/info"], cli_commands: &["pdf", "csl"], formats: "%PDF-1.4 (0 Type-3 fonts)" },
-    ParityModuleEntry { index: 24, module: "StyleGuard", category: "Research, Language & AI", app_routes: &["/api/lint", "/api/watermark", "/api/c2pa-probe", "/api/typography"], cli_commands: &["lint", "watermark", "humanise", "c2pa-probe", "typography"], formats: "5 English variants (en-GB default) + C2PA v2.5 + 535 symbols" },
-    ParityModuleEntry { index: 25, module: "LocalMuse", category: "Research, Language & AI", app_routes: &["/api/skills", "/api/skills/route", "/api/skills/prompt", "/api/skills/guard", "/api/watermark", "/api/c2pa-probe"], cli_commands: &["ai-skills", "watermark", "humanise", "c2pa-probe"], formats: "68 skills / 11 suites + Zero-LLM" },
-    ParityModuleEntry { index: 26, module: "Atlas Explorer", category: "Ops, Sync & Security", app_routes: &["/api/tree", "/api/file", "/api/save", "/api/mkdir", "/api/rename", "/api/delete"], cli_commands: &["init", "search", "serve"], formats: "jailed local workspaces" },
-    ParityModuleEntry { index: 27, module: "OmniSync", category: "Ops, Sync & Security", app_routes: &["/api/collab/merge", "/api/i18n"], cli_commands: &["collab", "i18n"], formats: ".hhreview, RFC1918 LAN PIN, 10 locales" },
-    ParityModuleEntry { index: 28, module: "ChronoDiff", category: "Ops, Sync & Security", app_routes: &["/api/chronodiff"], cli_commands: &["diff", "collab"], formats: "unified diff, CriticMarkup, local Git" },
-    ParityModuleEntry { index: 29, module: "CipherGate", category: "Ops, Sync & Security", app_routes: &["/api/gate/status", "/api/gate/unlock"], cli_commands: &["gate", "vault"], formats: "HHVAULT2 RFC 8439 ChaCha20-Poly1305 AEAD + 600k PBKDF2/HKDF" },
-    ParityModuleEntry { index: 30, module: "SafeLedger", category: "Ops, Sync & Security", app_routes: &["/api/doctor"], cli_commands: &["backup", "verify-backup", "doctor"], formats: "WAL journal, .heyho.lock, .hhbackup.zip" },
-    ParityModuleEntry { index: 31, module: "ShieldScan", category: "Ops, Sync & Security", app_routes: &["/api/phishing", "/api/privacy"], cli_commands: &["phishing-scan", "privacy"], formats: "anti-phishing + 100% redacted privacy gate" },
-    ParityModuleEntry { index: 32, module: "CareKit", category: "Ops, Sync & Security", app_routes: &["/api/doctor", "/api/doctor/guide"], cli_commands: &["doctor", "wizard", "install-status", "uninstall", "file-assoc", "parity"], formats: "zero-sudo user-space ops & diagnostics" },
-    ParityModuleEntry { index: 33, module: "NexusGraph", category: "hey-ho Exclusives", app_routes: &["/api/nexusgraph"], cli_commands: &["graph"], formats: "[[wikilinks]], #tags, .svg graph" },
-    ParityModuleEntry { index: 34, module: "MemoDeck", category: "hey-ho Exclusives", app_routes: &["/api/memodeck"], cli_commands: &["flashcards"], formats: "SM-2 .tsv, .apkg" },
-    ParityModuleEntry { index: 35, module: "PolyMorph", category: "hey-ho Exclusives", app_routes: &["/api/import", "/api/export"], cli_commands: &["build", "convert"], formats: "19-in -> 10-out universal interchange" },
-    ParityModuleEntry { index: 36, module: "ProofSeal", category: "hey-ho Exclusives", app_routes: &["/api/proofseal"], cli_commands: &["provenance"], formats: "hash-chained SHA-256 build receipts" },
-    ParityModuleEntry { index: 37, module: "TrackBoard", category: "hey-ho Exclusives", app_routes: &["/api/trackboard"], cli_commands: &["kanban"], formats: "Kanban .md/.json + Gantt .svg" },
+    ParityModuleEntry {
+        index: 1,
+        module: "InkFlow",
+        category: "Core Writing & Publishing",
+        app_routes: &["/", "/api/file", "/api/save", "/api/export"],
+        cli_commands: &["build", "convert", "serve"],
+        formats: ".md, .txt, .html",
+    },
+    ParityModuleEntry {
+        index: 2,
+        module: "Folio Canvas",
+        category: "Core Writing & Publishing",
+        app_routes: &[
+            "/api/export/docx",
+            "/api/export/odt",
+            "/api/audit",
+            "/api/omml",
+        ],
+        cli_commands: &["build", "convert", "audit", "omml"],
+        formats: ".docx, .odt, .rtf, .doc",
+    },
+    ParityModuleEntry {
+        index: 3,
+        module: "Typeset Studio",
+        category: "Core Writing & Publishing",
+        app_routes: &["/api/thesis", "/api/export/latex"],
+        cli_commands: &["thesis", "typst", "build"],
+        formats: ".tex, .typ, .zip, .docx -> .docx/.pdf/.typ",
+    },
+    ParityModuleEntry {
+        index: 4,
+        module: "QuillBinder",
+        category: "Core Writing & Publishing",
+        app_routes: &["/api/tree", "/api/search"],
+        cli_commands: &["init", "search", "build"],
+        formats: ".heyho, .scriv",
+    },
+    ParityModuleEntry {
+        index: 5,
+        module: "SlideCraft",
+        category: "Core Writing & Publishing",
+        app_routes: &["/api/export/pptx"],
+        cli_commands: &["slides", "build"],
+        formats: ".pptx, Beamer .tex, HTML",
+    },
+    ParityModuleEntry {
+        index: 6,
+        module: "PressForge",
+        category: "Core Writing & Publishing",
+        app_routes: &["/api/export/epub", "/api/spine", "/api/preflight/kdp"],
+        cli_commands: &["epub-audit", "print-cover", "preflight", "pdf", "build"],
+        formats: ".epub, .pdf, cover .svg",
+    },
+    ParityModuleEntry {
+        index: 7,
+        module: "SceneScript",
+        category: "Core Writing & Publishing",
+        app_routes: &["/api/scenescript"],
+        cli_commands: &["screenplay"],
+        formats: ".fountain -> .html/.md/.tex/.docx",
+    },
+    ParityModuleEntry {
+        index: 8,
+        module: "FormCast",
+        category: "Core Writing & Publishing",
+        app_routes: &["/api/templates"],
+        cli_commands: &["templates"],
+        formats: "50 templates + CSV/TSV/JSON Mail Merge",
+    },
+    ParityModuleEntry {
+        index: 9,
+        module: "ArcBoard",
+        category: "Long-Form Narrative & Fiction",
+        app_routes: &["/api/planning/paradoxes"],
+        cli_commands: &["narrative"],
+        formats: ".json, .svg",
+    },
+    ParityModuleEntry {
+        index: 10,
+        module: "FractalPlan",
+        category: "Long-Form Narrative & Fiction",
+        app_routes: &["/api/fractal"],
+        cli_commands: &["narrative"],
+        formats: ".json, .md",
+    },
+    ParityModuleEntry {
+        index: 11,
+        module: "CastBook",
+        category: "Long-Form Narrative & Fiction",
+        app_routes: &["/api/castbook"],
+        cli_commands: &["narrative"],
+        formats: ".yw7",
+    },
+    ParityModuleEntry {
+        index: 12,
+        module: "ProsePulse",
+        category: "Long-Form Narrative & Fiction",
+        app_routes: &["/api/prosepulse"],
+        cli_commands: &["narrative"],
+        formats: ".md, .txt, .json",
+    },
+    ParityModuleEntry {
+        index: 13,
+        module: "GridCalc",
+        category: "Data, Computation & Visuals",
+        app_routes: &["/api/calc", "/api/export/xlsx"],
+        cli_commands: &["calc", "budget", "build"],
+        formats: ".xlsx, .csv, .tsv",
+    },
+    ParityModuleEntry {
+        index: 14,
+        module: "LabBench",
+        category: "Data, Computation & Visuals",
+        app_routes: &["/api/labbench"],
+        cli_commands: &["calc", "stats", "etl", "chart"],
+        formats: ".ipynb (NativeRust + gated Py/R)",
+    },
+    ParityModuleEntry {
+        index: 15,
+        module: "QueryForge",
+        category: "Data, Computation & Visuals",
+        app_routes: &["/api/sql"],
+        cli_commands: &["sql"],
+        formats: ".sqlite (strictly ?mode=ro)",
+    },
+    ParityModuleEntry {
+        index: 16,
+        module: "DataLoom",
+        category: "Data, Computation & Visuals",
+        app_routes: &["/api/dataloom"],
+        cli_commands: &["etl"],
+        formats: ".csv, .tsv, .json",
+    },
+    ParityModuleEntry {
+        index: 17,
+        module: "StatLens",
+        category: "Data, Computation & Visuals",
+        app_routes: &["/api/statlens"],
+        cli_commands: &["stats"],
+        formats: ".csv, .json",
+    },
+    ParityModuleEntry {
+        index: 18,
+        module: "VectorPlot",
+        category: "Data, Computation & Visuals",
+        app_routes: &["/api/chart", "/api/annotate", "/api/vector/scale"],
+        cli_commands: &["chart", "vector-scale", "dpi-check"],
+        formats: ".svg, vector .pdf, 600-DPI .png",
+    },
+    ParityModuleEntry {
+        index: 19,
+        module: "FlowSketch",
+        category: "Data, Computation & Visuals",
+        app_routes: &["/api/smartart", "/api/mermaid"],
+        cli_commands: &["smartart", "mermaid"],
+        formats: ".mmd, .md -> .svg",
+    },
+    ParityModuleEntry {
+        index: 20,
+        module: "TabulaPress",
+        category: "Data, Computation & Visuals",
+        app_routes: &["/api/export/latex"],
+        cli_commands: &["table"],
+        formats: ".tex, .csv, .md, .html, OOXML",
+    },
+    ParityModuleEntry {
+        index: 21,
+        module: "MetricBoard",
+        category: "Data, Computation & Visuals",
+        app_routes: &["/api/metricboard"],
+        cli_commands: &["dashboard"],
+        formats: "zero-CDN standalone .html",
+    },
+    ParityModuleEntry {
+        index: 22,
+        module: "CiteVault",
+        category: "Research, Language & AI",
+        app_routes: &["/api/bib", "/api/bibtex", "/api/csl"],
+        cli_commands: &["bibtex", "csl"],
+        formats: ".bib, .ris, CSL-JSON",
+    },
+    ParityModuleEntry {
+        index: 23,
+        module: "PageLens",
+        category: "Research, Language & AI",
+        app_routes: &["/api/pdf/info"],
+        cli_commands: &["pdf", "csl"],
+        formats: "%PDF-1.4 (0 Type-3 fonts)",
+    },
+    ParityModuleEntry {
+        index: 24,
+        module: "StyleGuard",
+        category: "Research, Language & AI",
+        app_routes: &[
+            "/api/lint",
+            "/api/watermark",
+            "/api/c2pa-probe",
+            "/api/typography",
+        ],
+        cli_commands: &["lint", "watermark", "humanise", "c2pa-probe", "typography"],
+        formats: "5 English variants (en-GB default) + C2PA v2.5 + 535 symbols",
+    },
+    ParityModuleEntry {
+        index: 25,
+        module: "LocalMuse",
+        category: "Research, Language & AI",
+        app_routes: &[
+            "/api/skills",
+            "/api/skills/route",
+            "/api/skills/prompt",
+            "/api/skills/guard",
+            "/api/watermark",
+            "/api/c2pa-probe",
+        ],
+        cli_commands: &["ai-skills", "watermark", "humanise", "c2pa-probe"],
+        formats: "68 skills / 11 suites + Zero-LLM",
+    },
+    ParityModuleEntry {
+        index: 26,
+        module: "Atlas Explorer",
+        category: "Ops, Sync & Security",
+        app_routes: &[
+            "/api/tree",
+            "/api/file",
+            "/api/save",
+            "/api/mkdir",
+            "/api/rename",
+            "/api/delete",
+        ],
+        cli_commands: &["init", "search", "serve"],
+        formats: "jailed local workspaces",
+    },
+    ParityModuleEntry {
+        index: 27,
+        module: "OmniSync",
+        category: "Ops, Sync & Security",
+        app_routes: &["/api/collab/merge", "/api/i18n"],
+        cli_commands: &["collab", "i18n"],
+        formats: ".hhreview, RFC1918 LAN PIN, 10 locales",
+    },
+    ParityModuleEntry {
+        index: 28,
+        module: "ChronoDiff",
+        category: "Ops, Sync & Security",
+        app_routes: &["/api/chronodiff"],
+        cli_commands: &["diff", "collab"],
+        formats: "unified diff, CriticMarkup, local Git",
+    },
+    ParityModuleEntry {
+        index: 29,
+        module: "CipherGate",
+        category: "Ops, Sync & Security",
+        app_routes: &["/api/gate/status", "/api/gate/unlock"],
+        cli_commands: &["gate", "vault"],
+        formats: "HHVAULT2 RFC 8439 ChaCha20-Poly1305 AEAD + 600k PBKDF2/HKDF",
+    },
+    ParityModuleEntry {
+        index: 30,
+        module: "SafeLedger",
+        category: "Ops, Sync & Security",
+        app_routes: &["/api/doctor"],
+        cli_commands: &["backup", "verify-backup", "doctor"],
+        formats: "WAL journal, .heyho.lock, .hhbackup.zip",
+    },
+    ParityModuleEntry {
+        index: 31,
+        module: "ShieldScan",
+        category: "Ops, Sync & Security",
+        app_routes: &["/api/phishing", "/api/privacy"],
+        cli_commands: &["phishing-scan", "privacy"],
+        formats: "anti-phishing + 100% redacted privacy gate",
+    },
+    ParityModuleEntry {
+        index: 32,
+        module: "CareKit",
+        category: "Ops, Sync & Security",
+        app_routes: &["/api/doctor", "/api/doctor/guide"],
+        cli_commands: &[
+            "doctor",
+            "wizard",
+            "install-status",
+            "uninstall",
+            "file-assoc",
+            "parity",
+        ],
+        formats: "zero-sudo user-space ops & diagnostics",
+    },
+    ParityModuleEntry {
+        index: 33,
+        module: "NexusGraph",
+        category: "hey-ho Exclusives",
+        app_routes: &["/api/nexusgraph"],
+        cli_commands: &["graph"],
+        formats: "[[wikilinks]], #tags, .svg graph",
+    },
+    ParityModuleEntry {
+        index: 34,
+        module: "MemoDeck",
+        category: "hey-ho Exclusives",
+        app_routes: &["/api/memodeck"],
+        cli_commands: &["flashcards"],
+        formats: "SM-2 .tsv, .apkg",
+    },
+    ParityModuleEntry {
+        index: 35,
+        module: "PolyMorph",
+        category: "hey-ho Exclusives",
+        app_routes: &["/api/import", "/api/export"],
+        cli_commands: &["build", "convert"],
+        formats: "19-in -> 10-out universal interchange",
+    },
+    ParityModuleEntry {
+        index: 36,
+        module: "ProofSeal",
+        category: "hey-ho Exclusives",
+        app_routes: &["/api/proofseal"],
+        cli_commands: &["provenance"],
+        formats: "hash-chained SHA-256 build receipts",
+    },
+    ParityModuleEntry {
+        index: 37,
+        module: "TrackBoard",
+        category: "hey-ho Exclusives",
+        app_routes: &["/api/trackboard"],
+        cli_commands: &["kanban"],
+        formats: "Kanban .md/.json + Gantt .svg",
+    },
 ];
 
 /// Builds the canonical JSON payload for `hey-ho parity --json`.
@@ -5582,11 +6245,26 @@ pub fn build_parity_matrix_json() -> JsonValue {
         .collect();
 
     let mut root = BTreeMap::new();
-    root.insert("version".into(), JsonValue::String(env!("CARGO_PKG_VERSION").into()));
-    root.insert("module_count".into(), JsonValue::Number(PARITY_MODULES_37.len() as f64));
-    root.insert("cli_subcommand_count".into(), JsonValue::Number(CLI_SUBCOMMANDS.len() as f64));
-    root.insert("ai_skill_count".into(), JsonValue::Number(OFFLINE_AI_SKILLS.len() as f64));
-    root.insert("default_locale".into(), JsonValue::String(DEFAULT_LOCALE.into()));
+    root.insert(
+        "version".into(),
+        JsonValue::String(env!("CARGO_PKG_VERSION").into()),
+    );
+    root.insert(
+        "module_count".into(),
+        JsonValue::Number(PARITY_MODULES_37.len() as f64),
+    );
+    root.insert(
+        "cli_subcommand_count".into(),
+        JsonValue::Number(CLI_SUBCOMMANDS.len() as f64),
+    );
+    root.insert(
+        "ai_skill_count".into(),
+        JsonValue::Number(OFFLINE_AI_SKILLS.len() as f64),
+    );
+    root.insert(
+        "default_locale".into(),
+        JsonValue::String(DEFAULT_LOCALE.into()),
+    );
     root.insert(
         "english_locales".into(),
         JsonValue::Array(
@@ -5728,7 +6406,11 @@ fn cmd_install_status(args: &[String]) -> Result<()> {
         .unwrap_or_else(default_install_prefix);
     let as_json = args.iter().any(|a| a == "--json");
     let exe = env::current_exe().ok();
-    let bin_name = if cfg!(windows) { "hey-ho.exe" } else { "hey-ho" };
+    let bin_name = if cfg!(windows) {
+        "hey-ho.exe"
+    } else {
+        "hey-ho"
+    };
     let bin_path = prefix.join("bin").join(bin_name);
     let manifest_path = if cfg!(windows) {
         prefix.join("install-manifest.json")
@@ -5828,7 +6510,11 @@ fn uninstall_prefix(
         )));
     }
     let mut actions = Vec::new();
-    let bin_name = if cfg!(windows) { "hey-ho.exe" } else { "hey-ho" };
+    let bin_name = if cfg!(windows) {
+        "hey-ho.exe"
+    } else {
+        "hey-ho"
+    };
     let candidates = [
         prefix.join("bin").join(bin_name),
         prefix.join("bin").join("hey-ho-uninstall"),
@@ -5934,7 +6620,9 @@ fn cmd_uninstall(args: &[String]) -> Result<()> {
 }
 
 fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
-    args.windows(2).find(|w| w[0] == flag).map(|w| w[1].as_str())
+    args.windows(2)
+        .find(|w| w[0] == flag)
+        .map(|w| w[1].as_str())
 }
 
 fn print_usage() {
@@ -6029,11 +6717,7 @@ mod tests {
 
     fn temp_dir(label: &str) -> PathBuf {
         let seq = CLI_TEST_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = env::temp_dir().join(format!(
-            "heyho_cli_{label}_{}_{}",
-            std::process::id(),
-            seq
-        ));
+        let dir = env::temp_dir().join(format!("heyho_cli_{label}_{}_{}", std::process::id(), seq));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -6068,7 +6752,11 @@ mod tests {
         fs::create_dir_all(&share_dir).unwrap();
         fs::create_dir_all(&docs_dir).unwrap();
 
-        let bin_name = if cfg!(windows) { "hey-ho.exe" } else { "hey-ho" };
+        let bin_name = if cfg!(windows) {
+            "hey-ho.exe"
+        } else {
+            "hey-ho"
+        };
         let fake_bin = bin_dir.join(bin_name);
         fs::write(&fake_bin, b"binary").unwrap();
         fs::write(share_dir.join("install-manifest.json"), b"{}").unwrap();
@@ -6085,7 +6773,9 @@ mod tests {
         let preview = uninstall_prefix(&prefix, true, false, std::slice::from_ref(&rc)).unwrap();
         assert!(!preview.is_empty());
         assert!(fake_bin.exists());
-        assert!(fs::read_to_string(&rc).unwrap().contains("hey-ho initialize"));
+        assert!(fs::read_to_string(&rc)
+            .unwrap()
+            .contains("hey-ho initialize"));
 
         let done = uninstall_prefix(&prefix, false, false, std::slice::from_ref(&rc)).unwrap();
         assert!(!done.is_empty());
@@ -6122,12 +6812,18 @@ mod tests {
 
         // Read-only doctor flags unhealthy without mutating
         let rep_before = collect_doctor_report(&dir, false);
-        assert_eq!(rep_before.get("healthy").and_then(JsonValue::as_bool), Some(false));
+        assert_eq!(
+            rep_before.get("healthy").and_then(JsonValue::as_bool),
+            Some(false)
+        );
         assert!(dir.join(LOCK_FILENAME).exists());
 
         // `doctor --fix` rolls back WAL, restores Original Safe Content, sweeps tmp, clears stale lock
         let rep_fixed = collect_doctor_report(&dir, true);
-        assert_eq!(rep_fixed.get("healthy").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(
+            rep_fixed.get("healthy").and_then(JsonValue::as_bool),
+            Some(true)
+        );
         assert_eq!(
             fs::read_to_string(&chapter).unwrap(),
             "Original Safe Content"
@@ -6151,7 +6847,11 @@ mod tests {
     fn phishing_scan_catches_threats_and_passes_clean_workspace() {
         let dir = temp_dir("phish");
         let clean = dir.join("clean.md");
-        fs::write(&clean, "Visit [University](https://www.wits.ac.za) for info.\n").unwrap();
+        fs::write(
+            &clean,
+            "Visit [University](https://www.wits.ac.za) for info.\n",
+        )
+        .unwrap();
         let (scanned_ok, findings_ok) = scan_path_for_phishing(&clean).unwrap();
         assert_eq!(scanned_ok, 1);
         assert!(findings_ok.is_empty());
@@ -6187,7 +6887,14 @@ mod tests {
         let ws_s = ws.display().to_string();
 
         // 1. status (disabled)
-        assert!(run(&["gate".into(), "status".into(), "--root".into(), ws_s.clone(), "--json".into()]).is_ok());
+        assert!(run(&[
+            "gate".into(),
+            "status".into(),
+            "--root".into(),
+            ws_s.clone(),
+            "--json".into()
+        ])
+        .is_ok());
 
         // 2. enable (and assert gate file on disk never stores plaintext password)
         assert!(run(&[
@@ -6206,7 +6913,10 @@ mod tests {
         .is_ok());
         let gate_disk = fs::read_to_string(ws.join(".heyho-gate.json")).unwrap();
         assert!(!gate_disk.contains("Initial-Pass-2026!"));
-        let st_json = ProjectPasswordGate::status(&ws).unwrap().to_json().to_compact_string();
+        let st_json = ProjectPasswordGate::status(&ws)
+            .unwrap()
+            .to_json()
+            .to_compact_string();
         assert!(!st_json.contains("Initial-Pass-2026!"));
 
         // 3. unlock fails on wrong password, succeeds on right password
@@ -6404,8 +7114,8 @@ mod tests {
         // Minimal PNG header for dpi-check
         let png_path = dir.join("tiny.png");
         let tiny_png: [u8; 29] = [
-            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R',
-            0, 0, 0x04, 0xB0, 0, 0, 0x03, 0x20, 8, 2, 0, 0, 0,
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0,
+            0, 0x04, 0xB0, 0, 0, 0x03, 0x20, 8, 2, 0, 0, 0,
         ];
         fs::write(&png_path, tiny_png).unwrap();
         assert!(run(&[
@@ -6432,23 +7142,113 @@ mod tests {
         let pdf_st = dir.join("stamp.pdf");
         let pdf_md = dir.join("meta.pdf");
         let pdf_sc = dir.join("scrub.pdf");
-        assert!(run(&["pdf".into(), "native".into(), md_a.display().to_string(), "-o".into(), pdf_a.display().to_string()]).is_ok());
-        assert!(run(&["pdf".into(), "native".into(), md_b.display().to_string(), "-o".into(), pdf_b.display().to_string()]).is_ok());
-        assert!(run(&["pdf".into(), "info".into(), pdf_a.display().to_string(), "--json".into()]).is_ok());
-        assert!(run(&["pdf".into(), "merge".into(), pdf_a.display().to_string(), pdf_b.display().to_string(), "-o".into(), pdf_m.display().to_string()]).is_ok());
-        assert!(run(&["pdf".into(), "split".into(), pdf_m.display().to_string(), "--pages".into(), "1".into(), "-o".into(), pdf_s.display().to_string()]).is_ok());
-        assert!(run(&["pdf".into(), "rotate".into(), pdf_s.display().to_string(), "--degrees".into(), "90".into(), "-o".into(), pdf_r.display().to_string()]).is_ok());
-        assert!(run(&["pdf".into(), "annotate".into(), pdf_r.display().to_string(), "--page".into(), "1".into(), "--text".into(), "Review note".into(), "-o".into(), pdf_an.display().to_string()]).is_ok());
-        assert!(run(&["pdf".into(), "stamp".into(), pdf_an.display().to_string(), "--watermark".into(), "DRAFT".into(), "--page-numbers".into(), "-o".into(), pdf_st.display().to_string()]).is_ok());
-        assert!(run(&["pdf".into(), "metadata".into(), pdf_st.display().to_string(), "--title".into(), "Edited".into(), "-o".into(), pdf_md.display().to_string()]).is_ok());
-        assert!(run(&["pdf".into(), "scrub".into(), pdf_md.display().to_string(), "-o".into(), pdf_sc.display().to_string()]).is_ok());
+        assert!(run(&[
+            "pdf".into(),
+            "native".into(),
+            md_a.display().to_string(),
+            "-o".into(),
+            pdf_a.display().to_string()
+        ])
+        .is_ok());
+        assert!(run(&[
+            "pdf".into(),
+            "native".into(),
+            md_b.display().to_string(),
+            "-o".into(),
+            pdf_b.display().to_string()
+        ])
+        .is_ok());
+        assert!(run(&[
+            "pdf".into(),
+            "info".into(),
+            pdf_a.display().to_string(),
+            "--json".into()
+        ])
+        .is_ok());
+        assert!(run(&[
+            "pdf".into(),
+            "merge".into(),
+            pdf_a.display().to_string(),
+            pdf_b.display().to_string(),
+            "-o".into(),
+            pdf_m.display().to_string()
+        ])
+        .is_ok());
+        assert!(run(&[
+            "pdf".into(),
+            "split".into(),
+            pdf_m.display().to_string(),
+            "--pages".into(),
+            "1".into(),
+            "-o".into(),
+            pdf_s.display().to_string()
+        ])
+        .is_ok());
+        assert!(run(&[
+            "pdf".into(),
+            "rotate".into(),
+            pdf_s.display().to_string(),
+            "--degrees".into(),
+            "90".into(),
+            "-o".into(),
+            pdf_r.display().to_string()
+        ])
+        .is_ok());
+        assert!(run(&[
+            "pdf".into(),
+            "annotate".into(),
+            pdf_r.display().to_string(),
+            "--page".into(),
+            "1".into(),
+            "--text".into(),
+            "Review note".into(),
+            "-o".into(),
+            pdf_an.display().to_string()
+        ])
+        .is_ok());
+        assert!(run(&[
+            "pdf".into(),
+            "stamp".into(),
+            pdf_an.display().to_string(),
+            "--watermark".into(),
+            "DRAFT".into(),
+            "--page-numbers".into(),
+            "-o".into(),
+            pdf_st.display().to_string()
+        ])
+        .is_ok());
+        assert!(run(&[
+            "pdf".into(),
+            "metadata".into(),
+            pdf_st.display().to_string(),
+            "--title".into(),
+            "Edited".into(),
+            "-o".into(),
+            pdf_md.display().to_string()
+        ])
+        .is_ok());
+        assert!(run(&[
+            "pdf".into(),
+            "scrub".into(),
+            pdf_md.display().to_string(),
+            "-o".into(),
+            pdf_sc.display().to_string()
+        ])
+        .is_ok());
         assert!(pdf_sc.is_file());
 
         // 4. FormCast 50 templates + mail-merge
         assert!(run(&["templates".into(), "list".into(), "--json".into()]).is_ok());
         let first_tpl_id = list_templates()[0].id.to_string();
         let rendered_tpl = dir.join("tpl_out.md");
-        assert!(run(&["templates".into(), "render".into(), first_tpl_id, "-o".into(), rendered_tpl.display().to_string()]).is_ok());
+        assert!(run(&[
+            "templates".into(),
+            "render".into(),
+            first_tpl_id,
+            "-o".into(),
+            rendered_tpl.display().to_string()
+        ])
+        .is_ok());
         let mm_tpl = dir.join("letter.md");
         let mm_csv = dir.join("people.csv");
         let mm_out = dir.join("merged_docs");
@@ -6526,29 +7326,84 @@ mod tests {
         // 7. SlideCraft, SceneScript, PressForge, StatLens, DataLoom, Budgets, NexusGraph, MemoDeck, TrackBoard, ProofSeal
         let deck_md = dir.join("deck.md");
         fs::write(&deck_md, "---\ntitle: Talk\n---\n# Slide 1\n- Point A\n").unwrap();
-        assert!(run(&["slides".into(), deck_md.display().to_string(), "--fmt".into(), "pacing".into()]).is_ok());
+        assert!(run(&[
+            "slides".into(),
+            deck_md.display().to_string(),
+            "--fmt".into(),
+            "pacing".into()
+        ])
+        .is_ok());
         let fout = dir.join("script.fountain");
         fs::write(&fout, "Title: Demo\n\nINT. LAB - DAY\n\nALICE\nReady.\n").unwrap();
-        assert!(run(&["screenplay".into(), fout.display().to_string(), "--fmt".into(), "md".into()]).is_ok());
+        assert!(run(&[
+            "screenplay".into(),
+            fout.display().to_string(),
+            "--fmt".into(),
+            "md".into()
+        ])
+        .is_ok());
         let epub_path = dir.join("book.epub");
-        assert!(run(&["convert".into(), md_a.display().to_string(), "-o".into(), epub_path.display().to_string()]).is_ok());
+        assert!(run(&[
+            "convert".into(),
+            md_a.display().to_string(),
+            "-o".into(),
+            epub_path.display().to_string()
+        ])
+        .is_ok());
         assert!(run(&["epub-audit".into(), epub_path.display().to_string()]).is_ok());
         let cov_svg = dir.join("cover.svg");
-        assert!(run(&["print-cover".into(), "--pages".into(), "240".into(), "--svg-out".into(), cov_svg.display().to_string()]).is_ok());
+        assert!(run(&[
+            "print-cover".into(),
+            "--pages".into(),
+            "240".into(),
+            "--svg-out".into(),
+            cov_svg.display().to_string()
+        ])
+        .is_ok());
         assert!(run(&["stats".into(), "descriptive".into(), "1,2,3,4,5".into()]).is_ok());
-        assert!(run(&["stats".into(), "clopper-pearson".into(), "9".into(), "10".into()]).is_ok());
+        assert!(run(&[
+            "stats".into(),
+            "clopper-pearson".into(),
+            "9".into(),
+            "10".into()
+        ])
+        .is_ok());
         assert!(run(&["etl".into(), "inspect".into(), mm_csv.display().to_string()]).is_ok());
         assert!(run(&["budget".into(), "grant".into(), "--fmt".into(), "md".into()]).is_ok());
         let notes_dir = dir.join("notes");
         fs::create_dir_all(&notes_dir).unwrap();
-        fs::write(notes_dir.join("n1.md"), "# Note One\nLinks to [[n2]] #genomics\n").unwrap();
-        fs::write(notes_dir.join("n2.md"), "# Note Two\nQ: What is F1?\nA: Harmonic mean of precision and recall.\n").unwrap();
+        fs::write(
+            notes_dir.join("n1.md"),
+            "# Note One\nLinks to [[n2]] #genomics\n",
+        )
+        .unwrap();
+        fs::write(
+            notes_dir.join("n2.md"),
+            "# Note Two\nQ: What is F1?\nA: Harmonic mean of precision and recall.\n",
+        )
+        .unwrap();
         assert!(run(&["graph".into(), notes_dir.display().to_string()]).is_ok());
         let tsv_out = dir.join("cards.tsv");
-        assert!(run(&["flashcards".into(), "export-tsv".into(), notes_dir.join("n2.md").display().to_string(), "-o".into(), tsv_out.display().to_string()]).is_ok());
+        assert!(run(&[
+            "flashcards".into(),
+            "export-tsv".into(),
+            notes_dir.join("n2.md").display().to_string(),
+            "-o".into(),
+            tsv_out.display().to_string()
+        ])
+        .is_ok());
         let kb_md = dir.join("board.md");
-        fs::write(&kb_md, "# Thesis Board\n\n## Todo\n- [ ] Write Ch4 [due:2026-12-30]\n").unwrap();
-        assert!(run(&["kanban".into(), "inspect".into(), kb_md.display().to_string()]).is_ok());
+        fs::write(
+            &kb_md,
+            "# Thesis Board\n\n## Todo\n- [ ] Write Ch4 [due:2026-12-30]\n",
+        )
+        .unwrap();
+        assert!(run(&[
+            "kanban".into(),
+            "inspect".into(),
+            kb_md.display().to_string()
+        ])
+        .is_ok());
         let ledger = dir.join("proofseal.json");
         assert!(run(&[
             "provenance".into(),
@@ -6560,7 +7415,12 @@ mod tests {
             pdf_a.display().to_string(),
         ])
         .is_ok());
-        assert!(run(&["provenance".into(), "verify".into(), ledger.display().to_string()]).is_ok());
+        assert!(run(&[
+            "provenance".into(),
+            "verify".into(),
+            ledger.display().to_string()
+        ])
+        .is_ok());
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -6577,13 +7437,28 @@ mod tests {
     fn full_headless_cli_parity_37_modules_and_wave_o_subcommands() {
         // 1. Verify complete 37-module App <-> CLI bidirectional parity matrix & >= 50 subcommands
         assert_eq!(PARITY_MODULES_37.len(), 37);
-        assert!(CLI_SUBCOMMANDS.len() >= 50, "expected >= 50 CLI subcommands");
+        assert!(
+            CLI_SUBCOMMANDS.len() >= 50,
+            "expected >= 50 CLI subcommands"
+        );
         let mut seen_names = std::collections::BTreeSet::new();
         for (i, entry) in PARITY_MODULES_37.iter().enumerate() {
             assert_eq!(entry.index, i + 1);
-            assert!(seen_names.insert(entry.module), "duplicate module {}", entry.module);
-            assert!(!entry.app_routes.is_empty(), "missing app routes for {}", entry.module);
-            assert!(!entry.cli_commands.is_empty(), "missing cli commands for {}", entry.module);
+            assert!(
+                seen_names.insert(entry.module),
+                "duplicate module {}",
+                entry.module
+            );
+            assert!(
+                !entry.app_routes.is_empty(),
+                "missing app routes for {}",
+                entry.module
+            );
+            assert!(
+                !entry.cli_commands.is_empty(),
+                "missing cli commands for {}",
+                entry.module
+            );
             for cmd in entry.cli_commands {
                 assert!(
                     CLI_SUBCOMMANDS.contains(cmd),
@@ -6594,10 +7469,28 @@ mod tests {
             }
         }
         let parity_json = build_parity_matrix_json();
-        assert_eq!(parity_json.get("module_count").and_then(JsonValue::as_u64), Some(37));
-        assert_eq!(parity_json.get("cli_subcommand_count").and_then(JsonValue::as_u64), Some(56));
-        assert_eq!(parity_json.get("ai_skill_count").and_then(JsonValue::as_u64), Some(68));
-        assert_eq!(parity_json.get("default_locale").and_then(JsonValue::as_str), Some("en-GB"));
+        assert_eq!(
+            parity_json.get("module_count").and_then(JsonValue::as_u64),
+            Some(37)
+        );
+        assert_eq!(
+            parity_json
+                .get("cli_subcommand_count")
+                .and_then(JsonValue::as_u64),
+            Some(56)
+        );
+        assert_eq!(
+            parity_json
+                .get("ai_skill_count")
+                .and_then(JsonValue::as_u64),
+            Some(68)
+        );
+        assert_eq!(
+            parity_json
+                .get("default_locale")
+                .and_then(JsonValue::as_str),
+            Some("en-GB")
+        );
         assert!(run(&["parity".into(), "--json".into()]).is_ok());
         assert!(run(&["i18n".into(), "list".into(), "--json".into()]).is_ok());
         assert!(run(&["i18n".into(), "en-ZA".into()]).is_ok());
@@ -6748,7 +7641,12 @@ mod tests {
         png_bytes_c2pa.extend_from_slice(cabx_data);
         png_bytes_c2pa.extend_from_slice(&[0u8; 4]);
         fs::write(&c2pa_png, &png_bytes_c2pa).unwrap();
-        assert!(run(&["c2pa-probe".into(), c2pa_png.display().to_string(), "--json".into()]).is_ok());
+        assert!(run(&[
+            "c2pa-probe".into(),
+            c2pa_png.display().to_string(),
+            "--json".into()
+        ])
+        .is_ok());
         assert!(run(&["c2pa-probe".into(), c2pa_png.display().to_string()]).is_ok());
 
         let cleaned_doc = dir.join("cleaned.md");
@@ -6767,7 +7665,9 @@ mod tests {
             "--json".into(),
         ])
         .is_ok());
-        assert!(!fs::read_to_string(&cleaned_doc).unwrap().contains('\u{200B}'));
+        assert!(!fs::read_to_string(&cleaned_doc)
+            .unwrap()
+            .contains('\u{200B}'));
         assert!(rewritten_doc.is_file());
         assert!(run(&[
             "humanise".into(),
@@ -6779,7 +7679,13 @@ mod tests {
         .is_ok());
 
         // 7. Calc (`GridCalc`) & Dashboard (`MetricBoard`)
-        assert!(run(&["calc".into(), "--expr".into(), "=10+25".into(), "--json".into()]).is_ok());
+        assert!(run(&[
+            "calc".into(),
+            "--expr".into(),
+            "=10+25".into(),
+            "--json".into()
+        ])
+        .is_ok());
         let dash_html = dir.join("dash.html");
         assert!(run(&[
             "dashboard".into(),
@@ -6792,12 +7698,15 @@ mod tests {
             "--json".into(),
         ])
         .is_ok());
-        assert!(fs::read_to_string(&dash_html).unwrap().contains("Thesis Metrics"));
+        assert!(fs::read_to_string(&dash_html)
+            .unwrap()
+            .contains("Thesis Metrics"));
 
         // 8. 3-Source Thesis Compiler: .docx input -> full .docx + split per-chapter .docx (scoped TOC/LOF/LOT) + native PDF (0 Type-3)
         let src_thesis_md = "---\ntitle: Doctoral Dissertation\nauthor: A. Candidate\n---\n\n# Abstract\n\nThesis abstract.\n\n# Chapter 1: Introduction\n\nFigure 1.1: Overview diagram.\n\nIntro prose.\n\n# Chapter 2: Results\n\nTable 2.1: Benchmark results.\n\n| Method | F1 |\n| --- | --- |\n| Ensemble | 0.96 |\n\n# Consolidated References\n\nWright et al. 2023.\n\n# Appendix A: Governance\n\nClearance details.\n";
         let src_docx_path = dir.join("Full_Thesis_Specimen.docx");
-        let src_docx_bytes = markdown_to_docx_bytes(src_thesis_md, &DocxOptions::default()).unwrap();
+        let src_docx_bytes =
+            markdown_to_docx_bytes(src_thesis_md, &DocxOptions::default()).unwrap();
         fs::write(&src_docx_path, &src_docx_bytes).unwrap();
         let docx_out_dir = dir.join("thesis_from_docx_out");
         assert!(run(&[
@@ -6811,9 +7720,12 @@ mod tests {
             "--json".into(),
         ])
         .is_ok());
-        assert!(docx_out_dir.join("Full_Thesis_Specimen_full.docx").is_file());
+        assert!(docx_out_dir
+            .join("Full_Thesis_Specimen_full.docx")
+            .is_file());
         assert!(docx_out_dir.join("Full_Thesis_Specimen.pdf").is_file());
-        let thesis_pdf_chk = inspect_pdf_bytes(&fs::read(docx_out_dir.join("Full_Thesis_Specimen.pdf")).unwrap());
+        let thesis_pdf_chk =
+            inspect_pdf_bytes(&fs::read(docx_out_dir.join("Full_Thesis_Specimen.pdf")).unwrap());
         assert!(thesis_pdf_chk.passed);
         assert_eq!(thesis_pdf_chk.type3_bitmap_fonts, 0);
         let split_dir = docx_out_dir.join("split_docx");
@@ -6832,7 +7744,10 @@ mod tests {
             let zr = ZipReader::from_bytes(&fs::read(split_dir.join(fname)).unwrap()).unwrap();
             let settings = zr.read_text("word/settings.xml").unwrap();
             let doc_xml = zr.read_text("word/document.xml").unwrap();
-            assert!(settings.contains(r#"<w:updateFields w:val="true"/>"#), "{fname}");
+            assert!(
+                settings.contains(r#"<w:updateFields w:val="true"/>"#),
+                "{fname}"
+            );
             assert!(doc_xml.contains(r#"TOC \o &quot;1-3&quot;"#), "{fname}");
             assert!(doc_xml.contains(r#"TOC \f F"#), "{fname}");
             assert!(doc_xml.contains(r#"TOC \f T"#), "{fname}");
@@ -6856,7 +7771,11 @@ mod tests {
         .unwrap();
         let orig_tab = "\\begin{tabular}{lc}\n\\toprule\nName & Val \\\\\n\\midrule\nStaleVal & 0.10 \\\\\n\\bottomrule\n\\end{tabular}\n";
         fs::write(tex_src.join("tables/tab1.tex"), orig_tab).unwrap();
-        fs::write(tex_src.join("figures/fig1.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"50\"/>").unwrap();
+        fs::write(
+            tex_src.join("figures/fig1.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"50\"/>",
+        )
+        .unwrap();
 
         let ov_figs = dir.join("ov_figs");
         let ov_tbls = dir.join("ov_tbls");
@@ -6886,11 +7805,16 @@ mod tests {
         ])
         .is_ok());
         // Verify overlaid fresh table made it into compiled DOCX while source stayed untouched!
-        let ov_zr = ZipReader::from_bytes(&fs::read(ov_out.join("tex_overlay_src_full.docx")).unwrap()).unwrap();
+        let ov_zr =
+            ZipReader::from_bytes(&fs::read(ov_out.join("tex_overlay_src_full.docx")).unwrap())
+                .unwrap();
         let ov_xml = ov_zr.read_text("word/document.xml").unwrap();
         assert!(ov_xml.contains("FreshReproduced"));
         assert!(!ov_xml.contains("StaleVal"));
-        assert_eq!(fs::read_to_string(tex_src.join("tables/tab1.tex")).unwrap(), orig_tab);
+        assert_eq!(
+            fs::read_to_string(tex_src.join("tables/tab1.tex")).unwrap(),
+            orig_tab
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -7103,7 +8027,9 @@ mod tests {
         .is_ok());
         let rep = inspect_pdf_bytes(&fs::read(&chart_pdf).unwrap());
         assert!(rep.valid_pdf_header && rep.type3_bitmap_fonts == 0);
-        assert!(fs::read(&chart_png).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(fs::read(&chart_png)
+            .unwrap()
+            .starts_with(b"\x89PNG\r\n\x1a\n"));
 
         // 2. `hey-ho mermaid` with `--pdf` & `--png --dpi 300`
         let in_mmd = dir.join("flow.mmd");
@@ -7125,8 +8051,13 @@ mod tests {
             "--json".into(),
         ])
         .is_ok());
-        assert_eq!(inspect_pdf_bytes(&fs::read(&mmd_pdf).unwrap()).type3_bitmap_fonts, 0);
-        assert!(fs::read(&mmd_png).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert_eq!(
+            inspect_pdf_bytes(&fs::read(&mmd_pdf).unwrap()).type3_bitmap_fonts,
+            0
+        );
+        assert!(fs::read(&mmd_png)
+            .unwrap()
+            .starts_with(b"\x89PNG\r\n\x1a\n"));
 
         // 3. `hey-ho smartart` with `--pdf` & `--png --dpi 300`
         let in_sa = dir.join("sa.md");
@@ -7146,7 +8077,10 @@ mod tests {
             "--json".into(),
         ])
         .is_ok());
-        assert_eq!(inspect_pdf_bytes(&fs::read(&sa_pdf).unwrap()).type3_bitmap_fonts, 0);
+        assert_eq!(
+            inspect_pdf_bytes(&fs::read(&sa_pdf).unwrap()).type3_bitmap_fonts,
+            0
+        );
         assert!(fs::read(&sa_png).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
 
         // 4. Multi-table `hey-ho table --from-tex --all-tables` + `--table-index 1`

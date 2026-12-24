@@ -59,12 +59,17 @@ impl PdfFont {
 
 /// Official Adobe AFM character widths (in 1/1000 em) for `/Helvetica` ASCII `0x20..=0x7E`.
 const HELVETICA_WIDTHS: [u16; 95] = [
-    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, // 0x20..0x2F
-    556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, // 0x30..0x3F
-    1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, // 0x40..0x4F
-    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, // 0x50..0x5F
-    333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, // 0x60..0x6F
-    556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,      // 0x70..0x7E
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278,
+    278, // 0x20..0x2F
+    556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584,
+    556, // 0x30..0x3F
+    1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722,
+    778, // 0x40..0x4F
+    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469,
+    556, // 0x50..0x5F
+    333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556,
+    556, // 0x60..0x6F
+    556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584, // 0x70..0x7E
 ];
 
 #[derive(Clone, Debug)]
@@ -214,8 +219,7 @@ impl PdfLayoutEngine {
             }
         });
 
-        let suppress =
-            self.different_first_page || self.page_num_format == PageNumberFormat::None;
+        let suppress = self.different_first_page || self.page_num_format == PageNumberFormat::None;
 
         if self.current_page().has_content {
             let page = RenderedPage::new(
@@ -271,15 +275,7 @@ impl PdfLayoutEngine {
         );
     }
 
-    fn draw_line(
-        &mut self,
-        x1: f64,
-        y1: f64,
-        x2: f64,
-        y2: f64,
-        width: f64,
-        rgb: (f64, f64, f64),
-    ) {
+    fn draw_line(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, width: f64, rgb: (f64, f64, f64)) {
         let cur = self.current_page_mut();
         cur.has_content = true;
         let _ = writeln!(
@@ -364,7 +360,14 @@ impl PdfLayoutEngine {
                     self.emit_heading(*level, inlines, true);
                 }
                 Block::Paragraph(inlines) => {
-                    self.emit_styled_paragraph(inlines, MARGIN_X, self.content_width(), BODY_FONT_SIZE, BODY_LEADING, 6.0);
+                    self.emit_styled_paragraph(
+                        inlines,
+                        MARGIN_X,
+                        self.content_width(),
+                        BODY_FONT_SIZE,
+                        BODY_LEADING,
+                        6.0,
+                    );
                 }
                 Block::BlockQuote(inlines) => {
                     self.emit_blockquote(inlines);
@@ -522,14 +525,7 @@ impl PdfLayoutEngine {
                 if !seg.is_space {
                     self.draw_text_run(x, baseline, &seg.text, seg.font, seg.size, seg.rgb);
                     if seg.underline {
-                        self.draw_line(
-                            x,
-                            baseline - 1.5,
-                            x + w,
-                            baseline - 1.5,
-                            0.5,
-                            seg.rgb,
-                        );
+                        self.draw_line(x, baseline - 1.5, x + w, baseline - 1.5, 0.5, seg.rgb);
                     }
                 }
                 x += w;
@@ -754,7 +750,11 @@ impl PdfLayoutEngine {
             })
             .unwrap_or(0.0);
 
-        let caption_h = if table.caption.as_deref().is_some_and(|c| !c.trim().is_empty()) {
+        let caption_h = if table
+            .caption
+            .as_deref()
+            .is_some_and(|c| !c.trim().is_empty())
+        {
             18.0
         } else {
             0.0
@@ -923,8 +923,7 @@ impl PdfLayoutEngine {
         for (col_idx, cell_lines) in wrapped_cells.iter().enumerate() {
             let col_w = col_widths.get(col_idx).copied().unwrap_or(60.0);
             for (line_idx, line) in cell_lines.iter().enumerate() {
-                let baseline =
-                    top_y - cell_pad_y - size * 0.78 - (line_idx as f64) * TABLE_LEADING;
+                let baseline = top_y - cell_pad_y - size * 0.78 - (line_idx as f64) * TABLE_LEADING;
                 self.draw_text_run(x + cell_pad_x, baseline, line, font, size, rgb);
             }
             x += col_w;
@@ -1149,10 +1148,7 @@ impl PdfLayoutEngine {
                 let node = &tree.nodes[idx];
                 let title_esc = encode_pdf_winansi_string(&item.title);
                 let target_page_id = page_obj_id(item.page_index);
-                let mut d = format!(
-                    "<< /Title ({title_esc}) /Parent {} 0 R",
-                    node.parent_obj_id
-                );
+                let mut d = format!("<< /Title ({title_esc}) /Parent {} 0 R", node.parent_obj_id);
                 if let Some(prev) = node.prev_obj_id {
                     let _ = write!(d, " /Prev {prev} 0 R");
                 }
@@ -1284,8 +1280,14 @@ fn build_outline_hierarchy(items: &[OutlineItem], root_obj_id: usize) -> Outline
         });
     }
 
-    let root_first = root_children.first().copied().map_or(root_obj_id + 1, item_obj_id);
-    let root_last = root_children.last().copied().map_or(root_obj_id + n, item_obj_id);
+    let root_first = root_children
+        .first()
+        .copied()
+        .map_or(root_obj_id + 1, item_obj_id);
+    let root_last = root_children
+        .last()
+        .copied()
+        .map_or(root_obj_id + n, item_obj_id);
     OutlineTree {
         root_first,
         root_last,
@@ -1405,7 +1407,13 @@ fn tokenize_inlines(inlines: &[Inline], base_size: f64, default_italic: bool) ->
     for inl in inlines {
         let (text, font, size, rgb, underline) = match inl {
             Inline::Text(s) => (s.as_str(), default_font, base_size, default_rgb, false),
-            Inline::Bold(s) => (s.as_str(), PdfFont::HelveticaBold, base_size, default_rgb, false),
+            Inline::Bold(s) => (
+                s.as_str(),
+                PdfFont::HelveticaBold,
+                base_size,
+                default_rgb,
+                false,
+            ),
             Inline::Italic(s) => (
                 s.as_str(),
                 PdfFont::HelveticaOblique,
@@ -1420,7 +1428,13 @@ fn tokenize_inlines(inlines: &[Inline], base_size: f64, default_italic: bool) ->
                 (0.14, 0.20, 0.34),
                 false,
             ),
-            Inline::Strike(s) => (s.as_str(), default_font, base_size, (0.45, 0.45, 0.48), false),
+            Inline::Strike(s) => (
+                s.as_str(),
+                default_font,
+                base_size,
+                (0.45, 0.45, 0.48),
+                false,
+            ),
             Inline::Link { text, .. } => (
                 text.as_str(),
                 default_font,
@@ -1667,8 +1681,6 @@ fn char_width_pts(ch: char, font: PdfFont, size: f64) -> f64 {
         f64::from(HELVETICA_WIDTHS[(code - 0x20) as usize])
     } else if ch == '\u{2014}' {
         1000.0
-    } else if ch == '\u{2013}' || ch == '\u{2022}' {
-        556.0
     } else {
         556.0
     };
@@ -2068,9 +2080,7 @@ fn parse_svg_numbers(raw: &str) -> Vec<f64> {
     let bytes = raw.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
-        while i < bytes.len()
-            && !matches!(bytes[i], b'0'..=b'9' | b'+' | b'-' | b'.')
-        {
+        while i < bytes.len() && !matches!(bytes[i], b'0'..=b'9' | b'+' | b'-' | b'.') {
             i += 1;
         }
         if i >= bytes.len() {
@@ -2106,7 +2116,9 @@ fn parse_svg_numbers(raw: &str) -> Vec<f64> {
     out
 }
 
-fn parse_svg_color(raw: &str) -> Option<(Option<(u8, u8, u8)>, Option<f64>)> {
+type ParsedSvgColor = (Option<(u8, u8, u8)>, Option<f64>);
+
+fn parse_svg_color(raw: &str) -> Option<ParsedSvgColor> {
     let t = raw.trim().to_ascii_lowercase();
     if t.is_empty() || t == "inherit" {
         return None;
@@ -2369,9 +2381,8 @@ fn apply_style_attrs(parent: &SvgStyle, attrs: &BTreeMap<String, String>) -> Svg
         }
         "font-weight" => {
             let wl = v.trim().to_ascii_lowercase();
-            st.font_bold = wl == "bold"
-                || wl == "bolder"
-                || wl.parse::<u32>().is_ok_and(|n| n >= 600);
+            st.font_bold =
+                wl == "bold" || wl == "bolder" || wl.parse::<u32>().is_ok_and(|n| n >= 600);
         }
         "font-style" => {
             let sl = v.trim().to_ascii_lowercase();
@@ -2474,9 +2485,7 @@ fn parse_svg_path_data(d: &str) -> Vec<PathOp> {
     let mut prev_cmd: u8 = 0;
 
     let skip_sep = |bytes: &[u8], i: &mut usize| {
-        while *i < bytes.len()
-            && (bytes[*i].is_ascii_whitespace() || bytes[*i] == b',')
-        {
+        while *i < bytes.len() && (bytes[*i].is_ascii_whitespace() || bytes[*i] == b',') {
             *i += 1;
         }
     };
@@ -2541,8 +2550,12 @@ fn parse_svg_path_data(d: &str) -> Vec<PathOp> {
 
         match cmd {
             b'M' | b'm' => {
-                let Some(x) = read_num(d, bytes, &mut i) else { break };
-                let Some(y) = read_num(d, bytes, &mut i) else { break };
+                let Some(x) = read_num(d, bytes, &mut i) else {
+                    break;
+                };
+                let Some(y) = read_num(d, bytes, &mut i) else {
+                    break;
+                };
                 if cmd == b'm' {
                     cx += x;
                     cy += y;
@@ -2559,8 +2572,12 @@ fn parse_svg_path_data(d: &str) -> Vec<PathOp> {
                 cmd = if cmd == b'm' { b'l' } else { b'L' };
             }
             b'L' | b'l' => {
-                let Some(x) = read_num(d, bytes, &mut i) else { break };
-                let Some(y) = read_num(d, bytes, &mut i) else { break };
+                let Some(x) = read_num(d, bytes, &mut i) else {
+                    break;
+                };
+                let Some(y) = read_num(d, bytes, &mut i) else {
+                    break;
+                };
                 if cmd == b'l' {
                     cx += x;
                     cy += y;
@@ -2573,14 +2590,18 @@ fn parse_svg_path_data(d: &str) -> Vec<PathOp> {
                 prev_cmd = cmd;
             }
             b'H' | b'h' => {
-                let Some(x) = read_num(d, bytes, &mut i) else { break };
+                let Some(x) = read_num(d, bytes, &mut i) else {
+                    break;
+                };
                 cx = if cmd == b'h' { cx + x } else { x };
                 ops.push(PathOp::LineTo(cx, cy));
                 last_ctrl = None;
                 prev_cmd = cmd;
             }
             b'V' | b'v' => {
-                let Some(y) = read_num(d, bytes, &mut i) else { break };
+                let Some(y) = read_num(d, bytes, &mut i) else {
+                    break;
+                };
                 cy = if cmd == b'v' { cy + y } else { y };
                 ops.push(PathOp::LineTo(cx, cy));
                 last_ctrl = None;
@@ -2666,7 +2687,11 @@ fn parse_svg_path_data(d: &str) -> Vec<PathOp> {
                     (b'Q' | b'q' | b'T' | b't', Some((lx, ly))) => (2.0 * cx - lx, 2.0 * cy - ly),
                     _ => (cx, cy),
                 };
-                let (ax, ay) = if cmd == b't' { (cx + x, cy + y) } else { (x, y) };
+                let (ax, ay) = if cmd == b't' {
+                    (cx + x, cy + y)
+                } else {
+                    (x, y)
+                };
                 let c1x = cx + (2.0 / 3.0) * (aqx - cx);
                 let c1y = cy + (2.0 / 3.0) * (aqy - cy);
                 let c2x = ax + (2.0 / 3.0) * (aqx - ax);
@@ -2689,7 +2714,11 @@ fn parse_svg_path_data(d: &str) -> Vec<PathOp> {
                 ) else {
                     break;
                 };
-                let (ax, ay) = if cmd == b'a' { (cx + x, cy + y) } else { (x, y) };
+                let (ax, ay) = if cmd == b'a' {
+                    (cx + x, cy + y)
+                } else {
+                    (x, y)
+                };
                 append_arc_as_cubics(
                     &mut ops,
                     cx,
@@ -2768,7 +2797,11 @@ fn append_arc_as_cubics(
         let dot = ux * vx + uy * vy;
         let len = (ux * ux + uy * uy).sqrt() * (vx * vx + vy * vy).sqrt();
         let ang = (dot / len.max(1e-12)).clamp(-1.0, 1.0).acos();
-        if ux * vy - uy * vx < 0.0 { -ang } else { ang }
+        if ux * vy - uy * vx < 0.0 {
+            -ang
+        } else {
+            ang
+        }
     };
     let theta1 = vec_angle(1.0, 0.0, (x1p - cxp) / rx, (y1p - cyp) / ry);
     let mut dtheta = vec_angle(
@@ -2882,7 +2915,17 @@ fn parse_svg_scene(svg: &str) -> Result<SvgScene> {
             if skip_depth > 0 {
                 if matches!(
                     name.as_str(),
-                    "defs" | "style" | "script" | "title" | "desc" | "metadata" | "clippath" | "mask" | "marker" | "lineargradient" | "radialgradient"
+                    "defs"
+                        | "style"
+                        | "script"
+                        | "title"
+                        | "desc"
+                        | "metadata"
+                        | "clippath"
+                        | "mask"
+                        | "marker"
+                        | "lineargradient"
+                        | "radialgradient"
                 ) {
                     skip_depth = skip_depth.saturating_sub(1);
                 }
@@ -2912,7 +2955,17 @@ fn parse_svg_scene(svg: &str) -> Result<SvgScene> {
 
         if matches!(
             name.as_str(),
-            "defs" | "style" | "script" | "title" | "desc" | "metadata" | "clippath" | "mask" | "marker" | "lineargradient" | "radialgradient"
+            "defs"
+                | "style"
+                | "script"
+                | "title"
+                | "desc"
+                | "metadata"
+                | "clippath"
+                | "mask"
+                | "marker"
+                | "lineargradient"
+                | "radialgradient"
         ) {
             if !self_closing {
                 skip_depth += 1;
@@ -3023,8 +3076,14 @@ fn parse_svg_scene(svg: &str) -> Result<SvgScene> {
                     transform_stack.push(root_transform);
                 }
             } else if !self_closing {
-                let nx = attrs.get("x").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
-                let ny = attrs.get("y").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let nx = attrs
+                    .get("x")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
+                let ny = attrs
+                    .get("y")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
                 style_stack.push(cur_style);
                 transform_stack.push(cur_tf.multiply(Affine2D::translate(nx, ny)));
             }
@@ -3061,10 +3120,22 @@ fn parse_svg_scene(svg: &str) -> Result<SvgScene> {
 
         match name.as_str() {
             "rect" => {
-                let x = attrs.get("x").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
-                let y = attrs.get("y").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
-                let w = attrs.get("width").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
-                let h = attrs.get("height").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let x = attrs
+                    .get("x")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
+                let y = attrs
+                    .get("y")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
+                let w = attrs
+                    .get("width")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
+                let h = attrs
+                    .get("height")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
                 let rx = attrs.get("rx").and_then(|s| parse_svg_number(s));
                 let ry = attrs.get("ry").and_then(|s| parse_svg_number(s));
                 let (rx_v, ry_v) = match (rx, ry) {
@@ -3083,10 +3154,22 @@ fn parse_svg_scene(svg: &str) -> Result<SvgScene> {
                 }
             }
             "line" => {
-                let x1 = attrs.get("x1").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
-                let y1 = attrs.get("y1").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
-                let x2 = attrs.get("x2").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
-                let y2 = attrs.get("y2").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let x1 = attrs
+                    .get("x1")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
+                let y1 = attrs
+                    .get("y1")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
+                let x2 = attrs
+                    .get("x2")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
+                let y2 = attrs
+                    .get("y2")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
                 let mut st = cur_style;
                 st.fill = None;
                 primitives.push(SvgPrimitive::Path {
@@ -3116,9 +3199,18 @@ fn parse_svg_scene(svg: &str) -> Result<SvgScene> {
                 }
             }
             "circle" => {
-                let cx = attrs.get("cx").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
-                let cy = attrs.get("cy").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
-                let r = attrs.get("r").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let cx = attrs
+                    .get("cx")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
+                let cy = attrs
+                    .get("cy")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
+                let r = attrs
+                    .get("r")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
                 let ops = ellipse_path_ops(cx, cy, r, r);
                 if !ops.is_empty() {
                     primitives.push(SvgPrimitive::Path {
@@ -3129,10 +3221,22 @@ fn parse_svg_scene(svg: &str) -> Result<SvgScene> {
                 }
             }
             "ellipse" => {
-                let cx = attrs.get("cx").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
-                let cy = attrs.get("cy").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
-                let rx = attrs.get("rx").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
-                let ry = attrs.get("ry").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let cx = attrs
+                    .get("cx")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
+                let cy = attrs
+                    .get("cy")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
+                let rx = attrs
+                    .get("rx")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
+                let ry = attrs
+                    .get("ry")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
                 let ops = ellipse_path_ops(cx, cy, rx, ry);
                 if !ops.is_empty() {
                     primitives.push(SvgPrimitive::Path {
@@ -3155,10 +3259,22 @@ fn parse_svg_scene(svg: &str) -> Result<SvgScene> {
                 }
             }
             "text" => {
-                let x = attrs.get("x").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
-                let y = attrs.get("y").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
-                let dx = attrs.get("dx").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
-                let dy = attrs.get("dy").and_then(|s| parse_svg_number(s)).unwrap_or(0.0);
+                let x = attrs
+                    .get("x")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
+                let y = attrs
+                    .get("y")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
+                let dx = attrs
+                    .get("dx")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
+                let dy = attrs
+                    .get("dy")
+                    .and_then(|s| parse_svg_number(s))
+                    .unwrap_or(0.0);
                 if !self_closing {
                     let close_tag = format!("</{raw_name}>");
                     let end_pos = svg[pos..]
@@ -3232,7 +3348,11 @@ pub fn svg_to_vector_pdf_bytes(svg: &str) -> Result<Vec<u8>> {
                 let fa = style.eff_fill_alpha();
                 let sa = style.eff_stroke_alpha();
                 if fa < 0.999 || sa < 0.999 {
-                    let key = format!("GS_{}_{}", (fa * 100.0).round() as u32, (sa * 100.0).round() as u32);
+                    let key = format!(
+                        "GS_{}_{}",
+                        (fa * 100.0).round() as u32,
+                        (sa * 100.0).round() as u32
+                    );
                     gs_states.entry(key.clone()).or_insert((fa, sa));
                     let _ = write!(stream, "/{key} gs ");
                 }
@@ -3343,7 +3463,10 @@ pub fn svg_to_vector_pdf_bytes(svg: &str) -> Result<Vec<u8>> {
                 let tb = -transform.b * inv;
                 let tc = -transform.c * inv;
                 let td = transform.d * inv;
-                if ![te, tf, eff_size, ta, tb, tc, td].iter().all(|v| v.is_finite()) {
+                if ![te, tf, eff_size, ta, tb, tc, td]
+                    .iter()
+                    .all(|v| v.is_finite())
+                {
                     return Err(HeyHoError::InvalidFormat(
                         "non-finite transformed SVG text matrix".into(),
                     ));
@@ -3569,6 +3692,7 @@ impl RgbCanvas {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn stroke_segment(
         &mut self,
         x1: f64,
@@ -3878,8 +4002,8 @@ fn rasterize_svg_text(
         SvgTextAnchor::End => x - total_w,
     };
     let top_y = y - cell_h * 6.0;
-    let dot_r = ((cell_w * tf.avg_scale()) * if style.font_bold { 0.65 } else { 0.52 })
-        .clamp(0.6, 64.0);
+    let dot_r =
+        ((cell_w * tf.avg_scale()) * if style.font_bold { 0.65 } else { 0.52 }).clamp(0.6, 64.0);
     let max_x_i = (canvas.width as i32) - 1;
     let max_y_i = (canvas.height as i32) - 1;
 
@@ -3947,8 +4071,12 @@ pub fn svg_to_png_bytes(svg: &str, dpi: u32) -> Result<Vec<u8>> {
         )));
     }
     let scene = parse_svg_scene(svg)?;
-    let raw_w = ((scene.page_w_pt / 72.0) * f64::from(dpi)).round().max(16.0);
-    let raw_h = ((scene.page_h_pt / 72.0) * f64::from(dpi)).round().max(16.0);
+    let raw_w = ((scene.page_w_pt / 72.0) * f64::from(dpi))
+        .round()
+        .max(16.0);
+    let raw_h = ((scene.page_h_pt / 72.0) * f64::from(dpi))
+        .round()
+        .max(16.0);
     let raw_pixels = (raw_w as u64).saturating_mul(raw_h as u64);
     let cap_scale = if raw_pixels > SVG_MAX_PNG_PIXELS {
         (SVG_MAX_PNG_PIXELS as f64 / raw_pixels as f64).sqrt()
@@ -4123,7 +4251,9 @@ mod tests {
         md.push_str("- Second bullet item with [clickable label](https://example.org)\n\n");
         md.push_str("1. Ordered step one\n");
         md.push_str("2. Ordered step two\n\n");
-        md.push_str("```rust\nfn main() {\n    println!(\"10 pt Courier monospace block\");\n}\n```\n\n");
+        md.push_str(
+            "```rust\nfn main() {\n    println!(\"10 pt Courier monospace block\");\n}\n```\n\n",
+        );
         md.push_str("### 1.1.1 Booktabs Multi-Page Table\n\n");
         md.push_str("#### Table Details\n\n");
         md.push_str("| Caller | Precision | Recall | Notes |\n");
@@ -4257,14 +4387,24 @@ mod tests {
         assert_eq!(report.type3_bitmap_fonts, 0);
         let pdf_txt = String::from_utf8_lossy(&pdf);
         // 80mm = 226.77pt, 50mm = 141.73pt
-        assert!(pdf_txt.contains("/MediaBox [0 0 226.77 141.73]"), "got {pdf_txt}");
+        assert!(
+            pdf_txt.contains("/MediaBox [0 0 226.77 141.73]"),
+            "got {pdf_txt}"
+        );
         assert!(pdf_txt.contains("(VectorPlot Native PDF) Tj"));
         assert!(pdf_txt.contains("(Recall) Tj"));
         assert!(pdf_txt.contains("/ExtGState"));
 
         if let Some(gs) = find_ghostscript() {
-            let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-            let tmp = std::env::temp_dir().join(format!("heyho_svg_vec_{}_{}.pdf", std::process::id(), nanos));
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let tmp = std::env::temp_dir().join(format!(
+                "heyho_svg_vec_{}_{}.pdf",
+                std::process::id(),
+                nanos
+            ));
             fs::write(&tmp, &pdf).unwrap();
             let out = Command::new(gs)
                 .args(["-q", "-dNOPAUSE", "-dBATCH", "-sDEVICE=nullpage"])
@@ -4290,7 +4430,10 @@ mod tests {
         assert_eq!(px_w, 1890);
         assert_eq!(px_h, 1181);
         // Verify pHYs chunk reports exact 600 DPI (round(600 / 0.0254) = 23622 px/m)
-        let phys_pos = png.windows(4).position(|w| w == b"pHYs").expect("missing pHYs chunk");
+        let phys_pos = png
+            .windows(4)
+            .position(|w| w == b"pHYs")
+            .expect("missing pHYs chunk");
         let ppm_x = u32::from_be_bytes([
             png[phys_pos + 4],
             png[phys_pos + 5],

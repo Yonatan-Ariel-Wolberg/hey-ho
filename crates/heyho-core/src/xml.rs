@@ -138,8 +138,9 @@ pub fn validate_well_formed_xml(xml: &str) -> Result<()> {
             // Scan past any internal DTD subset `[...]` before checking for `<!ENTITY` so nested
             // entity declarations inside `<!DOCTYPE root [ <!ENTITY ...> ]>` cannot evade detection.
             let end = find_doctype_end(bytes, pos + 2)?;
-            let decl = std::str::from_utf8(&bytes[pos..=end])
-                .map_err(|_| HeyHoError::InvalidFormat("invalid UTF-8 in XML declaration".into()))?;
+            let decl = std::str::from_utf8(&bytes[pos..=end]).map_err(|_| {
+                HeyHoError::InvalidFormat("invalid UTF-8 in XML declaration".into())
+            })?;
             if decl.to_ascii_uppercase().contains("<!ENTITY") {
                 return Err(HeyHoError::SecurityViolation(
                     "XML <!ENTITY declaration rejected (XXE defense)".into(),
@@ -252,7 +253,10 @@ fn is_valid_entity_ref(entity: &str) -> bool {
     if entity.is_empty() || entity.len() > 64 {
         return false;
     }
-    if let Some(hex) = entity.strip_prefix("#x").or_else(|| entity.strip_prefix("#X")) {
+    if let Some(hex) = entity
+        .strip_prefix("#x")
+        .or_else(|| entity.strip_prefix("#X"))
+    {
         !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit())
     } else if let Some(dec) = entity.strip_prefix('#') {
         !dec.is_empty() && dec.bytes().all(|b| b.is_ascii_digit())
@@ -537,11 +541,17 @@ mod tests {
         let tag = r#"<item title=" id='spoof' w:val='fake'" id="real" w:val="Heading1"/>"#;
         assert_eq!(extract_attr(tag, "id").as_deref(), Some("real"));
         assert_eq!(extract_attr(tag, "w:val").as_deref(), Some("Heading1"));
-        assert_eq!(extract_attr(tag, "title").as_deref(), Some(" id='spoof' w:val='fake'"));
+        assert_eq!(
+            extract_attr(tag, "title").as_deref(),
+            Some(" id='spoof' w:val='fake'")
+        );
 
         // Must stop at end of opening tag and not leak into child tags
         let nested = r#"<w:comment w:id="7"><w:p w:id="999"/></w:comment>"#;
         assert_eq!(extract_attr(nested, "w:id").as_deref(), Some("7"));
-        assert_eq!(extract_attr(r#"<w:comment><w:p w:id="999"/></w:comment>"#, "w:id"), None);
+        assert_eq!(
+            extract_attr(r#"<w:comment><w:p w:id="999"/></w:comment>"#, "w:id"),
+            None
+        );
     }
 }

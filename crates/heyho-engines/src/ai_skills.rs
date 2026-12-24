@@ -643,7 +643,10 @@ pub const OFFLINE_AI_SKILLS: [AiSkillSpec; 68] = [
 const SKILL_ALIASES: &[(&str, &str)] = &[
     ("sql_calc_notebook_copilot", "queryforge_sql_copilot"),
     ("sql_copilot", "queryforge_sql_copilot"),
-    ("calc_notebook_copilot", "gridcalc_formula_and_budget_copilot"),
+    (
+        "calc_notebook_copilot",
+        "gridcalc_formula_and_budget_copilot",
+    ),
     ("spreadsheet_copilot", "gridcalc_formula_and_budget_copilot"),
     ("notebook_copilot", "labbench_notebook_and_code_copilot"),
     ("etl_advisor", "dataloom_etl_recipe_advisor"),
@@ -661,9 +664,18 @@ const SKILL_ALIASES: &[(&str, &str)] = &[
     ("c2pa", "ai_provenance_c2pa_and_forensics_playbook"),
     ("c2pa_probe", "ai_provenance_c2pa_and_forensics_playbook"),
     ("c2pa_playbook", "ai_provenance_c2pa_and_forensics_playbook"),
-    ("ai_forensics_playbook", "ai_provenance_c2pa_and_forensics_playbook"),
-    ("ai_provenance_playbook", "ai_provenance_c2pa_and_forensics_playbook"),
-    ("forensics_playbook", "ai_provenance_c2pa_and_forensics_playbook"),
+    (
+        "ai_forensics_playbook",
+        "ai_provenance_c2pa_and_forensics_playbook",
+    ),
+    (
+        "ai_provenance_playbook",
+        "ai_provenance_c2pa_and_forensics_playbook",
+    ),
+    (
+        "forensics_playbook",
+        "ai_provenance_c2pa_and_forensics_playbook",
+    ),
     ("reviewer2", "reviewer2_critique"),
     ("viva", "viva_interrogator"),
     ("epub_preflight", "pressforge_epub_and_print_preflight"),
@@ -685,8 +697,14 @@ const SKILL_ALIASES: &[(&str, &str)] = &[
     ("sop_auditor", "technical_docs_sop_and_rfc_auditor"),
     ("tech_docs_auditor", "technical_docs_sop_and_rfc_auditor"),
     ("grant_coach", "grant_proposal_and_specific_aims_coach"),
-    ("specific_aims_coach", "grant_proposal_and_specific_aims_coach"),
-    ("policy_brief_coach", "nonfiction_book_and_policy_brief_coach"),
+    (
+        "specific_aims_coach",
+        "grant_proposal_and_specific_aims_coach",
+    ),
+    (
+        "policy_brief_coach",
+        "nonfiction_book_and_policy_brief_coach",
+    ),
     ("memoir_coach", "nonfiction_book_and_policy_brief_coach"),
     ("nonfiction_coach", "nonfiction_book_and_policy_brief_coach"),
     ("cv_coach", "career_cv_and_executive_comms_coach"),
@@ -694,7 +712,10 @@ const SKILL_ALIASES: &[(&str, &str)] = &[
     ("career_comms_coach", "career_cv_and_executive_comms_coach"),
     ("stageplay_coach", "stageplay_poetry_and_prose_rhythm_coach"),
     ("poetry_coach", "stageplay_poetry_and_prose_rhythm_coach"),
-    ("verse_rhythm_coach", "stageplay_poetry_and_prose_rhythm_coach"),
+    (
+        "verse_rhythm_coach",
+        "stageplay_poetry_and_prose_rhythm_coach",
+    ),
 ];
 
 /// Looks up one of the 68 built-in skills by canonical ID or backwards-compatible alias.
@@ -713,7 +734,10 @@ pub fn get_skill(skill_id: &str) -> Option<&'static AiSkillSpec> {
     if let Some(found) = OFFLINE_AI_SKILLS.iter().find(|s| s.id == normalized) {
         return Some(found);
     }
-    if let Some(&(_, canonical)) = SKILL_ALIASES.iter().find(|&&(alias, _)| alias == normalized) {
+    if let Some(&(_, canonical)) = SKILL_ALIASES
+        .iter()
+        .find(|&&(alias, _)| alias == normalized)
+    {
         return OFFLINE_AI_SKILLS.iter().find(|s| s.id == canonical);
     }
     None
@@ -829,10 +853,7 @@ pub fn load_custom_skills(project_root: &Path) -> Result<Vec<CustomAiSkill>> {
 ///
 /// Rejects path traversal, nested directories, non-`.md` files, symlinks, non-regular files,
 /// and files exceeding 64 KiB.
-pub fn load_custom_skill_by_rel_path(
-    project_root: &Path,
-    rel_file: &str,
-) -> Result<CustomAiSkill> {
+pub fn load_custom_skill_by_rel_path(project_root: &Path, rel_file: &str) -> Result<CustomAiSkill> {
     let trimmed = rel_file.trim();
     if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('\\') {
         return Err(HeyHoError::SecurityViolation(format!(
@@ -893,7 +914,9 @@ pub fn load_custom_skill_by_rel_path(
         )));
     }
     let content = String::from_utf8(buf).map_err(|_| {
-        HeyHoError::InvalidFormat(format!("custom skill '{rel_from_project}' is not valid UTF-8"))
+        HeyHoError::InvalidFormat(format!(
+            "custom skill '{rel_from_project}' is not valid UTF-8"
+        ))
     })?;
 
     let stem = trimmed
@@ -1399,7 +1422,12 @@ impl AutoRoutedSkillResult {
         m.insert("pinned".into(), JsonValue::Bool(self.pinned));
         m.insert(
             "selected_skills".into(),
-            JsonValue::Array(self.selected_skills.iter().map(RoutedSkillMatch::to_json).collect()),
+            JsonValue::Array(
+                self.selected_skills
+                    .iter()
+                    .map(RoutedSkillMatch::to_json)
+                    .collect(),
+            ),
         );
         m.insert(
             "combined_system_prompt".into(),
@@ -1430,74 +1458,215 @@ const SKILL_ROUTING_RULES: &[SkillRouteRule] = &[
     // Suite A
     SkillRouteRule {
         id: "workspace_onboarding_coach",
-        prompt_terms: &["onboard", "getting started", "which module", "how do i use", "workspace", "inkflow", "quillbinder", "studio", "tutorial", "help me start"],
+        prompt_terms: &[
+            "onboard",
+            "getting started",
+            "which module",
+            "how do i use",
+            "workspace",
+            "inkflow",
+            "quillbinder",
+            "studio",
+            "tutorial",
+            "help me start",
+        ],
         doc_signals: &["hey-ho", "quillbinder", "inkflow"],
     },
     SkillRouteRule {
         id: "cross_editor_sync_troubleshooter",
-        prompt_terms: &["sync", "omnisync", "cross-editor", "round-trip", "line ending", "crlf", "sync issue", "not syncing", "conflict", "chronodiff"],
+        prompt_terms: &[
+            "sync",
+            "omnisync",
+            "cross-editor",
+            "round-trip",
+            "line ending",
+            "crlf",
+            "sync issue",
+            "not syncing",
+            "conflict",
+            "chronodiff",
+        ],
         doc_signals: &["<<<<<<<", "=======", ">>>>>>>", "omnisync"],
     },
     SkillRouteRule {
         id: "import_migration_repair_advisor",
-        prompt_terms: &["import", "migrate", "migration", "scrivener", "mojibake", "polymorph", "broken formatting", "rtf", "copy-paste", "overleaf import"],
+        prompt_terms: &[
+            "import",
+            "migrate",
+            "migration",
+            "scrivener",
+            "mojibake",
+            "polymorph",
+            "broken formatting",
+            "rtf",
+            "copy-paste",
+            "overleaf import",
+        ],
         doc_signals: &["msonormal", "{\\rtf", "â€™", "Ã©"],
     },
     SkillRouteRule {
         id: "project_health_safety_advisor",
-        prompt_terms: &["ciphergate", "safeledger", "shieldscan", "carekit", "vault", "backup", "project health", "security", "safety", "rootless", "proofseal"],
-        doc_signals: &["ciphergate", "safeledger", "shieldscan", "carekit", "data:image/"],
+        prompt_terms: &[
+            "ciphergate",
+            "safeledger",
+            "shieldscan",
+            "carekit",
+            "vault",
+            "backup",
+            "project health",
+            "security",
+            "safety",
+            "rootless",
+            "proofseal",
+        ],
+        doc_signals: &[
+            "ciphergate",
+            "safeledger",
+            "shieldscan",
+            "carekit",
+            "data:image/",
+        ],
     },
     SkillRouteRule {
         id: "template_and_style_selector",
-        prompt_terms: &["template", "formcast", "preset", "slidecraft", "which style", "layout preset", "book template", "thesis template"],
+        prompt_terms: &[
+            "template",
+            "formcast",
+            "preset",
+            "slidecraft",
+            "which style",
+            "layout preset",
+            "book template",
+            "thesis template",
+        ],
         doc_signals: &["formcast", "slidecraft"],
     },
     SkillRouteRule {
         id: "offline_runtime_and_ram_tuner",
-        prompt_terms: &["ram", "memory", "ollama", "16 gb", "16gb", "smollm", "phi4", "mistral", "slow model", "offline runtime", "localmuse", "loopback"],
+        prompt_terms: &[
+            "ram",
+            "memory",
+            "ollama",
+            "16 gb",
+            "16gb",
+            "smollm",
+            "phi4",
+            "mistral",
+            "slow model",
+            "offline runtime",
+            "localmuse",
+            "loopback",
+        ],
         doc_signals: &["127.0.0.1:11434", "smollm2", "phi4-mini"],
     },
     // Suite B
     SkillRouteRule {
         id: "research_question_hypothesis_spine",
-        prompt_terms: &["research question", "hypothesis", "hypotheses", "rq1", "objective", "argument spine", "aims"],
+        prompt_terms: &[
+            "research question",
+            "hypothesis",
+            "hypotheses",
+            "rq1",
+            "objective",
+            "argument spine",
+            "aims",
+        ],
         doc_signals: &["rq1", "rq2", "h1", "hypothesis", "research question"],
     },
     SkillRouteRule {
         id: "chapter_outline_architect",
-        prompt_terms: &["outline", "structure", "chapter plan", "fractalplan", "arcboard", "subsection", "headings", "table of contents"],
+        prompt_terms: &[
+            "outline",
+            "structure",
+            "chapter plan",
+            "fractalplan",
+            "arcboard",
+            "subsection",
+            "headings",
+            "table of contents",
+        ],
         doc_signals: &["fractalplan", "## ", "\\chapter{"],
     },
     SkillRouteRule {
         id: "cross_chapter_continuity_auditor",
-        prompt_terms: &["cross-chapter", "continuity", "denominator", "cross-reference", "chapter mismatch", "sample size drift"],
+        prompt_terms: &[
+            "cross-chapter",
+            "continuity",
+            "denominator",
+            "cross-reference",
+            "chapter mismatch",
+            "sample size drift",
+        ],
         doc_signals: &["\\ref{", "chapter 1", "chapter 2", "n ="],
     },
     SkillRouteRule {
         id: "section_altitude_and_redundancy_guard",
-        prompt_terms: &["redundancy", "redundant", "duplicate", "repetition", "repeating", "altitude", "results in methods"],
+        prompt_terms: &[
+            "redundancy",
+            "redundant",
+            "duplicate",
+            "repetition",
+            "repeating",
+            "altitude",
+            "results in methods",
+        ],
         doc_signals: &["## methods", "## results", "## discussion"],
     },
     SkillRouteRule {
         id: "acronym_and_nomenclature_auditor",
-        prompt_terms: &["acronym", "abbreviation", "nomenclature", "terminology", "first use", "undefined acronym", "glossary"],
+        prompt_terms: &[
+            "acronym",
+            "abbreviation",
+            "nomenclature",
+            "terminology",
+            "first use",
+            "undefined acronym",
+            "glossary",
+        ],
         doc_signals: &["abbreviations", "nomenclature", "(cnv)", "(wes)", "(es)"],
     },
     SkillRouteRule {
         id: "executive_synthesis",
-        prompt_terms: &["executive summary", "synthesize", "synthesise", "whole manuscript", "map-reduce", "big picture", "digest"],
+        prompt_terms: &[
+            "executive summary",
+            "synthesize",
+            "synthesise",
+            "whole manuscript",
+            "map-reduce",
+            "big picture",
+            "digest",
+        ],
         doc_signals: &["# chapter", "\\chapter{"],
     },
     // Suite C
     SkillRouteRule {
         id: "plain_english",
-        prompt_terms: &["plain english", "simplify", "clarity", "clearer", "jargon", "nominalisation", "hard to read"],
+        prompt_terms: &[
+            "plain english",
+            "simplify",
+            "clarity",
+            "clearer",
+            "jargon",
+            "nominalisation",
+            "hard to read",
+        ],
         doc_signals: &["utilisation", "implementation", "characterisation"],
     },
     SkillRouteRule {
         id: "de_ai_humanize",
-        prompt_terms: &["humanize", "humanise", "humaniser", "anti-slop", "ai slop", "sounds like ai", "de-ai", "cliche", "em-dash", "natural voice", "watermark"],
+        prompt_terms: &[
+            "humanize",
+            "humanise",
+            "humaniser",
+            "anti-slop",
+            "ai slop",
+            "sounds like ai",
+            "de-ai",
+            "cliche",
+            "em-dash",
+            "natural voice",
+            "watermark",
+        ],
         doc_signals: &["delve", "tapestry", "it is worth noting", "pivotal", "—"],
     },
     SkillRouteRule {
@@ -1582,244 +1751,761 @@ const SKILL_ROUTING_RULES: &[SkillRouteRule] = &[
     },
     SkillRouteRule {
         id: "conciseness_and_bloat_trimmer",
-        prompt_terms: &["concise", "trim", "bloat", "wordy", "wordiness", "cut words", "shorten", "tighten"],
-        doc_signals: &["in order to", "due to the fact that", "it should be noted that"],
+        prompt_terms: &[
+            "concise",
+            "trim",
+            "bloat",
+            "wordy",
+            "wordiness",
+            "cut words",
+            "shorten",
+            "tighten",
+        ],
+        doc_signals: &[
+            "in order to",
+            "due to the fact that",
+            "it should be noted that",
+        ],
     },
     SkillRouteRule {
         id: "grammar_gb_us",
-        prompt_terms: &["grammar", "spelling", "british", "american", "indian english", "australian english", "south african", "en-gb", "en-us", "en-in", "en-au", "en-za", "styleguard", "punctuation"],
+        prompt_terms: &[
+            "grammar",
+            "spelling",
+            "british",
+            "american",
+            "indian english",
+            "australian english",
+            "south african",
+            "en-gb",
+            "en-us",
+            "en-in",
+            "en-au",
+            "en-za",
+            "styleguard",
+            "punctuation",
+        ],
         doc_signals: &["styleguard", "analyze", "analyse", "color", "colour"],
     },
     SkillRouteRule {
         id: "readability_and_cognitive_load_coach",
-        prompt_terms: &["readability", "flesch", "gunning fog", "cognitive load", "grade level", "sentence wall"],
+        prompt_terms: &[
+            "readability",
+            "flesch",
+            "gunning fog",
+            "cognitive load",
+            "grade level",
+            "sentence wall",
+        ],
         doc_signals: &["flesch", "readability"],
     },
     SkillRouteRule {
         id: "tone_and_audience_calibrator",
-        prompt_terms: &["tone", "register", "audience", "hedging", "too informal", "too formal", "voice calibration"],
+        prompt_terms: &[
+            "tone",
+            "register",
+            "audience",
+            "hedging",
+            "too informal",
+            "too formal",
+            "voice calibration",
+        ],
         doc_signals: &["undeniably", "revolutionary", "don't", "can't"],
     },
     // Suite D
     SkillRouteRule {
         id: "zero_fabrication_gate",
-        prompt_terms: &["fabrication", "verify numbers", "hallucination", "placeholder", "fact check", "numeric guard", "todo", "tbd"],
+        prompt_terms: &[
+            "fabrication",
+            "verify numbers",
+            "hallucination",
+            "placeholder",
+            "fact check",
+            "numeric guard",
+            "todo",
+            "tbd",
+        ],
         doc_signals: &["todo", "tbd", "placeholder", "xxx", "???"],
     },
     SkillRouteRule {
         id: "results_table_narrator",
-        prompt_terms: &["narrate table", "describe table", "results table", "tabulapress", "metricboard", "summarize results"],
+        prompt_terms: &[
+            "narrate table",
+            "describe table",
+            "results table",
+            "tabulapress",
+            "metricboard",
+            "summarize results",
+        ],
         doc_signals: &["tabulapress", "metricboard", "| ---", "\\midrule"],
     },
     SkillRouteRule {
         id: "statistical_rigour_and_fallacy_hunter",
-        prompt_terms: &["statistics", "statistical", "p-value", "p value", "confidence interval", "effect size", "fallacy", "statlens", "auc", "regression", "power", "bonferroni", "fdr"],
-        doc_signals: &["p =", "p <", "p=", "p<", "95% ci", "auc", "f1", "odds ratio", "marginally significant", "statlens"],
+        prompt_terms: &[
+            "statistics",
+            "statistical",
+            "p-value",
+            "p value",
+            "confidence interval",
+            "effect size",
+            "fallacy",
+            "statlens",
+            "auc",
+            "regression",
+            "power",
+            "bonferroni",
+            "fdr",
+        ],
+        doc_signals: &[
+            "p =",
+            "p <",
+            "p=",
+            "p<",
+            "95% ci",
+            "auc",
+            "f1",
+            "odds ratio",
+            "marginally significant",
+            "statlens",
+        ],
     },
     SkillRouteRule {
         id: "equation_notation_and_symbol_auditor",
-        prompt_terms: &["equation", "math", "formula notation", "symbol collision", "variable", "denominator", "greek"],
-        doc_signals: &["\\begin{equation", "\\begin{align", "\\frac{", "\\left", "$$"],
+        prompt_terms: &[
+            "equation",
+            "math",
+            "formula notation",
+            "symbol collision",
+            "variable",
+            "denominator",
+            "greek",
+        ],
+        doc_signals: &[
+            "\\begin{equation",
+            "\\begin{align",
+            "\\frac{",
+            "\\left",
+            "$$",
+        ],
     },
     SkillRouteRule {
         id: "methods_reproducibility_auditor",
-        prompt_terms: &["reproducibility", "methods", "container", "docker", "singularity", "nextflow", "version pin", "seed"],
-        doc_signals: &["\\section{methods", "## methods", "nextflow", "singularity", "docker"],
+        prompt_terms: &[
+            "reproducibility",
+            "methods",
+            "container",
+            "docker",
+            "singularity",
+            "nextflow",
+            "version pin",
+            "seed",
+        ],
+        doc_signals: &[
+            "\\section{methods",
+            "## methods",
+            "nextflow",
+            "singularity",
+            "docker",
+        ],
     },
     SkillRouteRule {
         id: "table_caption_split",
-        prompt_terms: &["caption", "lof", "lot", "list of figures", "list of tables", "short heading", "legend"],
+        prompt_terms: &[
+            "caption",
+            "lof",
+            "lot",
+            "list of figures",
+            "list of tables",
+            "short heading",
+            "legend",
+        ],
         doc_signals: &["\\caption{", "figure 1:", "table 1:"],
     },
     // Suite E
     SkillRouteRule {
         id: "queryforge_sql_copilot",
-        prompt_terms: &["sql", "queryforge", "sqlite", "select", "join", "where clause", "database query", "group by"],
-        doc_signals: &["select ", " from ", " where ", " join ", "group by", "queryforge"],
+        prompt_terms: &[
+            "sql",
+            "queryforge",
+            "sqlite",
+            "select",
+            "join",
+            "where clause",
+            "database query",
+            "group by",
+        ],
+        doc_signals: &[
+            "select ",
+            " from ",
+            " where ",
+            " join ",
+            "group by",
+            "queryforge",
+        ],
     },
     SkillRouteRule {
         id: "gridcalc_formula_and_budget_copilot",
-        prompt_terms: &["spreadsheet", "gridcalc", "excel", "budget", "formula", "iferror", "sum", "cell"],
+        prompt_terms: &[
+            "spreadsheet",
+            "gridcalc",
+            "excel",
+            "budget",
+            "formula",
+            "iferror",
+            "sum",
+            "cell",
+        ],
         doc_signals: &["=sum(", "=if(", "#div/0!", "#ref!", "indirect(", "gridcalc"],
     },
     SkillRouteRule {
         id: "labbench_notebook_and_code_copilot",
-        prompt_terms: &["notebook", "labbench", "python", "script", "code cell", "ipynb", "refactor code", "rng seed"],
+        prompt_terms: &[
+            "notebook",
+            "labbench",
+            "python",
+            "script",
+            "code cell",
+            "ipynb",
+            "refactor code",
+            "rng seed",
+        ],
         doc_signals: &["```python", "```r", "np.random", "labbench", "def "],
     },
     SkillRouteRule {
         id: "dataloom_etl_recipe_advisor",
-        prompt_terms: &["etl", "dataloom", "csv", "tsv", "clean data", "missing values", "schema", "ragged rows"],
+        prompt_terms: &[
+            "etl",
+            "dataloom",
+            "csv",
+            "tsv",
+            "clean data",
+            "missing values",
+            "schema",
+            "ragged rows",
+        ],
         doc_signals: &["dataloom", ",na,", "\tna\t", ",null,"],
     },
     SkillRouteRule {
         id: "vectorplot_and_flowsketch_designer",
-        prompt_terms: &["chart", "plot", "diagram", "mermaid", "svg", "vectorplot", "flowsketch", "smartart", "palette", "colourblind", "colorblind"],
-        doc_signals: &["```mermaid", "flowchart", "sequencediagram", "<svg", "vectorplot", "flowsketch"],
+        prompt_terms: &[
+            "chart",
+            "plot",
+            "diagram",
+            "mermaid",
+            "svg",
+            "vectorplot",
+            "flowsketch",
+            "smartart",
+            "palette",
+            "colourblind",
+            "colorblind",
+        ],
+        doc_signals: &[
+            "```mermaid",
+            "flowchart",
+            "sequencediagram",
+            "<svg",
+            "vectorplot",
+            "flowsketch",
+        ],
     },
     // Suite F
     SkillRouteRule {
         id: "citevault_bib_hygiene_auditor",
-        prompt_terms: &["bibtex", "citevault", "bibliography", "ris", "doi", "preprint", "citekey", "references.bib"],
-        doc_signals: &["@article{", "@inproceedings{", "@book{", "10.1101/", "citevault"],
+        prompt_terms: &[
+            "bibtex",
+            "citevault",
+            "bibliography",
+            "ris",
+            "doi",
+            "preprint",
+            "citekey",
+            "references.bib",
+        ],
+        doc_signals: &[
+            "@article{",
+            "@inproceedings{",
+            "@book{",
+            "10.1101/",
+            "citevault",
+        ],
     },
     SkillRouteRule {
         id: "citation_entailment",
-        prompt_terms: &["citation", "cite", "entailment", "uncited", "grounded claim", "verify reference", "parencite"],
+        prompt_terms: &[
+            "citation",
+            "cite",
+            "entailment",
+            "uncited",
+            "grounded claim",
+            "verify reference",
+            "parencite",
+        ],
         doc_signals: &["\\parencite", "\\textcite", "\\cite{", "[@", "et al."],
     },
     SkillRouteRule {
         id: "literature_gap_and_synthesis_mapper",
-        prompt_terms: &["literature review", "literature gap", "prior work", "recency", "synthesis map", "state of the art"],
+        prompt_terms: &[
+            "literature review",
+            "literature gap",
+            "prior work",
+            "recency",
+            "synthesis map",
+            "state of the art",
+        ],
         doc_signals: &["remains unclear", "few studies", "previous studies"],
     },
     SkillRouteRule {
         id: "nexusgraph_knowledge_linker",
-        prompt_terms: &["nexusgraph", "wikilink", "backlink", "knowledge graph", "zettelkasten", "orphan note", "atlas explorer", "tags"],
+        prompt_terms: &[
+            "nexusgraph",
+            "wikilink",
+            "backlink",
+            "knowledge graph",
+            "zettelkasten",
+            "orphan note",
+            "atlas explorer",
+            "tags",
+        ],
         doc_signals: &["[[", "]]", "nexusgraph", "atlas explorer"],
     },
     SkillRouteRule {
         id: "memodeck_study_card_generator",
-        prompt_terms: &["flashcard", "study card", "memodeck", "spaced repetition", "active recall", "cloze", "quiz me"],
+        prompt_terms: &[
+            "flashcard",
+            "study card",
+            "memodeck",
+            "spaced repetition",
+            "active recall",
+            "cloze",
+            "quiz me",
+        ],
         doc_signals: &["memodeck", "is defined as", "refers to"],
     },
     // Suite G
     SkillRouteRule {
         id: "latex_troubleshoot",
-        prompt_terms: &["latex", "overleaf", "pdflatex", "xelatex", "lualatex", "typeset studio", "undefined control", "brace", "compile error", "overfull", "hbox", "macro"],
-        doc_signals: &["\\begin{", "\\end{", "\\documentclass", "\\parencite", "overfull \\hbox", "undefined control sequence"],
+        prompt_terms: &[
+            "latex",
+            "overleaf",
+            "pdflatex",
+            "xelatex",
+            "lualatex",
+            "typeset studio",
+            "undefined control",
+            "brace",
+            "compile error",
+            "overfull",
+            "hbox",
+            "macro",
+        ],
+        doc_signals: &[
+            "\\begin{",
+            "\\end{",
+            "\\documentclass",
+            "\\parencite",
+            "overfull \\hbox",
+            "undefined control sequence",
+        ],
     },
     SkillRouteRule {
         id: "docx_layout_audit",
-        prompt_terms: &["docx", "word", "ooxml", "folio canvas", "pagelens", "orphan heading", "page break", "table overflow"],
+        prompt_terms: &[
+            "docx",
+            "word",
+            "ooxml",
+            "folio canvas",
+            "pagelens",
+            "orphan heading",
+            "page break",
+            "table overflow",
+        ],
         doc_signals: &["<w:tbl", "<w:p", "folio canvas", "pagelens"],
     },
     SkillRouteRule {
         id: "booktabs_and_table_clarity_refiner",
-        prompt_terms: &["booktabs", "toprule", "midrule", "hline", "vertical rule", "resizebox", "latex table"],
+        prompt_terms: &[
+            "booktabs",
+            "toprule",
+            "midrule",
+            "hline",
+            "vertical rule",
+            "resizebox",
+            "latex table",
+        ],
         doc_signals: &["\\hline", "\\begin{tabular}", "\\resizebox", "|c|", "|l|"],
     },
     SkillRouteRule {
         id: "pressforge_epub_and_print_preflight",
-        prompt_terms: &["epub", "pressforge", "print preflight", "isbn", "spine", "bleed", "alt text", "kdp", "ingram"],
+        prompt_terms: &[
+            "epub",
+            "pressforge",
+            "print preflight",
+            "isbn",
+            "spine",
+            "bleed",
+            "alt text",
+            "kdp",
+            "ingram",
+        ],
         doc_signals: &["pressforge", "![](http", "![]("],
     },
     // Suite H
     SkillRouteRule {
         id: "reviewer2_critique",
-        prompt_terms: &["reviewer 2", "reviewer #2", "hostile review", "peer review", "critique", "weaknesses", "desk reject"],
+        prompt_terms: &[
+            "reviewer 2",
+            "reviewer #2",
+            "hostile review",
+            "peer review",
+            "critique",
+            "weaknesses",
+            "desk reject",
+        ],
         doc_signals: &["limitations", "outperforms", "first to"],
     },
     SkillRouteRule {
         id: "viva_interrogator",
-        prompt_terms: &["viva", "oral defence", "oral defense", "examiner", "thesis defense", "defence questions"],
+        prompt_terms: &[
+            "viva",
+            "oral defence",
+            "oral defense",
+            "examiner",
+            "thesis defense",
+            "defence questions",
+        ],
         doc_signals: &["thesis", "dissertation", "doctoral"],
     },
     SkillRouteRule {
         id: "reviewer_rebuttal_drafter",
-        prompt_terms: &["rebuttal", "response to reviewers", "trackboard", "point-by-point", "reviewer comment", "revision matrix"],
+        prompt_terms: &[
+            "rebuttal",
+            "response to reviewers",
+            "trackboard",
+            "point-by-point",
+            "reviewer comment",
+            "revision matrix",
+        ],
         doc_signals: &["reviewer 1", "comment 1", "r1.1", "trackboard"],
     },
     SkillRouteRule {
         id: "journal_submission_and_reporting_gate",
-        prompt_terms: &["journal submission", "reporting guideline", "stard", "tripod", "consort", "prisma", "strobe", "dome", "competing interests"],
-        doc_signals: &["data availability", "competing interests", "stard", "tripod"],
+        prompt_terms: &[
+            "journal submission",
+            "reporting guideline",
+            "stard",
+            "tripod",
+            "consort",
+            "prisma",
+            "strobe",
+            "dome",
+            "competing interests",
+        ],
+        doc_signals: &[
+            "data availability",
+            "competing interests",
+            "stard",
+            "tripod",
+        ],
     },
     SkillRouteRule {
         id: "abstract_distiller",
-        prompt_terms: &["abstract", "structured abstract", "word limit abstract", "background methods results"],
+        prompt_terms: &[
+            "abstract",
+            "structured abstract",
+            "word limit abstract",
+            "background methods results",
+        ],
         doc_signals: &["abstract", "background:", "methods:", "results:"],
     },
     SkillRouteRule {
         id: "cover_letter_builder",
-        prompt_terms: &["cover letter", "editor-in-chief", "highlights", "submission letter"],
+        prompt_terms: &[
+            "cover letter",
+            "editor-in-chief",
+            "highlights",
+            "submission letter",
+        ],
         doc_signals: &["dear editor", "not under consideration"],
     },
     // Suite I
     SkillRouteRule {
         id: "popia_phi_review",
-        prompt_terms: &["popia", "phi", "pii", "privacy", "de-identification", "redact", "patient id", "hipaa", "gdpr", "shieldscan"],
+        prompt_terms: &[
+            "popia",
+            "phi",
+            "pii",
+            "privacy",
+            "de-identification",
+            "redact",
+            "patient id",
+            "hipaa",
+            "gdpr",
+            "shieldscan",
+        ],
         doc_signals: &["/home/", "/users/", "popia", "patient"],
     },
     SkillRouteRule {
         id: "ethics_consent_and_ai_governance_auditor",
-        prompt_terms: &["ethics", "hrec", "irb", "informed consent", "ai policy", "ai governance", "data sovereignty"],
+        prompt_terms: &[
+            "ethics",
+            "hrec",
+            "irb",
+            "informed consent",
+            "ai policy",
+            "ai governance",
+            "data sovereignty",
+        ],
         doc_signals: &["hrec", "irb", "informed consent", "ethics"],
     },
     SkillRouteRule {
         id: "three_way_merge_and_review_mediator",
-        prompt_terms: &["merge", "three-way", "3-way", "criticmarkup", "tracked change", "chronodiff", "review comment", "resolve conflict"],
+        prompt_terms: &[
+            "merge",
+            "three-way",
+            "3-way",
+            "criticmarkup",
+            "tracked change",
+            "chronodiff",
+            "review comment",
+            "resolve conflict",
+        ],
         doc_signals: &["<<<<<<<", "=======", ">>>>>>>", "{++", "{--", "{~~", "{>>"],
     },
     // Suite J — All 14 Fiction, Screenplay & Narrative Craft Skills
     SkillRouteRule {
         id: "fiction_continuity",
-        prompt_terms: &["fiction continuity", "timeline", "eye color", "eye colour", "character continuity", "scene break", "castbook"],
+        prompt_terms: &[
+            "fiction continuity",
+            "timeline",
+            "eye color",
+            "eye colour",
+            "character continuity",
+            "scene break",
+            "castbook",
+        ],
         doc_signals: &["---", "midnight", "dawn", "blue eyes", "castbook"],
     },
     SkillRouteRule {
         id: "creative_scene_craft_coach",
-        prompt_terms: &["scene craft", "prose rhythm", "burstiness", "static verb", "scene momentum", "prosepulse", "pacing"],
+        prompt_terms: &[
+            "scene craft",
+            "prose rhythm",
+            "burstiness",
+            "static verb",
+            "scene momentum",
+            "prosepulse",
+            "pacing",
+        ],
         doc_signals: &["prosepulse", " was ", " were "],
     },
     SkillRouteRule {
         id: "scenescript_screenplay_formatter_coach",
-        prompt_terms: &["screenplay", "fountain", "slugline", "scenescript", "script format", "act break", "unfilmable", "camera beat", "dialogue cue"],
-        doc_signals: &["int.", "ext.", "int./ext.", "cut to:", "fade in:", "fade out", "scenescript"],
+        prompt_terms: &[
+            "screenplay",
+            "fountain",
+            "slugline",
+            "scenescript",
+            "script format",
+            "act break",
+            "unfilmable",
+            "camera beat",
+            "dialogue cue",
+        ],
+        doc_signals: &[
+            "int.",
+            "ext.",
+            "int./ext.",
+            "cut to:",
+            "fade in:",
+            "fade out",
+            "scenescript",
+        ],
     },
     SkillRouteRule {
         id: "world_bible_and_character_consistency_guard",
-        prompt_terms: &["world bible", "worldbuilding", "world-building", "lore", "spelling drift", "character name", "faction", "castbook"],
+        prompt_terms: &[
+            "world bible",
+            "worldbuilding",
+            "world-building",
+            "lore",
+            "spelling drift",
+            "character name",
+            "faction",
+            "castbook",
+        ],
         doc_signals: &["kingdom", "guild", "council", "citadel", "castbook"],
     },
     SkillRouteRule {
         id: "dialogue_subtext_and_voice_distinctor",
-        prompt_terms: &["dialogue", "subtext", "speaker tag", "character voice", "adverb tag", "as you know", "conversations"],
-        doc_signals: &["\"", "“", "said ", "whispered ", "exclaimed ", "as you know"],
+        prompt_terms: &[
+            "dialogue",
+            "subtext",
+            "speaker tag",
+            "character voice",
+            "adverb tag",
+            "as you know",
+            "conversations",
+        ],
+        doc_signals: &[
+            "\"",
+            "“",
+            "said ",
+            "whispered ",
+            "exclaimed ",
+            "as you know",
+        ],
     },
     SkillRouteRule {
         id: "show_dont_tell_and_sensory_immersion",
-        prompt_terms: &["show don't tell", "show dont tell", "filter word", "sensory", "five senses", "immersion", "telling emotion"],
-        doc_signals: &["saw ", "heard ", "felt ", "realized ", "noticed ", "was angry", "was nervous"],
+        prompt_terms: &[
+            "show don't tell",
+            "show dont tell",
+            "filter word",
+            "sensory",
+            "five senses",
+            "immersion",
+            "telling emotion",
+        ],
+        doc_signals: &[
+            "saw ",
+            "heard ",
+            "felt ",
+            "realized ",
+            "noticed ",
+            "was angry",
+            "was nervous",
+        ],
     },
     SkillRouteRule {
         id: "pov_and_psychic_distance_guard",
-        prompt_terms: &["head-hopping", "head hopping", "pov", "point of view", "psychic distance", "first person", "third person", "tense slip", "perspective"],
-        doc_signals: &["thought ", "wondered ", "realized ", "knew ", "feared ", "wished "],
+        prompt_terms: &[
+            "head-hopping",
+            "head hopping",
+            "pov",
+            "point of view",
+            "psychic distance",
+            "first person",
+            "third person",
+            "tense slip",
+            "perspective",
+        ],
+        doc_signals: &[
+            "thought ",
+            "wondered ",
+            "realized ",
+            "knew ",
+            "feared ",
+            "wished ",
+        ],
     },
     SkillRouteRule {
         id: "plot_hole_and_chekhov_tracker",
-        prompt_terms: &["plot hole", "chekhov", "foreshadow", "setup", "payoff", "deus ex machina", "dangling thread"],
-        doc_signals: &["dagger", "key", "prophecy", "promised", "conveniently", "out of nowhere"],
+        prompt_terms: &[
+            "plot hole",
+            "chekhov",
+            "foreshadow",
+            "setup",
+            "payoff",
+            "deus ex machina",
+            "dangling thread",
+        ],
+        doc_signals: &[
+            "dagger",
+            "key",
+            "prophecy",
+            "promised",
+            "conveniently",
+            "out of nowhere",
+        ],
     },
     SkillRouteRule {
         id: "character_arc_and_motivation_auditor",
-        prompt_terms: &["character arc", "protagonist", "motivation", "agency", "want vs need", "transformation", "stakes"],
+        prompt_terms: &[
+            "character arc",
+            "protagonist",
+            "motivation",
+            "agency",
+            "want vs need",
+            "transformation",
+            "stakes",
+        ],
         doc_signals: &["wanted", "refused", "confronted", "finally understood"],
     },
     SkillRouteRule {
         id: "opening_hook_and_chapter_cliffhanger_coach",
-        prompt_terms: &["opening hook", "first page", "chapter ending", "cliffhanger", "hook", "woke up"],
-        doc_signals: &["woke up", "alarm clock", "looked in the mirror", "went to sleep"],
+        prompt_terms: &[
+            "opening hook",
+            "first page",
+            "chapter ending",
+            "cliffhanger",
+            "hook",
+            "woke up",
+        ],
+        doc_signals: &[
+            "woke up",
+            "alarm clock",
+            "looked in the mirror",
+            "went to sleep",
+        ],
     },
     SkillRouteRule {
         id: "emotional_beat_and_tension_curve_mapper",
-        prompt_terms: &["pacing", "tension", "tension curve", "emotional beat", "sagging middle", "climax", "beats", "prosepulse"],
+        prompt_terms: &[
+            "pacing",
+            "tension",
+            "tension curve",
+            "emotional beat",
+            "sagging middle",
+            "climax",
+            "beats",
+            "prosepulse",
+        ],
         doc_signals: &["!", "?", "blood", "scream", "escape", "run!"],
     },
     SkillRouteRule {
         id: "info_dump_and_exposition_integrator",
-        prompt_terms: &["info dump", "info-dump", "exposition", "backstory", "lore dump", "pluperfect"],
-        doc_signals: &["centuries ago", "had been", "had ruled", "according to legend"],
+        prompt_terms: &[
+            "info dump",
+            "info-dump",
+            "exposition",
+            "backstory",
+            "lore dump",
+            "pluperfect",
+        ],
+        doc_signals: &[
+            "centuries ago",
+            "had been",
+            "had ruled",
+            "according to legend",
+        ],
     },
     SkillRouteRule {
         id: "genre_tropes_and_reader_promise_auditor",
-        prompt_terms: &["genre", "trope", "tropes", "reader promise", "fantasy", "sci-fi", "thriller", "romance", "anachronism"],
+        prompt_terms: &[
+            "genre",
+            "trope",
+            "tropes",
+            "reader promise",
+            "fantasy",
+            "sci-fi",
+            "thriller",
+            "romance",
+            "anachronism",
+        ],
         doc_signals: &["dragon", "starship", "detective", "prophecy", "mage"],
     },
     SkillRouteRule {
         id: "blurb_query_and_synopsis_pitcher",
-        prompt_terms: &["blurb", "query letter", "synopsis", "pitch", "back cover", "agent query", "logline"],
+        prompt_terms: &[
+            "blurb",
+            "query letter",
+            "synopsis",
+            "pitch",
+            "back cover",
+            "agent query",
+            "logline",
+        ],
         doc_signals: &["page-turner", "unputdownable", "must-read"],
     },
     // Suite K — 5 Domain-Specialist Document-Type Skills
@@ -2020,7 +2706,8 @@ pub fn route_relevant_skills(
     let prompt_norm = prompt_lower.replace('-', "_");
     let doc_lower = doc_text.to_ascii_lowercase();
 
-    let mut ranked: Vec<RoutedSkillMatch> = Vec::with_capacity(OFFLINE_AI_SKILLS.len() + custom_skills.len());
+    let mut ranked: Vec<RoutedSkillMatch> =
+        Vec::with_capacity(OFFLINE_AI_SKILLS.len() + custom_skills.len());
 
     // Pre-compute fast structural document cues once (O(n) single pass)
     let has_latex_doc = doc_text.contains("\\begin{")
@@ -2029,7 +2716,10 @@ pub fn route_relevant_skills(
         || doc_text.contains("\\section{");
     let has_fountain_doc = doc_text.lines().any(|l| {
         let u = l.trim().to_ascii_uppercase();
-        u.starts_with("INT.") || u.starts_with("EXT.") || u.starts_with("INT./EXT.") || u.starts_with("I/E.")
+        u.starts_with("INT.")
+            || u.starts_with("EXT.")
+            || u.starts_with("INT./EXT.")
+            || u.starts_with("I/E.")
     });
     let has_critic_markup = doc_text.contains("{++")
         || doc_text.contains("{--")
@@ -2044,7 +2734,8 @@ pub fn route_relevant_skills(
         || doc_lower.contains("auc");
     let has_sql_doc = doc_lower.contains("select ") && doc_lower.contains(" from ");
     let has_bib_doc = doc_lower.contains("@article{") || doc_lower.contains("@inproceedings{");
-    let has_dialogue_quotes = doc_text.matches('"').count() >= 2 || doc_text.matches('“').count() >= 1;
+    let has_dialogue_quotes =
+        doc_text.matches('"').count() >= 2 || doc_text.matches('“').count() >= 1;
     let has_tech_rfc_sop_doc = doc_lower.contains("rfc-")
         || doc_lower.contains("adr-")
         || doc_lower.contains("sop-")
@@ -2211,7 +2902,10 @@ pub fn route_relevant_skills(
             score += 28;
             signals.push(format!("custom_id:{}", cs.id));
         }
-        if !prompt_lower.is_empty() && cs_name_lower.len() >= 4 && prompt_lower.contains(&cs_name_lower) {
+        if !prompt_lower.is_empty()
+            && cs_name_lower.len() >= 4
+            && prompt_lower.contains(&cs_name_lower)
+        {
             score += 24;
             signals.push(format!("custom_name:{}", cs.name));
         }
@@ -2286,42 +2980,46 @@ pub fn run_auto_routed_skill(
     client: Option<&OllamaClient>,
 ) -> Result<AutoRoutedSkillResult> {
     let chunks = chunk_manuscript(doc_text, 3_500);
-    let (pinned, selected) = if let Some(pin_raw) = pinned_skill_id.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(spec) = get_skill(pin_raw) {
-            (
-                true,
-                vec![RoutedSkillMatch {
-                    skill_id: spec.id.to_string(),
-                    name: spec.name.to_string(),
-                    suite: spec.suite.to_string(),
-                    score: 100,
-                    matched_signals: vec![format!("manual_pin:{}", spec.id)],
-                    is_custom: false,
-                }],
-            )
-        } else {
-            let norm = sanitize_skill_id(pin_raw);
-            if let Some(cs) = custom_skills.iter().find(|c| c.id == norm) {
+    let (pinned, selected) =
+        if let Some(pin_raw) = pinned_skill_id.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(spec) = get_skill(pin_raw) {
                 (
                     true,
                     vec![RoutedSkillMatch {
-                        skill_id: cs.id.clone(),
-                        name: cs.name.clone(),
-                        suite: cs.suite.clone(),
+                        skill_id: spec.id.to_string(),
+                        name: spec.name.to_string(),
+                        suite: spec.suite.to_string(),
                         score: 100,
-                        matched_signals: vec![format!("manual_pin_custom:{}", cs.id)],
-                        is_custom: true,
+                        matched_signals: vec![format!("manual_pin:{}", spec.id)],
+                        is_custom: false,
                     }],
                 )
             } else {
-                return Err(HeyHoError::InvalidFormat(format!(
-                    "unknown pinned offline AI skill '{pin_raw}'"
-                )));
+                let norm = sanitize_skill_id(pin_raw);
+                if let Some(cs) = custom_skills.iter().find(|c| c.id == norm) {
+                    (
+                        true,
+                        vec![RoutedSkillMatch {
+                            skill_id: cs.id.clone(),
+                            name: cs.name.clone(),
+                            suite: cs.suite.clone(),
+                            score: 100,
+                            matched_signals: vec![format!("manual_pin_custom:{}", cs.id)],
+                            is_custom: true,
+                        }],
+                    )
+                } else {
+                    return Err(HeyHoError::InvalidFormat(format!(
+                        "unknown pinned offline AI skill '{pin_raw}'"
+                    )));
+                }
             }
-        }
-    } else {
-        (false, route_relevant_skills(prompt, doc_text, 3, custom_skills))
-    };
+        } else {
+            (
+                false,
+                route_relevant_skills(prompt, doc_text, 3, custom_skills),
+            )
+        };
 
     // Build compact combined system prompt strictly <= MAX_AUTO_ROUTE_PROMPT_TOKENS (450 tokens)
     let combined_system_prompt = build_compact_routed_prompt(&selected, custom_skills);
@@ -2344,11 +3042,7 @@ pub fn run_auto_routed_skill(
         }
     }
 
-    let route_header = format_routing_header(
-        pinned,
-        &selected,
-        estimated_prompt_tokens,
-    );
+    let route_header = format_routing_header(pinned, &selected, estimated_prompt_tokens);
     let precheck_block = precheck_sections.join("\n\n");
 
     if let Some(ol) = client {
@@ -2360,7 +3054,8 @@ pub fn run_auto_routed_skill(
                     truncate_str(&precheck_block, 1_200)
                 ));
             }
-            let llm_out = run_ollama_map_reduce(ol, model, &combined_system_prompt, &augmented_chunks)?;
+            let llm_out =
+                run_ollama_map_reduce(ol, model, &combined_system_prompt, &augmented_chunks)?;
             return Ok(AutoRoutedSkillResult {
                 pinned,
                 selected_skills: selected,
@@ -2416,9 +3111,34 @@ fn dedup_preserve_order(items: Vec<String>) -> Vec<String> {
 
 fn extract_custom_routing_terms(cs: &CustomAiSkill) -> Vec<String> {
     const CUSTOM_STOP: &[&str] = &[
-        "this", "that", "with", "from", "into", "your", "their", "about", "strictly", "provided",
-        "text", "draft", "skill", "custom", "check", "audit", "verify", "review", "manuscript",
-        "focus", "supplied", "facts", "using", "across", "within", "should", "must", "only",
+        "this",
+        "that",
+        "with",
+        "from",
+        "into",
+        "your",
+        "their",
+        "about",
+        "strictly",
+        "provided",
+        "text",
+        "draft",
+        "skill",
+        "custom",
+        "check",
+        "audit",
+        "verify",
+        "review",
+        "manuscript",
+        "focus",
+        "supplied",
+        "facts",
+        "using",
+        "across",
+        "within",
+        "should",
+        "must",
+        "only",
     ];
     let combined = format!(
         "{} {} {} {} {}",
@@ -2621,7 +3341,9 @@ fn run_deterministic_builtin_analyzer(
         // Suite K — 5 Domain-Specialist Document-Type Skills
         "technical_docs_sop_and_rfc_auditor" => analyze_technical_docs_sop_rfc(text),
         "grant_proposal_and_specific_aims_coach" => analyze_grant_proposal_specific_aims(text),
-        "nonfiction_book_and_policy_brief_coach" => analyze_nonfiction_and_policy_brief(text, &report),
+        "nonfiction_book_and_policy_brief_coach" => {
+            analyze_nonfiction_and_policy_brief(text, &report)
+        }
         "career_cv_and_executive_comms_coach" => analyze_career_cv_and_comms(text),
         "stageplay_poetry_and_prose_rhythm_coach" => analyze_stageplay_poetry_and_rhythm(text),
         _ => Vec::new(),
@@ -2660,7 +3382,8 @@ fn analyze_onboarding(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let lower = text.to_ascii_lowercase();
     let mut modules = Vec::new();
-    if text.contains("\\documentclass") || text.contains("\\section{") || text.contains("\\begin{") {
+    if text.contains("\\documentclass") || text.contains("\\section{") || text.contains("\\begin{")
+    {
         modules.push("Typeset Studio (LaTeX)");
     }
     if text.lines().any(|l| {
@@ -2681,7 +3404,10 @@ fn analyze_onboarding(text: &str) -> Vec<String> {
     if text.contains("```mermaid") || text.contains("<svg") {
         modules.push("VectorPlot & FlowSketch");
     }
-    if text.lines().any(|l| l.trim().starts_with('|') && l.trim().ends_with('|')) {
+    if text
+        .lines()
+        .any(|l| l.trim().starts_with('|') && l.trim().ends_with('|'))
+    {
         modules.push("TabulaPress & DataLoom");
     }
     if modules.is_empty() {
@@ -2870,10 +3596,18 @@ fn analyze_rq_hypothesis_spine(text: &str) -> Vec<String> {
         rqs, hyps, objs
     ));
     let has_rq_prose = lower.contains("research question") || !rqs.is_empty();
-    let has_hyp_prose = lower.contains("hypothesis") || lower.contains("hypotheses") || !hyps.is_empty();
-    let has_verdict = ["supported", "refuted", "rejected", "confirmed", "in conclusion", "we demonstrate"]
-        .iter()
-        .any(|k| lower.contains(k));
+    let has_hyp_prose =
+        lower.contains("hypothesis") || lower.contains("hypotheses") || !hyps.is_empty();
+    let has_verdict = [
+        "supported",
+        "refuted",
+        "rejected",
+        "confirmed",
+        "in conclusion",
+        "we demonstrate",
+    ]
+    .iter()
+    .any(|k| lower.contains(k));
     if !has_rq_prose {
         out.push("- [spine] No explicit research question (RQ1..RQn) anchor detected.".into());
     }
@@ -2932,7 +3666,10 @@ fn analyze_cross_chapter_continuity(text: &str) -> Vec<String> {
     }
     let unresolved_ref = text.contains("??") || text.contains("\\ref{}");
     if unresolved_ref {
-        out.push("- [continuity] Unresolved cross-reference marker ('??' or empty \\ref{}) found.".into());
+        out.push(
+            "- [continuity] Unresolved cross-reference marker ('??' or empty \\ref{}) found."
+                .into(),
+        );
     }
     out
 }
@@ -3025,13 +3762,23 @@ fn analyze_acronyms_and_nomenclature(text: &str) -> Vec<String> {
     if !undefined.is_empty() {
         out.push(format!(
             "- [acronym] Undefined acronym(s) lacking first-use expansion: {}",
-            undefined.iter().take(8).cloned().collect::<Vec<_>>().join(", ")
+            undefined
+                .iter()
+                .take(8)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
     if !reexpanded.is_empty() {
         out.push(format!(
             "- [acronym] Re-expanded acronym(s) defined multiple times: {}",
-            reexpanded.iter().take(6).cloned().collect::<Vec<_>>().join(", ")
+            reexpanded
+                .iter()
+                .take(6)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
     let lower = text.to_ascii_lowercase();
@@ -3075,7 +3822,12 @@ fn analyze_executive_synthesis(text: &str, chunk_count: usize) -> Vec<String> {
         out.push(format!(
             "- [synthesis] Preserved quantitative anchors ({} total): {}.",
             numbers.len(),
-            numbers.iter().take(8).cloned().collect::<Vec<_>>().join(", ")
+            numbers
+                .iter()
+                .take(8)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
     out
@@ -3290,7 +4042,11 @@ impl C2paProbeReport {
             self.knowledge_baseline_date,
             self.filename,
             self.bytes_scanned,
-            if self.scan_capped { ", capped at 16 MiB" } else { "" },
+            if self.scan_capped {
+                ", capped at 16 MiB"
+            } else {
+                ""
+            },
             self.detected_format,
             self.spec_version_hint,
             self.provenance_status,
@@ -3530,12 +4286,9 @@ fn scan_c2pa_markers_into(
             let mut pos = 8usize;
             let mut chunks = 0usize;
             while pos + 12 <= scan.len() && chunks < 4096 {
-                let len = u32::from_be_bytes([
-                    scan[pos],
-                    scan[pos + 1],
-                    scan[pos + 2],
-                    scan[pos + 3],
-                ]) as usize;
+                let len =
+                    u32::from_be_bytes([scan[pos], scan[pos + 1], scan[pos + 2], scan[pos + 3]])
+                        as usize;
                 let ctype = &scan[pos + 4..pos + 8];
                 let data_start = pos + 8;
                 let Some(data_end) = data_start.checked_add(len) else {
@@ -3620,18 +4373,15 @@ fn scan_c2pa_markers_into(
         "isobmff_mp4_mov" => {
             // C2PA JUMBF UUID: d8fec3d6-1b0e-483c-9297-5828877ec481
             const C2PA_UUID: [u8; 16] = [
-                0xd8, 0xfe, 0xc3, 0xd6, 0x1b, 0x0e, 0x48, 0x3c, 0x92, 0x97, 0x58, 0x28, 0x87,
-                0x7e, 0xc4, 0x81,
+                0xd8, 0xfe, 0xc3, 0xd6, 0x1b, 0x0e, 0x48, 0x3c, 0x92, 0x97, 0x58, 0x28, 0x87, 0x7e,
+                0xc4, 0x81,
             ];
             let mut pos = 0usize;
             let mut boxes = 0usize;
             while pos + 8 <= scan.len() && boxes < 4096 {
-                let raw_size = u32::from_be_bytes([
-                    scan[pos],
-                    scan[pos + 1],
-                    scan[pos + 2],
-                    scan[pos + 3],
-                ]) as u64;
+                let raw_size =
+                    u32::from_be_bytes([scan[pos], scan[pos + 1], scan[pos + 2], scan[pos + 3]])
+                        as u64;
                 let btype = &scan[pos + 4..pos + 8];
                 let (header_len, box_size) = if raw_size == 1 {
                     if pos + 16 > scan.len() {
@@ -3690,10 +4440,7 @@ fn scan_c2pa_markers_into(
         }
         "html" | "markdown" | "yaml" => {
             if mask
-                & (C2PA_PAT_C2PA
-                    | C2PA_PAT_ACTIONS
-                    | C2PA_PAT_DIGITAL_SOURCE_TYPE
-                    | C2PA_PAT_JUMB)
+                & (C2PA_PAT_C2PA | C2PA_PAT_ACTIONS | C2PA_PAT_DIGITAL_SOURCE_TYPE | C2PA_PAT_JUMB)
                 != 0
             {
                 containers.insert(format!(
@@ -3707,10 +4454,10 @@ fn scan_c2pa_markers_into(
                 containers.insert("Standalone .c2pa sidecar JUMBF manifest".into());
             }
         }
-        "c2pa_v25_extended_format" => {
-            if mask & (C2PA_PAT_JUMB | C2PA_PAT_C2PA | C2PA_PAT_DIGITAL_SOURCE_TYPE) != 0 {
-                containers.insert("C2PA v2.5 extended asset provenance marker".into());
-            }
+        "c2pa_v25_extended_format"
+            if mask & (C2PA_PAT_JUMB | C2PA_PAT_C2PA | C2PA_PAT_DIGITAL_SOURCE_TYPE) != 0 =>
+        {
+            containers.insert("C2PA v2.5 extended asset provenance marker".into());
         }
         _ => {}
     }
@@ -3772,6 +4519,7 @@ fn scan_c2pa_markers_into(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finalize_c2pa_probe(
     filename: String,
     detected_format: String,
@@ -3930,7 +4678,9 @@ pub fn probe_c2pa_file(path: &Path) -> Result<C2paProbeReport> {
         if !smeta.file_type().is_symlink() && smeta.file_type().is_file() {
             let same_parent = match (
                 canon_target.parent(),
-                fs::canonicalize(&sidecar_candidate).ok().and_then(|p| p.parent().map(Path::to_path_buf)),
+                fs::canonicalize(&sidecar_candidate)
+                    .ok()
+                    .and_then(|p| p.parent().map(Path::to_path_buf)),
             ) {
                 (Some(tp), Some(sp)) => tp == sp.as_path(),
                 _ => false,
@@ -4001,7 +4751,10 @@ impl WatermarkFinding {
         let mut m = BTreeMap::new();
         m.insert("line".into(), JsonValue::Number(self.line as f64));
         m.insert("column".into(), JsonValue::Number(self.column as f64));
-        m.insert("codepoint".into(), JsonValue::String(self.codepoint.clone()));
+        m.insert(
+            "codepoint".into(),
+            JsonValue::String(self.codepoint.clone()),
+        );
         m.insert("kind".into(), JsonValue::String(self.kind.clone()));
         m.insert(
             "description".into(),
@@ -4117,7 +4870,12 @@ impl AiSignatureWatermarkReport {
         );
         root.insert(
             "watermarks".into(),
-            JsonValue::Array(self.watermarks.iter().map(WatermarkFinding::to_json).collect()),
+            JsonValue::Array(
+                self.watermarks
+                    .iter()
+                    .map(WatermarkFinding::to_json)
+                    .collect(),
+            ),
         );
         root.insert(
             "cleaned_text".into(),
@@ -4274,7 +5032,9 @@ impl AiSignatureWatermarkReport {
             out.push_str(&format!("\n### Short-Text Abstention Notice\n- {reason}\n"));
         }
         if !self.watermarks.is_empty() {
-            out.push_str("\n### Layer 2: Unicode Obfuscation Hygiene (Invisible Characters & Homoglyphs)\n");
+            out.push_str(
+                "\n### Layer 2: Unicode Obfuscation Hygiene (Invisible Characters & Homoglyphs)\n",
+            );
             for w in self.watermarks.iter().take(20) {
                 out.push_str(&format!(
                     "- Line {}, Col {}: `{}` ({}) — {}\n",
@@ -4316,7 +5076,9 @@ impl AiSignatureWatermarkReport {
     }
 }
 
-fn invisible_watermark_info(ch: char) -> Option<(&'static str, &'static str, &'static str, &'static str)> {
+fn invisible_watermark_info(
+    ch: char,
+) -> Option<(&'static str, &'static str, &'static str, &'static str)> {
     match ch {
         '\u{200B}' => Some(("U+200B", "zero_width_space", "Zero-Width Space (ZWSP)", "")),
         '\u{200C}' => Some((
@@ -4444,10 +5206,7 @@ fn split_sentences_with_line_numbers(text: &str) -> Vec<(usize, String)> {
         }
         cur.push(ch);
         let is_term = matches!(ch, '.' | '!' | '?');
-        let next_is_boundary = chars
-            .get(i + 1)
-            .map(|c| c.is_whitespace())
-            .unwrap_or(true);
+        let next_is_boundary = chars.get(i + 1).map(|c| c.is_whitespace()).unwrap_or(true);
         if is_term && next_is_boundary {
             let trimmed = cur.trim();
             let last_tok = trimmed.split_whitespace().last().unwrap_or("");
@@ -4457,8 +5216,20 @@ fn split_sentences_with_line_numbers(text: &str) -> Vec<(usize, String)> {
             let is_abbrev = is_num_list
                 || matches!(
                     last_tok,
-                    "e.g." | "i.e." | "al." | "Dr." | "Prof." | "Mr." | "Mrs." | "Ms." | "vs."
-                        | "Eq." | "Tab." | "Fig." | "Ref." | "No."
+                    "e.g."
+                        | "i.e."
+                        | "al."
+                        | "Dr."
+                        | "Prof."
+                        | "Mr."
+                        | "Mrs."
+                        | "Ms."
+                        | "vs."
+                        | "Eq."
+                        | "Tab."
+                        | "Fig."
+                        | "Ref."
+                        | "No."
                 );
             if !is_abbrev && !trimmed.is_empty() {
                 out.push((start_line, trimmed.to_string()));
@@ -4507,6 +5278,7 @@ fn capitalize_first_ascii(s: &str) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_signature_finding(
     findings: &mut Vec<AiSignatureFinding>,
     axes_seen: &mut BTreeSet<String>,
@@ -4718,7 +5490,9 @@ fn scan_epistemic_workflow_cruft(cleaned_lines: &[String]) -> Vec<AiSignatureFin
                 let tail = &line[pos..];
                 let token: String = tail
                     .chars()
-                    .take_while(|c| !c.is_whitespace() && !matches!(c, ')' | ']' | '}' | '"' | '\'' | ',' | ';'))
+                    .take_while(|c| {
+                        !c.is_whitespace() && !matches!(c, ')' | ']' | '}' | '"' | '\'' | ',' | ';')
+                    })
                     .collect();
                 let tok_lower = token.to_ascii_lowercase();
                 let after_10 = tok_lower.strip_prefix("10.").unwrap_or("");
@@ -4738,7 +5512,9 @@ fn scan_epistemic_workflow_cruft(cleaned_lines: &[String]) -> Vec<AiSignatureFin
                     || (suffix_opt.is_some()
                         && (reg.len() < 4 || !reg.chars().all(|c| c.is_ascii_digit())));
                 let is_truncated = suffix_opt.is_none()
-                    && (lower[..pos].ends_with("doi.org/") || lower[..pos].ends_with("doi:") || lower[..pos].ends_with("doi: "));
+                    && (lower[..pos].ends_with("doi.org/")
+                        || lower[..pos].ends_with("doi:")
+                        || lower[..pos].ends_with("doi: "));
                 if is_placeholder || is_truncated {
                     push_signature_finding(
                         &mut findings,
@@ -5148,7 +5924,8 @@ pub fn scan_ai_signatures_and_watermarks(text: &str) -> AiSignatureWatermarkRepo
         let and_count = all_words.iter().filter(|w| w.as_str() == "and").count();
         let nom_pct = (nom_count as f64) * 100.0 / (word_count.max(1) as f64);
         let and_pct = (and_count as f64) * 100.0 / (word_count.max(1) as f64);
-        if (nom_count >= 7 && nom_pct >= 11.0) || (and_count >= 5 && and_pct >= 5.5 && nom_count >= 5)
+        if (nom_count >= 7 && nom_pct >= 11.0)
+            || (and_count >= 5 && and_pct >= 5.5 && nom_count >= 5)
         {
             weighted_signal_points += 0.12;
             let sample_ln = sentences.first().map(|(l, _)| *l).unwrap_or(1);
@@ -5251,7 +6028,10 @@ pub fn scan_ai_signatures_and_watermarks(text: &str) -> AiSignatureWatermarkRepo
                 ("innovative, transformative, and groundbreaking", "novel"),
                 ("comprehensive, robust, and seamless", "thorough"),
                 ("fast, reliable, and scalable", "efficient"),
-                ("accurate, efficient, and scalable", "accurate and efficient"),
+                (
+                    "accurate, efficient, and scalable",
+                    "accurate and efficient",
+                ),
                 ("clear, concise, and compelling", "clear"),
                 ("dynamic, versatile, and intuitive", "flexible"),
                 ("seamless, intuitive, and powerful", "practical"),
@@ -5481,22 +6261,34 @@ pub fn scan_ai_signatures_and_watermarks(text: &str) -> AiSignatureWatermarkRepo
         // ---------------------------------------------------------------------
         const GENERIC_CLOSER_PATTERNS: &[(&str, &str)] = &[
             ("ultimately, this underscores", "These results confirm"),
-            ("ultimately, these findings underscore", "These findings confirm"),
+            (
+                "ultimately, these findings underscore",
+                "These findings confirm",
+            ),
             ("ultimately, this demonstrates", "These results show"),
             ("ultimately, this highlights", "These results show"),
             ("in summary, this underscores", "These results confirm"),
             ("in conclusion, this underscores", "These results confirm"),
             ("overall, this underscores", "These results confirm"),
-            ("taken together, these findings underscore", "These findings confirm"),
+            (
+                "taken together, these findings underscore",
+                "These findings confirm",
+            ),
             ("taken together, this underscores", "These results confirm"),
             ("together, these findings highlight", "These findings show"),
             ("in essence, this underscores", "These results confirm"),
-            ("as such, this serves as a testament to", "This provides evidence of"),
+            (
+                "as such, this serves as a testament to",
+                "This provides evidence of",
+            ),
             ("stands as a testament to", "provides evidence of"),
             ("beacon of hope and inspiration", "notable example"),
             ("paves the way for future", "enables further"),
             ("opens new avenues for", "supports further"),
-            ("represents a significant step forward", "improves on prior methods"),
+            (
+                "represents a significant step forward",
+                "improves on prior methods",
+            ),
             ("marks a pivotal step", "advances"),
         ];
         let mut closer_hits = 0usize;
@@ -5720,7 +6512,10 @@ fn analyze_ai_signature_watermark(text: &str) -> Vec<String> {
             report.knowledge_baseline_date, report.temporal_validity_notice
         ),
         format!("- [scope] {}", report.honest_disclaimer),
-        format!("- [layer2_distinction] {}", report.unicode_obfuscation_hygiene_note),
+        format!(
+            "- [layer2_distinction] {}",
+            report.unicode_obfuscation_hygiene_note
+        ),
     ];
     if report.abstained {
         if let Some(ref reason) = report.abstention_reason {
@@ -5837,7 +6632,9 @@ fn analyze_de_ai_humanize(text: &str) -> Vec<String> {
         ));
     }
 
-    if lower.contains("not ") && (lower.contains(", but ") || lower.contains(", it's ") || lower.contains(", it is ")) {
+    if lower.contains("not ")
+        && (lower.contains(", but ") || lower.contains(", it's ") || lower.contains(", it is "))
+    {
         out.push(
             "- [de_ai] Detected negative parallelism ('not X, but Y') contrast framing; vary sentence structure to avoid formulaic rhythm."
                 .into(),
@@ -5996,12 +6793,17 @@ fn analyze_grammar_gb_us(text: &str) -> Vec<String> {
         out.push(format!("- [spelling_gb] {}", issue.message));
     }
     if text.contains(" ,") || text.contains(" .") || text.contains(" ;") {
-        out.push("- [punctuation] Stray space before punctuation (' ,' / ' .' / ' ;') detected.".into());
+        out.push(
+            "- [punctuation] Stray space before punctuation (' ,' / ' .' / ' ;') detected.".into(),
+        );
     }
     out
 }
 
-fn analyze_readability_cognitive_load(text: &str, report: &crate::linter::LintReport) -> Vec<String> {
+fn analyze_readability_cognitive_load(
+    text: &str,
+    report: &crate::linter::LintReport,
+) -> Vec<String> {
     let words = extract_lower_words(text);
     let char_count: usize = words.iter().map(String::len).sum();
     let w = words.len().max(1) as f64;
@@ -6049,7 +6851,14 @@ fn analyze_tone_register(text: &str) -> Vec<String> {
         .filter(|w| {
             matches!(
                 w.as_str(),
-                "may" | "might" | "could" | "possibly" | "appears" | "suggests" | "likely" | "potentially"
+                "may"
+                    | "might"
+                    | "could"
+                    | "possibly"
+                    | "appears"
+                    | "suggests"
+                    | "likely"
+                    | "potentially"
             )
         })
         .count();
@@ -6058,7 +6867,14 @@ fn analyze_tone_register(text: &str) -> Vec<String> {
         .filter(|w| {
             matches!(
                 w.as_str(),
-                "proves" | "undeniably" | "always" | "never" | "revolutionary" | "unprecedented" | "perfect" | "groundbreaking"
+                "proves"
+                    | "undeniably"
+                    | "always"
+                    | "never"
+                    | "revolutionary"
+                    | "unprecedented"
+                    | "perfect"
+                    | "groundbreaking"
             )
         })
         .count();
@@ -6066,10 +6882,12 @@ fn analyze_tone_register(text: &str) -> Vec<String> {
         .iter()
         .filter(|w| matches!(w.as_str(), "i" | "we" | "our" | "us" | "my"))
         .count();
-    let contractions = ["don't", "can't", "won't", "it's", "isn't", "aren't", "we're"]
-        .iter()
-        .filter(|&&c| text.to_ascii_lowercase().contains(c))
-        .count();
+    let contractions = [
+        "don't", "can't", "won't", "it's", "isn't", "aren't", "we're",
+    ]
+    .iter()
+    .filter(|&&c| text.to_ascii_lowercase().contains(c))
+    .count();
     let exclamations = text.matches('!').count();
 
     let register = if contractions >= 2 || exclamations >= 2 {
@@ -6175,9 +6993,21 @@ fn analyze_statistical_rigour(text: &str) -> Vec<String> {
         || lower.contains("p<")
         || lower.contains("p=")
         || lower.contains("p-value");
-    let has_effect_or_ci = ["95% ci", "ci:", "ci ", "odds ratio", "hazard ratio", "cohen", "auc", "f1", "r =", "r=", "effect size"]
-        .iter()
-        .any(|k| lower.contains(k));
+    let has_effect_or_ci = [
+        "95% ci",
+        "ci:",
+        "ci ",
+        "odds ratio",
+        "hazard ratio",
+        "cohen",
+        "auc",
+        "f1",
+        "r =",
+        "r=",
+        "effect size",
+    ]
+    .iter()
+    .any(|k| lower.contains(k));
     if has_p && !has_effect_or_ci {
         out.push("- [statlens] p-value reported without accompanying effect size or 95% confidence interval.".into());
     }
@@ -6197,7 +7027,12 @@ fn analyze_statistical_rigour(text: &str) -> Vec<String> {
     if contains_word_phrase(&lower, "proves") || contains_word_phrase(&lower, "proved") {
         out.push("- [statlens] Absolute causal claim ('proves'/'proved') detected; empirical statistics support or reject hypotheses rather than proving causality.".into());
     }
-    if text.contains('%') && !lower.contains("n =") && !lower.contains("n=") && !lower.contains("out of") && !lower.contains('/') {
+    if text.contains('%')
+        && !lower.contains("n =")
+        && !lower.contains("n=")
+        && !lower.contains("out of")
+        && !lower.contains('/')
+    {
         out.push("- [statlens] Percentage(s) reported without explicit denominator (n= or x/N); supply raw counts alongside %.".into());
     }
     if out.is_empty() {
@@ -6246,11 +7081,23 @@ fn analyze_methods_reproducibility(text: &str) -> Vec<String> {
         .split_whitespace()
         .any(|t| t.starts_with('v') && t[1..].chars().next().is_some_and(|c| c.is_ascii_digit()))
         || lower.contains("version ");
-    let has_env = ["docker", "singularity", "apptainer", "conda", "nextflow", "container", "sha-256", "seed"]
-        .iter()
-        .any(|k| lower.contains(k));
+    let has_env = [
+        "docker",
+        "singularity",
+        "apptainer",
+        "conda",
+        "nextflow",
+        "container",
+        "sha-256",
+        "seed",
+    ]
+    .iter()
+    .any(|k| lower.contains(k));
     if !has_version {
-        out.push("- [reproducibility] No explicit software/tool version numbers detected in Methods.".into());
+        out.push(
+            "- [reproducibility] No explicit software/tool version numbers detected in Methods."
+                .into(),
+        );
     }
     if !has_env {
         out.push("- [reproducibility] No containerization, workflow engine, or RNG seed reproducibility pin detected.".into());
@@ -6298,7 +7145,14 @@ fn analyze_table_caption_split(text: &str) -> Vec<String> {
 fn analyze_queryforge_sql(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let upper = text.to_ascii_uppercase();
-    for mutating in ["DROP ", "DELETE ", "TRUNCATE ", "ALTER ", "UPDATE ", "INSERT "] {
+    for mutating in [
+        "DROP ",
+        "DELETE ",
+        "TRUNCATE ",
+        "ALTER ",
+        "UPDATE ",
+        "INSERT ",
+    ] {
         if upper.contains(mutating) {
             out.push(format!(
                 "- [queryforge_sql] Mutating SQL keyword '{}' detected — QueryForge enforces strict read-only SELECT queries.",
@@ -6310,12 +7164,19 @@ fn analyze_queryforge_sql(text: &str) -> Vec<String> {
         out.push("- [queryforge_sql] Avoid 'SELECT *'; list explicit columns for schema-stable reproducible queries.".into());
     }
     if (upper.contains("DELETE ") || upper.contains("UPDATE ")) && !upper.contains("WHERE ") {
-        out.push("- [queryforge_sql] Unbounded DELETE/UPDATE without a WHERE clause detected.".into());
+        out.push(
+            "- [queryforge_sql] Unbounded DELETE/UPDATE without a WHERE clause detected.".into(),
+        );
     }
     if upper.contains("= NULL") || upper.contains("!= NULL") || upper.contains("<> NULL") {
         out.push("- [queryforge_sql] SQL NULL comparison bug ('= NULL' / '!= NULL'); use 'IS NULL' or 'IS NOT NULL'.".into());
     }
-    if upper.contains(" JOIN ") && !upper.contains(" ON ") && !upper.contains(" USING") && !upper.contains("NATURAL JOIN") && !upper.contains("CROSS JOIN") {
+    if upper.contains(" JOIN ")
+        && !upper.contains(" ON ")
+        && !upper.contains(" USING")
+        && !upper.contains("NATURAL JOIN")
+        && !upper.contains("CROSS JOIN")
+    {
         out.push("- [queryforge_sql] JOIN detected without explicit ON/USING predicate (accidental Cartesian product risk).".into());
     }
     let open_p = text.matches('(').count();
@@ -6361,7 +7222,10 @@ fn analyze_gridcalc_formulas(text: &str) -> Vec<String> {
                     truncate_str(t, 60)
                 ));
             }
-            if t.contains('/') && !t.to_ascii_uppercase().contains("IFERROR") && !t.to_ascii_uppercase().contains("IF(") {
+            if t.contains('/')
+                && !t.to_ascii_uppercase().contains("IFERROR")
+                && !t.to_ascii_uppercase().contains("IF(")
+            {
                 out.push(format!(
                     "- [gridcalc] Unguarded division in formula '{}'; wrap with IFERROR or zero-denominator check.",
                     truncate_str(t, 60)
@@ -6461,7 +7325,10 @@ fn analyze_vectorplot_flowsketch(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let lower = text.to_ascii_lowercase();
     if lower.contains("<svg") && !lower.contains("viewbox") {
-        out.push("- [vectorplot] SVG root missing 'viewBox' attribute — breaks zoom-in vector scaling.".into());
+        out.push(
+            "- [vectorplot] SVG root missing 'viewBox' attribute — breaks zoom-in vector scaling."
+                .into(),
+        );
     }
     if lower.contains("data:image/jpeg") || lower.contains(".jpg") || lower.contains(".jpeg") {
         out.push("- [vectorplot] Lossy JPEG raster detected; prefer pure SVG/PDF vector or lossless PNG fallback.".into());
@@ -6503,7 +7370,10 @@ fn analyze_citevault_bib(text: &str) -> Vec<String> {
         if t.starts_with('@') && t.contains('{') {
             if let Some(after) = t.split('{').nth(1) {
                 let key = after.split(',').next().unwrap_or("").trim();
-                if !key.is_empty() && !t.to_ascii_lowercase().starts_with("@comment") && !t.to_ascii_lowercase().starts_with("@string") {
+                if !key.is_empty()
+                    && !t.to_ascii_lowercase().starts_with("@comment")
+                    && !t.to_ascii_lowercase().starts_with("@string")
+                {
                     entries += 1;
                     if !keys.insert(key.to_string()) {
                         dupes.push(key.to_string());
@@ -6519,7 +7389,11 @@ fn analyze_citevault_bib(text: &str) -> Vec<String> {
         ));
     }
     let lower = text.to_ascii_lowercase();
-    if lower.contains("10.1101/") || lower.contains("10.64898/") || lower.contains("biorxiv") || lower.contains("medrxiv") {
+    if lower.contains("10.1101/")
+        || lower.contains("10.64898/")
+        || lower.contains("biorxiv")
+        || lower.contains("medrxiv")
+    {
         out.push("- [citevault] Preprint DOI/venue detected (10.1101 / bioRxiv / medRxiv); verify whether a peer-reviewed journal version exists.".into());
     }
     if entries > 0 {
@@ -6633,7 +7507,8 @@ fn analyze_nexusgraph_links(text: &str) -> Vec<String> {
     let mut tags: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for tok in text.split_whitespace() {
         if let Some(rest) = tok.strip_prefix('#') {
-            let clean = rest.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
+            let clean =
+                rest.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
             if !clean.is_empty() && !clean.chars().all(|c| c.is_ascii_digit()) {
                 tags.entry(clean.to_ascii_lowercase())
                     .or_default()
@@ -6689,7 +7564,12 @@ fn analyze_memodeck_cards(text: &str) -> Vec<String> {
         }
     }
     if cards == 0 {
-        for (i, s) in sentences.iter().filter(|s| s.len() > 35).take(3).enumerate() {
+        for (i, s) in sentences
+            .iter()
+            .filter(|s| s.len() > 35)
+            .take(3)
+            .enumerate()
+        {
             out.push(format!(
                 "- [memodeck_card_{}] Cloze candidate: {}",
                 i + 1,
@@ -6774,7 +7654,10 @@ fn analyze_latex_troubleshoot(text: &str) -> Vec<String> {
         out.push("- [latex] \\resizebox detected; avoid shrinking tables below 6.5pt rendered font floor.".into());
     }
     if out.is_empty() {
-        out.push("- [latex] Balanced braces, balanced environments, and zero log errors detected.".into());
+        out.push(
+            "- [latex] Balanced braces, balanced environments, and zero log errors detected."
+                .into(),
+        );
     }
     out
 }
@@ -6787,14 +7670,22 @@ fn analyze_docx_layout(text: &str) -> Vec<String> {
     }
     if text.contains("<w:tbl") {
         if !text.contains("w:tblHeader") {
-            out.push("- [docx_layout] OOXML table missing <w:tblHeader/> repeating header row.".into());
+            out.push(
+                "- [docx_layout] OOXML table missing <w:tblHeader/> repeating header row.".into(),
+            );
         }
         if !text.contains("w:cantSplit") {
-            out.push("- [docx_layout] OOXML table rows missing <w:cantSplit/> page-break protection.".into());
+            out.push(
+                "- [docx_layout] OOXML table rows missing <w:cantSplit/> page-break protection."
+                    .into(),
+            );
         }
     }
     if text.contains("<w:pStyle") && !text.contains("w:keepNext") {
-        out.push("- [docx_layout] OOXML headings missing <w:keepNext/> orphan-heading protection.".into());
+        out.push(
+            "- [docx_layout] OOXML headings missing <w:keepNext/> orphan-heading protection."
+                .into(),
+        );
     }
     let wide_md_tables = text
         .lines()
@@ -6846,7 +7737,8 @@ fn analyze_booktabs_tables(text: &str) -> Vec<String> {
 fn analyze_pressforge_preflight(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let lower = text.to_ascii_lowercase();
-    if text.contains("![](http://") || text.contains("![](https://") || lower.contains("src=\"http") {
+    if text.contains("![](http://") || text.contains("![](https://") || lower.contains("src=\"http")
+    {
         out.push("- [pressforge] External HTTP/HTTPS image link detected; bundle local offline assets for EPUB/print portability.".into());
     }
     if text.contains("![](") {
@@ -6871,24 +7763,43 @@ fn analyze_reviewer2(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let lower = text.to_ascii_lowercase();
     let has_limitation = lower.contains("limitation") || lower.contains("caveat");
-    let has_baseline = ["baseline", "comparator", "control", "benchmark", "state-of-the-art"]
-        .iter()
-        .any(|k| lower.contains(k));
+    let has_baseline = [
+        "baseline",
+        "comparator",
+        "control",
+        "benchmark",
+        "state-of-the-art",
+    ]
+    .iter()
+    .any(|k| lower.contains(k));
     if !has_limitation {
         out.push("- [reviewer2] Major critique: no explicit Limitations section or caveat discussion detected.".into());
     }
     if !has_baseline {
         out.push("- [reviewer2] Major critique: no baseline/comparator or control benchmark explicitly named.".into());
     }
-    for overclaim in ["first to", "unprecedented", "proves", "superior", "best-in-class", "solves"] {
+    for overclaim in [
+        "first to",
+        "unprecedented",
+        "proves",
+        "superior",
+        "best-in-class",
+        "solves",
+    ] {
         if lower.contains(overclaim) {
             out.push(format!(
                 "- [reviewer2] Hostile pushback target: bold claim '{overclaim}' requires rigorous comparative evidence and scope bounds."
             ));
         }
     }
-    if !lower.contains("validation") && !lower.contains("cross-validation") && !lower.contains("independent") {
-        out.push("- [reviewer2] Ask: how do the findings generalise to an independent external cohort?".into());
+    if !lower.contains("validation")
+        && !lower.contains("cross-validation")
+        && !lower.contains("independent")
+    {
+        out.push(
+            "- [reviewer2] Ask: how do the findings generalise to an independent external cohort?"
+                .into(),
+        );
     }
     out
 }
@@ -6909,7 +7820,10 @@ fn analyze_viva_interrogator(text: &str) -> Vec<String> {
         "- [viva_q4_contribution] State your original doctoral contribution in two sentences without jargon or unbenchmarked claims.".into(),
     ];
     let lower = text.to_ascii_lowercase();
-    if lower.contains("machine learning") || lower.contains("classifier") || lower.contains("catboost") {
+    if lower.contains("machine learning")
+        || lower.contains("classifier")
+        || lower.contains("catboost")
+    {
         out.push("- [viva_q5_ml] Prove there is zero group/patient leakage between training folds and calibration/test evaluations.".into());
     }
     out
@@ -6957,12 +7871,33 @@ fn analyze_journal_submission_gate(text: &str, report: &crate::linter::LintRepor
     )];
     let lower = text.to_ascii_lowercase();
     let required = [
-        ("Ethics / IRB / HREC", &["ethics", "hrec", "irb", "institutional review"][..]),
-        ("Data Availability", &["data availability", "repository", "zenodo", "accession"][..]),
-        ("Code Availability", &["code availability", "github", "gitlab", "open-source", "license"][..]),
-        ("Competing Interests", &["competing interest", "conflict of interest", "disclosures"][..]),
+        (
+            "Ethics / IRB / HREC",
+            &["ethics", "hrec", "irb", "institutional review"][..],
+        ),
+        (
+            "Data Availability",
+            &["data availability", "repository", "zenodo", "accession"][..],
+        ),
+        (
+            "Code Availability",
+            &[
+                "code availability",
+                "github",
+                "gitlab",
+                "open-source",
+                "license",
+            ][..],
+        ),
+        (
+            "Competing Interests",
+            &["competing interest", "conflict of interest", "disclosures"][..],
+        ),
         ("Funding", &["funding", "grant", "supported by"][..]),
-        ("Author Contributions", &["author contribution", "credit", "conceptualization"][..]),
+        (
+            "Author Contributions",
+            &["author contribution", "credit", "conceptualization"][..],
+        ),
     ];
     let mut missing = Vec::new();
     for (label, needles) in required {
@@ -6976,7 +7911,9 @@ fn analyze_journal_submission_gate(text: &str, report: &crate::linter::LintRepor
             missing.join(", ")
         ));
     } else {
-        out.push("- [submission_gate] All 6 mandatory journal governance sections detected.".into());
+        out.push(
+            "- [submission_gate] All 6 mandatory journal governance sections detected.".into(),
+        );
     }
     out
 }
@@ -7015,13 +7952,31 @@ fn analyze_abstract_distiller(text: &str, report: &crate::linter::LintReport) ->
 fn analyze_cover_letter(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let lower = text.to_ascii_lowercase();
-    if text.contains('[') && (text.contains("JOURNAL") || text.contains("EDITOR") || text.contains("DATE")) {
-        out.push("- [cover_letter] Unfilled bracket placeholder ([JOURNAL]/[EDITOR]/[DATE]) detected.".into());
+    if text.contains('[')
+        && (text.contains("JOURNAL") || text.contains("EDITOR") || text.contains("DATE"))
+    {
+        out.push(
+            "- [cover_letter] Unfilled bracket placeholder ([JOURNAL]/[EDITOR]/[DATE]) detected."
+                .into(),
+        );
     }
     let checks = [
-        ("Salutation", lower.contains("dear editor") || lower.contains("dear dr") || lower.contains("dear prof")),
-        ("Originality declaration", lower.contains("not under consideration") || lower.contains("original") || lower.contains("unpublished")),
-        ("Conflict/ethics confirmation", lower.contains("conflict") || lower.contains("competing") || lower.contains("ethics")),
+        (
+            "Salutation",
+            lower.contains("dear editor")
+                || lower.contains("dear dr")
+                || lower.contains("dear prof"),
+        ),
+        (
+            "Originality declaration",
+            lower.contains("not under consideration")
+                || lower.contains("original")
+                || lower.contains("unpublished"),
+        ),
+        (
+            "Conflict/ethics confirmation",
+            lower.contains("conflict") || lower.contains("competing") || lower.contains("ethics"),
+        ),
     ];
     for (name, ok) in checks {
         if !ok {
@@ -7074,17 +8029,34 @@ fn analyze_ethics_ai_governance(text: &str) -> Vec<String> {
     let has_ethics = ["hrec", "irb", "ethics", "clearance", "protocol", "m250"]
         .iter()
         .any(|k| lower.contains(k));
-    let has_consent = lower.contains("informed consent") || lower.contains("assent") || lower.contains("waiver");
-    let has_sovereignty = ["popia", "gdpr", "hipaa", "de-identified", "pseudonymised", "pseudonymized", "anonymised", "anonymized"]
-        .iter()
-        .any(|k| lower.contains(k));
-    let has_ai_decl = lower.contains("ai ") || lower.contains("artificial intelligence") || lower.contains("localmuse");
+    let has_consent =
+        lower.contains("informed consent") || lower.contains("assent") || lower.contains("waiver");
+    let has_sovereignty = [
+        "popia",
+        "gdpr",
+        "hipaa",
+        "de-identified",
+        "pseudonymised",
+        "pseudonymized",
+        "anonymised",
+        "anonymized",
+    ]
+    .iter()
+    .any(|k| lower.contains(k));
+    let has_ai_decl = lower.contains("ai ")
+        || lower.contains("artificial intelligence")
+        || lower.contains("localmuse");
 
     if !has_ethics {
-        out.push("- [governance] Missing explicit ethics committee / HREC / IRB approval reference.".into());
+        out.push(
+            "- [governance] Missing explicit ethics committee / HREC / IRB approval reference."
+                .into(),
+        );
     }
     if !has_consent {
-        out.push("- [governance] Missing explicit informed consent / assent / waiver statement.".into());
+        out.push(
+            "- [governance] Missing explicit informed consent / assent / waiver statement.".into(),
+        );
     }
     if !has_sovereignty {
         out.push("- [governance] Missing data-protection / de-identification compliance clause (POPIA/GDPR/HIPAA).".into());
@@ -7093,7 +8065,10 @@ fn analyze_ethics_ai_governance(text: &str) -> Vec<String> {
         out.push("- [governance] AI-assistance language detected; verify candidate-authored disclosure aligns with institutional policy and SafeLedger audit log.".into());
     }
     if out.is_empty() {
-        out.push("- [governance] Ethics clearance, consent, and data-protection clauses are present.".into());
+        out.push(
+            "- [governance] Ethics clearance, consent, and data-protection clauses are present."
+                .into(),
+        );
     }
     out
 }
@@ -7173,8 +8148,19 @@ fn analyze_fiction_continuity(text: &str) -> Vec<String> {
 
     // Time-of-day anchors across scenes
     const TIME_CUES: &[&str] = &[
-        "dawn", "morning", "noon", "afternoon", "dusk", "sunset", "evening", "midnight", "night",
-        "yesterday", "tomorrow", "days later", "weeks later",
+        "dawn",
+        "morning",
+        "noon",
+        "afternoon",
+        "dusk",
+        "sunset",
+        "evening",
+        "midnight",
+        "night",
+        "yesterday",
+        "tomorrow",
+        "days later",
+        "weeks later",
     ];
     let mut time_timeline = Vec::new();
     for (idx, sc) in scenes.iter().enumerate() {
@@ -7197,8 +8183,19 @@ fn analyze_fiction_continuity(text: &str) -> Vec<String> {
 
     // Physical trait cues (eye/hair colours) to check across scenes
     const TRAITS: &[&str] = &[
-        "blue eyes", "green eyes", "brown eyes", "grey eyes", "gray eyes", "black hair",
-        "blonde hair", "red hair", "silver hair", "scar", "limp", "left-handed", "right-handed",
+        "blue eyes",
+        "green eyes",
+        "brown eyes",
+        "grey eyes",
+        "gray eyes",
+        "black hair",
+        "blonde hair",
+        "red hair",
+        "silver hair",
+        "scar",
+        "limp",
+        "left-handed",
+        "right-handed",
     ];
     let lower_full = text.to_ascii_lowercase();
     let found_traits: Vec<&str> = TRAITS
@@ -7266,7 +8263,15 @@ fn analyze_scenescript_screenplay(text: &str) -> Vec<String> {
     let mut action_run = 0usize;
 
     const TOD_SUFFIXES: &[&str] = &[
-        "DAY", "NIGHT", "DAWN", "DUSK", "MORNING", "EVENING", "CONTINUOUS", "LATER", "SAME",
+        "DAY",
+        "NIGHT",
+        "DAWN",
+        "DUSK",
+        "MORNING",
+        "EVENING",
+        "CONTINUOUS",
+        "LATER",
+        "SAME",
         "MOMENTS LATER",
     ];
 
@@ -7371,10 +8376,17 @@ fn analyze_world_bible_consistency(text: &str) -> Vec<String> {
     if !drift_pairs.is_empty() {
         out.push(format!(
             "- [world_bible] Potential proper-noun spelling drift (edit distance 1): {}.",
-            drift_pairs.iter().take(6).cloned().collect::<Vec<_>>().join(", ")
+            drift_pairs
+                .iter()
+                .take(6)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     } else {
-        out.push("- [world_bible] Zero near-duplicate proper-noun spelling collisions detected.".into());
+        out.push(
+            "- [world_bible] Zero near-duplicate proper-noun spelling collisions detected.".into(),
+        );
     }
     out
 }
@@ -7397,14 +8409,28 @@ fn analyze_dialogue_subtext(text: &str) -> Vec<String> {
     let narrative = strip_dialogue_spans(text);
     let narr_words = extract_lower_words(&narrative);
     const TAG_VERBS: &[&str] = &[
-        "said", "asked", "replied", "whispered", "shouted", "muttered", "snapped", "answered",
-        "exclaimed", "retorted", "intoned", "queried", "opined",
+        "said",
+        "asked",
+        "replied",
+        "whispered",
+        "shouted",
+        "muttered",
+        "snapped",
+        "answered",
+        "exclaimed",
+        "retorted",
+        "intoned",
+        "queried",
+        "opined",
     ];
     let mut adverb_tags = Vec::new();
     let mut purple_tags = 0usize;
     for i in 0..narr_words.len() {
         let w = narr_words[i].as_str();
-        if matches!(w, "exclaimed" | "retorted" | "intoned" | "queried" | "opined" | "ejaculated") {
+        if matches!(
+            w,
+            "exclaimed" | "retorted" | "intoned" | "queried" | "opined" | "ejaculated"
+        ) {
             purple_tags += 1;
         }
         if TAG_VERBS.contains(&w) {
@@ -7412,7 +8438,10 @@ fn analyze_dialogue_subtext(text: &str) -> Vec<String> {
                 if let Some(next_w) = narr_words.get(i + offset) {
                     if next_w.ends_with("ly")
                         && next_w.len() > 4
-                        && !matches!(next_w.as_str(), "only" | "early" | "family" | "reply" | "daily")
+                        && !matches!(
+                            next_w.as_str(),
+                            "only" | "early" | "family" | "reply" | "daily"
+                        )
                     {
                         adverb_tags.push(format!("{w} {next_w}"));
                         break;
@@ -7434,7 +8463,13 @@ fn analyze_dialogue_subtext(text: &str) -> Vec<String> {
         ));
     }
     let dial_joined = quotes.join(" ").to_ascii_lowercase();
-    for maid in ["as you know", "remember when we", "you are my brother", "you are my sister", "since our father"] {
+    for maid in [
+        "as you know",
+        "remember when we",
+        "you are my brother",
+        "you are my sister",
+        "since our father",
+    ] {
         if dial_joined.contains(maid) {
             out.push(format!(
                 "- [dialogue] On-the-nose exposition inside dialogue ('{maid}'); convert into conflict or subtext."
@@ -7451,8 +8486,21 @@ fn analyze_show_dont_tell(text: &str) -> Vec<String> {
     let narr_words = extract_lower_words(&narrative);
 
     const FILTER_WORDS: &[&str] = &[
-        "saw", "heard", "felt", "noticed", "realized", "realised", "watched", "wondered", "knew",
-        "seemed", "appeared", "decided", "remembered", "smelled", "tasted",
+        "saw",
+        "heard",
+        "felt",
+        "noticed",
+        "realized",
+        "realised",
+        "watched",
+        "wondered",
+        "knew",
+        "seemed",
+        "appeared",
+        "decided",
+        "remembered",
+        "smelled",
+        "tasted",
     ];
     let mut filter_hits: BTreeMap<&str, usize> = BTreeMap::new();
     for w in &narr_words {
@@ -7474,9 +8522,22 @@ fn analyze_show_dont_tell(text: &str) -> Vec<String> {
     }
 
     const TELLING_EMOTIONS: &[&str] = &[
-        "was angry", "was sad", "was scared", "was afraid", "was furious", "was happy",
-        "was nervous", "was terrified", "was anxious", "was lonely", "was excited", "felt angry",
-        "felt sad", "felt afraid", "felt nervous", "felt terrified",
+        "was angry",
+        "was sad",
+        "was scared",
+        "was afraid",
+        "was furious",
+        "was happy",
+        "was nervous",
+        "was terrified",
+        "was anxious",
+        "was lonely",
+        "was excited",
+        "felt angry",
+        "felt sad",
+        "felt afraid",
+        "felt nervous",
+        "felt terrified",
     ];
     let mut tell_hits = Vec::new();
     for &phrase in TELLING_EMOTIONS {
@@ -7493,11 +8554,41 @@ fn analyze_show_dont_tell(text: &str) -> Vec<String> {
 
     // 5-sense sensory coverage audit
     let senses: [(&str, &[&str]); 5] = [
-        ("Sight", &["light", "shadow", "glint", "crimson", "pale", "bright", "dark", "glow", "dust", "gleam"]),
-        ("Sound", &["whisper", "hum", "crack", "echo", "rustle", "clatter", "roar", "creak", "thud", "silence"]),
-        ("Smell", &["scent", "odor", "odour", "smoke", "copper", "pine", "rot", "salt", "perfume", "ozone"]),
-        ("Touch", &["cold", "warm", "rough", "slick", "sharp", "damp", "grit", "shiver", "ache", "velvet"]),
-        ("Taste", &["bitter", "sweet", "sour", "metallic", "ash", "salt", "tang", "blood", "iron", "mint"]),
+        (
+            "Sight",
+            &[
+                "light", "shadow", "glint", "crimson", "pale", "bright", "dark", "glow", "dust",
+                "gleam",
+            ],
+        ),
+        (
+            "Sound",
+            &[
+                "whisper", "hum", "crack", "echo", "rustle", "clatter", "roar", "creak", "thud",
+                "silence",
+            ],
+        ),
+        (
+            "Smell",
+            &[
+                "scent", "odor", "odour", "smoke", "copper", "pine", "rot", "salt", "perfume",
+                "ozone",
+            ],
+        ),
+        (
+            "Touch",
+            &[
+                "cold", "warm", "rough", "slick", "sharp", "damp", "grit", "shiver", "ache",
+                "velvet",
+            ],
+        ),
+        (
+            "Taste",
+            &[
+                "bitter", "sweet", "sour", "metallic", "ash", "salt", "tang", "blood", "iron",
+                "mint",
+            ],
+        ),
     ];
     let mut present = Vec::new();
     let mut missing = Vec::new();
@@ -7520,8 +8611,18 @@ fn analyze_pov_and_head_hopping(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let scenes = split_scenes(text);
     const COGNITION_VERBS: &[&str] = &[
-        "thought", "wondered", "knew", "realized", "realised", "wished", "feared", "hoped",
-        "remembered", "decided", "believed", "suspected",
+        "thought",
+        "wondered",
+        "knew",
+        "realized",
+        "realised",
+        "wished",
+        "feared",
+        "hoped",
+        "remembered",
+        "decided",
+        "believed",
+        "suspected",
     ];
     let mut person_modes = BTreeSet::new();
     let mut head_hop_scenes = Vec::new();
@@ -7558,7 +8659,19 @@ fn analyze_pov_and_head_hopping(text: &str) -> Vec<String> {
                     && subj.chars().next().is_some_and(|c| c.is_ascii_uppercase())
                     && !matches!(
                         subj,
-                        "The" | "This" | "That" | "When" | "Then" | "Still" | "Yet" | "And" | "But" | "He" | "She" | "They" | "I"
+                        "The"
+                            | "This"
+                            | "That"
+                            | "When"
+                            | "Then"
+                            | "Still"
+                            | "Yet"
+                            | "And"
+                            | "But"
+                            | "He"
+                            | "She"
+                            | "They"
+                            | "I"
                     )
                 {
                     thinkers.insert(subj.to_string());
@@ -7629,7 +8742,13 @@ fn analyze_plot_hole_chekhov(text: &str) -> Vec<String> {
         ));
     }
     let lower = text.to_ascii_lowercase();
-    for deus in ["out of nowhere", "miraculously", "conveniently", "just in time", "suddenly"] {
+    for deus in [
+        "out of nowhere",
+        "miraculously",
+        "conveniently",
+        "just in time",
+        "suddenly",
+    ] {
         if contains_word_phrase(&lower, deus) {
             out.push(format!(
                 "- [plot_hole] Unforeshadowed resolution/coincidence cue ('{deus}'); check whether setup was planted earlier."
@@ -7637,7 +8756,10 @@ fn analyze_plot_hole_chekhov(text: &str) -> Vec<String> {
         }
     }
     if out.is_empty() {
-        out.push("- [chekhov] No dangling Chekhov setup props or sudden coincidence markers detected.".into());
+        out.push(
+            "- [chekhov] No dangling Chekhov setup props or sudden coincidence markers detected."
+                .into(),
+        );
     }
     out
 }
@@ -7647,12 +8769,35 @@ fn analyze_character_arc(text: &str) -> Vec<String> {
     let lower = text.to_ascii_lowercase();
     let words = extract_lower_words(text);
     const AGENCY_VERBS: &[&str] = &[
-        "decided", "chose", "refused", "confronted", "demanded", "risked", "sacrificed", "stole",
-        "built", "fought", "escaped", "confessed", "forgave", "betrayed", "claimed",
+        "decided",
+        "chose",
+        "refused",
+        "confronted",
+        "demanded",
+        "risked",
+        "sacrificed",
+        "stole",
+        "built",
+        "fought",
+        "escaped",
+        "confessed",
+        "forgave",
+        "betrayed",
+        "claimed",
     ];
     const MOTIVATION_CUES: &[&str] = &[
-        "wanted", "needed", "feared", "desperate", "must", "goal", "promise", "survive", "protect",
-        "revenge", "truth", "freedom",
+        "wanted",
+        "needed",
+        "feared",
+        "desperate",
+        "must",
+        "goal",
+        "promise",
+        "survive",
+        "protect",
+        "revenge",
+        "truth",
+        "freedom",
     ];
     let agency_hits: usize = words
         .iter()
@@ -7672,7 +8817,10 @@ fn analyze_character_arc(text: &str) -> Vec<String> {
     if motiv_hits == 0 {
         out.push("- [character_arc] Unclear explicit want/need/stakes anchor; sharpen character motivation in CastBook.".into());
     }
-    if lower.contains("changed") || lower.contains("no longer") || lower.contains("finally understood") {
+    if lower.contains("changed")
+        || lower.contains("no longer")
+        || lower.contains("finally understood")
+    {
         out.push("- [character_arc] Explicit arc-transformation turn cue detected.".into());
     }
     out
@@ -7718,9 +8866,11 @@ fn analyze_opening_hook_cliffhanger(text: &str) -> Vec<String> {
     let has_open_hook = opening.contains('?')
         || opening.contains('"')
         || opening.contains('“')
-        || ["blood", "dead", "fire", "gun", "missing", "scream", "door", "secret", "warning", "run"]
-            .iter()
-            .any(|k| opening.contains(k));
+        || [
+            "blood", "dead", "fire", "gun", "missing", "scream", "door", "secret", "warning", "run",
+        ]
+        .iter()
+        .any(|k| opening.contains(k));
     if !has_open_hook {
         out.push("- [opening_hook] Opening 120 words lack an explicit hook (dialogue spark, mystery question, or immediate stakes).".into());
     }
@@ -7741,14 +8891,20 @@ fn analyze_opening_hook_cliffhanger(text: &str) -> Vec<String> {
     }
     let has_close_turn = closing.contains('?')
         || closing.contains('!')
-        || ["never", "gone", "dead", "knock", "door", "whisper", "truth", "behind", "scream", "blade"]
-            .iter()
-            .any(|k| closing.contains(k));
+        || [
+            "never", "gone", "dead", "knock", "door", "whisper", "truth", "behind", "scream",
+            "blade",
+        ]
+        .iter()
+        .any(|k| closing.contains(k));
     if has_close_turn {
         out.push("- [cliffhanger] Closing beat carries forward-momentum tension cue.".into());
     }
     if out.is_empty() {
-        out.push("- [opening_hook] Clean opening and closing beats without cliché sleep/mirror framing.".into());
+        out.push(
+            "- [opening_hook] Clean opening and closing beats without cliché sleep/mirror framing."
+                .into(),
+        );
     }
     out
 }
@@ -7756,7 +8912,9 @@ fn analyze_opening_hook_cliffhanger(text: &str) -> Vec<String> {
 fn analyze_tension_curve(text: &str) -> Vec<String> {
     let sentences = split_sentences_simple(text);
     if sentences.is_empty() {
-        return vec!["- [tension_curve] Empty draft; add scenes to map Q1–Q4 tension curve.".into()];
+        return vec![
+            "- [tension_curve] Empty draft; add scenes to map Q1–Q4 tension curve.".into(),
+        ];
     }
     const TENSION_LEX: &[&str] = &[
         "blood", "blade", "gun", "run", "scream", "dead", "trap", "betray", "fire", "shatter",
@@ -7821,10 +8979,17 @@ fn analyze_info_dump_exposition(text: &str) -> Vec<String> {
         ));
     }
     let lower = text.to_ascii_lowercase();
-    let pluperfects = ["had been", "had built", "had ruled", "had lived", "had always", "had once"]
-        .iter()
-        .map(|p| lower.matches(p).count())
-        .sum::<usize>();
+    let pluperfects = [
+        "had been",
+        "had built",
+        "had ruled",
+        "had lived",
+        "had always",
+        "had once",
+    ]
+    .iter()
+    .map(|p| lower.matches(p).count())
+    .sum::<usize>();
     let lore_markers: Vec<&str> = [
         "centuries ago",
         "years ago",
@@ -7859,12 +9024,56 @@ fn analyze_genre_tropes(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let lower = text.to_ascii_lowercase();
     let genres: [(&str, &[&str]); 6] = [
-        ("Fantasy", &["magic", "sword", "kingdom", "spell", "dragon", "throne", "prophecy", "mage"]),
-        ("Sci-Fi", &["starship", "orbit", "android", "quantum", "colony", "laser", "airlock", "cyber"]),
-        ("Mystery/Thriller", &["detective", "murder", "alibi", "clue", "suspect", "corpse", "dossier", "hostage"]),
-        ("Romance", &["kiss", "heart", "touch", "longing", "blush", "embrace", "vow", "lover"]),
-        ("Horror", &["corpse", "shadow", "rot", "scream", "haunt", "crypt", "blood", "dread"]),
-        ("Historical", &["carriage", "parchment", "corset", "regiment", "candlelight", "manor", "empire", "duke"]),
+        (
+            "Fantasy",
+            &[
+                "magic", "sword", "kingdom", "spell", "dragon", "throne", "prophecy", "mage",
+            ],
+        ),
+        (
+            "Sci-Fi",
+            &[
+                "starship", "orbit", "android", "quantum", "colony", "laser", "airlock", "cyber",
+            ],
+        ),
+        (
+            "Mystery/Thriller",
+            &[
+                "detective",
+                "murder",
+                "alibi",
+                "clue",
+                "suspect",
+                "corpse",
+                "dossier",
+                "hostage",
+            ],
+        ),
+        (
+            "Romance",
+            &[
+                "kiss", "heart", "touch", "longing", "blush", "embrace", "vow", "lover",
+            ],
+        ),
+        (
+            "Horror",
+            &[
+                "corpse", "shadow", "rot", "scream", "haunt", "crypt", "blood", "dread",
+            ],
+        ),
+        (
+            "Historical",
+            &[
+                "carriage",
+                "parchment",
+                "corset",
+                "regiment",
+                "candlelight",
+                "manor",
+                "empire",
+                "duke",
+            ],
+        ),
     ];
     let mut ranked: Vec<(&str, usize)> = genres
         .iter()
@@ -7877,7 +9086,7 @@ fn analyze_genre_tropes(text: &str) -> Vec<String> {
         })
         .filter(|&(_, s)| s > 0)
         .collect();
-    ranked.sort_by(|a, b| b.1.cmp(&a.1));
+    ranked.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
 
     if let Some(&(top_genre, score)) = ranked.first() {
         let summary: Vec<String> = ranked
@@ -7890,9 +9099,16 @@ fn analyze_genre_tropes(text: &str) -> Vec<String> {
             summary.join(", ")
         ));
         if (top_genre == "Fantasy" || top_genre == "Historical")
-            && ["okay", "totally", "vibe", "literally", "smartphone", "email"]
-                .iter()
-                .any(|&slang| contains_word_phrase(&lower, slang))
+            && [
+                "okay",
+                "totally",
+                "vibe",
+                "literally",
+                "smartphone",
+                "email",
+            ]
+            .iter()
+            .any(|&slang| contains_word_phrase(&lower, slang))
         {
             out.push(format!(
                 "- [genre_promise] Potential anachronistic/modern slang tonal whiplash inside {top_genre} prose (score {score})."
@@ -7977,7 +9193,9 @@ fn analyze_technical_docs_sop_rfc(text: &str) -> Vec<String> {
         (false, false, true) => "API / SDK Technical Specification",
         _ => "Technical Manual / Specification",
     };
-    out.push(format!("- [tech_rfc_sop] Detected document profile: {doc_kind}."));
+    out.push(format!(
+        "- [tech_rfc_sop] Detected document profile: {doc_kind}."
+    ));
 
     // RFC 2119 normative keyword audit (uppercase precision vs lowercase ambiguity)
     let normative_tokens = [
@@ -7996,10 +9214,17 @@ fn analyze_technical_docs_sop_rfc(text: &str) -> Vec<String> {
     for kw in normative_tokens {
         normative_hits += text.matches(kw).count();
     }
-    let vague_modals: Vec<&str> = ["try to", "as appropriate", "probably", "etc.", "as needed", "periodically"]
-        .into_iter()
-        .filter(|&p| lower.contains(p))
-        .collect();
+    let vague_modals: Vec<&str> = [
+        "try to",
+        "as appropriate",
+        "probably",
+        "etc.",
+        "as needed",
+        "periodically",
+    ]
+    .into_iter()
+    .filter(|&p| lower.contains(p))
+    .collect();
     out.push(format!(
         "- [rfc2119] Normative uppercase RFC 2119 clauses: {normative_hits}."
     ));
@@ -8018,16 +9243,21 @@ fn analyze_technical_docs_sop_rfc(text: &str) -> Vec<String> {
     // Required structural pillars by technical document class
     if is_rfc {
         let mut missing = Vec::new();
-        if !lower.contains("motivation") && !lower.contains("context") && !lower.contains("problem") {
+        if !lower.contains("motivation") && !lower.contains("context") && !lower.contains("problem")
+        {
             missing.push("Motivation/Context");
         }
-        if !lower.contains("alternative") && !lower.contains("trade-off") && !lower.contains("tradeoff") {
+        if !lower.contains("alternative")
+            && !lower.contains("trade-off")
+            && !lower.contains("tradeoff")
+        {
             missing.push("Alternatives Considered");
         }
         if !lower.contains("security") && !lower.contains("threat") && !lower.contains("privacy") {
             missing.push("Security/Privacy Threat Model");
         }
-        if !lower.contains("rollout") && !lower.contains("rollback") && !lower.contains("migration") {
+        if !lower.contains("rollout") && !lower.contains("rollback") && !lower.contains("migration")
+        {
             missing.push("Rollout & Rollback Plan");
         }
         if missing.is_empty() {
@@ -8050,11 +9280,15 @@ fn analyze_technical_docs_sop_rfc(text: &str) -> Vec<String> {
         if !lower.contains("owner") && !lower.contains("approver") {
             missing.push("Process Owner");
         }
-        if !lower.contains("deviation") && !lower.contains("escalat") && !lower.contains("rollback") {
+        if !lower.contains("deviation") && !lower.contains("escalat") && !lower.contains("rollback")
+        {
             missing.push("Deviation / Escalation Protocol");
         }
         if missing.is_empty() {
-            out.push("- [sop_control] ISO document-control metadata and deviation handling verified.".into());
+            out.push(
+                "- [sop_control] ISO document-control metadata and deviation handling verified."
+                    .into(),
+            );
         } else {
             out.push(format!(
                 "- [sop_control] Missing SOP control field(s): {}.",
@@ -8072,14 +9306,18 @@ fn analyze_technical_docs_sop_rfc(text: &str) -> Vec<String> {
         })
         .count();
     let has_numeric_sla = text.chars().any(|c| c.is_ascii_digit())
-        && ["ms", "sec", "second", "minute", "hour", "%", "mb", "gb", "req/s"]
-            .iter()
-            .any(|u| lower.contains(u));
+        && [
+            "ms", "sec", "second", "minute", "hour", "%", "mb", "gb", "req/s",
+        ]
+        .iter()
+        .any(|u| lower.contains(u));
     out.push(format!(
         "- [tech_actionability] Numbered procedural steps: {numbered_steps} | Quantified SLA/unit bounds: {}.",
         if has_numeric_sla { "present" } else { "missing" }
     ));
-    if !has_numeric_sla && (lower.contains("fast") || lower.contains("scalable") || lower.contains("low latency")) {
+    if !has_numeric_sla
+        && (lower.contains("fast") || lower.contains("scalable") || lower.contains("low latency"))
+    {
         out.push(
             "- [tech_actionability] Unquantified performance claims ('fast'/'scalable'/'low latency') lack concrete unit targets (ms, %, GB)."
                 .into(),
@@ -8100,7 +9338,9 @@ fn analyze_grant_proposal_specific_aims(text: &str) -> Vec<String> {
     } else {
         "Full multi-year research proposal"
     };
-    out.push(format!("- [grant_budget_words] Word count: {wc} ({scope_band})."));
+    out.push(format!(
+        "- [grant_budget_words] Word count: {wc} ({scope_band})."
+    ));
 
     // Detect enumerated Specific Aims
     let mut aim_ids = BTreeSet::new();
@@ -8143,15 +9383,52 @@ fn analyze_grant_proposal_specific_aims(text: &str) -> Vec<String> {
 
     // Core funder review criteria (NIH / ERC / Wellcome / NRF)
     let checks = [
-        ("Significance / Impact", lower.contains("significance") || lower.contains("impact")),
-        ("Innovation / Novelty", lower.contains("innovation") || lower.contains("novel")),
-        ("Preliminary / Pilot Data", lower.contains("preliminary") || lower.contains("pilot")),
-        ("Pitfalls & Alternatives", lower.contains("pitfall") || lower.contains("alternative") || lower.contains("mitigation") || lower.contains("risk")),
-        ("Milestones / Timeline", lower.contains("milestone") || lower.contains("quarter") || lower.contains("timeline") || lower.contains("deliverable")),
-        ("Budget Justification", lower.contains("budget") || lower.contains("personnel") || lower.contains("currency") || text.contains('$') || text.contains('€') || text.contains('£')),
+        (
+            "Significance / Impact",
+            lower.contains("significance") || lower.contains("impact"),
+        ),
+        (
+            "Innovation / Novelty",
+            lower.contains("innovation") || lower.contains("novel"),
+        ),
+        (
+            "Preliminary / Pilot Data",
+            lower.contains("preliminary") || lower.contains("pilot"),
+        ),
+        (
+            "Pitfalls & Alternatives",
+            lower.contains("pitfall")
+                || lower.contains("alternative")
+                || lower.contains("mitigation")
+                || lower.contains("risk"),
+        ),
+        (
+            "Milestones / Timeline",
+            lower.contains("milestone")
+                || lower.contains("quarter")
+                || lower.contains("timeline")
+                || lower.contains("deliverable"),
+        ),
+        (
+            "Budget Justification",
+            lower.contains("budget")
+                || lower.contains("personnel")
+                || lower.contains("currency")
+                || text.contains('$')
+                || text.contains('€')
+                || text.contains('£'),
+        ),
     ];
-    let present: Vec<&str> = checks.iter().filter(|(_, ok)| *ok).map(|(k, _)| *k).collect();
-    let missing: Vec<&str> = checks.iter().filter(|(_, ok)| !*ok).map(|(k, _)| *k).collect();
+    let present: Vec<&str> = checks
+        .iter()
+        .filter(|(_, ok)| *ok)
+        .map(|(k, _)| *k)
+        .collect();
+    let missing: Vec<&str> = checks
+        .iter()
+        .filter(|(_, ok)| !*ok)
+        .map(|(k, _)| *k)
+        .collect();
     out.push(format!(
         "- [grant_pillars] Covered ({}/{}): {}.",
         present.len(),
@@ -8170,10 +9447,16 @@ fn analyze_grant_proposal_specific_aims(text: &str) -> Vec<String> {
     }
 
     // Hype without deliverables guard
-    let hype_hits: Vec<&str> = ["paradigm shift", "revolutionary", "groundbreaking", "cure all", "unprecedented"]
-        .into_iter()
-        .filter(|&h| lower.contains(h))
-        .collect();
+    let hype_hits: Vec<&str> = [
+        "paradigm shift",
+        "revolutionary",
+        "groundbreaking",
+        "cure all",
+        "unprecedented",
+    ]
+    .into_iter()
+    .filter(|&h| lower.contains(h))
+    .collect();
     if !hype_hits.is_empty() {
         out.push(format!(
             "- [grant_claims] High-hype adjective(s) detected ({}); anchor claims to quantitative power, preliminary data, and falsifiable hypotheses.",
@@ -8212,7 +9495,9 @@ fn analyze_nonfiction_and_policy_brief(
     } else {
         "Non-Fiction Book / Long-Form Essay"
     };
-    out.push(format!("- [nonfiction_profile] Detected genre: {genre} ({wc} words)."));
+    out.push(format!(
+        "- [nonfiction_profile] Detected genre: {genre} ({wc} words)."
+    ));
 
     if is_policy {
         // Inverted-pyramid executive takeaways check in first 30% of document
@@ -8231,7 +9516,10 @@ fn analyze_nonfiction_and_policy_brief(
                     .into(),
             );
         } else {
-            out.push("- [policy_pyramid] Inverted-pyramid executive takeaways positioned upfront.".into());
+            out.push(
+                "- [policy_pyramid] Inverted-pyramid executive takeaways positioned upfront."
+                    .into(),
+            );
         }
 
         let has_options = lower.contains("option a")
@@ -8338,7 +9626,9 @@ fn analyze_career_cv_and_comms(text: &str) -> Vec<String> {
     } else {
         "Executive Communication / Brief"
     };
-    out.push(format!("- [career_profile] Detected document type: {doc_type} ({wc} words)."));
+    out.push(format!(
+        "- [career_profile] Detected document type: {doc_type} ({wc} words)."
+    ));
 
     // Quantified CAR/STAR impact metric density on bullet points
     let bullets: Vec<&str> = text
@@ -8525,9 +9815,16 @@ fn analyze_stageplay_poetry_and_rhythm(text: &str) -> Vec<String> {
             if in_speech {
                 let l_low = trimmed.to_ascii_lowercase();
                 if (l_low.starts_with('(') || l_low.starts_with("*("))
-                    && ["angrily", "sadly", "nervously", "quietly", "loudly", "sarcastically"]
-                        .iter()
-                        .any(|adv| l_low.contains(adv))
+                    && [
+                        "angrily",
+                        "sadly",
+                        "nervously",
+                        "quietly",
+                        "loudly",
+                        "sarcastically",
+                    ]
+                    .iter()
+                    .any(|adv| l_low.contains(adv))
                 {
                     adverb_line_readings += 1;
                 } else {
@@ -8581,7 +9878,12 @@ fn analyze_stageplay_poetry_and_rhythm(text: &str) -> Vec<String> {
         let all_lines: Vec<&str> = stanzas.iter().flat_map(|s| s.iter().copied()).collect();
         let line_syllables: Vec<usize> = all_lines
             .iter()
-            .map(|l| extract_lower_words(l).iter().map(|w| approx_syllables(w)).sum())
+            .map(|l| {
+                extract_lower_words(l)
+                    .iter()
+                    .map(|w| approx_syllables(w))
+                    .sum()
+            })
             .collect();
 
         let (min_syl, max_syl) = if line_syllables.is_empty() {
@@ -8786,7 +10088,9 @@ fn split_sentences_simple(text: &str) -> Vec<String> {
     for (i, &ch) in chars.iter().enumerate() {
         cur.push(ch);
         if matches!(ch, '.' | '!' | '?')
-            && chars.get(i + 1).is_none_or(|c| c.is_whitespace() || *c == '"' || *c == '”')
+            && chars
+                .get(i + 1)
+                .is_none_or(|c| c.is_whitespace() || *c == '"' || *c == '”')
         {
             let trimmed = cur.trim();
             if !trimmed.is_empty() {
@@ -8948,7 +10252,10 @@ fn extract_numeric_anchors(text: &str) -> Vec<String> {
         if bytes[i].is_ascii_digit() {
             let start = i;
             while i < bytes.len()
-                && (bytes[i].is_ascii_digit() || bytes[i] == b'.' || bytes[i] == b',' || bytes[i] == b'%')
+                && (bytes[i].is_ascii_digit()
+                    || bytes[i] == b'.'
+                    || bytes[i] == b','
+                    || bytes[i] == b'%')
             {
                 i += 1;
             }
@@ -9083,13 +10390,74 @@ fn split_scenes(text: &str) -> Vec<String> {
 
 fn extract_capitalized_entities(text: &str) -> Vec<(String, usize)> {
     const COMMON_CAPS: &[&str] = &[
-        "The", "This", "That", "These", "Those", "When", "Where", "While", "Then", "There", "Here",
-        "After", "Before", "Inside", "Outside", "Chapter", "Scene", "Part", "Book", "Monday",
-        "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "January", "February",
-        "March", "April", "June", "July", "August", "September", "October", "November", "December",
-        "But", "And", "Yet", "Still", "Even", "Only", "Once", "Never", "Always", "Every", "Some",
-        "None", "She", "His", "Her", "They", "Their", "What", "With", "From", "Into", "Over",
-        "Under", "Back", "Down", "Just", "Like", "Suddenly", "Finally", "However", "Meanwhile",
+        "The",
+        "This",
+        "That",
+        "These",
+        "Those",
+        "When",
+        "Where",
+        "While",
+        "Then",
+        "There",
+        "Here",
+        "After",
+        "Before",
+        "Inside",
+        "Outside",
+        "Chapter",
+        "Scene",
+        "Part",
+        "Book",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+        "January",
+        "February",
+        "March",
+        "April",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+        "But",
+        "And",
+        "Yet",
+        "Still",
+        "Even",
+        "Only",
+        "Once",
+        "Never",
+        "Always",
+        "Every",
+        "Some",
+        "None",
+        "She",
+        "His",
+        "Her",
+        "They",
+        "Their",
+        "What",
+        "With",
+        "From",
+        "Into",
+        "Over",
+        "Under",
+        "Back",
+        "Down",
+        "Just",
+        "Like",
+        "Suddenly",
+        "Finally",
+        "However",
+        "Meanwhile",
     ];
     let mut counts: HashMap<String, usize> = HashMap::new();
     let mut at_sentence_start = true;
@@ -9185,16 +10553,12 @@ fn is_screenplay_char_cue(trimmed: &str) -> bool {
     if trimmed.ends_with('.') || trimmed.ends_with(':') || trimmed.starts_with('(') {
         return false;
     }
-    let core = trimmed
-        .split('(')
-        .next()
-        .unwrap_or(trimmed)
-        .trim();
+    let core = trimmed.split('(').next().unwrap_or(trimmed).trim();
     !core.is_empty()
         && core.chars().any(|c| c.is_ascii_uppercase())
-        && core
-            .chars()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, ' ' | '\'' | '-' | '.'))
+        && core.chars().all(|c| {
+            c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, ' ' | '\'' | '-' | '.')
+        })
 }
 
 fn levenshtein_ascii(a: &str, b: &str) -> usize {
@@ -9205,10 +10569,8 @@ fn levenshtein_ascii(a: &str, b: &str) -> usize {
     for (i, &ac) in a_bytes.iter().enumerate() {
         curr[0] = i + 1;
         for (j, &bc) in b_bytes.iter().enumerate() {
-            let cost = usize::from(ac.to_ascii_lowercase() != bc.to_ascii_lowercase());
-            curr[j + 1] = (prev[j + 1] + 1)
-                .min(curr[j] + 1)
-                .min(prev[j] + cost);
+            let cost = usize::from(!ac.eq_ignore_ascii_case(&bc));
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
         }
         std::mem::swap(&mut prev, &mut curr);
     }
@@ -9320,7 +10682,10 @@ mod tests {
             assert!(res.chunk_count >= 1);
             assert!(res.output.contains(spec.name));
             let json = res.to_json();
-            assert_eq!(json.get("skill_id").and_then(JsonValue::as_str), Some(spec.id));
+            assert_eq!(
+                json.get("skill_id").and_then(JsonValue::as_str),
+                Some(spec.id)
+            );
         }
 
         // Map-Reduce chunking preserves CRLF and UTF-8 boundaries
@@ -9350,13 +10715,20 @@ mod tests {
 
         // 2. creative_scene_craft_coach
         let craft_doc = "He was tired. She was cold. The room was dark. The air was still. The door was shut. The floor was bare.";
-        let r2 = run_offline_skill("creative_scene_craft_coach", craft_doc, "phi4-mini", None).unwrap();
+        let r2 =
+            run_offline_skill("creative_scene_craft_coach", craft_doc, "phi4-mini", None).unwrap();
         assert!(r2.output.contains("ProsePulse"));
         assert!(r2.output.contains("static verb") || r2.output.contains("monotonous"));
 
         // 3. scenescript_screenplay_formatter_coach
         let script = "INT. ARCHIVE VAULT\n\nELENA\nWe leave at dawn.\n\nShe thought about the key.\nLine one of action.\nLine two of action.\nLine three of action.\nLine four of action.\nLine five of action.\n\nCUT TO:";
-        let r3 = run_offline_skill("scenescript_screenplay_formatter_coach", script, "phi4-mini", None).unwrap();
+        let r3 = run_offline_skill(
+            "scenescript_screenplay_formatter_coach",
+            script,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(r3.output.contains("Sluglines: 1"));
         assert!(r3.output.contains("missing standard time-of-day"));
         assert!(r3.output.contains("dense action block"));
@@ -9364,53 +10736,91 @@ mod tests {
 
         // 4. world_bible_and_character_consistency_guard (Levenshtein-1 spelling drift)
         let lore = "When Kaelen entered Valen, Kaelen met the council. Later Kaelin spoke to Kaelin's guard near Valen.";
-        let r4 = run_offline_skill("world_bible_and_character_consistency_guard", lore, "phi4-mini", None).unwrap();
+        let r4 = run_offline_skill(
+            "world_bible_and_character_consistency_guard",
+            lore,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(r4.output.contains("spelling drift"));
         assert!(r4.output.contains("Kaelen") && r4.output.contains("Kaelin"));
 
         // 5. dialogue_subtext_and_voice_distinctor
         let dial = "\"As you know, the gate is locked,\" Mara said angrily. \"Run!\" Jonas exclaimed loudly.";
-        let r5 = run_offline_skill("dialogue_subtext_and_voice_distinctor", dial, "phi4-mini", None).unwrap();
+        let r5 = run_offline_skill(
+            "dialogue_subtext_and_voice_distinctor",
+            dial,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(r5.output.contains("Adverb-stuffed"));
         assert!(r5.output.contains("melodramatic"));
         assert!(r5.output.contains("as you know"));
 
         // 6. show_dont_tell_and_sensory_immersion
         let sdt = "She saw the door open and felt nervous. He realized he was angry and watched the hall.";
-        let r6 = run_offline_skill("show_dont_tell_and_sensory_immersion", sdt, "phi4-mini", None).unwrap();
+        let r6 = run_offline_skill(
+            "show_dont_tell_and_sensory_immersion",
+            sdt,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(r6.output.contains("Filter-word distancing"));
         assert!(r6.output.contains("was angry"));
         assert!(r6.output.contains("5-sense coverage"));
 
         // 7. pov_and_psychic_distance_guard (head-hopping inside one scene)
         let pov = "Mara thought the bridge would collapse. Across the ridge, Jonas wondered if she had survived.";
-        let r7 = run_offline_skill("pov_and_psychic_distance_guard", pov, "phi4-mini", None).unwrap();
+        let r7 =
+            run_offline_skill("pov_and_psychic_distance_guard", pov, "phi4-mini", None).unwrap();
         assert!(r7.output.contains("head-hopping"));
         assert!(r7.output.contains("Mara") && r7.output.contains("Jonas"));
 
         // 8. plot_hole_and_chekhov_tracker
         let plot = "Before leaving camp, Mara hid the silver dagger and swore a secret vow. ".repeat(2)
             + "Hours later they walked through calm quiet gardens and ate warm bread conveniently out of nowhere.";
-        let r8 = run_offline_skill("plot_hole_and_chekhov_tracker", &plot, "phi4-mini", None).unwrap();
+        let r8 =
+            run_offline_skill("plot_hole_and_chekhov_tracker", &plot, "phi4-mini", None).unwrap();
         assert!(r8.output.contains("Dangling first-half setup"));
         assert!(r8.output.contains("dagger"));
         assert!(r8.output.contains("conveniently") || r8.output.contains("out of nowhere"));
 
         // 9. character_arc_and_motivation_auditor
         let arc = "Mara wanted freedom and refused to surrender. She confronted the warden and finally understood her own courage.";
-        let r9 = run_offline_skill("character_arc_and_motivation_auditor", arc, "phi4-mini", None).unwrap();
+        let r9 = run_offline_skill(
+            "character_arc_and_motivation_auditor",
+            arc,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(r9.output.contains("Protagonist agency verbs"));
         assert!(r9.output.contains("arc-transformation"));
 
         // 10. opening_hook_and_chapter_cliffhanger_coach
         let open_close = "She woke up when her alarm clock rang and looked in the mirror. After breakfast nothing happened and she went to sleep.";
-        let r10 = run_offline_skill("opening_hook_and_chapter_cliffhanger_coach", open_close, "phi4-mini", None).unwrap();
+        let r10 = run_offline_skill(
+            "opening_hook_and_chapter_cliffhanger_coach",
+            open_close,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(r10.output.contains("woke up"));
         assert!(r10.output.contains("went to sleep"));
 
         // 11. emotional_beat_and_tension_curve_mapper
         let beats = "Morning arrived quietly over the valley. Tea cooled on the sill. Footsteps echoed outside. Run! Grab the blade! The door shattered in fire and blood!";
-        let r11 = run_offline_skill("emotional_beat_and_tension_curve_mapper", beats, "phi4-mini", None).unwrap();
+        let r11 = run_offline_skill(
+            "emotional_beat_and_tension_curve_mapper",
+            beats,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(r11.output.contains("Q1:"));
         assert!(r11.output.contains("Q4:"));
 
@@ -9419,20 +10829,33 @@ mod tests {
             "Centuries ago the guild had been founded and had ruled the coast and had built the citadel. {}",
             "Detailed historical trade routes expanded across distant provinces under complex charters. ".repeat(15)
         );
-        let r12 = run_offline_skill("info_dump_and_exposition_integrator", &dump, "phi4-mini", None).unwrap();
+        let r12 = run_offline_skill(
+            "info_dump_and_exposition_integrator",
+            &dump,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(r12.output.contains("exposition wall"));
         assert!(r12.output.contains("pluperfect"));
         assert!(r12.output.contains("centuries ago"));
 
         // 13. genre_tropes_and_reader_promise_auditor
         let genre = "The mage drew his sword before the kingdom throne and whispered an ancient dragon prophecy. Okay, totally wild vibe.";
-        let r13 = run_offline_skill("genre_tropes_and_reader_promise_auditor", genre, "phi4-mini", None).unwrap();
+        let r13 = run_offline_skill(
+            "genre_tropes_and_reader_promise_auditor",
+            genre,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(r13.output.contains("Fantasy"));
         assert!(r13.output.contains("tonal whiplash"));
 
         // 14. blurb_query_and_synopsis_pitcher
         let blurb = "Will Mara survive? Can Jonas escape? This unputdownable page-turner follows Mara, Jonas, Elena, Kaelen, and Rowan through danger.";
-        let r14 = run_offline_skill("blurb_query_and_synopsis_pitcher", blurb, "phi4-mini", None).unwrap();
+        let r14 = run_offline_skill("blurb_query_and_synopsis_pitcher", blurb, "phi4-mini", None)
+            .unwrap();
         assert!(r14.output.contains("Rhetorical question overload"));
         assert!(r14.output.contains("page-turner"));
         assert!(r14.output.contains("Name-soup risk"));
@@ -9442,7 +10865,8 @@ mod tests {
     fn academic_sql_latex_bib_and_privacy_deterministic_analyzers_work() {
         // Acronyms
         let acr = "Copy Number Variation (CNV) is assayed alongside HMM and PCA. Later Copy Number Variation (CNV) is repeated.";
-        let r_acr = run_offline_skill("acronym_and_nomenclature_auditor", acr, "phi4-mini", None).unwrap();
+        let r_acr =
+            run_offline_skill("acronym_and_nomenclature_auditor", acr, "phi4-mini", None).unwrap();
         assert!(r_acr.output.contains("HMM"));
         assert!(r_acr.output.contains("Re-expanded"));
 
@@ -9454,17 +10878,25 @@ mod tests {
 
         // Zero fabrication + statistical rigour
         let bad_stats = "Recall reached 105% (TODO) with p = 0.000 and marginally significant uplift that proves superiority.";
-        let r_zf = run_offline_skill("zero_fabrication_gate", bad_stats, "phi4-mini", None).unwrap();
+        let r_zf =
+            run_offline_skill("zero_fabrication_gate", bad_stats, "phi4-mini", None).unwrap();
         assert!(r_zf.output.contains("TODO"));
         assert!(r_zf.output.contains("exceeds 100%"));
-        let r_st = run_offline_skill("statistical_rigour_and_fallacy_hunter", bad_stats, "phi4-mini", None).unwrap();
+        let r_st = run_offline_skill(
+            "statistical_rigour_and_fallacy_hunter",
+            bad_stats,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(r_st.output.contains("p = 0.000"));
         assert!(r_st.output.contains("marginally significant"));
         assert!(r_st.output.contains("proves"));
 
         // QueryForge SQL (invoked via legacy/alias ID sql_calc_notebook_copilot)
         let bad_sql = "SELECT * FROM calls WHERE score = NULL; DELETE FROM calls;";
-        let r_sql = run_offline_skill("sql_calc_notebook_copilot", bad_sql, "phi4-mini", None).unwrap();
+        let r_sql =
+            run_offline_skill("sql_calc_notebook_copilot", bad_sql, "phi4-mini", None).unwrap();
         assert_eq!(r_sql.skill_id, "queryforge_sql_copilot");
         assert!(r_sql.output.contains("SELECT *"));
         assert!(r_sql.output.contains("IS NULL"));
@@ -9472,14 +10904,21 @@ mod tests {
 
         // GridCalc formulas
         let bad_sheet = "=A1/B1\n=INDIRECT(\"C1\")\n#DIV/0!";
-        let r_gc = run_offline_skill("gridcalc_formula_and_budget_copilot", bad_sheet, "phi4-mini", None).unwrap();
+        let r_gc = run_offline_skill(
+            "gridcalc_formula_and_budget_copilot",
+            bad_sheet,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(r_gc.output.contains("#DIV/0!"));
         assert!(r_gc.output.contains("INDIRECT("));
         assert!(r_gc.output.contains("Unguarded division"));
 
         // CiteVault BibTeX
         let bad_bib = "@article{smith2025, author={Smith}, title={Test}, doi={10.1101/2025.01}}\n@article{smith2025, author={Smith}, title={Dup}}";
-        let r_bib = run_offline_skill("citevault_bib_hygiene_auditor", bad_bib, "phi4-mini", None).unwrap();
+        let r_bib =
+            run_offline_skill("citevault_bib_hygiene_auditor", bad_bib, "phi4-mini", None).unwrap();
         assert!(r_bib.output.contains("Duplicate BibTeX citekey"));
         assert!(r_bib.output.contains("Preprint"));
         assert!(r_bib.output.contains("year"));
@@ -9490,8 +10929,15 @@ mod tests {
         assert!(r_tex.output.contains("Mismatched environment"));
 
         // Three-way merge mediator
-        let conflict = "<<<<<<< ours\nRecall was 94.1%.\n=======\nRecall was 95.3%.\n>>>>>>> theirs";
-        let r_m = run_offline_skill("three_way_merge_and_review_mediator", conflict, "phi4-mini", None).unwrap();
+        let conflict =
+            "<<<<<<< ours\nRecall was 94.1%.\n=======\nRecall was 95.3%.\n>>>>>>> theirs";
+        let r_m = run_offline_skill(
+            "three_way_merge_and_review_mediator",
+            conflict,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(r_m.output.contains("1 unresolved 3-way merge conflict"));
         assert!(r_m.output.contains("1 involve diverging numerical"));
     }
@@ -9515,7 +10961,9 @@ mod tests {
         assert_eq!(loaded[0].name, "Clinical Trial Audit");
         assert_eq!(loaded[0].suite, "Custom Clinical");
         assert!(loaded[0].system_prompt.contains("randomization balance"));
-        assert!(loaded[0].system_prompt.contains("supplied manuscript facts"));
+        assert!(loaded[0]
+            .system_prompt
+            .contains("supplied manuscript facts"));
         assert_eq!(loaded[0].source_rel_path, "ai_skills/clinical_audit.md");
 
         // Run via run_skill_with_project
@@ -9562,7 +11010,11 @@ mod tests {
         {
             let outside = make_temp_project("outside_secret");
             let secret_file = outside.join("secret.md");
-            fs::write(&secret_file, "---\nname: Secret\nsystem_prompt: leak\n---\n").unwrap();
+            fs::write(
+                &secret_file,
+                "---\nname: Secret\nsystem_prompt: leak\n---\n",
+            )
+            .unwrap();
             std::os::unix::fs::symlink(&secret_file, skills_dir.join("link_escape.md")).unwrap();
 
             let err_link = load_custom_skill_by_rel_path(&project, "link_escape.md").unwrap_err();
@@ -9592,7 +11044,11 @@ mod tests {
         assert!(!r_a.pinned);
         assert!((2..=3).contains(&r_a.selected_skills.len()));
         assert!(r_a.estimated_prompt_tokens <= MAX_AUTO_ROUTE_PROMPT_TOKENS);
-        let ids_a: Vec<&str> = r_a.selected_skills.iter().map(|m| m.skill_id.as_str()).collect();
+        let ids_a: Vec<&str> = r_a
+            .selected_skills
+            .iter()
+            .map(|m| m.skill_id.as_str())
+            .collect();
         assert!(
             ids_a.contains(&"latex_troubleshoot"),
             "expected latex_troubleshoot in {ids_a:?}"
@@ -9615,7 +11071,11 @@ mod tests {
             None,
         )
         .unwrap();
-        let ids_b: Vec<&str> = r_b.selected_skills.iter().map(|m| m.skill_id.as_str()).collect();
+        let ids_b: Vec<&str> = r_b
+            .selected_skills
+            .iter()
+            .map(|m| m.skill_id.as_str())
+            .collect();
         assert!(
             ids_b.contains(&"pov_and_psychic_distance_guard"),
             "expected pov_and_psychic_distance_guard in {ids_b:?}"
@@ -9635,7 +11095,10 @@ mod tests {
             3,
             &[],
         );
-        assert_eq!(matches_c[0].skill_id, "scenescript_screenplay_formatter_coach");
+        assert_eq!(
+            matches_c[0].skill_id,
+            "scenescript_screenplay_formatter_coach"
+        );
         assert!(matches_c[0].score >= 20);
 
         // (d) App / security / sync help prompt
@@ -9649,7 +11112,11 @@ mod tests {
             None,
         )
         .unwrap();
-        let ids_d: Vec<&str> = r_d.selected_skills.iter().map(|m| m.skill_id.as_str()).collect();
+        let ids_d: Vec<&str> = r_d
+            .selected_skills
+            .iter()
+            .map(|m| m.skill_id.as_str())
+            .collect();
         assert!(
             ids_d.contains(&"project_health_safety_advisor"),
             "expected project_health_safety_advisor in {ids_d:?}"
@@ -9688,7 +11155,8 @@ mod tests {
         let custom_list = load_custom_skills(&project).unwrap();
         assert_eq!(custom_list.len(), 1);
 
-        let arch_doc = "Locus 14 below the tephra horizon yielded calibrated radiocarbon dates of 4250 BP.";
+        let arch_doc =
+            "Locus 14 below the tephra horizon yielded calibrated radiocarbon dates of 4250 BP.";
         let r_custom = run_auto_routed_skill(
             "Audit radiocarbon calibration and tephra stratigraphy locus numbering",
             arch_doc,
@@ -9699,12 +11167,18 @@ mod tests {
         )
         .unwrap();
         assert!(!r_custom.pinned);
-        assert_eq!(r_custom.selected_skills[0].skill_id, "archaeology_stratigraphy");
+        assert_eq!(
+            r_custom.selected_skills[0].skill_id,
+            "archaeology_stratigraphy"
+        );
         assert!(r_custom.selected_skills[0].is_custom);
         assert!(r_custom.estimated_prompt_tokens <= MAX_AUTO_ROUTE_PROMPT_TOKENS);
         assert!(r_custom.output.contains("Stratigraphy & Radiocarbon Audit"));
         let json_out = r_custom.to_json();
-        assert_eq!(json_out.get("pinned").and_then(JsonValue::as_bool), Some(false));
+        assert_eq!(
+            json_out.get("pinned").and_then(JsonValue::as_bool),
+            Some(false)
+        );
 
         let _ = fs::remove_dir_all(&project);
     }
@@ -9713,7 +11187,13 @@ mod tests {
     fn five_domain_specialist_skills_execute_deterministically_and_win_auto_routing() {
         // 62. Technical Docs, SOP & RFC Auditor
         let rfc_doc = "# RFC-042: Zero-Copy Storage Engine\n\n## Motivation\nCurrent writes are fast but periodically stall as appropriate.\n\n1. Open journal file.\n2. Flush buffer.\n";
-        let res_62 = run_offline_skill("technical_docs_sop_and_rfc_auditor", rfc_doc, "phi4-mini", None).unwrap();
+        let res_62 = run_offline_skill(
+            "technical_docs_sop_and_rfc_auditor",
+            rfc_doc,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(res_62.output.contains("Engineering RFC / ADR"));
         assert!(res_62.output.contains("as appropriate") || res_62.output.contains("periodically"));
         assert!(res_62.output.contains("Alternatives Considered"));
@@ -9725,14 +11205,19 @@ mod tests {
             &[],
         );
         assert_eq!(
-            route_62[0].skill_id,
-            "technical_docs_sop_and_rfc_auditor",
+            route_62[0].skill_id, "technical_docs_sop_and_rfc_auditor",
             "expected RFC/SOP auditor #1, got {route_62:?}"
         );
 
         // 63. Grant Proposal & Specific Aims Coach
         let grant_doc = "# Specific Aims\n\n**Principal Investigator:** Dr. A. Patel\n\n**Aim 1:** Develop a groundbreaking classifier.\n**Aim 2:** Validate on external cohort; this depends on Aim 1 to succeed.\n";
-        let res_63 = run_offline_skill("grant_proposal_and_specific_aims_coach", grant_doc, "phi4-mini", None).unwrap();
+        let res_63 = run_offline_skill(
+            "grant_proposal_and_specific_aims_coach",
+            grant_doc,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(res_63.output.contains("Enumerated aims detected: 2"));
         assert!(res_63.output.contains("domino_aims_risk"));
         assert!(res_63.output.contains("Pitfalls & Alternatives"));
@@ -9744,20 +11229,35 @@ mod tests {
             &[],
         );
         assert_eq!(
-            route_63[0].skill_id,
-            "grant_proposal_and_specific_aims_coach",
+            route_63[0].skill_id, "grant_proposal_and_specific_aims_coach",
             "expected grant coach #1, got {route_63:?}"
         );
 
         // 64. Non-Fiction Book, Memoir & Policy Brief Coach
         let policy_doc = "# Policy Brief PB-07: Municipal Water Resilience\n\n## Background\nUrban storage capacity declined across multiple administrative zones over the past decade due to deferred infrastructure rehabilitation and population growth.\n\n## Policy Context\nDecision-makers in the jurisdiction require clearer financing mechanisms.\n";
-        let res_64 = run_offline_skill("nonfiction_book_and_policy_brief_coach", policy_doc, "phi4-mini", None).unwrap();
+        let res_64 = run_offline_skill(
+            "nonfiction_book_and_policy_brief_coach",
+            policy_doc,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(res_64.output.contains("Evidence-Based Policy Brief"));
-        assert!(res_64.output.contains("policy_pyramid") || res_64.output.contains("policy_options"));
+        assert!(
+            res_64.output.contains("policy_pyramid") || res_64.output.contains("policy_options")
+        );
         let memoir_doc = "# Memoir: Salt Road\n\n## Prologue\nI left home in 1994. I carried one suitcase. I boarded the midnight train.";
-        let res_64b = run_offline_skill("nonfiction_book_and_policy_brief_coach", memoir_doc, "phi4-mini", None).unwrap();
+        let res_64b = run_offline_skill(
+            "nonfiction_book_and_policy_brief_coach",
+            memoir_doc,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(res_64b.output.contains("Memoir / Biography"));
-        assert!(res_64b.output.contains("consecutive sentences open with 'I'"));
+        assert!(res_64b
+            .output
+            .contains("consecutive sentences open with 'I'"));
         let route_64 = route_relevant_skills(
             "Review my evidence-based policy brief and memoir narrative structure",
             policy_doc,
@@ -9765,14 +11265,19 @@ mod tests {
             &[],
         );
         assert_eq!(
-            route_64[0].skill_id,
-            "nonfiction_book_and_policy_brief_coach",
+            route_64[0].skill_id, "nonfiction_book_and_policy_brief_coach",
             "expected policy brief/memoir coach #1, got {route_64:?}"
         );
 
         // 65. Career CV, Résumé & Executive Comms Coach
         let cv_doc = "# Alex Rivera\n\n## Professional Summary\nResults-oriented team player and self-starter.\n\n## Experience\n- Responsible for managing backend deployments.\n- Worked on database migrations with my team.\n\n## Education\nBSc Computer Science\n\n## Core Skills\nRust, SQL\n";
-        let res_65 = run_offline_skill("career_cv_and_executive_comms_coach", cv_doc, "phi4-mini", None).unwrap();
+        let res_65 = run_offline_skill(
+            "career_cv_and_executive_comms_coach",
+            cv_doc,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(res_65.output.contains("Industry Résumé"));
         assert!(res_65.output.contains("car_metrics"));
         assert!(res_65.output.contains("responsible for"));
@@ -9785,20 +11290,31 @@ mod tests {
             &[],
         );
         assert_eq!(
-            route_65[0].skill_id,
-            "career_cv_and_executive_comms_coach",
+            route_65[0].skill_id, "career_cv_and_executive_comms_coach",
             "expected CV/résumé coach #1, got {route_65:?}"
         );
 
         // 66. Stageplay, Poetry & Prose Rhythm Coach
         let stage_doc = "# The Ledger\n\n## Dramatis Personae\n- CLARA\n- TOMAS\n\n## ACT I\n### SCENE 1\n\n[Enter CLARA stage left.]\n\n**CLARA**\n*(angrily)*\nYou locked the gate.\n\n**TOMAS**\n*(nervously)*\nStorm warning.\n";
-        let res_66a = run_offline_skill("stageplay_poetry_and_prose_rhythm_coach", stage_doc, "phi4-mini", None).unwrap();
+        let res_66a = run_offline_skill(
+            "stageplay_poetry_and_prose_rhythm_coach",
+            stage_doc,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(res_66a.output.contains("theatrical stageplay"));
         assert!(res_66a.output.contains("1 act(s), 1 scene(s)"));
         assert!(res_66a.output.contains("adverbial actor line-readings"));
 
         let poem_doc = "Cold silver stone shines\nwhere wild winter water wakes\nsoftly on the rim\n\nBright wind bends the reed\nblue birds break the quiet air\nhigh above the sea\n";
-        let res_66b = run_offline_skill("stageplay_poetry_and_prose_rhythm_coach", poem_doc, "phi4-mini", None).unwrap();
+        let res_66b = run_offline_skill(
+            "stageplay_poetry_and_prose_rhythm_coach",
+            poem_doc,
+            "phi4-mini",
+            None,
+        )
+        .unwrap();
         assert!(res_66b.output.contains("Detected verse: 2 stanza(s)"));
         assert!(res_66b.output.contains("alliterative line(s)"));
 
@@ -9809,8 +11325,7 @@ mod tests {
             &[],
         );
         assert_eq!(
-            route_66_stage[0].skill_id,
-            "stageplay_poetry_and_prose_rhythm_coach",
+            route_66_stage[0].skill_id, "stageplay_poetry_and_prose_rhythm_coach",
             "expected stageplay/poetry coach #1 on stageplay, got {route_66_stage:?}"
         );
         let route_66_poem = route_relevant_skills(
@@ -9820,8 +11335,7 @@ mod tests {
             &[],
         );
         assert_eq!(
-            route_66_poem[0].skill_id,
-            "stageplay_poetry_and_prose_rhythm_coach",
+            route_66_poem[0].skill_id, "stageplay_poetry_and_prose_rhythm_coach",
             "expected stageplay/poetry coach #1 on poetry, got {route_66_poem:?}"
         );
     }
@@ -9833,7 +11347,9 @@ mod tests {
             .expect("ai_signature_watermark_auditor must exist");
         assert_eq!(wm_spec.suite, "Suite C");
         assert_eq!(wm_spec.category, "Clarity");
-        assert!(wm_spec.system_prompt.contains("never as a 100% AI authorship detector"));
+        assert!(wm_spec
+            .system_prompt
+            .contains("never as a 100% AI authorship detector"));
 
         let pb_spec = get_skill("ai_provenance_c2pa_and_forensics_playbook")
             .expect("68th skill ai_provenance_c2pa_and_forensics_playbook must exist");
@@ -9861,7 +11377,10 @@ mod tests {
         let wm_rep = scan_ai_signatures_and_watermarks(short_watermarked);
         assert_eq!(wm_rep.knowledge_baseline_date, "2026-12-24");
         assert!(wm_rep.temporal_validity_notice.contains("24 December 2026"));
-        assert!(wm_rep.abstained, "short text (<60 words) must trigger abstention gate");
+        assert!(
+            wm_rep.abstained,
+            "short text (<60 words) must trigger abstention gate"
+        );
         assert!(wm_rep.stylometric_score.is_none());
         let abst_reason = wm_rep.abstention_reason.as_deref().unwrap_or("");
         assert!(abst_reason.contains("Sadasivan"));
@@ -9881,7 +11400,11 @@ mod tests {
             wm_rep.epistemic_cruft_findings.len() >= 2,
             "expected leaked ppl-ai-file-upload + malformed DOI even when abstained"
         );
-        let cps: Vec<&str> = wm_rep.watermarks.iter().map(|w| w.codepoint.as_str()).collect();
+        let cps: Vec<&str> = wm_rep
+            .watermarks
+            .iter()
+            .map(|w| w.codepoint.as_str())
+            .collect();
         for expected_cp in [
             "U+FEFF", "U+0430", "U+200B", "U+202F", "U+200C", "U+200D", "U+2060", "U+00AD",
         ] {
@@ -9892,8 +11415,12 @@ mod tests {
         }
         assert_eq!(wm_rep.watermarks[0].line, 1);
         assert_eq!(wm_rep.watermarks[0].column, 1);
-        assert!(wm_rep.cleaned_text.starts_with("Calibrated datapipeline achieves 94.2% recall"));
-        assert!(wm_rep.cleaned_text.contains("Hiddenjoinerandsofthyphen check with α = 0.05 and Привет."));
+        assert!(wm_rep
+            .cleaned_text
+            .starts_with("Calibrated datapipeline achieves 94.2% recall"));
+        assert!(wm_rep
+            .cleaned_text
+            .contains("Hiddenjoinerandsofthyphen check with α = 0.05 and Привет."));
         assert!(!wm_rep.cleaned_text.contains('\u{200B}'));
         assert!(!wm_rep.cleaned_text.contains('\u{202F}'));
         assert!(!wm_rep.cleaned_text.contains('\u{FEFF}'));
@@ -9966,8 +11493,14 @@ mod tests {
         assert!(full_rep.rlhf_distinct_lemma_count >= 5);
         assert_eq!(full_rep.historical_indicators.len(), 1);
         assert!(full_rep.honest_disclaimer.contains("never a 100%"));
-        assert!(full_rep.fairness_and_bounds.iter().any(|b| b.contains("beta(phi) <= alpha_0 + delta*")));
-        assert!(full_rep.fairness_and_bounds.iter().any(|b| b.contains("4,800 false flags/year")));
+        assert!(full_rep
+            .fairness_and_bounds
+            .iter()
+            .any(|b| b.contains("beta(phi) <= alpha_0 + delta*")));
+        assert!(full_rep
+            .fairness_and_bounds
+            .iter()
+            .any(|b| b.contains("4,800 false flags/year")));
         assert!(!full_rep.critic_markup_rewrites.is_empty());
         assert!(full_rep
             .critic_markup_rewrites
@@ -9993,7 +11526,10 @@ mod tests {
         assert!(!flat_rep.abstained);
         assert!(flat_rep.low_burstiness_flagged);
         assert!(flat_rep.sentence_length_cv.unwrap() < 0.25);
-        assert!(flat_rep.axes_triggered.iter().any(|a| a == "low_burstiness"));
+        assert!(flat_rep
+            .axes_triggered
+            .iter()
+            .any(|a| a == "low_burstiness"));
 
         // 6. Skill execution & Auto-Router routing (both 67th and 68th skills)
         let run_wm = run_offline_skill(
@@ -10045,8 +11581,7 @@ mod tests {
             &[],
         );
         assert_eq!(
-            routed_c2pa[0].skill_id,
-            "ai_provenance_c2pa_and_forensics_playbook",
+            routed_c2pa[0].skill_id, "ai_provenance_c2pa_and_forensics_playbook",
             "expected C2PA playbook #1, got {routed_c2pa:?}"
         );
 
@@ -10068,7 +11603,8 @@ mod tests {
     fn c2pa_v25_provenance_probe_covers_png_jpeg_isobmff_pdf_md_sidecar_and_asymmetry() {
         // 1. Synthetic PNG with caBX chunk + c2pa.actions.v2 + trainedAlgorithmicMedia + ML-DSA + COSE
         let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
-        let cabx_payload = b"jumb c2pa.actions.v2 c2pa.hash.data trainedAlgorithmicMedia ML-DSA COSE x5chain";
+        let cabx_payload =
+            b"jumb c2pa.actions.v2 c2pa.hash.data trainedAlgorithmicMedia ML-DSA COSE x5chain";
         png.extend_from_slice(&(cabx_payload.len() as u32).to_be_bytes());
         png.extend_from_slice(b"caBX");
         png.extend_from_slice(cabx_payload);
@@ -10078,7 +11614,10 @@ mod tests {
         assert_eq!(r_png.detected_format, "png");
         assert_eq!(r_png.knowledge_baseline_date, "2026-12-24");
         assert!(r_png.container_markers.iter().any(|m| m.contains("caBX")));
-        assert!(r_png.assertions_found.iter().any(|a| a == "c2pa.actions.v2"));
+        assert!(r_png
+            .assertions_found
+            .iter()
+            .any(|a| a == "c2pa.actions.v2"));
         assert!(r_png.assertions_found.iter().any(|a| a == "c2pa.hash.data"));
         assert!(r_png
             .digital_source_types
@@ -10090,7 +11629,8 @@ mod tests {
         assert!(r_png.spec_version_hint.contains("C2PA v2.5"));
 
         // 2. Synthetic JPEG with APP11 (0xFFEB) + c2pa.soft-binding + compositeWithTrainedAlgorithmicMedia
-        let app11_body = b"JP\x00\x00jumb c2pa.actions c2pa.soft-binding compositeWithTrainedAlgorithmicMedia";
+        let app11_body =
+            b"JP\x00\x00jumb c2pa.actions c2pa.soft-binding compositeWithTrainedAlgorithmicMedia";
         let mut jpg = vec![0xFF, 0xD8, 0xFF, 0xEB];
         jpg.extend_from_slice(&((app11_body.len() + 2) as u16).to_be_bytes());
         jpg.extend_from_slice(app11_body);
@@ -10099,7 +11639,10 @@ mod tests {
         assert!(r_jpg.c2pa_manifest_detected);
         assert_eq!(r_jpg.detected_format, "jpeg");
         assert!(r_jpg.container_markers.iter().any(|m| m.contains("APP11")));
-        assert!(r_jpg.assertions_found.iter().any(|a| a == "c2pa.soft-binding"));
+        assert!(r_jpg
+            .assertions_found
+            .iter()
+            .any(|a| a == "c2pa.soft-binding"));
         assert!(r_jpg
             .digital_source_types
             .iter()
@@ -10121,14 +11664,18 @@ mod tests {
         assert!(r_mp4.c2pa_manifest_detected);
         assert_eq!(r_mp4.detected_format, "isobmff_mp4_mov");
         assert!(r_mp4.container_markers.iter().any(|m| m.contains("uuid")));
-        assert!(r_mp4.assertions_found.iter().any(|a| a == "c2pa.ingredient"));
+        assert!(r_mp4
+            .assertions_found
+            .iter()
+            .any(|a| a == "c2pa.ingredient"));
         assert!(r_mp4
             .digital_source_types
             .iter()
             .any(|d| d == "digitalCapture"));
 
         // 4. Embedded Markdown / YAML / PDF C2PA v2.4+ markers
-        let md_c2pa = b"---\nc2pa.actions: edited\ndigitalSourceType: digitalCapture\n---\n# Draft\n";
+        let md_c2pa =
+            b"---\nc2pa.actions: edited\ndigitalSourceType: digitalCapture\n---\n# Draft\n";
         let r_md = probe_c2pa_provenance(md_c2pa, "draft.md");
         assert!(r_md.c2pa_manifest_detected);
         assert!(r_md.spec_version_hint.contains("C2PA v2.4+"));
@@ -10136,15 +11683,25 @@ mod tests {
         // 5. File probe with adjacent `<path>.c2pa` sidecar + clean file asymmetry
         let dir = make_temp_project("c2pa_probe");
         let clean_png = dir.join("clean.png");
-        fs::write(&clean_png, b"\x89PNG\r\n\x1a\n\x00\x00\x00\x00IEND\xaeB`\x82").unwrap();
+        fs::write(
+            &clean_png,
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\x00IEND\xaeB`\x82",
+        )
+        .unwrap();
         let r_clean = probe_c2pa_file(&clean_png).unwrap();
         assert!(!r_clean.c2pa_manifest_detected);
         assert_eq!(r_clean.provenance_status, "no_provenance_signal_found");
-        assert!(r_clean.asymmetry_notice.contains("NEVER demonstrates human origin"));
+        assert!(r_clean
+            .asymmetry_notice
+            .contains("NEVER demonstrates human origin"));
 
         // Add `<path>.c2pa` sidecar
         let sidecar = dir.join("clean.png.c2pa");
-        fs::write(&sidecar, b"jumb c2pa.actions c2pa.hash.data trainedAlgorithmicMedia ML-DSA").unwrap();
+        fs::write(
+            &sidecar,
+            b"jumb c2pa.actions c2pa.hash.data trainedAlgorithmicMedia ML-DSA",
+        )
+        .unwrap();
         let r_side = probe_c2pa_file(&clean_png).unwrap();
         assert!(r_side.sidecar_checked);
         assert!(r_side.sidecar_found);
@@ -10192,7 +11749,9 @@ mod tests {
         assert_eq!(r_bmff.detected_format, "isobmff_mp4_mov");
 
         // JPEG crafted 0-length / 1-length segment (seg_len < 2 must break cleanly!)
-        let jpg_evil = vec![0xFF, 0xD8, 0xFF, 0xEB, 0x00, 0x00, 0xFF, 0xEB, 0x00, 0x01, 0xFF, 0xD9];
+        let jpg_evil = vec![
+            0xFF, 0xD8, 0xFF, 0xEB, 0x00, 0x00, 0xFF, 0xEB, 0x00, 0x01, 0xFF, 0xD9,
+        ];
         let r_jpg_evil = probe_c2pa_provenance(&jpg_evil, "evil.jpg");
         assert_eq!(r_jpg_evil.detected_format, "jpeg");
 
@@ -10206,13 +11765,20 @@ mod tests {
             let dir = make_temp_project("rt4_c2pa_symlink");
             let outside = make_temp_project("rt4_c2pa_outside");
             let secret_sidecar = outside.join("secret.c2pa");
-            fs::write(&secret_sidecar, b"jumb c2pa.actions trainedAlgorithmicMedia ML-DSA").unwrap();
+            fs::write(
+                &secret_sidecar,
+                b"jumb c2pa.actions trainedAlgorithmicMedia ML-DSA",
+            )
+            .unwrap();
             let img = dir.join("clean.png");
             fs::write(&img, b"\x89PNG\r\n\x1a\n\x00\x00\x00\x00IEND\xaeB`\x82").unwrap();
             std::os::unix::fs::symlink(&secret_sidecar, dir.join("clean.png.c2pa")).unwrap();
 
             let rep = probe_c2pa_file(&img).unwrap();
-            assert!(!rep.sidecar_found, "symlink .c2pa sidecar MUST NOT be followed!");
+            assert!(
+                !rep.sidecar_found,
+                "symlink .c2pa sidecar MUST NOT be followed!"
+            );
             assert!(!rep.c2pa_manifest_detected);
             let _ = fs::remove_dir_all(&dir);
             let _ = fs::remove_dir_all(&outside);
@@ -10241,7 +11807,10 @@ mod tests {
             "padding ".repeat(80)
         );
         let r_comm = scan_ai_signatures_and_watermarks(&comment_bypass);
-        assert!(r_comm.abstained, "HTML comment padding MUST NOT bypass <60-word abstention");
+        assert!(
+            r_comm.abstained,
+            "HTML comment padding MUST NOT bypass <60-word abstention"
+        );
         assert!(r_comm.stylometric_score.is_none());
 
         let code_bypass = format!(
@@ -10249,7 +11818,10 @@ mod tests {
             "let value = compute(); ".repeat(60)
         );
         let r_code = scan_ai_signatures_and_watermarks(&code_bypass);
-        assert!(r_code.abstained, "fenced code block MUST NOT bypass <60-word abstention");
+        assert!(
+            r_code.abstained,
+            "fenced code block MUST NOT bypass <60-word abstention"
+        );
         assert!(r_code.stylometric_score.is_none());
 
         let num_bypass = format!(
@@ -10257,7 +11829,10 @@ mod tests {
             (0..80).map(|n| n.to_string()).collect::<Vec<_>>().join(" ")
         );
         let r_num = scan_ai_signatures_and_watermarks(&num_bypass);
-        assert!(r_num.abstained, "bare numbers MUST NOT bypass <60-word abstention");
+        assert!(
+            r_num.abstained,
+            "bare numbers MUST NOT bypass <60-word abstention"
+        );
         assert!(r_num.stylometric_score.is_none());
     }
 }

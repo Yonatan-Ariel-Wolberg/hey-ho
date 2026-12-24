@@ -77,9 +77,9 @@ pub fn neutralize_formula_cell(cell: &str) -> String {
     // Preserve ONLY pure finite signed numeric literals (`-3.14`, `+42`) free of control chars,
     // invisible/BOM format chars, and trailing newlines while neutralizing formula payloads.
     if trimmed.starts_with('+') || trimmed.starts_with('-') {
-        let has_unsafe_chars = cell
-            .chars()
-            .any(|c| c == '\n' || c == '\r' || c == '\t' || c.is_control() || is_invisible_formula_char(c));
+        let has_unsafe_chars = cell.chars().any(|c| {
+            c == '\n' || c == '\r' || c == '\t' || c.is_control() || is_invisible_formula_char(c)
+        });
         let candidate = trimmed.trim_end_matches(' ');
         let is_plain_num = !has_unsafe_chars
             && candidate.parse::<f64>().is_ok_and(f64::is_finite)
@@ -656,7 +656,9 @@ impl CalcSheet {
                 let mut count = 0usize;
                 for i in 0..n {
                     if pairs.iter().all(|(vals, crit)| {
-                        vals.get(i).map(|v| matches_criteria(v, crit)).unwrap_or(false)
+                        vals.get(i)
+                            .map(|v| matches_criteria(v, crit))
+                            .unwrap_or(false)
                     }) {
                         count += 1;
                     }
@@ -685,7 +687,9 @@ impl CalcSheet {
                 let mut matched = Vec::new();
                 for (i, tv) in target_vals.iter().enumerate() {
                     let ok = pairs.iter().all(|(vals, crit)| {
-                        vals.get(i).map(|v| matches_criteria(v, crit)).unwrap_or(false)
+                        vals.get(i)
+                            .map(|v| matches_criteria(v, crit))
+                            .unwrap_or(false)
                     });
                     if ok {
                         if let Some(num) = tv.as_number() {
@@ -741,7 +745,11 @@ impl CalcSheet {
                     let va = ra.get(sort_col).unwrap_or(&CalcValue::Empty);
                     let vb = rb.get(sort_col).unwrap_or(&CalcValue::Empty);
                     let ord = compare_calc_values(va, vb);
-                    if ascending { ord } else { ord.reverse() }
+                    if ascending {
+                        ord
+                    } else {
+                        ord.reverse()
+                    }
                 });
                 CalcValue::Array(mat)
             }
@@ -753,13 +761,13 @@ impl CalcSheet {
                     Ok(m) => m,
                     Err(e) => return e,
                 };
-                let mask = match self.eval_filter_mask_inner(args[1], mat.len(), depth + 1, visiting)
-                {
-                    Ok(m) => m,
-                    Err(e) => return e,
-                };
+                let mask =
+                    match self.eval_filter_mask_inner(args[1], mat.len(), depth + 1, visiting) {
+                        Ok(m) => m,
+                        Err(e) => return e,
+                    };
                 let mut out = Vec::new();
-                for (row, keep) in mat.into_iter().zip(mask.into_iter()) {
+                for (row, keep) in mat.into_iter().zip(mask) {
                     if keep {
                         out.push(row);
                     }
@@ -1116,7 +1124,10 @@ impl Notebook {
     #[must_use]
     pub fn to_ipynb_json(&self) -> String {
         let mut root = BTreeMap::new();
-        root.insert("nbformat".into(), JsonValue::Number(f64::from(self.nbformat)));
+        root.insert(
+            "nbformat".into(),
+            JsonValue::Number(f64::from(self.nbformat)),
+        );
         root.insert(
             "nbformat_minor".into(),
             JsonValue::Number(f64::from(self.nbformat_minor)),
@@ -1196,7 +1207,11 @@ impl Notebook {
             if c.cell_type == "markdown" {
                 out.push(c.source.trim().to_string());
             } else {
-                out.push(format!("```{}\n{}\n```", self.language, c.source.trim_end()));
+                out.push(format!(
+                    "```{}\n{}\n```",
+                    self.language,
+                    c.source.trim_end()
+                ));
                 for o in &c.outputs {
                     if !o.text.trim().is_empty() {
                         out.push(format!("```plain\n{}\n```", o.text.trim_end()));
@@ -1341,10 +1356,8 @@ pub fn run_python_plot(code: &str, out_path: &Path) -> Result<SubprocessOutcome>
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp_script = std::env::temp_dir().join(format!(
-        "heyho_py_plot_{}_{nanos}.py",
-        std::process::id()
-    ));
+    let tmp_script =
+        std::env::temp_dir().join(format!("heyho_py_plot_{}_{nanos}.py", std::process::id()));
     atomic_write(&tmp_script, code)?;
     let mut cmd = Command::new(&py);
     cmd.arg(&tmp_script)
@@ -1391,10 +1404,8 @@ pub fn run_r_plot(code: &str, out_path: &Path) -> Result<SubprocessOutcome> {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp_script = std::env::temp_dir().join(format!(
-        "heyho_r_plot_{}_{nanos}.R",
-        std::process::id()
-    ));
+    let tmp_script =
+        std::env::temp_dir().join(format!("heyho_r_plot_{}_{nanos}.R", std::process::id()));
     atomic_write(&tmp_script, code)?;
     let mut cmd = Command::new(&rbin);
     cmd.arg("--vanilla")
@@ -1579,7 +1590,12 @@ pub fn build_whisper_args(model_path: &Path, audio_wav: &Path, lang: &str) -> Ve
         "-f".into(),
         audio_wav.display().to_string(),
         "-l".into(),
-        if lang.trim().is_empty() { "en" } else { lang.trim() }.into(),
+        if lang.trim().is_empty() {
+            "en"
+        } else {
+            lang.trim()
+        }
+        .into(),
         "--no-timestamps".into(),
     ]
 }
@@ -1603,8 +1619,11 @@ pub fn transcribe_audio_offline(
     let args = build_whisper_args(model_path, audio_wav, lang);
     let mut cmd = Command::new(&bin);
     cmd.args(&args);
-    let (_status, stdout, stderr) =
-        run_command_with_timeout(&mut cmd, Duration::from_secs(300), SUBPROCESS_MAX_OUTPUT_BYTES)?;
+    let (_status, stdout, stderr) = run_command_with_timeout(
+        &mut cmd,
+        Duration::from_secs(300),
+        SUBPROCESS_MAX_OUTPUT_BYTES,
+    )?;
     Ok(SubprocessOutcome {
         available: true,
         binary: Some(bin),
@@ -1710,10 +1729,7 @@ fn parse_a1(cell_ref: &str) -> Option<(usize, usize)> {
     let s = cell_ref.trim().replace('$', "");
     let letters: String = s.chars().take_while(char::is_ascii_alphabetic).collect();
     let digits: String = s.chars().skip(letters.len()).collect();
-    if letters.is_empty()
-        || digits.is_empty()
-        || !digits.chars().all(|c| c.is_ascii_digit())
-    {
+    if letters.is_empty() || digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
     let mut col = 0usize;
@@ -1852,13 +1868,16 @@ fn find_top_level_add_sub(s: &str) -> Option<(usize, char)> {
             '"' => in_q = !in_q,
             '(' if !in_q => depth += 1,
             ')' if !in_q => depth = depth.saturating_sub(1),
-            '+' | '-' if !in_q && depth == 0 && i > 0 => {
-                if !matches!(
-                    prev_non_space,
-                    None | Some('+' | '-' | '*' | '/' | '(' | ',' | 'e' | 'E')
-                ) {
-                    last = Some((i, ch));
-                }
+            '+' | '-'
+                if !in_q
+                    && depth == 0
+                    && i > 0
+                    && !matches!(
+                        prev_non_space,
+                        None | Some('+' | '-' | '*' | '/' | '(' | ',' | 'e' | 'E')
+                    ) =>
+            {
+                last = Some((i, ch));
             }
             _ => {}
         }
@@ -2033,7 +2052,10 @@ Consensus,AFR,0.96,YES
 Consensus,UK,0.97,YES
 ";
         let sheet = CalcSheet::from_csv(csv);
-        assert_eq!(sheet.evaluate("=SUM(C2:C6)"), CalcValue::Number(0.81 + 0.89 + 0.93 + 0.96 + 0.97));
+        assert_eq!(
+            sheet.evaluate("=SUM(C2:C6)"),
+            CalcValue::Number(0.81 + 0.89 + 0.93 + 0.96 + 0.97)
+        );
         let avg = sheet.evaluate("=AVERAGE(C2:C6)").as_number().unwrap();
         assert!((avg - 0.912).abs() < 1e-6);
 
@@ -2090,7 +2112,8 @@ Consensus,UK,0.97,YES
 
         // Pivot Table
         let tbl = CsvTable::parse(csv, ',');
-        let pivot = build_pivot_table(&tbl, "Cohort", Some("Pass"), "F1", PivotAgg::Average).unwrap();
+        let pivot =
+            build_pivot_table(&tbl, "Cohort", Some("Pass"), "F1", PivotAgg::Average).unwrap();
         assert_eq!(pivot.headers, vec!["Cohort", "YES"]);
         assert_eq!(pivot.rows.len(), 2);
     }
@@ -2148,9 +2171,15 @@ Consensus,UK,0.97,YES
 
         // Deep parens & deep recursion must terminate cleanly with #DEPTH!
         let deep_parens = format!("={}1{}", "(".repeat(200), ")".repeat(200));
-        assert_eq!(sheet.evaluate(&deep_parens), CalcValue::Error("#DEPTH!".into()));
+        assert_eq!(
+            sheet.evaluate(&deep_parens),
+            CalcValue::Error("#DEPTH!".into())
+        );
         let deep_sum = format!("=1{}", "+1".repeat(200));
-        assert_eq!(sheet.evaluate(&deep_sum), CalcValue::Error("#DEPTH!".into()));
+        assert_eq!(
+            sheet.evaluate(&deep_sum),
+            CalcValue::Error("#DEPTH!".into())
+        );
 
         // Unary negation & formula-cell chaining
         assert_eq!(sheet.evaluate("=-A2"), CalcValue::Number(-10.0));
@@ -2165,7 +2194,10 @@ Consensus,UK,0.97,YES
         assert_eq!(sheet.evaluate_cell(0, 2), CalcValue::Error("#CIRC!".into()));
 
         // CSV / formula-injection neutralization
-        assert_eq!(neutralize_formula_cell("=CMD|' /C calc'!A0"), "'=CMD|' /C calc'!A0");
+        assert_eq!(
+            neutralize_formula_cell("=CMD|' /C calc'!A0"),
+            "'=CMD|' /C calc'!A0"
+        );
         assert_eq!(neutralize_formula_cell("@SUM(1+1)"), "'@SUM(1+1)");
         assert_eq!(neutralize_formula_cell("+1+1"), "'+1+1");
         assert_eq!(neutralize_formula_cell("-1+1"), "'-1+1");

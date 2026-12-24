@@ -285,7 +285,8 @@ pub fn latex_display_to_omml_lines(
     let any_top_level_amp = cleaned_rows
         .iter()
         .any(|(line, _, _)| split_top_level_amp(line).len() > 1);
-    let use_align = use_align_env || (!is_multiline_env && cleaned_rows.len() > 1 && any_top_level_amp);
+    let use_align =
+        use_align_env || (!is_multiline_env && cleaned_rows.len() > 1 && any_top_level_amp);
     let is_multiline = cleaned_rows.len() > 1 || (is_multiline_env && any_top_level_amp);
 
     let mut next_auto = auto_number;
@@ -295,7 +296,9 @@ pub fn latex_display_to_omml_lines(
     // Per-row environments (`align`/`gather`/`flalign`/`eqnarray`) assign independent tags or
     // sequential auto-numbers per line, honoring `\tag{...}` overrides without consuming the auto
     // counter and `\nonumber`/`\notag` suppressions; whole-block environments emit a single tag.
-    if per_row_numbering || (cleaned_rows.len() > 1 && cleaned_rows.iter().any(|(_, t, _)| t.is_some())) {
+    if per_row_numbering
+        || (cleaned_rows.len() > 1 && cleaned_rows.iter().any(|(_, t, _)| t.is_some()))
+    {
         for (_, line_tag, line_sup) in &cleaned_rows {
             if let Some(t) = line_tag {
                 row_numbers.push(Some(t.clone()));
@@ -319,8 +322,7 @@ pub fn latex_display_to_omml_lines(
         }
     } else {
         // Whole-block numbering (`equation`, `equation`+`split`, `multline`, single-line bare with `\tag`)
-        let block_tag = outer_tag
-            .or_else(|| cleaned_rows.iter().find_map(|(_, t, _)| t.clone()));
+        let block_tag = outer_tag.or_else(|| cleaned_rows.iter().find_map(|(_, t, _)| t.clone()));
         let block_sup = outer_suppressed || cleaned_rows.iter().any(|(_, _, sup)| *sup);
         let num = if let Some(t) = block_tag {
             Some(t)
@@ -386,7 +388,10 @@ pub fn omml_to_latex(omml_xml: &str) -> String {
     if parts.len() <= 1 {
         parts.into_iter().next().unwrap_or_default()
     } else {
-        format!("\\begin{{aligned}} {} \\end{{aligned}}", parts.join(" \\\\ "))
+        format!(
+            "\\begin{{aligned}} {} \\end{{aligned}}",
+            parts.join(" \\\\ ")
+        )
     }
 }
 
@@ -492,10 +497,16 @@ fn is_tex_spacing_dim(s: &str) -> bool {
     if lower.starts_with('\\') {
         return matches!(
             lower.as_str(),
-            "\\jot" | "\\baselineskip" | "\\smallskipamount" | "\\medskipamount" | "\\bigskipamount"
+            "\\jot"
+                | "\\baselineskip"
+                | "\\smallskipamount"
+                | "\\medskipamount"
+                | "\\bigskipamount"
         );
     }
-    let units = ["pt", "em", "ex", "mm", "cm", "in", "bp", "dd", "pc", "sp", "mu"];
+    let units = [
+        "pt", "em", "ex", "mm", "cm", "in", "bp", "dd", "pc", "sp", "mu",
+    ];
     units.iter().any(|u| {
         lower.strip_suffix(u).is_some_and(|num| {
             let n = num.trim().trim_start_matches(['+', '-']);
@@ -696,9 +707,7 @@ fn extract_line_tag_and_suppress(line: &str) -> (String, Option<String>, bool) {
         }
         if env_depth == 0 && brace_depth == 0 {
             if rest.starts_with("\\tag")
-                && bytes
-                    .get(pos + 4)
-                    .is_none_or(|b| !b.is_ascii_alphabetic())
+                && bytes.get(pos + 4).is_none_or(|b| !b.is_ascii_alphabetic())
             {
                 let mut cur = pos + 4;
                 if bytes.get(cur) == Some(&b'*') {
@@ -1051,19 +1060,14 @@ fn split_top_level_middle(s: &str) -> Vec<&str> {
     let bytes = s.as_bytes();
     while pos < s.len() {
         let rest = &s[pos..];
-        if rest.starts_with("\\left")
-            && bytes
-                .get(pos + 5)
-                .is_none_or(|b| !b.is_ascii_alphabetic())
+        if rest.starts_with("\\left") && bytes.get(pos + 5).is_none_or(|b| !b.is_ascii_alphabetic())
         {
             depth += 1;
             pos += 5;
             continue;
         }
         if rest.starts_with("\\right")
-            && bytes
-                .get(pos + 6)
-                .is_none_or(|b| !b.is_ascii_alphabetic())
+            && bytes.get(pos + 6).is_none_or(|b| !b.is_ascii_alphabetic())
         {
             depth = depth.saturating_sub(1);
             pos += 6;
@@ -1192,7 +1196,10 @@ impl TokenBuf {
             return;
         }
         self.out.push_str(r#"<m:r><m:t xml:space="preserve">"#);
-        if text.bytes().all(|b| b >= 0x20 && b < 0x7f && !matches!(b, b'&' | b'<' | b'>' | b'"' | b'\'')) {
+        if text
+            .bytes()
+            .all(|b| (0x20..0x7f).contains(&b) && !matches!(b, b'&' | b'<' | b'>' | b'"' | b'\''))
+        {
             self.out.push_str(text);
         } else {
             self.out.push_str(&xml_escape(text));
@@ -1291,7 +1298,8 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
             // vs matrices (`pmatrix`, `bmatrix`, `Bmatrix`, `vmatrix`, `Vmatrix`, `smallmatrix`, `cases`, `array`)
             if has_rbrace && rest.starts_with("\\begin{") {
                 let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
-                if let Some((env_name, after_open)) = idx.read_braced(input, pos + "\\begin".len()) {
+                if let Some((env_name, after_open)) = idx.read_braced(input, pos + "\\begin".len())
+                {
                     if let Some((end_start, end_after)) =
                         find_matching_env_end(input, &env_name, after_open)
                     {
@@ -1315,9 +1323,7 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
             // \left ... \right delimiters (with nesting support and optional \middle|)
             if has_right
                 && rest.starts_with("\\left")
-                && bytes
-                    .get(pos + 5)
-                    .is_none_or(|b| !b.is_ascii_alphabetic())
+                && bytes.get(pos + 5).is_none_or(|b| !b.is_ascii_alphabetic())
             {
                 let mut cur = pos + "\\left".len();
                 while cur < bytes.len() && bytes[cur].is_ascii_whitespace() {
@@ -1930,8 +1936,8 @@ fn parse_omml_seq_depth(xml: &str, depth: usize) -> String {
 
         match tag_name {
             "m:r" => {
-                let has_aln = extract_child_inner(inner, "m:rPr")
-                    .is_some_and(|rpr| rpr.contains("<m:aln"));
+                let has_aln =
+                    extract_child_inner(inner, "m:rPr").is_some_and(|rpr| rpr.contains("<m:aln"));
                 let text = extract_child_inner(inner, "m:t")
                     .map(xml_unescape)
                     .unwrap_or_default();
@@ -2186,7 +2192,8 @@ fn parse_omml_seq_depth(xml: &str, depth: usize) -> String {
                     && e_parts[0].trim().ends_with("\\end{matrix}")
                 {
                     let only = e_parts[0].trim();
-                    let mat_body = &only["\\begin{matrix}".len()..only.len() - "\\end{matrix}".len()];
+                    let mat_body =
+                        &only["\\begin{matrix}".len()..only.len() - "\\end{matrix}".len()];
                     match (beg.as_str(), end.as_str()) {
                         ("[", "]") => {
                             out.push_str(&format!("\\begin{{bmatrix}}{mat_body}\\end{{bmatrix}}"));
@@ -2432,7 +2439,10 @@ mod tests {
             validate_well_formed_xml(&omml).unwrap_or_else(|e| panic!("{label}: invalid XML: {e}"));
             assert!(omml.contains("<m:oMathPara"), "{label}: missing oMathPara");
             assert!(omml.contains("<m:eqArr>"), "{label}: missing m:eqArr");
-            assert!(omml.contains(EQ_ARR_PR), "{label}: missing standard m:eqArrPr");
+            assert!(
+                omml.contains(EQ_ARR_PR),
+                "{label}: missing standard m:eqArrPr"
+            );
             assert!(
                 omml.matches("<m:aln/>").count() >= 2,
                 "{label}: expected >= 2 <m:aln/> anchors, got {omml}"
@@ -2443,7 +2453,10 @@ mod tests {
                 rev.starts_with("\\begin{aligned}") && rev.ends_with("\\end{aligned}"),
                 "{label}: expected \\begin{{aligned}}...\\end{{aligned}}, got: {rev}"
             );
-            assert!(rev.contains("\\\\"), "{label}: missing row separator in {rev}");
+            assert!(
+                rev.contains("\\\\"),
+                "{label}: missing row separator in {rev}"
+            );
             assert!(rev.contains('&'), "{label}: missing & alignment in {rev}");
 
             // Second round-trip: LaTeX -> OMML -> LaTeX -> OMML must preserve <m:eqArr> + <m:aln/>
@@ -2458,11 +2471,26 @@ mod tests {
         }
 
         let unaligned_multiline = [
-            ("gather", "\\begin{gather}\nx = a + b \\\\\ny = c + d\n\\end{gather}"),
-            ("gather*", "\\begin{gather*}\nx = a + b \\\\\ny = c + d\n\\end{gather*}"),
-            ("gathered", "\\begin{gathered}\nx = a + b \\\\\ny = c + d\n\\end{gathered}"),
-            ("multline", "\\begin{multline}\na + b + c \\\\\n+ d + e\n\\end{multline}"),
-            ("multline*", "\\begin{multline*}\na + b + c \\\\\n+ d + e\n\\end{multline*}"),
+            (
+                "gather",
+                "\\begin{gather}\nx = a + b \\\\\ny = c + d\n\\end{gather}",
+            ),
+            (
+                "gather*",
+                "\\begin{gather*}\nx = a + b \\\\\ny = c + d\n\\end{gather*}",
+            ),
+            (
+                "gathered",
+                "\\begin{gathered}\nx = a + b \\\\\ny = c + d\n\\end{gathered}",
+            ),
+            (
+                "multline",
+                "\\begin{multline}\na + b + c \\\\\n+ d + e\n\\end{multline}",
+            ),
+            (
+                "multline*",
+                "\\begin{multline*}\na + b + c \\\\\n+ d + e\n\\end{multline*}",
+            ),
             ("bare_gather", "x = 1 \\\\\ny = 2"),
         ];
 
@@ -2494,7 +2522,10 @@ mod tests {
         assert!(omml.contains("<m:eqArr>"));
         // Exactly 3 top-level alignment points (NOT splitting inner `&` inside cases/bmatrix or escaped `\&`)
         assert_eq!(omml.matches("<m:aln/>").count(), 3, "omml: {omml}");
-        assert!(!omml.contains("6pt"), "vertical spacing [6pt] leaked into OMML");
+        assert!(
+            !omml.contains("6pt"),
+            "vertical spacing [6pt] leaked into OMML"
+        );
         // Verify inner matrices are preserved as `<m:m>`
         assert_eq!(omml.matches("<m:m>").count(), 3);
         assert!(omml.contains("&amp;"));
@@ -2503,12 +2534,21 @@ mod tests {
         let rev = omml_to_latex(&omml);
         assert!(rev.starts_with("\\begin{aligned}") && rev.ends_with("\\end{aligned}"));
         assert!(rev.contains("\\begin{cases}"), "rev missing cases: {rev}");
-        assert!(rev.contains("\\begin{bmatrix}"), "rev missing bmatrix: {rev}");
-        assert!(rev.contains("\\begin{matrix}"), "rev missing pmatrix inner: {rev}");
+        assert!(
+            rev.contains("\\begin{bmatrix}"),
+            "rev missing bmatrix: {rev}"
+        );
+        assert!(
+            rev.contains("\\begin{matrix}"),
+            "rev missing pmatrix inner: {rev}"
+        );
         assert!(rev.contains("\\frac{1}{2}"), "rev missing frac: {rev}");
         assert!(rev.contains("\\sqrt{x}"), "rev missing sqrt: {rev}");
         assert!(rev.contains("\\sum_{i=1}^{n}"), "rev missing sum: {rev}");
-        assert!(rev.contains("\\&"), "rev must escape literal ampersand: {rev}");
+        assert!(
+            rev.contains("\\&"),
+            "rev must escape literal ampersand: {rev}"
+        );
         assert!(rev.contains("x<0"), "rev must unescape &lt;: {rev}");
 
         // Second pass must preserve exact row count, alignment count, and matrix count!
@@ -2521,7 +2561,8 @@ mod tests {
     #[test]
     fn display_lines_handles_tag_nonumber_notag_and_standalone_aln() {
         // 1. Auto-numbered equation
-        let eq1 = latex_display_to_omml_lines("\\begin{equation}\nE = mc^2\n\\end{equation}", Some(1));
+        let eq1 =
+            latex_display_to_omml_lines("\\begin{equation}\nE = mc^2\n\\end{equation}", Some(1));
         assert_eq!(eq1.len(), 1);
         assert_eq!(eq1[0].eq_number.as_deref(), Some("1"));
         assert!(!eq1[0].is_multiline);
@@ -2579,7 +2620,10 @@ mod tests {
             r#"<m:e><m:r><m:t>y</m:t></m:r><m:aln/><m:r><m:t>=2</m:t></m:r></m:e></m:eqArr></m:oMath></m:oMathPara>"#
         );
         let rev_bare = omml_to_latex(bare_aln_xml);
-        assert_eq!(rev_bare, "\\begin{aligned} x & =1 \\\\ y & =2 \\end{aligned}");
+        assert_eq!(
+            rev_bare,
+            "\\begin{aligned} x & =1 \\\\ y & =2 \\end{aligned}"
+        );
     }
 
     #[test]
@@ -2590,7 +2634,11 @@ mod tests {
         for (label, payload, limit_ms) in [
             ("50k {++", "{++".repeat(50_000), strict_ms),
             ("50k {", "{".repeat(50_000), strict_ms),
-            ("50k { + single }", format!("{}}}", "{".repeat(50_000)), strict_ms),
+            (
+                "50k { + single }",
+                format!("{}}}", "{".repeat(50_000)),
+                strict_ms,
+            ),
             ("50k \\begin{", "\\begin{".repeat(50_000), strict_ms * 2),
         ] {
             let t0 = std::time::Instant::now();

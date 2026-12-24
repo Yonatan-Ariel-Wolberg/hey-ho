@@ -45,7 +45,9 @@ use heyho_core::xml::{validate_well_formed_xml, xml_escape};
 use heyho_core::ywriter::{
     export_yw7_xml, import_yw7_xml, CastBookProject, CharacterSheet, ItemSheet, LocationSheet,
 };
-use heyho_engines::ai_runtime::{estimate_model_ram_gb, DEFAULT_MISTRALRS_ENDPOINT, DEFAULT_OLLAMA_ENDPOINT};
+use heyho_engines::ai_runtime::{
+    estimate_model_ram_gb, DEFAULT_MISTRALRS_ENDPOINT, DEFAULT_OLLAMA_ENDPOINT,
+};
 use heyho_engines::ai_skills::{
     chunk_manuscript, get_skill, humanise_text_critic_markup, load_custom_skills, probe_c2pa_file,
     probe_c2pa_provenance, run_auto_routed_skill, run_offline_skill,
@@ -57,7 +59,9 @@ use heyho_engines::bibtex::{
     clean_mendeley_bibtex, find_duplicates, format_bibliography, parse_bibtex, parse_ris,
     CitationStyle,
 };
-use heyho_engines::calc_notebook::{detect_python, detect_rscript, CalcSheet, Notebook, NotebookCell};
+use heyho_engines::calc_notebook::{
+    detect_python, detect_rscript, CalcSheet, Notebook, NotebookCell,
+};
 use heyho_engines::charts::{chart_from_csv, render_chart};
 use heyho_engines::csl_pdf::{format_in_text_citation, render_csl_bundle_json};
 use heyho_engines::dashboard::{KpiCard, KpiTrend, ReactiveDashboard};
@@ -83,9 +87,7 @@ use heyho_engines::vector_scale::{
     audit_svg_optical_legibility, scale_svg_for_medium, PHYSICAL_MEDIUM_SPECS,
 };
 use heyho_formats::audit::audit_docx;
-use heyho_formats::docx::{
-    markdown_to_docx_bytes, sanitize_and_validate_svg, DocxOptions,
-};
+use heyho_formats::docx::{markdown_to_docx_bytes, sanitize_and_validate_svg, DocxOptions};
 use heyho_formats::epub::markdown_to_epub_bytes;
 use heyho_formats::fountain_quarto::{
     export_fountain_html, export_fountain_latex, export_fountain_markdown, parse_fountain,
@@ -122,18 +124,12 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const STUDIO_HTML: &str = include_str!("../assets/studio.html");
-const NOTO_RASHI_HEBREW_WOFF: &[u8] =
-    include_bytes!("../../../fonts/NotoRashiHebrew-Regular.woff");
-const NOTO_RASHI_HEBREW_TTF: &[u8] =
-    include_bytes!("../../../fonts/NotoRashiHebrew-Regular.ttf");
-const GVERET_LEVIN_WOFF: &[u8] =
-    include_bytes!("../../../fonts/GveretLevin-Regular.woff");
-const GVERET_LEVIN_TTF: &[u8] =
-    include_bytes!("../../../fonts/GveretLevin-Regular.ttf");
-const SOLITREO_WOFF: &[u8] =
-    include_bytes!("../../../fonts/Solitreo-Regular.woff");
-const SOLITREO_TTF: &[u8] =
-    include_bytes!("../../../fonts/Solitreo-Regular.ttf");
+const NOTO_RASHI_HEBREW_WOFF: &[u8] = include_bytes!("../../../fonts/NotoRashiHebrew-Regular.woff");
+const NOTO_RASHI_HEBREW_TTF: &[u8] = include_bytes!("../../../fonts/NotoRashiHebrew-Regular.ttf");
+const GVERET_LEVIN_WOFF: &[u8] = include_bytes!("../../../fonts/GveretLevin-Regular.woff");
+const GVERET_LEVIN_TTF: &[u8] = include_bytes!("../../../fonts/GveretLevin-Regular.ttf");
+const SOLITREO_WOFF: &[u8] = include_bytes!("../../../fonts/Solitreo-Regular.woff");
+const SOLITREO_TTF: &[u8] = include_bytes!("../../../fonts/Solitreo-Regular.ttf");
 const TOKEN_MARKER: &str = "<!-- __HEYHO_TOKEN_INJECT__ -->";
 
 /// Hard ceiling on request payload size (16 MiB) — exceeding returns `413 Payload Too Large`.
@@ -194,18 +190,20 @@ pub struct ConnectionGuard {
 impl ConnectionGuard {
     #[must_use]
     pub fn try_acquire(counter: &Arc<AtomicUsize>, max: usize) -> Option<Self> {
-        counter
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
-                if cur < max {
-                    Some(cur + 1)
-                } else {
-                    None
+        let mut cur = counter.load(Ordering::Acquire);
+        loop {
+            if cur >= max {
+                return None;
+            }
+            match counter.compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => {
+                    return Some(Self {
+                        counter: Arc::clone(counter),
+                    });
                 }
-            })
-            .ok()
-            .map(|_| Self {
-                counter: Arc::clone(counter),
-            })
+                Err(actual) => cur = actual,
+            }
+        }
     }
 }
 
@@ -227,9 +225,7 @@ pub fn run_server(port: u16, root_dir: Option<PathBuf>) -> Result<()> {
     let addr = listener.local_addr()?;
     let state = Arc::new(ServerState::new(root, addr.port())?);
 
-    println!(
-        "Hey-Ho Studio listening strictly on http://{addr}/ (air-gapped loopback only)"
-    );
+    println!("Hey-Ho Studio listening strictly on http://{addr}/ (air-gapped loopback only)");
     println!("Workspace root (jailed): {}", state.root_dir.display());
     if state.is_gate_blocking() {
         println!("CipherGate: LOCKED (unlock in Studio UI or via `hey-ho gate unlock`)");
@@ -266,7 +262,9 @@ pub fn run_server(port: u16, root_dir: Option<PathBuf>) -> Result<()> {
 
 /// Spawns a loopback listener and jailed `ServerState` for automated tests.
 #[cfg(test)]
-pub fn bind_test_listener(root_dir: PathBuf) -> Result<(TcpListener, SocketAddr, Arc<ServerState>)> {
+pub fn bind_test_listener(
+    root_dir: PathBuf,
+) -> Result<(TcpListener, SocketAddr, Arc<ServerState>)> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let addr = listener.local_addr()?;
     let state = Arc::new(ServerState::new(root_dir, addr.port())?);
@@ -412,10 +410,7 @@ fn process_request(
                     403,
                     "Forbidden",
                     "application/json; charset=utf-8",
-                    error_json(
-                        "HH-E005",
-                        "missing or invalid X-HeyHo-Token session header",
-                    ),
+                    error_json("HH-E005", "missing or invalid X-HeyHo-Token session header"),
                 );
             }
         }
@@ -524,42 +519,20 @@ fn dispatch(
             };
             (200, "OK", "text/html; charset=utf-8", rendered.into_bytes())
         }
-        ("GET", "/fonts/NotoRashiHebrew-Regular.woff") => (
-            200,
-            "OK",
-            "font/woff",
-            NOTO_RASHI_HEBREW_WOFF.to_vec(),
-        ),
-        ("GET", "/fonts/NotoRashiHebrew-Regular.ttf") => (
-            200,
-            "OK",
-            "font/ttf",
-            NOTO_RASHI_HEBREW_TTF.to_vec(),
-        ),
-        ("GET", "/fonts/GveretLevin-Regular.woff") => (
-            200,
-            "OK",
-            "font/woff",
-            GVERET_LEVIN_WOFF.to_vec(),
-        ),
-        ("GET", "/fonts/GveretLevin-Regular.ttf") => (
-            200,
-            "OK",
-            "font/ttf",
-            GVERET_LEVIN_TTF.to_vec(),
-        ),
-        ("GET", "/fonts/Solitreo-Regular.woff") => (
-            200,
-            "OK",
-            "font/woff",
-            SOLITREO_WOFF.to_vec(),
-        ),
-        ("GET", "/fonts/Solitreo-Regular.ttf") => (
-            200,
-            "OK",
-            "font/ttf",
-            SOLITREO_TTF.to_vec(),
-        ),
+        ("GET", "/fonts/NotoRashiHebrew-Regular.woff") => {
+            (200, "OK", "font/woff", NOTO_RASHI_HEBREW_WOFF.to_vec())
+        }
+        ("GET", "/fonts/NotoRashiHebrew-Regular.ttf") => {
+            (200, "OK", "font/ttf", NOTO_RASHI_HEBREW_TTF.to_vec())
+        }
+        ("GET", "/fonts/GveretLevin-Regular.woff") => {
+            (200, "OK", "font/woff", GVERET_LEVIN_WOFF.to_vec())
+        }
+        ("GET", "/fonts/GveretLevin-Regular.ttf") => {
+            (200, "OK", "font/ttf", GVERET_LEVIN_TTF.to_vec())
+        }
+        ("GET", "/fonts/Solitreo-Regular.woff") => (200, "OK", "font/woff", SOLITREO_WOFF.to_vec()),
+        ("GET", "/fonts/Solitreo-Regular.ttf") => (200, "OK", "font/ttf", SOLITREO_TTF.to_vec()),
         ("GET", "/api/health") => {
             let gate_enabled = ProjectPasswordGate::is_enabled(&state.root_dir);
             let root_name = state
@@ -716,13 +689,8 @@ fn dispatch(
                 .get("iterations")
                 .and_then(JsonValue::as_u64)
                 .and_then(|n| u32::try_from(n).ok());
-            let st = ProjectPasswordGate::change_password(
-                &state.root_dir,
-                cur,
-                next,
-                hint,
-                iterations,
-            )?;
+            let st =
+                ProjectPasswordGate::change_password(&state.root_dir, cur, next, hint, iterations)?;
             Ok((
                 "application/json; charset=utf-8",
                 st.to_json().to_compact_string().into_bytes(),
@@ -803,9 +771,7 @@ fn dispatch(
             let canon_rel = target
                 .strip_prefix(&state.root_dir)
                 .map_err(|_| {
-                    HeyHoError::SecurityViolation(
-                        "canonical target escaped workspace root".into(),
-                    )
+                    HeyHoError::SecurityViolation("canonical target escaped workspace root".into())
                 })?
                 .to_string_lossy()
                 .replace('\\', "/");
@@ -858,7 +824,9 @@ fn dispatch(
             let src = resolve_safe_workspace_path(&state.root_dir, from_rel)?;
             let dst = resolve_safe_workspace_path(&state.root_dir, to_rel)?;
             if !src.exists() {
-                return Err(HeyHoError::NotFound(format!("source path not found: {from_rel}")));
+                return Err(HeyHoError::NotFound(format!(
+                    "source path not found: {from_rel}"
+                )));
             }
             verify_parent_inside_jail(&state.root_dir, &dst)?;
             if let Some(parent) = dst.parent() {
@@ -922,15 +890,16 @@ fn dispatch(
                 .map(str::to_ascii_lowercase)
                 .unwrap_or_default();
 
-            let bytes: Vec<u8> = if let Some(b64) = v.get("content_base64").and_then(JsonValue::as_str) {
-                decode_base64(b64)?
-            } else if let Some(svg_str) = v.get("svg").and_then(JsonValue::as_str) {
-                svg_str.as_bytes().to_vec()
-            } else {
-                return Err(HeyHoError::InvalidFormat(
-                    "missing 'content_base64' or 'svg' payload".into(),
-                ));
-            };
+            let bytes: Vec<u8> =
+                if let Some(b64) = v.get("content_base64").and_then(JsonValue::as_str) {
+                    decode_base64(b64)?
+                } else if let Some(svg_str) = v.get("svg").and_then(JsonValue::as_str) {
+                    svg_str.as_bytes().to_vec()
+                } else {
+                    return Err(HeyHoError::InvalidFormat(
+                        "missing 'content_base64' or 'svg' payload".into(),
+                    ));
+                };
 
             let final_bytes = match ext.as_str() {
                 "svg" => {
@@ -1202,7 +1171,10 @@ fn dispatch(
 
             let mut m = BTreeMap::new();
             m.insert("input_kind".into(), JsonValue::String(input_kind.into()));
-            m.insert("root_name".into(), JsonValue::String(proj.root_name.clone()));
+            m.insert(
+                "root_name".into(),
+                JsonValue::String(proj.root_name.clone()),
+            );
             m.insert("title".into(), JsonValue::String(proj.title.clone()));
             m.insert("author".into(), JsonValue::String(proj.author.clone()));
             m.insert(
@@ -1228,12 +1200,7 @@ fn dispatch(
             );
             m.insert(
                 "overlaid_tables".into(),
-                JsonValue::Array(
-                    overlaid_tables
-                        .into_iter()
-                        .map(JsonValue::String)
-                        .collect(),
-                ),
+                JsonValue::Array(overlaid_tables.into_iter().map(JsonValue::String).collect()),
             );
             let parts_json: Vec<JsonValue> = proj
                 .parts
@@ -1270,7 +1237,8 @@ fn dispatch(
                 verify_parent_inside_jail(&state.root_dir, &out_dir)?;
                 fs::create_dir_all(&out_dir)?;
                 let canon_out = fs::canonicalize(&out_dir)?;
-                if src_path.is_dir() && fs::canonicalize(&src_path).ok().as_ref() == Some(&canon_out)
+                if src_path.is_dir()
+                    && fs::canonicalize(&src_path).ok().as_ref() == Some(&canon_out)
                 {
                     return Err(HeyHoError::SecurityViolation(
                         "Typeset Studio is strictly read-only on source: out_dir must differ from source directory".into(),
@@ -1371,10 +1339,7 @@ fn dispatch(
         ("POST", "/api/calc") => handle_json_body(body, |v| {
             reject_root_override(v)?;
             let csv = v.get("csv").and_then(JsonValue::as_str).unwrap_or("");
-            let formula = v
-                .get("formula")
-                .and_then(JsonValue::as_str)
-                .unwrap_or("");
+            let formula = v.get("formula").and_then(JsonValue::as_str).unwrap_or("");
             let sheet = CalcSheet::from_csv(csv);
             let res = sheet.evaluate(formula);
             let mut m = BTreeMap::new();
@@ -1416,10 +1381,7 @@ fn dispatch(
                         .collect(),
                 ),
             );
-            m.insert(
-                "row_count".into(),
-                JsonValue::Number(tbl.rows.len() as f64),
-            );
+            m.insert("row_count".into(), JsonValue::Number(tbl.rows.len() as f64));
             m.insert("markdown".into(), JsonValue::String(tbl.to_markdown()));
             Ok((
                 "application/json; charset=utf-8",
@@ -1492,10 +1454,7 @@ fn dispatch(
                     .or_else(|| v.get("bibtex"))
                     .and_then(JsonValue::as_str)
                     .unwrap_or("");
-                let style_str = v
-                    .get("style")
-                    .and_then(JsonValue::as_str)
-                    .unwrap_or("apa7");
+                let style_str = v.get("style").and_then(JsonValue::as_str).unwrap_or("apa7");
                 let style = CitationStyle::parse(style_str);
                 let (cleaned, citations) = if src.contains("TY  - ") {
                     let cits = parse_ris(src);
@@ -1796,7 +1755,11 @@ fn dispatch(
             if let Some(p) = palette_str {
                 spec.palette = SmartArtPalette::parse(p)?;
             }
-            if let Some(t) = v.get("title").and_then(JsonValue::as_str).filter(|s| !s.trim().is_empty()) {
+            if let Some(t) = v
+                .get("title")
+                .and_then(JsonValue::as_str)
+                .filter(|s| !s.trim().is_empty())
+            {
                 spec.title = t.to_string();
             }
             let rendered = render_smartart(&spec)?;
@@ -1805,7 +1768,11 @@ fn dispatch(
                 JsonValue::Object(m) => m,
                 _ => BTreeMap::new(),
             };
-            if let Some(med_str) = v.get("medium").and_then(JsonValue::as_str).filter(|s| !s.trim().is_empty()) {
+            if let Some(med_str) = v
+                .get("medium")
+                .and_then(JsonValue::as_str)
+                .filter(|s| !s.trim().is_empty())
+            {
                 let med = crate::parse_physical_medium(med_str)?;
                 let scaled = scale_svg_for_medium(&rendered.svg, med, include_bleed)?;
                 let audit = audit_svg_optical_legibility(&scaled, med);
@@ -1861,7 +1828,10 @@ fn dispatch(
             } else if let Some(b64) = v.get("content_base64").and_then(JsonValue::as_str) {
                 decode_base64(b64)?
             } else if let Some(md) = v.get("markdown").and_then(JsonValue::as_str) {
-                let title = v.get("title").and_then(JsonValue::as_str).unwrap_or("Document");
+                let title = v
+                    .get("title")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("Document");
                 markdown_to_native_pdf_bytes(md, title)?
             } else {
                 return Err(HeyHoError::InvalidFormat(
@@ -1906,7 +1876,10 @@ fn dispatch(
             );
             m.insert("bytes".into(), JsonValue::Number(bytes.len() as f64));
             m.insert("metadata".into(), JsonValue::Object(meta_map));
-            m.insert("annotations_count".into(), JsonValue::Number(annots.len() as f64));
+            m.insert(
+                "annotations_count".into(),
+                JsonValue::Number(annots.len() as f64),
+            );
             m.insert(
                 "pages".into(),
                 JsonValue::Array(
@@ -1914,11 +1887,23 @@ fn dispatch(
                         .iter()
                         .map(|p| {
                             let mut pm = BTreeMap::new();
-                            pm.insert("page_number".into(), JsonValue::Number(p.page_number as f64));
-                            pm.insert("width_pt".into(), JsonValue::Number((p.media_box[2] - p.media_box[0]).abs()));
-                            pm.insert("height_pt".into(), JsonValue::Number((p.media_box[3] - p.media_box[1]).abs()));
+                            pm.insert(
+                                "page_number".into(),
+                                JsonValue::Number(p.page_number as f64),
+                            );
+                            pm.insert(
+                                "width_pt".into(),
+                                JsonValue::Number((p.media_box[2] - p.media_box[0]).abs()),
+                            );
+                            pm.insert(
+                                "height_pt".into(),
+                                JsonValue::Number((p.media_box[3] - p.media_box[1]).abs()),
+                            );
                             pm.insert("rotate".into(), JsonValue::Number(f64::from(p.rotate)));
-                            pm.insert("annotation_count".into(), JsonValue::Number(p.annotation_count as f64));
+                            pm.insert(
+                                "annotation_count".into(),
+                                JsonValue::Number(p.annotation_count as f64),
+                            );
                             JsonValue::Object(pm)
                         })
                         .collect(),
@@ -1934,8 +1919,14 @@ fn dispatch(
             let base = v.get("base").and_then(JsonValue::as_str).unwrap_or("");
             let ours = v.get("ours").and_then(JsonValue::as_str).unwrap_or("");
             let theirs = v.get("theirs").and_then(JsonValue::as_str).unwrap_or("");
-            let ours_lbl = v.get("ours_label").and_then(JsonValue::as_str).unwrap_or("OURS");
-            let theirs_lbl = v.get("theirs_label").and_then(JsonValue::as_str).unwrap_or("THEIRS");
+            let ours_lbl = v
+                .get("ours_label")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("OURS");
+            let theirs_lbl = v
+                .get("theirs_label")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("THEIRS");
             let res = merge_three_way_labeled(base, ours, theirs, ours_lbl, theirs_lbl);
             Ok((
                 "application/json; charset=utf-8",
@@ -1972,17 +1963,18 @@ fn dispatch(
         }),
         ("POST", "/api/spine") | ("POST", "/api/preflight/kdp") => handle_json_body(body, |v| {
             reject_root_override(v)?;
-            let pages = v
-                .get("pages")
-                .and_then(JsonValue::as_f64)
-                .unwrap_or(200.0) as u32;
+            let pages = v.get("pages").and_then(JsonValue::as_f64).unwrap_or(200.0) as u32;
             let (trim_w, trim_h) = match v.get("trim").and_then(JsonValue::as_str) {
                 Some("5x8") => (5.0, 8.0),
                 Some("5.5x8.5") => (5.5, 8.5),
                 Some("8.5x11") => (8.5, 11.0),
                 _ => (
-                    v.get("trim_width_in").and_then(JsonValue::as_f64).unwrap_or(6.0),
-                    v.get("trim_height_in").and_then(JsonValue::as_f64).unwrap_or(9.0),
+                    v.get("trim_width_in")
+                        .and_then(JsonValue::as_f64)
+                        .unwrap_or(6.0),
+                    v.get("trim_height_in")
+                        .and_then(JsonValue::as_f64)
+                        .unwrap_or(9.0),
                 ),
             };
             let paper_str = v
@@ -2047,10 +2039,7 @@ fn dispatch(
                 })
                 .collect();
             let mut m = BTreeMap::new();
-            m.insert(
-                "paradox_count".into(),
-                JsonValue::Number(arr.len() as f64),
-            );
+            m.insert("paradox_count".into(), JsonValue::Number(arr.len() as f64));
             m.insert("paradoxes".into(), JsonValue::Array(arr));
             Ok((
                 "application/json; charset=utf-8",
@@ -2064,7 +2053,10 @@ fn dispatch(
                     let mut sm = BTreeMap::new();
                     sm.insert("code".into(), JsonValue::String(su.code.into()));
                     sm.insert("title".into(), JsonValue::String(su.title.into()));
-                    sm.insert("skill_count".into(), JsonValue::Number(su.skill_count as f64));
+                    sm.insert(
+                        "skill_count".into(),
+                        JsonValue::Number(su.skill_count as f64),
+                    );
                     JsonValue::Object(sm)
                 })
                 .collect();
@@ -2101,8 +2093,14 @@ fn dispatch(
             root.insert("count".into(), JsonValue::Number(skills.len() as f64));
             root.insert("suite_count".into(), JsonValue::Number(suites.len() as f64));
             root.insert("default_routing".into(), JsonValue::String("auto".into()));
-            root.insert("max_prompt_tokens".into(), JsonValue::Number(MAX_AUTO_ROUTE_PROMPT_TOKENS as f64));
-            root.insert("turbo_eco_quantization".into(), JsonValue::String("q8_0".into()));
+            root.insert(
+                "max_prompt_tokens".into(),
+                JsonValue::Number(MAX_AUTO_ROUTE_PROMPT_TOKENS as f64),
+            );
+            root.insert(
+                "turbo_eco_quantization".into(),
+                JsonValue::String("q8_0".into()),
+            );
             root.insert(
                 "backends".into(),
                 JsonValue::Array(vec![
@@ -2143,12 +2141,24 @@ fn dispatch(
                 _ => BTreeMap::new(),
             };
             obj.insert("module".into(), JsonValue::String("LocalMuse".into()));
-            obj.insert("max_prompt_tokens".into(), JsonValue::Number(MAX_AUTO_ROUTE_PROMPT_TOKENS as f64));
-            obj.insert("turbo_eco_quantization".into(), JsonValue::String("q8_0".into()));
+            obj.insert(
+                "max_prompt_tokens".into(),
+                JsonValue::Number(MAX_AUTO_ROUTE_PROMPT_TOKENS as f64),
+            );
+            obj.insert(
+                "turbo_eco_quantization".into(),
+                JsonValue::String("q8_0".into()),
+            );
             let mut rm = BTreeMap::new();
             rm.insert("model".into(), JsonValue::String(ram.model));
-            rm.insert("estimated_ram_gb".into(), JsonValue::Number((ram.estimated_ram_gb * 100.0).round() / 100.0));
-            rm.insert("fits_default_16gb".into(), JsonValue::Bool(ram.fits_default_16gb));
+            rm.insert(
+                "estimated_ram_gb".into(),
+                JsonValue::Number((ram.estimated_ram_gb * 100.0).round() / 100.0),
+            );
+            rm.insert(
+                "fits_default_16gb".into(),
+                JsonValue::Bool(ram.fits_default_16gb),
+            );
             obj.insert("ram_estimate".into(), JsonValue::Object(rm));
             Ok((
                 "application/json; charset=utf-8",
@@ -2199,7 +2209,10 @@ fn dispatch(
             let evidence = v.get("evidence").and_then(JsonValue::as_str).unwrap_or("");
             let prose = v.get("prose").and_then(JsonValue::as_str).unwrap_or("");
             let original = v.get("original").and_then(JsonValue::as_str).unwrap_or("");
-            let revised = v.get("revised").and_then(JsonValue::as_str).unwrap_or(prose);
+            let revised = v
+                .get("revised")
+                .and_then(JsonValue::as_str)
+                .unwrap_or(prose);
 
             let ev_nums = extract_numeric_tokens(evidence);
             let prose_nums = extract_numeric_tokens(prose);
@@ -2343,12 +2356,16 @@ fn dispatch(
         ("GET", "/api/typography") => json_ok(typography_catalog_to_json()),
         ("GET", "/api/i18n") => {
             let cat = I18nCatalog::builtin();
-            let loc = parse_query_param(full_path, "locale").unwrap_or_else(|| DEFAULT_LOCALE.into());
+            let loc =
+                parse_query_param(full_path, "locale").unwrap_or_else(|| DEFAULT_LOCALE.into());
             json_ok(cat.locale_to_json(&loc))
         }
         ("POST", "/api/i18n") => handle_json_body(body, |v| {
             reject_root_override(v)?;
-            let loc = v.get("locale").and_then(JsonValue::as_str).unwrap_or(DEFAULT_LOCALE);
+            let loc = v
+                .get("locale")
+                .and_then(JsonValue::as_str)
+                .unwrap_or(DEFAULT_LOCALE);
             let cat = I18nCatalog::builtin();
             Ok((
                 "application/json; charset=utf-8",
@@ -2491,7 +2508,9 @@ fn handle_fractal(v: &JsonValue) -> Result<JsonValue> {
             JsonValue::Object(sm)
         })
         .collect();
-    let palette = ["#0072B2", "#009E73", "#E69F00", "#CC79A7", "#56B4E9", "#D55E00"];
+    let palette = [
+        "#0072B2", "#009E73", "#E69F00", "#CC79A7", "#56B4E9", "#D55E00",
+    ];
     let mut rows = project.scene_spreadsheet.clone();
     rows.sort_by_key(|r| (r.chapter, r.order));
     let corkboard_cards: Vec<JsonValue> = rows
@@ -2579,7 +2598,8 @@ fn count_entity_mentions_ci(haystack_lower: &str, name: &str, aka: &str) -> usiz
             let abs = start + pos;
             let after_idx = abs + n_len;
             let before_ok = abs == 0 || !h_bytes[abs - 1].is_ascii_alphanumeric();
-            let after_ok = after_idx >= h_bytes.len() || !h_bytes[after_idx].is_ascii_alphanumeric();
+            let after_ok =
+                after_idx >= h_bytes.len() || !h_bytes[after_idx].is_ascii_alphanumeric();
             if before_ok && after_ok && !claimed[abs..after_idx].iter().any(|&c| c) {
                 count += 1;
                 for flag in &mut claimed[abs..after_idx] {
@@ -2620,7 +2640,11 @@ fn handle_castbook(v: &JsonValue) -> Result<JsonValue> {
                 let cat = ent.category.to_ascii_lowercase();
                 if cat.contains("loc") || cat.contains("place") || cat.contains("setting") {
                     cb.locations.push(LocationSheet {
-                        id: if ent.id.is_empty() { format!("loc_{}", idx + 1) } else { ent.id },
+                        id: if ent.id.is_empty() {
+                            format!("loc_{}", idx + 1)
+                        } else {
+                            ent.id
+                        },
                         name: ent.name,
                         aka: ent.aliases.join(", "),
                         description: ent.summary,
@@ -2628,7 +2652,11 @@ fn handle_castbook(v: &JsonValue) -> Result<JsonValue> {
                     });
                 } else if cat.contains("item") || cat.contains("prop") || cat.contains("artefact") {
                     cb.items.push(ItemSheet {
-                        id: if ent.id.is_empty() { format!("item_{}", idx + 1) } else { ent.id },
+                        id: if ent.id.is_empty() {
+                            format!("item_{}", idx + 1)
+                        } else {
+                            ent.id
+                        },
                         name: ent.name,
                         aka: ent.aliases.join(", "),
                         description: ent.summary,
@@ -2636,7 +2664,11 @@ fn handle_castbook(v: &JsonValue) -> Result<JsonValue> {
                     });
                 } else {
                     cb.characters.push(CharacterSheet {
-                        id: if ent.id.is_empty() { format!("char_{}", idx + 1) } else { ent.id },
+                        id: if ent.id.is_empty() {
+                            format!("char_{}", idx + 1)
+                        } else {
+                            ent.id
+                        },
                         name: ent.name.clone(),
                         full_name: ent.name,
                         aka: ent.aliases.join(", "),
@@ -2652,7 +2684,11 @@ fn handle_castbook(v: &JsonValue) -> Result<JsonValue> {
         }
         if let Some(arr) = v.get("characters").and_then(JsonValue::as_array) {
             for (idx, c) in arr.iter().enumerate() {
-                let name = c.get("name").and_then(JsonValue::as_str).unwrap_or("").to_string();
+                let name = c
+                    .get("name")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 if name.is_empty() {
                     continue;
                 }
@@ -2668,24 +2704,47 @@ fn handle_castbook(v: &JsonValue) -> Result<JsonValue> {
                         .and_then(JsonValue::as_str)
                         .map(str::to_string)
                         .unwrap_or(name),
-                    aka: c.get("aka").and_then(JsonValue::as_str).unwrap_or("").to_string(),
+                    aka: c
+                        .get("aka")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("")
+                        .to_string(),
                     description: c
                         .get("description")
                         .or_else(|| c.get("role"))
                         .and_then(JsonValue::as_str)
                         .unwrap_or("")
                         .to_string(),
-                    bio: c.get("bio").and_then(JsonValue::as_str).unwrap_or("").to_string(),
-                    goals: c.get("goals").and_then(JsonValue::as_str).unwrap_or("").to_string(),
-                    notes: c.get("notes").and_then(JsonValue::as_str).unwrap_or("").to_string(),
+                    bio: c
+                        .get("bio")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    goals: c
+                        .get("goals")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    notes: c
+                        .get("notes")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("")
+                        .to_string(),
                     tags: Vec::new(),
-                    is_major: c.get("is_major").and_then(JsonValue::as_bool).unwrap_or(true),
+                    is_major: c
+                        .get("is_major")
+                        .and_then(JsonValue::as_bool)
+                        .unwrap_or(true),
                 });
             }
         }
         if let Some(arr) = v.get("locations").and_then(JsonValue::as_array) {
             for (idx, l) in arr.iter().enumerate() {
-                let name = l.get("name").and_then(JsonValue::as_str).unwrap_or("").to_string();
+                let name = l
+                    .get("name")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 if name.is_empty() {
                     continue;
                 }
@@ -2696,7 +2755,11 @@ fn handle_castbook(v: &JsonValue) -> Result<JsonValue> {
                         .map(str::to_string)
                         .unwrap_or_else(|| format!("loc_{}", idx + 1)),
                     name,
-                    aka: l.get("aka").and_then(JsonValue::as_str).unwrap_or("").to_string(),
+                    aka: l
+                        .get("aka")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("")
+                        .to_string(),
                     description: l
                         .get("description")
                         .and_then(JsonValue::as_str)
@@ -2708,7 +2771,11 @@ fn handle_castbook(v: &JsonValue) -> Result<JsonValue> {
         }
         if let Some(arr) = v.get("items").and_then(JsonValue::as_array) {
             for (idx, it) in arr.iter().enumerate() {
-                let name = it.get("name").and_then(JsonValue::as_str).unwrap_or("").to_string();
+                let name = it
+                    .get("name")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 if name.is_empty() {
                     continue;
                 }
@@ -2719,7 +2786,11 @@ fn handle_castbook(v: &JsonValue) -> Result<JsonValue> {
                         .map(str::to_string)
                         .unwrap_or_else(|| format!("item_{}", idx + 1)),
                     name,
-                    aka: it.get("aka").and_then(JsonValue::as_str).unwrap_or("").to_string(),
+                    aka: it
+                        .get("aka")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("")
+                        .to_string(),
                     description: it
                         .get("description")
                         .and_then(JsonValue::as_str)
@@ -2733,9 +2804,8 @@ fn handle_castbook(v: &JsonValue) -> Result<JsonValue> {
     };
 
     let mut total_mentions = 0usize;
-    let count_entity = |name: &str, aka: &str| -> usize {
-        count_entity_mentions_ci(&ms_lower, name, aka)
-    };
+    let count_entity =
+        |name: &str, aka: &str| -> usize { count_entity_mentions_ci(&ms_lower, name, aka) };
 
     let chars_json: Vec<JsonValue> = project
         .characters
@@ -2747,7 +2817,10 @@ fn handle_castbook(v: &JsonValue) -> Result<JsonValue> {
             cm.insert("id".into(), JsonValue::String(c.id.clone()));
             cm.insert("name".into(), JsonValue::String(c.name.clone()));
             cm.insert("aka".into(), JsonValue::String(c.aka.clone()));
-            cm.insert("description".into(), JsonValue::String(c.description.clone()));
+            cm.insert(
+                "description".into(),
+                JsonValue::String(c.description.clone()),
+            );
             cm.insert("goals".into(), JsonValue::String(c.goals.clone()));
             cm.insert("is_major".into(), JsonValue::Bool(c.is_major));
             cm.insert("mentions".into(), JsonValue::Number(mentions as f64));
@@ -2765,7 +2838,10 @@ fn handle_castbook(v: &JsonValue) -> Result<JsonValue> {
             lm.insert("id".into(), JsonValue::String(l.id.clone()));
             lm.insert("name".into(), JsonValue::String(l.name.clone()));
             lm.insert("aka".into(), JsonValue::String(l.aka.clone()));
-            lm.insert("description".into(), JsonValue::String(l.description.clone()));
+            lm.insert(
+                "description".into(),
+                JsonValue::String(l.description.clone()),
+            );
             lm.insert("mentions".into(), JsonValue::Number(mentions as f64));
             JsonValue::Object(lm)
         })
@@ -2781,7 +2857,10 @@ fn handle_castbook(v: &JsonValue) -> Result<JsonValue> {
             im.insert("id".into(), JsonValue::String(it.id.clone()));
             im.insert("name".into(), JsonValue::String(it.name.clone()));
             im.insert("aka".into(), JsonValue::String(it.aka.clone()));
-            im.insert("description".into(), JsonValue::String(it.description.clone()));
+            im.insert(
+                "description".into(),
+                JsonValue::String(it.description.clone()),
+            );
             im.insert("mentions".into(), JsonValue::Number(mentions as f64));
             JsonValue::Object(im)
         })
@@ -2799,8 +2878,14 @@ fn handle_castbook(v: &JsonValue) -> Result<JsonValue> {
         "location_count".into(),
         JsonValue::Number(locs_json.len() as f64),
     );
-    out.insert("item_count".into(), JsonValue::Number(items_json.len() as f64));
-    out.insert("total_mentions".into(), JsonValue::Number(total_mentions as f64));
+    out.insert(
+        "item_count".into(),
+        JsonValue::Number(items_json.len() as f64),
+    );
+    out.insert(
+        "total_mentions".into(),
+        JsonValue::Number(total_mentions as f64),
+    );
     out.insert("characters".into(), JsonValue::Array(chars_json));
     out.insert("locations".into(), JsonValue::Array(locs_json));
     out.insert("items".into(), JsonValue::Array(items_json));
@@ -2853,7 +2938,8 @@ fn render_prosepulse_svg(points: &[heyho_core::snowflake::ChapterPacingPoint]) -
                 pad_l + (plot_w * i as f64) / ((n - 1) as f64)
             };
             let pace_y = pad_t + plot_h * (1.0 - pt.action_pace_score.clamp(0.0, 100.0) / 100.0);
-            let dial_y = pad_t + plot_h * (1.0 - (pt.dialogue_ratio * 100.0).clamp(0.0, 100.0) / 100.0);
+            let dial_y =
+                pad_t + plot_h * (1.0 - (pt.dialogue_ratio * 100.0).clamp(0.0, 100.0) / 100.0);
             pace_pts.push((x, pace_y, pt.action_pace_score, &pt.chapter_title));
             dial_pts.push((x, dial_y, pt.dialogue_ratio * 100.0));
         }
@@ -2929,7 +3015,10 @@ fn handle_prosepulse(v: &JsonValue) -> Result<JsonValue> {
     let avg_dialogue = if rep.pacing_curve.is_empty() {
         0.0
     } else {
-        rep.pacing_curve.iter().map(|p| p.dialogue_ratio).sum::<f64>()
+        rep.pacing_curve
+            .iter()
+            .map(|p| p.dialogue_ratio)
+            .sum::<f64>()
             / rep.pacing_curve.len() as f64
     };
 
@@ -2964,9 +3053,15 @@ fn handle_prosepulse(v: &JsonValue) -> Result<JsonValue> {
         .iter()
         .map(|p| {
             let mut pm = BTreeMap::new();
-            pm.insert("chapter_title".into(), JsonValue::String(p.chapter_title.clone()));
+            pm.insert(
+                "chapter_title".into(),
+                JsonValue::String(p.chapter_title.clone()),
+            );
             pm.insert("word_count".into(), JsonValue::Number(p.word_count as f64));
-            pm.insert("sentence_count".into(), JsonValue::Number(p.sentence_count as f64));
+            pm.insert(
+                "sentence_count".into(),
+                JsonValue::Number(p.sentence_count as f64),
+            );
             pm.insert(
                 "mean_sentence_length".into(),
                 JsonValue::Number(round_metric(p.mean_sentence_length, 2)),
@@ -3002,8 +3097,14 @@ fn handle_prosepulse(v: &JsonValue) -> Result<JsonValue> {
 
     let mut m = BTreeMap::new();
     m.insert("module".into(), JsonValue::String("ProsePulse".into()));
-    m.insert("word_count".into(), JsonValue::Number(rep.word_count as f64));
-    m.insert("sentence_count".into(), JsonValue::Number(rep.sentence_count as f64));
+    m.insert(
+        "word_count".into(),
+        JsonValue::Number(rep.word_count as f64),
+    );
+    m.insert(
+        "sentence_count".into(),
+        JsonValue::Number(rep.sentence_count as f64),
+    );
     m.insert(
         "flesch_reading_ease".into(),
         JsonValue::Number(round_metric(rep.flesch_reading_ease, 2)),
@@ -3012,8 +3113,14 @@ fn handle_prosepulse(v: &JsonValue) -> Result<JsonValue> {
         "flesch_kincaid_grade".into(),
         JsonValue::Number(round_metric(rep.flesch_kincaid_grade, 2)),
     );
-    m.insert("gunning_fog".into(), JsonValue::Number(round_metric(rep.gunning_fog, 2)));
-    m.insert("smog_grade".into(), JsonValue::Number(round_metric(rep.smog_grade, 2)));
+    m.insert(
+        "gunning_fog".into(),
+        JsonValue::Number(round_metric(rep.gunning_fog, 2)),
+    );
+    m.insert(
+        "smog_grade".into(),
+        JsonValue::Number(round_metric(rep.smog_grade, 2)),
+    );
     m.insert(
         "coleman_liau_index".into(),
         JsonValue::Number(round_metric(rep.coleman_liau_index, 2)),
@@ -3030,7 +3137,10 @@ fn handle_prosepulse(v: &JsonValue) -> Result<JsonValue> {
         "median_sentence_length".into(),
         JsonValue::Number(round_metric(rep.median_sentence_length, 2)),
     );
-    m.insert("burstiness".into(), JsonValue::Number(round_metric(rep.burstiness, 3)));
+    m.insert(
+        "burstiness".into(),
+        JsonValue::Number(round_metric(rep.burstiness, 3)),
+    );
     m.insert(
         "dialogue_ratio".into(),
         JsonValue::Number(round_metric(avg_dialogue, 4)),
@@ -3247,13 +3357,19 @@ fn handle_dataloom(v: &JsonValue) -> Result<JsonValue> {
             let mut sm = BTreeMap::new();
             sm.insert("step_index".into(), JsonValue::Number(s.step_index as f64));
             sm.insert("step_kind".into(), JsonValue::String(s.step_kind.clone()));
-            sm.insert("description".into(), JsonValue::String(s.description.clone()));
+            sm.insert(
+                "description".into(),
+                JsonValue::String(s.description.clone()),
+            );
             sm.insert("rows_in".into(), JsonValue::Number(s.rows_in as f64));
             sm.insert("rows_out".into(), JsonValue::Number(s.rows_out as f64));
             sm.insert("cols_in".into(), JsonValue::Number(s.cols_in as f64));
             sm.insert("cols_out".into(), JsonValue::Number(s.cols_out as f64));
             sm.insert("rows_delta".into(), JsonValue::Number(s.rows_delta as f64));
-            sm.insert("sha256_after".into(), JsonValue::String(s.sha256_after.clone()));
+            sm.insert(
+                "sha256_after".into(),
+                JsonValue::String(s.sha256_after.clone()),
+            );
             JsonValue::Object(sm)
         })
         .collect();
@@ -3261,10 +3377,22 @@ fn handle_dataloom(v: &JsonValue) -> Result<JsonValue> {
     let mut out = BTreeMap::new();
     out.insert("module".into(), JsonValue::String("DataLoom".into()));
     out.insert("pipeline_name".into(), JsonValue::String(rep.pipeline_name));
-    out.insert("input_rows".into(), JsonValue::Number(rep.input_rows as f64));
-    out.insert("input_cols".into(), JsonValue::Number(rep.input_cols as f64));
-    out.insert("output_rows".into(), JsonValue::Number(rep.output_rows as f64));
-    out.insert("output_cols".into(), JsonValue::Number(rep.output_cols as f64));
+    out.insert(
+        "input_rows".into(),
+        JsonValue::Number(rep.input_rows as f64),
+    );
+    out.insert(
+        "input_cols".into(),
+        JsonValue::Number(rep.input_cols as f64),
+    );
+    out.insert(
+        "output_rows".into(),
+        JsonValue::Number(rep.output_rows as f64),
+    );
+    out.insert(
+        "output_cols".into(),
+        JsonValue::Number(rep.output_cols as f64),
+    );
     out.insert("input_sha256".into(), JsonValue::String(rep.input_sha256));
     out.insert("output_sha256".into(), JsonValue::String(rep.output_sha256));
     out.insert("steps".into(), JsonValue::Array(audit_steps));
@@ -3350,16 +3478,28 @@ fn handle_statlens(v: &JsonValue) -> Result<JsonValue> {
             let ds = descriptive_stats(&x)?;
             out.insert("n".into(), JsonValue::Number(ds.n as f64));
             out.insert("mean".into(), json_num_or_zero(round_metric(ds.mean, 6)));
-            out.insert("median".into(), json_num_or_zero(round_metric(ds.median, 6)));
+            out.insert(
+                "median".into(),
+                json_num_or_zero(round_metric(ds.median, 6)),
+            );
             out.insert("std".into(), json_num_or_zero(round_metric(ds.std, 6)));
-            out.insert("variance".into(), json_num_or_zero(round_metric(ds.variance, 6)));
+            out.insert(
+                "variance".into(),
+                json_num_or_zero(round_metric(ds.variance, 6)),
+            );
             out.insert("min".into(), json_num_or_zero(round_metric(ds.min, 6)));
             out.insert("max".into(), json_num_or_zero(round_metric(ds.max, 6)));
             out.insert("q1".into(), json_num_or_zero(round_metric(ds.q1, 6)));
             out.insert("q3".into(), json_num_or_zero(round_metric(ds.q3, 6)));
             out.insert("iqr".into(), json_num_or_zero(round_metric(ds.iqr, 6)));
-            out.insert("skewness".into(), json_num_or_zero(round_metric(ds.skewness, 6)));
-            out.insert("kurtosis".into(), json_num_or_zero(round_metric(ds.kurtosis, 6)));
+            out.insert(
+                "skewness".into(),
+                json_num_or_zero(round_metric(ds.skewness, 6)),
+            );
+            out.insert(
+                "kurtosis".into(),
+                json_num_or_zero(round_metric(ds.kurtosis, 6)),
+            );
             out.insert(
                 "markdown".into(),
                 JsonValue::String(format!(
@@ -3375,9 +3515,18 @@ fn handle_statlens(v: &JsonValue) -> Result<JsonValue> {
             out.insert("t_stat".into(), json_num_or_zero(round_metric(r.t_stat, 6)));
             out.insert("df".into(), json_num_or_zero(round_metric(r.df, 4)));
             out.insert("p_value".into(), json_num_or_zero(r.p_value));
-            out.insert("mean_diff".into(), json_num_or_zero(round_metric(r.mean_diff, 6)));
-            out.insert("std_error".into(), json_num_or_zero(round_metric(r.std_error, 6)));
-            out.insert("cohens_d".into(), json_num_or_zero(round_metric(r.cohens_d, 6)));
+            out.insert(
+                "mean_diff".into(),
+                json_num_or_zero(round_metric(r.mean_diff, 6)),
+            );
+            out.insert(
+                "std_error".into(),
+                json_num_or_zero(round_metric(r.std_error, 6)),
+            );
+            out.insert(
+                "cohens_d".into(),
+                json_num_or_zero(round_metric(r.cohens_d, 6)),
+            );
             out.insert(
                 "markdown".into(),
                 JsonValue::String(format!(
@@ -3409,7 +3558,10 @@ fn handle_statlens(v: &JsonValue) -> Result<JsonValue> {
             let r = ols_simple(&x, &y)?;
             let intercept = r.coefficients.first().copied().unwrap_or(0.0);
             let slope = r.coefficients.get(1).copied().unwrap_or(0.0);
-            out.insert("intercept".into(), json_num_or_zero(round_metric(intercept, 6)));
+            out.insert(
+                "intercept".into(),
+                json_num_or_zero(round_metric(intercept, 6)),
+            );
             out.insert("slope".into(), json_num_or_zero(round_metric(slope, 6)));
             out.insert(
                 "coefficients".into(),
@@ -3424,7 +3576,10 @@ fn handle_statlens(v: &JsonValue) -> Result<JsonValue> {
                 "p_values".into(),
                 JsonValue::Array(r.p_values.iter().map(|&p| json_num_or_zero(p)).collect()),
             );
-            out.insert("r_squared".into(), json_num_or_zero(round_metric(r.r_squared, 6)));
+            out.insert(
+                "r_squared".into(),
+                json_num_or_zero(round_metric(r.r_squared, 6)),
+            );
             out.insert(
                 "adj_r_squared".into(),
                 json_num_or_zero(round_metric(r.adj_r_squared, 6)),
@@ -3471,7 +3626,10 @@ fn handle_statlens(v: &JsonValue) -> Result<JsonValue> {
             out.insert("df_between".into(), json_num_or_zero(r.df_between));
             out.insert("df_within".into(), json_num_or_zero(r.df_within));
             out.insert("p_value".into(), json_num_or_zero(r.p_value));
-            out.insert("eta_squared".into(), json_num_or_zero(round_metric(r.eta_squared, 6)));
+            out.insert(
+                "eta_squared".into(),
+                json_num_or_zero(round_metric(r.eta_squared, 6)),
+            );
             out.insert(
                 "markdown".into(),
                 JsonValue::String(format!(
@@ -3601,7 +3759,11 @@ fn handle_metricboard(v: &JsonValue) -> Result<JsonValue> {
             id: "data_sheet".into(),
             title: "GridCalc Sheet Matrix".into(),
             value: format!("{}×{}", sheet_rows, sheet_cols),
-            delta: Some(format!("{} numeric cells (mean {:.2})", num_vals.len(), sheet_mean)),
+            delta: Some(format!(
+                "{} numeric cells (mean {:.2})",
+                num_vals.len(),
+                sheet_mean
+            )),
             trend: KpiTrend::Up,
             category: "Data".into(),
             description: "Live active dataset coverage in GridCalc.".into(),
@@ -3636,23 +3798,41 @@ fn handle_metricboard(v: &JsonValue) -> Result<JsonValue> {
     let mut out = BTreeMap::new();
     out.insert("module".into(), JsonValue::String("MetricBoard".into()));
     out.insert("words".into(), JsonValue::Number(pulse.word_count as f64));
-    out.insert("sentences".into(), JsonValue::Number(pulse.sentence_count as f64));
+    out.insert(
+        "sentences".into(),
+        JsonValue::Number(pulse.sentence_count as f64),
+    );
     out.insert("headings".into(), JsonValue::Number(headings as f64));
     out.insert("citations".into(), JsonValue::Number(citations as f64));
     out.insert("figures".into(), JsonValue::Number(figures as f64));
     out.insert("tables".into(), JsonValue::Number(tables as f64));
     out.insert("code_blocks".into(), JsonValue::Number(code_blocks as f64));
-    out.insert("style_score".into(), JsonValue::Number(round_metric(style_score, 1)));
-    out.insert("lint_issues".into(), JsonValue::Number(lint.issues.len() as f64));
+    out.insert(
+        "style_score".into(),
+        JsonValue::Number(round_metric(style_score, 1)),
+    );
+    out.insert(
+        "lint_issues".into(),
+        JsonValue::Number(lint.issues.len() as f64),
+    );
     out.insert(
         "flesch_reading_ease".into(),
         JsonValue::Number(round_metric(pulse.flesch_reading_ease, 2)),
     );
-    out.insert("burstiness".into(), JsonValue::Number(round_metric(pulse.burstiness, 3)));
+    out.insert(
+        "burstiness".into(),
+        JsonValue::Number(round_metric(pulse.burstiness, 3)),
+    );
     out.insert("sheet_rows".into(), JsonValue::Number(sheet_rows as f64));
     out.insert("sheet_cols".into(), JsonValue::Number(sheet_cols as f64));
-    out.insert("numeric_cells".into(), JsonValue::Number(num_vals.len() as f64));
-    out.insert("numeric_mean".into(), JsonValue::Number(round_metric(sheet_mean, 4)));
+    out.insert(
+        "numeric_cells".into(),
+        JsonValue::Number(num_vals.len() as f64),
+    );
+    out.insert(
+        "numeric_mean".into(),
+        JsonValue::Number(round_metric(sheet_mean, 4)),
+    );
     out.insert("kpis".into(), JsonValue::Array(kpis_json));
     out.insert("dashboard_html".into(), JsonValue::String(dashboard_html));
     Ok(JsonValue::Object(out))
@@ -3699,7 +3879,11 @@ fn handle_labbench(v: &JsonValue) -> Result<JsonValue> {
         Notebook {
             nbformat: 4,
             nbformat_minor: 5,
-            kernel_name: if lang == "r" { "ir".into() } else { "python3".into() },
+            kernel_name: if lang == "r" {
+                "ir".into()
+            } else {
+                "python3".into()
+            },
             language: lang,
             cells,
         }
@@ -3762,7 +3946,11 @@ fn handle_labbench(v: &JsonValue) -> Result<JsonValue> {
         Notebook {
             nbformat: 4,
             nbformat_minor: 5,
-            kernel_name: if lang == "r" { "ir".into() } else { "python3".into() },
+            kernel_name: if lang == "r" {
+                "ir".into()
+            } else {
+                "python3".into()
+            },
             language: lang,
             cells,
         }
@@ -3791,13 +3979,19 @@ fn handle_labbench(v: &JsonValue) -> Result<JsonValue> {
                 let mut fm = BTreeMap::new();
                 fm.insert("cell_id".into(), JsonValue::String(cell.id.clone()));
                 fm.insert("formula".into(), JsonValue::String(t.to_string()));
-                fm.insert("display".into(), JsonValue::String(eval.to_display_string()));
+                fm.insert(
+                    "display".into(),
+                    JsonValue::String(eval.to_display_string()),
+                );
                 formula_results.push(JsonValue::Object(fm));
             }
         }
         let mut cm = BTreeMap::new();
         cm.insert("id".into(), JsonValue::String(cell.id.clone()));
-        cm.insert("cell_type".into(), JsonValue::String(cell.cell_type.clone()));
+        cm.insert(
+            "cell_type".into(),
+            JsonValue::String(cell.cell_type.clone()),
+        );
         cm.insert("lines".into(), JsonValue::Number(lines as f64));
         cm.insert(
             "imports".into(),
@@ -3831,11 +4025,17 @@ fn handle_labbench(v: &JsonValue) -> Result<JsonValue> {
     let mut out = BTreeMap::new();
     out.insert("module".into(), JsonValue::String("LabBench".into()));
     out.insert("language".into(), JsonValue::String(nb.language.clone()));
-    out.insert("cell_count".into(), JsonValue::Number(nb.cells.len() as f64));
+    out.insert(
+        "cell_count".into(),
+        JsonValue::Number(nb.cells.len() as f64),
+    );
     out.insert("runtimes".into(), JsonValue::Object(runtimes));
     out.insert("cells".into(), JsonValue::Array(cell_diagnostics));
     out.insert("formula_results".into(), JsonValue::Array(formula_results));
-    out.insert("formatted_markdown".into(), JsonValue::String(nb.to_markdown()));
+    out.insert(
+        "formatted_markdown".into(),
+        JsonValue::String(nb.to_markdown()),
+    );
     out.insert("ipynb_json".into(), JsonValue::String(nb.to_ipynb_json()));
     Ok(JsonValue::Object(out))
 }
@@ -3992,7 +4192,10 @@ fn handle_nexusgraph(v: &JsonValue, root: &Path) -> Result<JsonValue> {
             hm.insert("title".into(), JsonValue::String(h.title));
             hm.insert("in_degree".into(), JsonValue::Number(h.in_degree as f64));
             hm.insert("out_degree".into(), JsonValue::Number(h.out_degree as f64));
-            hm.insert("total_degree".into(), JsonValue::Number(h.total_degree as f64));
+            hm.insert(
+                "total_degree".into(),
+                JsonValue::Number(h.total_degree as f64),
+            );
             JsonValue::Object(hm)
         })
         .collect();
@@ -4007,7 +4210,10 @@ fn handle_nexusgraph(v: &JsonValue, root: &Path) -> Result<JsonValue> {
             um.insert("source_note_id".into(), JsonValue::String(u.source_note_id));
             um.insert("target_note_id".into(), JsonValue::String(u.target_note_id));
             um.insert("matched_term".into(), JsonValue::String(u.matched_term));
-            um.insert("line_number".into(), JsonValue::Number(u.line_number as f64));
+            um.insert(
+                "line_number".into(),
+                JsonValue::Number(u.line_number as f64),
+            );
             JsonValue::Object(um)
         })
         .collect();
@@ -4022,9 +4228,15 @@ fn handle_nexusgraph(v: &JsonValue, root: &Path) -> Result<JsonValue> {
 
     let mut out = BTreeMap::new();
     out.insert("module".into(), JsonValue::String("NexusGraph".into()));
-    out.insert("note_count".into(), JsonValue::Number(graph.notes.len() as f64));
+    out.insert(
+        "note_count".into(),
+        JsonValue::Number(graph.notes.len() as f64),
+    );
     out.insert("edge_count".into(), JsonValue::Number(edge_count as f64));
-    out.insert("orphan_count".into(), JsonValue::Number(orphans.len() as f64));
+    out.insert(
+        "orphan_count".into(),
+        JsonValue::Number(orphans.len() as f64),
+    );
     out.insert("notes".into(), JsonValue::Array(notes_json));
     out.insert("hubs".into(), JsonValue::Array(hubs_json));
     out.insert(
@@ -4064,7 +4276,10 @@ fn handle_memodeck(v: &JsonValue) -> Result<JsonValue> {
         })?;
         let state = CardReviewState {
             card_id,
-            repetitions: v.get("repetitions").and_then(JsonValue::as_u64).unwrap_or(0) as u32,
+            repetitions: v
+                .get("repetitions")
+                .and_then(JsonValue::as_u64)
+                .unwrap_or(0) as u32,
             interval_days: v
                 .get("interval_days")
                 .and_then(JsonValue::as_u64)
@@ -4083,7 +4298,10 @@ fn handle_memodeck(v: &JsonValue) -> Result<JsonValue> {
         out.insert("action".into(), JsonValue::String("review".into()));
         out.insert("card_id".into(), JsonValue::String(next.card_id));
         out.insert("quality".into(), JsonValue::Number(f64::from(quality_u8)));
-        out.insert("repetitions".into(), JsonValue::Number(f64::from(next.repetitions)));
+        out.insert(
+            "repetitions".into(),
+            JsonValue::Number(f64::from(next.repetitions)),
+        );
         out.insert(
             "interval_days".into(),
             JsonValue::Number(f64::from(next.interval_days)),
@@ -4093,7 +4311,10 @@ fn handle_memodeck(v: &JsonValue) -> Result<JsonValue> {
             JsonValue::Number(round_metric(next.ease_factor, 3)),
         );
         out.insert("lapses".into(), JsonValue::Number(f64::from(next.lapses)));
-        out.insert("due_epoch_secs".into(), JsonValue::Number(next.due_epoch_secs as f64));
+        out.insert(
+            "due_epoch_secs".into(),
+            JsonValue::Number(next.due_epoch_secs as f64),
+        );
         return Ok(JsonValue::Object(out));
     }
 
@@ -4116,7 +4337,10 @@ fn handle_memodeck(v: &JsonValue) -> Result<JsonValue> {
             cm.insert("kind".into(), JsonValue::String(c.kind.as_str().into()));
             cm.insert("front".into(), JsonValue::String(c.front.clone()));
             cm.insert("back".into(), JsonValue::String(c.back.clone()));
-            cm.insert("line_number".into(), JsonValue::Number(c.line_number as f64));
+            cm.insert(
+                "line_number".into(),
+                JsonValue::Number(c.line_number as f64),
+            );
             cm.insert(
                 "tags".into(),
                 JsonValue::Array(c.tags.iter().cloned().map(JsonValue::String).collect()),
@@ -4132,7 +4356,10 @@ fn handle_memodeck(v: &JsonValue) -> Result<JsonValue> {
     let mut out = BTreeMap::new();
     out.insert("module".into(), JsonValue::String("MemoDeck".into()));
     out.insert("action".into(), JsonValue::String("extract".into()));
-    out.insert("card_count".into(), JsonValue::Number(cards_json.len() as f64));
+    out.insert(
+        "card_count".into(),
+        JsonValue::Number(cards_json.len() as f64),
+    );
     out.insert("cards".into(), JsonValue::Array(cards_json));
     out.insert("tsv".into(), JsonValue::String(tsv));
     Ok(JsonValue::Object(out))
@@ -4168,7 +4395,10 @@ fn handle_trackboard(v: &JsonValue) -> Result<JsonValue> {
             let mut wm = BTreeMap::new();
             wm.insert("column_id".into(), JsonValue::String(w.column_id));
             wm.insert("column_title".into(), JsonValue::String(w.column_title));
-            wm.insert("current_count".into(), JsonValue::Number(w.current_count as f64));
+            wm.insert(
+                "current_count".into(),
+                JsonValue::Number(w.current_count as f64),
+            );
             wm.insert("wip_limit".into(), JsonValue::Number(w.wip_limit as f64));
             wm.insert("message".into(), JsonValue::String(w.message));
             JsonValue::Object(wm)
@@ -4184,7 +4414,10 @@ fn handle_trackboard(v: &JsonValue) -> Result<JsonValue> {
         let mut cm = BTreeMap::new();
         cm.insert("today".into(), JsonValue::String(cd.today));
         cm.insert("deadline".into(), JsonValue::String(cd.deadline));
-        cm.insert("days_remaining".into(), JsonValue::Number(cd.days_remaining as f64));
+        cm.insert(
+            "days_remaining".into(),
+            JsonValue::Number(cd.days_remaining as f64),
+        );
         cm.insert("is_overdue".into(), JsonValue::Bool(cd.is_overdue));
         cm.insert("summary".into(), JsonValue::String(cd.summary));
         Some(JsonValue::Object(cm))
@@ -4192,8 +4425,14 @@ fn handle_trackboard(v: &JsonValue) -> Result<JsonValue> {
         None
     };
 
-    let word_current = v.get("word_current").and_then(JsonValue::as_u64).unwrap_or(0);
-    let word_target = v.get("word_target").and_then(JsonValue::as_u64).unwrap_or(50_000);
+    let word_current = v
+        .get("word_current")
+        .and_then(JsonValue::as_u64)
+        .unwrap_or(0);
+    let word_target = v
+        .get("word_target")
+        .and_then(JsonValue::as_u64)
+        .unwrap_or(50_000);
     let remaining = word_target.saturating_sub(word_current);
     let pct = if word_target > 0 {
         ((word_current as f64 / word_target as f64) * 100.0).min(100.0)
@@ -4201,10 +4440,19 @@ fn handle_trackboard(v: &JsonValue) -> Result<JsonValue> {
         0.0
     };
     let mut sprint = BTreeMap::new();
-    sprint.insert("word_current".into(), JsonValue::Number(word_current as f64));
+    sprint.insert(
+        "word_current".into(),
+        JsonValue::Number(word_current as f64),
+    );
     sprint.insert("word_target".into(), JsonValue::Number(word_target as f64));
-    sprint.insert("words_remaining".into(), JsonValue::Number(remaining as f64));
-    sprint.insert("pct_complete".into(), JsonValue::Number(round_metric(pct, 1)));
+    sprint.insert(
+        "words_remaining".into(),
+        JsonValue::Number(remaining as f64),
+    );
+    sprint.insert(
+        "pct_complete".into(),
+        JsonValue::Number(round_metric(pct, 1)),
+    );
 
     let gantt_svg = board.render_gantt_svg(Some(today)).unwrap_or_default();
 
@@ -4260,9 +4508,9 @@ fn handle_proofseal(v: &JsonValue, root: &Path) -> Result<JsonValue> {
             );
             return Ok(JsonValue::Object(out));
         }
-        let rcpt_val = v
-            .get("receipt")
-            .ok_or_else(|| HeyHoError::InvalidFormat("missing 'receipt' or 'ledger' object".into()))?;
+        let rcpt_val = v.get("receipt").ok_or_else(|| {
+            HeyHoError::InvalidFormat("missing 'receipt' or 'ledger' object".into())
+        })?;
         let receipt = BuildReceipt::from_json(rcpt_val)?;
         let check_files = v
             .get("check_files")
@@ -4290,7 +4538,10 @@ fn handle_proofseal(v: &JsonValue, root: &Path) -> Result<JsonValue> {
         out.insert("action".into(), JsonValue::String("verify".into()));
         out.insert("receipt_id".into(), JsonValue::String(receipt.receipt_id));
         out.insert("is_valid".into(), JsonValue::Bool(is_valid));
-        out.insert("checked_files".into(), JsonValue::Number(rv.checked_files as f64));
+        out.insert(
+            "checked_files".into(),
+            JsonValue::Number(rv.checked_files as f64),
+        );
         out.insert(
             "findings".into(),
             JsonValue::Array(findings.into_iter().map(JsonValue::String).collect()),
@@ -4438,13 +4689,16 @@ fn handle_chronodiff(v: &JsonValue, root: &Path) -> Result<JsonValue> {
             .to_string_lossy()
             .replace('\\', "/");
         old_label = format!("HEAD:{canon_rel}");
-        match ChronoDiffRepo::open(root).and_then(|repo| repo.show_file_at_ref("HEAD", &canon_rel)) {
+        match ChronoDiffRepo::open(root).and_then(|repo| repo.show_file_at_ref("HEAD", &canon_rel))
+        {
             Ok(head_src) => {
-                git_status_note = format!("Loaded HEAD snapshot for {canon_rel} via hardened local git.");
+                git_status_note =
+                    format!("Loaded HEAD snapshot for {canon_rel} via hardened local git.");
                 head_src
             }
             Err(e) => {
-                git_status_note = format!("Git HEAD unavailable ({e}); comparing against empty baseline.");
+                git_status_note =
+                    format!("Git HEAD unavailable ({e}); comparing against empty baseline.");
                 String::new()
             }
         }
@@ -4507,7 +4761,10 @@ fn handle_chronodiff(v: &JsonValue, root: &Path) -> Result<JsonValue> {
     out.insert("old_label".into(), JsonValue::String(old_label));
     out.insert("new_label".into(), JsonValue::String(new_label));
     out.insert("added_lines".into(), JsonValue::Number(added_lines as f64));
-    out.insert("deleted_lines".into(), JsonValue::Number(deleted_lines as f64));
+    out.insert(
+        "deleted_lines".into(),
+        JsonValue::Number(deleted_lines as f64),
+    );
     out.insert("equal_lines".into(), JsonValue::Number(equal_lines as f64));
     out.insert("unified_diff".into(), JsonValue::String(unified));
     out.insert("critic_markup".into(), critic.to_json());
@@ -4736,9 +4993,7 @@ pub fn resolve_safe_workspace_path(root: &Path, rel: &str) -> Result<PathBuf> {
         )));
     }
     let canon_rel = canon_target.strip_prefix(&canon_root).map_err(|_| {
-        HeyHoError::SecurityViolation(format!(
-            "canonical path failed root prefix check: '{rel}'"
-        ))
+        HeyHoError::SecurityViolation(format!("canonical path failed root prefix check: '{rel}'"))
     })?;
     // Re-run ALL dot-segment / .git / .github / .vscode / .heyho* / traversal checks on the
     // canonicalized relative path to defeat internal symlinks targeting hidden directories.
@@ -4794,11 +5049,7 @@ fn read_jailed_workspace_file(root: &Path, rel: &str) -> Result<JsonValue> {
 }
 
 fn sanitize_upload_filename(raw: &str) -> Result<String> {
-    let base = raw
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("")
-        .trim();
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
     if base.is_empty() || base.starts_with('.') {
         return Err(HeyHoError::SecurityViolation(
             "invalid upload filename".into(),
@@ -5113,7 +5364,10 @@ fn error_response(e: &HeyHoError) -> (u16, &'static str, &'static str, Vec<u8>) 
     let mut m = BTreeMap::new();
     m.insert("error".into(), JsonValue::String(e.to_string()));
     m.insert("code".into(), JsonValue::String(e.code().into()));
-    m.insert("hint".into(), JsonValue::String(e.remediation_hint().into()));
+    m.insert(
+        "hint".into(),
+        JsonValue::String(e.remediation_hint().into()),
+    );
     (
         status,
         reason,
@@ -5185,7 +5439,9 @@ where
     }
 }
 
-fn read_http_request(stream: &mut TcpStream) -> std::result::Result<ParsedHttpRequest, ReadRequestError> {
+fn read_http_request(
+    stream: &mut TcpStream,
+) -> std::result::Result<ParsedHttpRequest, ReadRequestError> {
     // Enforce a single wall-clock slowloris deadline across both header and body reads so a
     // trickle-feeding client cannot hold a worker thread indefinitely across multiple `read()` calls.
     let deadline = Instant::now() + SOCKET_IO_TIMEOUT;
@@ -5243,11 +5499,14 @@ fn read_http_request(stream: &mut TcpStream) -> std::result::Result<ParsedHttpRe
             continue;
         }
         let Some((k, v)) = line.split_once(':') else {
-            return Err(ReadRequestError::BadRequest("malformed HTTP header line".into()));
+            return Err(ReadRequestError::BadRequest(
+                "malformed HTTP header line".into(),
+            ));
         };
         let key_lower = k.trim().to_ascii_lowercase();
         let val_trimmed = v.trim().to_string();
-        if key_lower == "transfer-encoding" && val_trimmed.to_ascii_lowercase().contains("chunked") {
+        if key_lower == "transfer-encoding" && val_trimmed.to_ascii_lowercase().contains("chunked")
+        {
             return Err(ReadRequestError::LengthRequired);
         }
         if key_lower == "content-length" {
@@ -5294,7 +5553,11 @@ fn read_http_request(stream: &mut TcpStream) -> std::result::Result<ParsedHttpRe
             {
                 return Err(ReadRequestError::Timeout);
             }
-            Err(e) => return Err(ReadRequestError::BadRequest(format!("body read error: {e}"))),
+            Err(e) => {
+                return Err(ReadRequestError::BadRequest(format!(
+                    "body read error: {e}"
+                )))
+            }
         }
     }
     body.truncate(expected_len);
@@ -5387,10 +5650,7 @@ fn to_lower_hex(bytes: &[u8]) -> String {
 }
 
 fn decode_base64(input: &str) -> Result<Vec<u8>> {
-    let clean: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if clean.len() % 4 != 0 {
         return Err(HeyHoError::InvalidFormat("invalid base64 length".into()));
     }
@@ -5415,11 +5675,7 @@ fn decode_base64(input: &str) -> Result<Vec<u8>> {
                     b'0'..=b'9' => b - b'0' + 52,
                     b'+' => 62,
                     b'/' => 63,
-                    _ => {
-                        return Err(HeyHoError::InvalidFormat(
-                            "invalid base64 character".into(),
-                        ))
-                    }
+                    _ => return Err(HeyHoError::InvalidFormat("invalid base64 character".into())),
                 };
             }
         }
@@ -5443,11 +5699,8 @@ mod tests {
 
     fn make_temp_root(label: &str) -> PathBuf {
         let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "heyho_srv_{label}_{}_{}",
-            std::process::id(),
-            seq
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("heyho_srv_{label}_{}_{}", std::process::id(), seq));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -5494,7 +5747,14 @@ mod tests {
 
         // 1. Bad Host (DNS rebinding) -> 403 Forbidden
         let (st, _, _, _) = process_request(
-            &make_req("GET", "/api/health", "evil.example.com:41234", None, None, b""),
+            &make_req(
+                "GET",
+                "/api/health",
+                "evil.example.com:41234",
+                None,
+                None,
+                b"",
+            ),
             &state,
         );
         assert_eq!(st, 403);
@@ -5565,7 +5825,14 @@ mod tests {
         for protected in [".heyho-gate.json", ".heyho.lock", ".heyho-wal/x"] {
             let payload = format!(r#"{{"path":"{protected}","content":"bad"}}"#);
             let (st, _, _, _) = process_request(
-                &make_req("POST", "/api/save", valid_host, None, Some(tok), payload.as_bytes()),
+                &make_req(
+                    "POST",
+                    "/api/save",
+                    valid_host,
+                    None,
+                    Some(tok),
+                    payload.as_bytes(),
+                ),
                 &state,
             );
             assert_eq!(st, 403, "expected 403 for {protected}");
@@ -5586,7 +5853,14 @@ mod tests {
         assert_eq!(st, 403);
 
         let (st, _, _, _) = process_request(
-            &make_req("GET", "/api/file?path=..%2Fetc%2Fpasswd", valid_host, None, None, b""),
+            &make_req(
+                "GET",
+                "/api/file?path=..%2Fetc%2Fpasswd",
+                valid_host,
+                None,
+                None,
+                b"",
+            ),
             &state,
         );
         assert_eq!(st, 403);
@@ -5664,8 +5938,14 @@ mod tests {
         fs::write(root.join("chapter1.md"), "# Secret Draft\n").unwrap();
 
         // Enable CipherGate with low test iterations
-        ProjectPasswordGate::enable(&root, "Correct-Horse-42!", Some("my hint"), false, Some(1_000))
-            .unwrap();
+        ProjectPasswordGate::enable(
+            &root,
+            "Correct-Horse-42!",
+            Some("my hint"),
+            false,
+            Some(1_000),
+        )
+        .unwrap();
 
         let state = ServerState::new(root.clone(), 43210).unwrap();
         let host = "127.0.0.1:43210";
@@ -5698,8 +5978,10 @@ mod tests {
         assert_eq!(st_root, 200);
         assert!(String::from_utf8_lossy(&body_root).contains("window.__HEYHO_TOKEN__"));
 
-        let (st_health, _, _, _) =
-            process_request(&make_req("GET", "/api/health", host, None, None, b""), &state);
+        let (st_health, _, _, _) = process_request(
+            &make_req("GET", "/api/health", host, None, None, b""),
+            &state,
+        );
         assert_eq!(st_health, 200);
 
         let (st_gstat, _, _, body_gstat) = process_request(
@@ -5808,7 +6090,14 @@ mod tests {
 
         // Save, tree, file, rename, mkdir, delete
         let (st, _, _, _) = process_request(
-            &make_req("POST", "/api/mkdir", &host, None, Some(tok), br#"{"path":"chapters"}"#),
+            &make_req(
+                "POST",
+                "/api/mkdir",
+                &host,
+                None,
+                Some(tok),
+                br#"{"path":"chapters"}"#,
+            ),
             &state,
         );
         assert_eq!(st, 200);
@@ -5827,7 +6116,14 @@ mod tests {
         assert_eq!(st, 200);
 
         let (st, _, _, body) = process_request(
-            &make_req("GET", "/api/file?path=chapters%2Fch1.md", &host, None, None, b""),
+            &make_req(
+                "GET",
+                "/api/file?path=chapters%2Fch1.md",
+                &host,
+                None,
+                None,
+                b"",
+            ),
             &state,
         );
         assert_eq!(st, 200);
@@ -5862,7 +6158,14 @@ mod tests {
         assert!(String::from_utf8_lossy(&body).contains("Chapter 1"));
 
         let (st, _, _, _) = process_request(
-            &make_req("POST", "/api/delete", &host, None, Some(tok), br#"{"path":"chapters/ch1_renamed.md"}"#),
+            &make_req(
+                "POST",
+                "/api/delete",
+                &host,
+                None,
+                Some(tok),
+                br#"{"path":"chapters/ch1_renamed.md"}"#,
+            ),
             &state,
         );
         assert_eq!(st, 200);
@@ -5945,15 +6248,20 @@ mod tests {
         assert_eq!(st, 200);
         assert!(String::from_utf8_lossy(&body).contains("MISMATCHED_LINK_TARGET"));
 
-        let (st, _, _, body) =
-            process_request(&make_req("GET", "/api/doctor", &host, None, None, b""), &state);
+        let (st, _, _, body) = process_request(
+            &make_req("GET", "/api/doctor", &host, None, None, b""),
+            &state,
+        );
         assert_eq!(st, 200);
         assert!(String::from_utf8_lossy(&body).contains("checks"));
 
-        let (st, _, _, body) =
-            process_request(&make_req("GET", "/api/skills", &host, None, None, b""), &state);
+        let (st, _, _, body) = process_request(
+            &make_req("GET", "/api/skills", &host, None, None, b""),
+            &state,
+        );
         assert_eq!(st, 200);
-        assert!(String::from_utf8_lossy(&body).contains(&format!(r#""count":{}"#, OFFLINE_AI_SKILLS.len())));
+        assert!(String::from_utf8_lossy(&body)
+            .contains(&format!(r#""count":{}"#, OFFLINE_AI_SKILLS.len())));
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -5969,8 +6277,10 @@ mod tests {
         assert_eq!(input_format_label(InputFormat::Pdf), "pdf");
 
         // 1. GET /api/skills -> 68 skills & 11 suites
-        let (st, _, _, body) =
-            process_request(&make_req("GET", "/api/skills", host, None, None, b""), &state);
+        let (st, _, _, body) = process_request(
+            &make_req("GET", "/api/skills", host, None, None, b""),
+            &state,
+        );
         assert_eq!(st, 200);
         let skills_str = String::from_utf8_lossy(&body);
         assert!(skills_str.contains(r#""count":68"#));
@@ -5996,14 +6306,23 @@ mod tests {
 
         // Missing token on POST /api/skills/route -> 403 Forbidden
         let (st_unauth, _, _, _) = process_request(
-            &make_req("POST", "/api/skills/route", host, None, None, br#"{"prompt":"hi"}"#),
+            &make_req(
+                "POST",
+                "/api/skills/route",
+                host,
+                None,
+                None,
+                br#"{"prompt":"hi"}"#,
+            ),
             &state,
         );
         assert_eq!(st_unauth, 403);
 
         // 3. GET /api/templates -> 50 FormCast templates
-        let (st, _, _, body) =
-            process_request(&make_req("GET", "/api/templates", host, None, None, b""), &state);
+        let (st, _, _, body) = process_request(
+            &make_req("GET", "/api/templates", host, None, None, b""),
+            &state,
+        );
         assert_eq!(st, 200);
         let tpl_val = parse_json(&String::from_utf8_lossy(&body)).unwrap();
         assert_eq!(
@@ -6034,13 +6353,23 @@ mod tests {
                 r##"{{"layout":"{layout}","palette":"okabe_ito","medium":"a4_thesis","outline":"# Demo\n- Alpha | Step 1\n- Beta | Step 2\n- Gamma | Step 3\n- Delta | Step 4\n"}}"##
             );
             let (st, _, _, body) = process_request(
-                &make_req("POST", "/api/smartart", host, None, Some(tok), payload.as_bytes()),
+                &make_req(
+                    "POST",
+                    "/api/smartart",
+                    host,
+                    None,
+                    Some(tok),
+                    payload.as_bytes(),
+                ),
                 &state,
             );
             assert_eq!(st, 200, "smartart layout {layout} failed");
             let s = String::from_utf8_lossy(&body);
             assert!(s.contains("<svg"), "smartart layout {layout} missing <svg");
-            assert!(s.contains("optical_audit"), "smartart layout {layout} missing optical_audit");
+            assert!(
+                s.contains("optical_audit"),
+                "smartart layout {layout} missing optical_audit"
+            );
         }
 
         // 5. POST /api/vector/scale across all 7 physical media
@@ -6060,7 +6389,14 @@ mod tests {
             req_map.insert("bleed".into(), JsonValue::Bool(true));
             let payload = JsonValue::Object(req_map).to_compact_string();
             let (st, _, _, body) = process_request(
-                &make_req("POST", "/api/vector/scale", host, None, Some(tok), payload.as_bytes()),
+                &make_req(
+                    "POST",
+                    "/api/vector/scale",
+                    host,
+                    None,
+                    Some(tok),
+                    payload.as_bytes(),
+                ),
                 &state,
             );
             assert_eq!(st, 200, "vector/scale {med} failed");
@@ -6111,7 +6447,14 @@ mod tests {
         );
         assert_eq!(st, 200);
         let guide_str = String::from_utf8_lossy(&body);
-        for tool in ["pdflatex", "biber", "python3", "Rscript", "mistral.rs", "ollama"] {
+        for tool in [
+            "pdflatex",
+            "biber",
+            "python3",
+            "Rscript",
+            "mistral.rs",
+            "ollama",
+        ] {
             assert!(guide_str.contains(tool), "doctor guide missing {tool}");
         }
 
@@ -6158,18 +6501,46 @@ mod tests {
 
         // 1. In-process GET for ALL 3 bundled offline Hebrew script font pairs (WOFF + TTF)
         let font_routes: [(&str, &str, &[u8], &[u8]); 6] = [
-            ("/fonts/NotoRashiHebrew-Regular.woff", "font/woff", b"wOFF", NOTO_RASHI_HEBREW_WOFF),
-            ("/fonts/NotoRashiHebrew-Regular.ttf", "font/ttf", &[0x00, 0x01, 0x00, 0x00], NOTO_RASHI_HEBREW_TTF),
-            ("/fonts/GveretLevin-Regular.woff", "font/woff", b"wOFF", GVERET_LEVIN_WOFF),
-            ("/fonts/GveretLevin-Regular.ttf", "font/ttf", &[0x00, 0x01, 0x00, 0x00], GVERET_LEVIN_TTF),
-            ("/fonts/Solitreo-Regular.woff", "font/woff", b"wOFF", SOLITREO_WOFF),
-            ("/fonts/Solitreo-Regular.ttf", "font/ttf", &[0x00, 0x01, 0x00, 0x00], SOLITREO_TTF),
+            (
+                "/fonts/NotoRashiHebrew-Regular.woff",
+                "font/woff",
+                b"wOFF",
+                NOTO_RASHI_HEBREW_WOFF,
+            ),
+            (
+                "/fonts/NotoRashiHebrew-Regular.ttf",
+                "font/ttf",
+                &[0x00, 0x01, 0x00, 0x00],
+                NOTO_RASHI_HEBREW_TTF,
+            ),
+            (
+                "/fonts/GveretLevin-Regular.woff",
+                "font/woff",
+                b"wOFF",
+                GVERET_LEVIN_WOFF,
+            ),
+            (
+                "/fonts/GveretLevin-Regular.ttf",
+                "font/ttf",
+                &[0x00, 0x01, 0x00, 0x00],
+                GVERET_LEVIN_TTF,
+            ),
+            (
+                "/fonts/Solitreo-Regular.woff",
+                "font/woff",
+                b"wOFF",
+                SOLITREO_WOFF,
+            ),
+            (
+                "/fonts/Solitreo-Regular.ttf",
+                "font/ttf",
+                &[0x00, 0x01, 0x00, 0x00],
+                SOLITREO_TTF,
+            ),
         ];
         for (route, expected_ctype, expected_magic, expected_bytes) in font_routes {
-            let (st, reason, ctype, body) = process_request(
-                &make_req("GET", route, &host, None, None, b""),
-                &state,
-            );
+            let (st, reason, ctype, body) =
+                process_request(&make_req("GET", route, &host, None, None, b""), &state);
             assert_eq!(st, 200, "route {route} must return 200 OK");
             assert_eq!(reason, "OK");
             assert_eq!(ctype, expected_ctype, "route {route} content-type mismatch");
@@ -6177,7 +6548,11 @@ mod tests {
                 body.starts_with(expected_magic),
                 "route {route} magic header mismatch"
             );
-            assert_eq!(body.len(), expected_bytes.len(), "route {route} byte length mismatch");
+            assert_eq!(
+                body.len(),
+                expected_bytes.len(),
+                "route {route} byte length mismatch"
+            );
         }
 
         // 2. Real loopback TCP GET /fonts/NotoRashiHebrew-Regular.woff -> HTTP/1.1 200 OK + Content-Type: font/woff + b"wOFF"
@@ -6200,12 +6575,18 @@ mod tests {
         let hdr_end = find_header_end(&resp_bytes).expect("response must have header delimiter");
         let hdr_str = String::from_utf8_lossy(&resp_bytes[..hdr_end]);
         let payload = &resp_bytes[hdr_end + 4..];
-        assert!(hdr_str.starts_with("HTTP/1.1 200 OK\r\n"), "got header: {hdr_str}");
+        assert!(
+            hdr_str.starts_with("HTTP/1.1 200 OK\r\n"),
+            "got header: {hdr_str}"
+        );
         assert!(
             hdr_str.contains("Content-Type: font/woff\r\n"),
             "expected Content-Type: font/woff, got: {hdr_str}"
         );
-        assert!(payload.starts_with(b"wOFF"), "TCP payload must start with wOFF magic");
+        assert!(
+            payload.starts_with(b"wOFF"),
+            "TCP payload must start with wOFF magic"
+        );
         assert_eq!(payload.len(), NOTO_RASHI_HEBREW_WOFF.len());
 
         // 3. CipherGate locked: all 6 bundled offline Hebrew script fonts remain accessible (200 OK)
@@ -6213,11 +6594,12 @@ mod tests {
             .unwrap();
         state.session_unlocked.store(false, Ordering::SeqCst);
         for (route, expected_ctype, expected_magic, _) in font_routes {
-            let (st, _, ctype, body) = process_request(
-                &make_req("GET", route, &host, None, None, b""),
-                &state,
+            let (st, _, ctype, body) =
+                process_request(&make_req("GET", route, &host, None, None, b""), &state);
+            assert_eq!(
+                st, 200,
+                "locked CipherGate must still serve bundled font {route}"
             );
-            assert_eq!(st, 200, "locked CipherGate must still serve bundled font {route}");
             assert_eq!(ctype, expected_ctype);
             assert!(body.starts_with(expected_magic));
         }
@@ -6281,7 +6663,10 @@ mod tests {
             ),
             &state,
         );
-        assert_eq!(st_get_git, 403, "GET via internal symlink to .git/config must return 403");
+        assert_eq!(
+            st_get_git, 403,
+            "GET via internal symlink to .git/config must return 403"
+        );
 
         // 2. POST /api/save via internal symlink to non-existent .git/pwn -> 403 Forbidden & file NOT created
         let (st_save_git, _, _, _) = process_request(
@@ -6295,8 +6680,14 @@ mod tests {
             ),
             &state,
         );
-        assert_eq!(st_save_git, 403, "POST /api/save via internal symlink to .git/pwn must return 403");
-        assert!(!git_dir.join("pwn").exists(), ".git/pwn must NOT be created");
+        assert_eq!(
+            st_save_git, 403,
+            "POST /api/save via internal symlink to .git/pwn must return 403"
+        );
+        assert!(
+            !git_dir.join("pwn").exists(),
+            ".git/pwn must NOT be created"
+        );
 
         // 3. Nested non-existent leaf under symlinked .git -> 403 Forbidden
         let (st_save_nested, _, _, _) = process_request(
@@ -6319,7 +6710,14 @@ mod tests {
             "sub%2Flink_gate",
         ] {
             let (st, _, _, _) = process_request(
-                &make_req("GET", &format!("/api/file?path={rel}"), host, None, None, b""),
+                &make_req(
+                    "GET",
+                    &format!("/api/file?path={rel}"),
+                    host,
+                    None,
+                    None,
+                    b"",
+                ),
                 &state,
             );
             assert_eq!(st, 403, "expected 403 for internal symlink GET {rel}");
@@ -6331,8 +6729,16 @@ mod tests {
     #[test]
     fn parity_37_of_37_all_13_new_api_endpoints_verified() {
         let root = make_temp_root("parity37");
-        fs::write(root.join("note_a.md"), "# Note A\n\nLinks to [[Note B]] #research/cnv.\n").unwrap();
-        fs::write(root.join("note_b.md"), "# Note B\n\nMentions Note A and [[Note A]] #genomics.\n").unwrap();
+        fs::write(
+            root.join("note_a.md"),
+            "# Note A\n\nLinks to [[Note B]] #research/cnv.\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("note_b.md"),
+            "# Note B\n\nMentions Note A and [[Note A]] #genomics.\n",
+        )
+        .unwrap();
 
         let state = ServerState::new(root.clone(), 46789).unwrap();
         let host = "127.0.0.1:46789";
@@ -6340,7 +6746,14 @@ mod tests {
 
         // Auth guard check: missing token on a new endpoint -> 403
         let (st_unauth, _, _, _) = process_request(
-            &make_req("POST", "/api/scenescript", host, None, None, br#"{"source":"INT. LAB - DAY"}"#),
+            &make_req(
+                "POST",
+                "/api/scenescript",
+                host,
+                None,
+                None,
+                br#"{"source":"INT. LAB - DAY"}"#,
+            ),
             &state,
         );
         assert_eq!(st_unauth, 403);
@@ -6444,7 +6857,14 @@ mod tests {
             r#"{"test":"anova","groups":[[1,2,3],[10,11,12],[20,21,22]]}"#,
         ] {
             let (st, _, _, body) = process_request(
-                &make_req("POST", "/api/statlens", host, None, Some(tok), payload.as_bytes()),
+                &make_req(
+                    "POST",
+                    "/api/statlens",
+                    host,
+                    None,
+                    Some(tok),
+                    payload.as_bytes(),
+                ),
                 &state,
             );
             assert_eq!(st, 200, "statlens failed for {payload}");
@@ -6574,7 +6994,10 @@ mod tests {
         let mut verify_ok_map = BTreeMap::new();
         verify_ok_map.insert("action".into(), JsonValue::String("verify".into()));
         verify_ok_map.insert("receipt".into(), rcpt.clone());
-        verify_ok_map.insert("content".into(), JsonValue::String("Verified manuscript v1".into()));
+        verify_ok_map.insert(
+            "content".into(),
+            JsonValue::String("Verified manuscript v1".into()),
+        );
         let (st, _, _, vbody) = process_request(
             &make_req(
                 "POST",
@@ -6582,7 +7005,9 @@ mod tests {
                 host,
                 None,
                 Some(tok),
-                JsonValue::Object(verify_ok_map).to_compact_string().as_bytes(),
+                JsonValue::Object(verify_ok_map)
+                    .to_compact_string()
+                    .as_bytes(),
             ),
             &state,
         );
@@ -6592,7 +7017,10 @@ mod tests {
         let mut verify_bad_map = BTreeMap::new();
         verify_bad_map.insert("action".into(), JsonValue::String("verify".into()));
         verify_bad_map.insert("receipt".into(), rcpt);
-        verify_bad_map.insert("content".into(), JsonValue::String("Verified manuscript v2 TAMPERED".into()));
+        verify_bad_map.insert(
+            "content".into(),
+            JsonValue::String("Verified manuscript v2 TAMPERED".into()),
+        );
         let (st, _, _, vbody_bad) = process_request(
             &make_req(
                 "POST",
@@ -6600,7 +7028,9 @@ mod tests {
                 host,
                 None,
                 Some(tok),
-                JsonValue::Object(verify_bad_map).to_compact_string().as_bytes(),
+                JsonValue::Object(verify_bad_map)
+                    .to_compact_string()
+                    .as_bytes(),
             ),
             &state,
         );
@@ -6642,7 +7072,10 @@ mod tests {
             "/api/chronodiff",
             "/api/collab/merge",
         ] {
-            assert!(STUDIO_HTML.contains(ep), "studio.html missing endpoint {ep}");
+            assert!(
+                STUDIO_HTML.contains(ep),
+                "studio.html missing endpoint {ep}"
+            );
         }
         assert!(STUDIO_HTML.contains("safeHexColor"));
         assert!(STUDIO_HTML.contains("&#39;"));
@@ -6674,12 +7107,25 @@ mod tests {
 
         // 1. POST /api/delete on sub/link_dir -> 403 Forbidden & real_dir/keep.md untouched
         let (st, _, _, _) = process_request(
-            &make_req("POST", "/api/delete", host, None, Some(tok), br#"{"path":"sub/link_dir"}"#),
+            &make_req(
+                "POST",
+                "/api/delete",
+                host,
+                None,
+                Some(tok),
+                br#"{"path":"sub/link_dir"}"#,
+            ),
             &state,
         );
-        assert_eq!(st, 403, "POST /api/delete on directory symlink must return 403");
+        assert_eq!(
+            st, 403,
+            "POST /api/delete on directory symlink must return 403"
+        );
         assert!(keep_path.exists(), "real_dir/keep.md must remain untouched");
-        assert_eq!(fs::read_to_string(&keep_path).unwrap(), "# Precious Manuscript\n");
+        assert_eq!(
+            fs::read_to_string(&keep_path).unwrap(),
+            "# Precious Manuscript\n"
+        );
 
         // 2. POST /api/delete traversing through sub/link_dir/keep.md -> 403 Forbidden
         let (st, _, _, _) = process_request(
@@ -6693,7 +7139,10 @@ mod tests {
             ),
             &state,
         );
-        assert_eq!(st, 403, "POST /api/delete traversing intermediate symlink must return 403");
+        assert_eq!(
+            st, 403,
+            "POST /api/delete traversing intermediate symlink must return 403"
+        );
         assert!(keep_path.exists(), "real_dir/keep.md must remain untouched");
 
         // 3. POST /api/delete on file symlink sub/link_file.md -> 403 Forbidden
@@ -6723,7 +7172,10 @@ mod tests {
             ),
             &state,
         );
-        assert_eq!(st, 403, "POST /api/rename from directory symlink must return 403");
+        assert_eq!(
+            st, 403,
+            "POST /api/rename from directory symlink must return 403"
+        );
         assert!(keep_path.exists(), "real_dir/keep.md must remain untouched");
         assert!(!sub_dir.join("moved_dir").exists());
 
@@ -6739,7 +7191,10 @@ mod tests {
             ),
             &state,
         );
-        assert_eq!(st, 403, "POST /api/rename from intermediate symlink path must return 403");
+        assert_eq!(
+            st, 403,
+            "POST /api/rename from intermediate symlink path must return 403"
+        );
         assert!(keep_path.exists(), "real_dir/keep.md must remain untouched");
 
         // 6. POST /api/rename into sub/link_dir/pwn.md and onto sub/link_dir -> 403 Forbidden
@@ -6752,7 +7207,10 @@ mod tests {
                 &make_req("POST", "/api/rename", host, None, Some(tok), payload),
                 &state,
             );
-            assert_eq!(st, 403, "POST /api/rename targeting symlink must return 403");
+            assert_eq!(
+                st, 403,
+                "POST /api/rename targeting symlink must return 403"
+            );
             assert!(keep_path.exists(), "real_dir/keep.md must remain untouched");
         }
 
@@ -6767,23 +7225,52 @@ mod tests {
         let tok = state.session_token.as_str();
 
         for (label, raw_json) in [
-            ("embedded LF", br#"{"path":"bad\nname.md","content":"hello"}"#.as_slice()),
-            ("embedded CR", br#"{"path":"bad\rname.md","content":"hello"}"#.as_slice()),
-            ("embedded TAB", br#"{"path":"bad\tname.md","content":"hello"}"#.as_slice()),
-            ("trailing LF", br#"{"path":"bad.md\n","content":"hello"}"#.as_slice()),
-            ("leading TAB", br#"{"path":"\tbad.md","content":"hello"}"#.as_slice()),
-            ("embedded NUL", br#"{"path":"bad\u0000name.md","content":"hello"}"#.as_slice()),
-            ("embedded ESC", br#"{"path":"bad\u001bname.md","content":"hello"}"#.as_slice()),
+            (
+                "embedded LF",
+                br#"{"path":"bad\nname.md","content":"hello"}"#.as_slice(),
+            ),
+            (
+                "embedded CR",
+                br#"{"path":"bad\rname.md","content":"hello"}"#.as_slice(),
+            ),
+            (
+                "embedded TAB",
+                br#"{"path":"bad\tname.md","content":"hello"}"#.as_slice(),
+            ),
+            (
+                "trailing LF",
+                br#"{"path":"bad.md\n","content":"hello"}"#.as_slice(),
+            ),
+            (
+                "leading TAB",
+                br#"{"path":"\tbad.md","content":"hello"}"#.as_slice(),
+            ),
+            (
+                "embedded NUL",
+                br#"{"path":"bad\u0000name.md","content":"hello"}"#.as_slice(),
+            ),
+            (
+                "embedded ESC",
+                br#"{"path":"bad\u001bname.md","content":"hello"}"#.as_slice(),
+            ),
         ] {
             let (st, _, _, _) = process_request(
                 &make_req("POST", "/api/save", host, None, Some(tok), raw_json),
                 &state,
             );
-            assert_eq!(st, 403, "POST /api/save with {label} must return 403 Forbidden");
+            assert_eq!(
+                st, 403,
+                "POST /api/save with {label} must return 403 Forbidden"
+            );
         }
 
-        for bad_path in ["bad\nname.md", "bad\rname.md", "bad\tname.md", "bad\0name.md", "bad.md\n"]
-        {
+        for bad_path in [
+            "bad\nname.md",
+            "bad\rname.md",
+            "bad\tname.md",
+            "bad\0name.md",
+            "bad.md\n",
+        ] {
             assert!(
                 matches!(
                     resolve_safe_workspace_path(&root, bad_path),
@@ -6833,9 +7320,18 @@ mod tests {
             .and_then(|s| s.split("</script>").next())
             .expect("embedded script block");
         let js_lower = js.to_ascii_lowercase();
-        assert!(!js_lower.contains("onclick="), "JS must not emit inline onclick=");
-        assert!(!js_lower.contains("onerror="), "JS must not emit inline onerror=");
-        assert!(!js_lower.contains("onload="), "JS must not emit inline onload=");
+        assert!(
+            !js_lower.contains("onclick="),
+            "JS must not emit inline onclick="
+        );
+        assert!(
+            !js_lower.contains("onerror="),
+            "JS must not emit inline onerror="
+        );
+        assert!(
+            !js_lower.contains("onload="),
+            "JS must not emit inline onload="
+        );
         assert!(!js_lower.contains("eval("), "JS must not call eval()");
 
         // 3. Live in-process verification of POST /api/skills/route + POST /api/ai/run for Suite A Help
@@ -6857,8 +7353,14 @@ mod tests {
         );
         assert_eq!(st, 200, "POST /api/skills/route must succeed");
         let route_s = String::from_utf8_lossy(&body);
-        assert!(route_s.contains("selected_skills"), "missing selected_skills: {route_s}");
-        assert!(route_s.contains("project_health_safety_advisor"), "expected Suite A safety skill: {route_s}");
+        assert!(
+            route_s.contains("selected_skills"),
+            "missing selected_skills: {route_s}"
+        );
+        assert!(
+            route_s.contains("project_health_safety_advisor"),
+            "expected Suite A safety skill: {route_s}"
+        );
 
         let (st, _, _, body) = process_request(
             &make_req(
@@ -6873,7 +7375,10 @@ mod tests {
         );
         assert_eq!(st, 200, "POST /api/ai/run must succeed for Suite A skill");
         let ai_s = String::from_utf8_lossy(&body);
-        assert!(ai_s.contains("workspace_onboarding_coach"), "missing Suite A skill id: {ai_s}");
+        assert!(
+            ai_s.contains("workspace_onboarding_coach"),
+            "missing Suite A skill id: {ai_s}"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -6925,17 +7430,34 @@ mod tests {
             );
             total_prompts += count;
         }
-        assert_eq!(total_prompts, 36, "expected 36 curated Prompt Cookbook entries");
+        assert_eq!(
+            total_prompts, 36,
+            "expected 36 curated Prompt Cookbook entries"
+        );
 
         // Strict HTML + JS security hygiene: ZERO inline on*= across entire studio.html!
         assert_eq!(STUDIO_HTML.matches("<script>").count(), 1);
         assert_eq!(STUDIO_HTML.matches("</script>").count(), 1);
         let html_lower = STUDIO_HTML.to_ascii_lowercase();
-        for forbidden in ["onclick=", "onerror=", "onload=", "onchange=", "oninput=", "eval(", "new function"] {
-            assert!(!html_lower.contains(forbidden), "studio.html must not contain {forbidden}");
+        for forbidden in [
+            "onclick=",
+            "onerror=",
+            "onload=",
+            "onchange=",
+            "oninput=",
+            "eval(",
+            "new function",
+        ] {
+            assert!(
+                !html_lower.contains(forbidden),
+                "studio.html must not contain {forbidden}"
+            );
         }
         for phi in ["egaf", "egan", "d3s"] {
-            assert!(!html_lower.contains(phi), "studio.html must not contain PHI token {phi}");
+            assert!(
+                !html_lower.contains(phi),
+                "studio.html must not contain PHI token {phi}"
+            );
         }
     }
 
@@ -6968,16 +7490,27 @@ mod tests {
         assert_eq!(st, 200);
         let wm_json = parse_json(&String::from_utf8_lossy(&body)).unwrap();
         assert_eq!(
-            wm_json.get("knowledge_baseline_date").and_then(JsonValue::as_str),
+            wm_json
+                .get("knowledge_baseline_date")
+                .and_then(JsonValue::as_str),
             Some("2026-12-24")
         );
-        assert_eq!(wm_json.get("locale").and_then(JsonValue::as_str), Some("en-GB"));
         assert_eq!(
-            wm_json.get("watermark_audit").and_then(|a| a.get("abstained")).and_then(JsonValue::as_bool),
+            wm_json.get("locale").and_then(JsonValue::as_str),
+            Some("en-GB")
+        );
+        assert_eq!(
+            wm_json
+                .get("watermark_audit")
+                .and_then(|a| a.get("abstained"))
+                .and_then(JsonValue::as_bool),
             Some(true)
         );
         assert_eq!(
-            wm_json.get("c2pa_probe").and_then(|c| c.get("c2pa_manifest_detected")).and_then(JsonValue::as_bool),
+            wm_json
+                .get("c2pa_probe")
+                .and_then(|c| c.get("c2pa_manifest_detected"))
+                .and_then(JsonValue::as_bool),
             Some(true)
         );
         assert!(wm_json
@@ -6988,7 +7521,14 @@ mod tests {
 
         // 3. POST /api/c2pa-probe (workspace jailed file + path traversal blocked with 403)
         let (st, _, _, body) = process_request(
-            &make_req("POST", "/api/c2pa-probe", host, None, Some(tok), br#"{"path":"fig_c2pa.png"}"#),
+            &make_req(
+                "POST",
+                "/api/c2pa-probe",
+                host,
+                None,
+                Some(tok),
+                br#"{"path":"fig_c2pa.png"}"#,
+            ),
             &state,
         );
         assert_eq!(st, 200);
@@ -6997,7 +7537,14 @@ mod tests {
         assert!(c2pa_s.contains("ML-DSA"));
 
         let (st_trav, _, _, _) = process_request(
-            &make_req("POST", "/api/c2pa-probe", host, None, Some(tok), br#"{"path":"../etc/passwd"}"#),
+            &make_req(
+                "POST",
+                "/api/c2pa-probe",
+                host,
+                None,
+                Some(tok),
+                br#"{"path":"../etc/passwd"}"#,
+            ),
             &state,
         );
         assert_eq!(st_trav, 403);
@@ -7022,13 +7569,17 @@ mod tests {
         assert!(th_s.contains("01_Chapter_1.docx"));
 
         // 5. CipherGate lock -> ALL three routes return 423 Locked!
-        let _ = ProjectPasswordGate::enable(&root, "Strong-Gate-Pass-2026!", None, false, None).unwrap();
+        let _ = ProjectPasswordGate::enable(&root, "Strong-Gate-Pass-2026!", None, false, None)
+            .unwrap();
         let locked_state = ServerState::new(root.clone(), 47129).unwrap();
         let ltok = locked_state.session_token.as_str();
         for (ep, payload) in [
             ("/api/watermark", br#"{"text":"hello"}"#.as_slice()),
             ("/api/c2pa-probe", br#"{"path":"fig_c2pa.png"}"#.as_slice()),
-            ("/api/thesis", br#"{"path":"Specimen.docx","mode":"inspect"}"#.as_slice()),
+            (
+                "/api/thesis",
+                br#"{"path":"Specimen.docx","mode":"inspect"}"#.as_slice(),
+            ),
         ] {
             let (st_locked, _, _, _) = process_request(
                 &make_req("POST", ep, "127.0.0.1:47129", None, Some(ltok), payload),
@@ -7045,12 +7596,18 @@ mod tests {
         let root = make_temp_root("rt4_server_sec");
         let outside = make_temp_root("rt4_server_outside");
         fs::write(outside.join("secret.txt"), "OUTSIDE_SECRET").unwrap();
-        fs::write(outside.join("evil.c2pa"), b"jumb c2pa.actions trainedAlgorithmicMedia ML-DSA")
-            .unwrap();
+        fs::write(
+            outside.join("evil.c2pa"),
+            b"jumb c2pa.actions trainedAlgorithmicMedia ML-DSA",
+        )
+        .unwrap();
         fs::create_dir_all(root.join(".git")).unwrap();
         fs::write(root.join(".git/config"), "[core]\n").unwrap();
-        fs::write(root.join("clean.png"), b"\x89PNG\r\n\x1a\n\x00\x00\x00\x00IEND\xaeB`\x82")
-            .unwrap();
+        fs::write(
+            root.join("clean.png"),
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\x00IEND\xaeB`\x82",
+        )
+        .unwrap();
         fs::write(
             root.join("leak.tex"),
             "\\documentclass{report}\n\\begin{document}\n\\input{.git/config}\n\\end{document}\n",
@@ -7073,20 +7630,53 @@ mod tests {
         for (ep, payload) in [
             ("/api/watermark", br#"{"path":"../etc/passwd"}"#.as_slice()),
             ("/api/watermark", br#"{"path":".git/config"}"#.as_slice()),
-            ("/api/watermark", br#"{"text":"hi","asset_path":"../etc/passwd"}"#.as_slice()),
-            ("/api/watermark", br#"{"text":"hi","root":"/etc"}"#.as_slice()),
+            (
+                "/api/watermark",
+                br#"{"text":"hi","asset_path":"../etc/passwd"}"#.as_slice(),
+            ),
+            (
+                "/api/watermark",
+                br#"{"text":"hi","root":"/etc"}"#.as_slice(),
+            ),
             ("/api/c2pa-probe", br#"{"path":"../etc/passwd"}"#.as_slice()),
             ("/api/c2pa-probe", br#"{"path":".git/config"}"#.as_slice()),
-            ("/api/c2pa-probe", br#"{"path":"clean.png","root":"/etc"}"#.as_slice()),
-            ("/api/thesis", br#"{"path":"../etc","mode":"inspect"}"#.as_slice()),
-            ("/api/thesis", br#"{"path":"leak.tex","mode":"inspect"}"#.as_slice()),
-            ("/api/thesis", br#"{"path":".","figures_dir":"../outside","mode":"inspect"}"#.as_slice()),
-            ("/api/thesis", br#"{"path":".","tables_dir":"../outside","mode":"inspect"}"#.as_slice()),
-            ("/api/thesis", br#"{"path":".","out_dir":"../escape_out","mode":"docx"}"#.as_slice()),
-            ("/api/sql", br#"{"db_path":"../etc/passwd","sql":"SELECT 1"}"#.as_slice()),
-            ("/api/chart", br#"{"csv":"A,B\nX,1","root":"/etc"}"#.as_slice()),
+            (
+                "/api/c2pa-probe",
+                br#"{"path":"clean.png","root":"/etc"}"#.as_slice(),
+            ),
+            (
+                "/api/thesis",
+                br#"{"path":"../etc","mode":"inspect"}"#.as_slice(),
+            ),
+            (
+                "/api/thesis",
+                br#"{"path":"leak.tex","mode":"inspect"}"#.as_slice(),
+            ),
+            (
+                "/api/thesis",
+                br#"{"path":".","figures_dir":"../outside","mode":"inspect"}"#.as_slice(),
+            ),
+            (
+                "/api/thesis",
+                br#"{"path":".","tables_dir":"../outside","mode":"inspect"}"#.as_slice(),
+            ),
+            (
+                "/api/thesis",
+                br#"{"path":".","out_dir":"../escape_out","mode":"docx"}"#.as_slice(),
+            ),
+            (
+                "/api/sql",
+                br#"{"db_path":"../etc/passwd","sql":"SELECT 1"}"#.as_slice(),
+            ),
+            (
+                "/api/chart",
+                br#"{"csv":"A,B\nX,1","root":"/etc"}"#.as_slice(),
+            ),
             ("/api/lint", br#"{"text":"ok","root":"/etc"}"#.as_slice()),
-            ("/api/mermaid", br#"{"source":"graph TD; A-->B","root":"/etc"}"#.as_slice()),
+            (
+                "/api/mermaid",
+                br#"{"source":"graph TD; A-->B","root":"/etc"}"#.as_slice(),
+            ),
         ] {
             let (st, _, _, _) = process_request(
                 &make_req("POST", ep, host, None, Some(tok), payload),
@@ -7104,13 +7694,27 @@ mod tests {
         #[cfg(unix)]
         {
             let (st_sym, _, _, _) = process_request(
-                &make_req("POST", "/api/watermark", host, None, Some(tok), br#"{"path":"link_escape.md"}"#),
+                &make_req(
+                    "POST",
+                    "/api/watermark",
+                    host,
+                    None,
+                    Some(tok),
+                    br#"{"path":"link_escape.md"}"#,
+                ),
                 &state,
             );
             assert_eq!(st_sym, 403);
 
             let (st_c2pa, _, _, body_c2pa) = process_request(
-                &make_req("POST", "/api/c2pa-probe", host, None, Some(tok), br#"{"path":"clean.png"}"#),
+                &make_req(
+                    "POST",
+                    "/api/c2pa-probe",
+                    host,
+                    None,
+                    Some(tok),
+                    br#"{"path":"clean.png"}"#,
+                ),
                 &state,
             );
             assert_eq!(st_c2pa, 200);
@@ -7133,21 +7737,48 @@ mod tests {
             ("GET", "/api/skills", b"".as_slice()),
             ("GET", "/api/templates", b"".as_slice()),
             ("POST", "/api/watermark", br#"{"text":"hi"}"#.as_slice()),
-            ("POST", "/api/c2pa-probe", br#"{"path":"clean.png"}"#.as_slice()),
-            ("POST", "/api/thesis", br#"{"path":".","mode":"inspect"}"#.as_slice()),
-            ("POST", "/api/sql", br#"{"db_path":"db.sqlite","sql":"SELECT 1"}"#.as_slice()),
+            (
+                "POST",
+                "/api/c2pa-probe",
+                br#"{"path":"clean.png"}"#.as_slice(),
+            ),
+            (
+                "POST",
+                "/api/thesis",
+                br#"{"path":".","mode":"inspect"}"#.as_slice(),
+            ),
+            (
+                "POST",
+                "/api/sql",
+                br#"{"db_path":"db.sqlite","sql":"SELECT 1"}"#.as_slice(),
+            ),
             ("POST", "/api/chart", br#"{"csv":"A,B\nX,1"}"#.as_slice()),
             ("POST", "/api/lint", br#"{"text":"hi"}"#.as_slice()),
-            ("POST", "/api/skills/route", br#"{"prompt":"hi"}"#.as_slice()),
-            ("POST", "/api/export", br#"{"format":"html","markdown":"hi"}"#.as_slice()),
-            ("POST", "/api/save", br#"{"path":"a.md","content":"x"}"#.as_slice()),
+            (
+                "POST",
+                "/api/skills/route",
+                br#"{"prompt":"hi"}"#.as_slice(),
+            ),
+            (
+                "POST",
+                "/api/export",
+                br#"{"format":"html","markdown":"hi"}"#.as_slice(),
+            ),
+            (
+                "POST",
+                "/api/save",
+                br#"{"path":"a.md","content":"x"}"#.as_slice(),
+            ),
         ] {
             let tok_opt = if method == "POST" { Some(ltok) } else { None };
             let (st_l, _, _, _) = process_request(
                 &make_req(method, ep, lhost, None, tok_opt, payload),
                 &locked_state,
             );
-            assert_eq!(st_l, 423, "CipherGate MUST return 423 Locked for {method} {ep}");
+            assert_eq!(
+                st_l, 423,
+                "CipherGate MUST return 423 Locked for {method} {ep}"
+            );
         }
 
         let _ = fs::remove_dir_all(&root);

@@ -571,7 +571,11 @@ fn infer_col_alignments(table: &PublicationTable, col_count: usize) -> Vec<char>
     aligns
 }
 
-fn build_col_spec(table: &PublicationTable, spec: &TableFormatSpec, col_count: usize) -> Result<String> {
+fn build_col_spec(
+    table: &PublicationTable,
+    spec: &TableFormatSpec,
+    col_count: usize,
+) -> Result<String> {
     if let Some(explicit) = &spec.col_spec {
         return sanitize_col_spec(explicit);
     }
@@ -631,9 +635,10 @@ fn build_span_maps(
             ));
         }
         col_spans.insert((cs.section, cs.row, cs.start_col), cs.clone());
-        let next_col = cs.start_col.checked_add(1).ok_or_else(|| {
-            HeyHoError::InvalidFormat("ColSpanSpec start_col overflow".into())
-        })?;
+        let next_col = cs
+            .start_col
+            .checked_add(1)
+            .ok_or_else(|| HeyHoError::InvalidFormat("ColSpanSpec start_col overflow".into()))?;
         for c in next_col..end_col {
             if !col_covered.insert((cs.section, cs.row, c)) {
                 return Err(HeyHoError::InvalidFormat(
@@ -670,9 +675,10 @@ fn build_span_maps(
             ));
         }
         row_spans.insert((rs.section, rs.start_row, rs.col), rs.clone());
-        let next_row = rs.start_row.checked_add(1).ok_or_else(|| {
-            HeyHoError::InvalidFormat("RowSpanSpec start_row overflow".into())
-        })?;
+        let next_row = rs
+            .start_row
+            .checked_add(1)
+            .ok_or_else(|| HeyHoError::InvalidFormat("RowSpanSpec start_row overflow".into()))?;
         for r in next_row..end_row {
             if !row_covered.insert((rs.section, r, rs.col)) {
                 return Err(HeyHoError::InvalidFormat(
@@ -714,9 +720,16 @@ fn render_latex_row(
         if let Some(cs) = spans.col_spans.get(&(section, row_idx, c)) {
             let text = cs.text.as_deref().unwrap_or(raw);
             let esc = escape_latex_cell(text, spec.preserve_latex_refs);
-            let inner = if bold { format!("\\textbf{{{esc}}}") } else { esc };
+            let inner = if bold {
+                format!("\\textbf{{{esc}}}")
+            } else {
+                esc
+            };
             let align = cs.align.as_deref().map(str::trim).unwrap_or("c");
-            parts.push(format!("\\multicolumn{{{}}}{{{}}}{{{}}}", cs.span, align, inner));
+            parts.push(format!(
+                "\\multicolumn{{{}}}{{{}}}{{{}}}",
+                cs.span, align, inner
+            ));
             c += cs.span;
             continue;
         }
@@ -726,7 +739,11 @@ fn render_latex_row(
             continue;
         }
         let esc = escape_latex_cell(raw, spec.preserve_latex_refs);
-        let formatted = if bold { format!("\\textbf{{{esc}}}") } else { esc };
+        let formatted = if bold {
+            format!("\\textbf{{{esc}}}")
+        } else {
+            esc
+        };
         if let Some(rs) = spans.row_spans.get(&(section, row_idx, c)) {
             parts.push(format!("\\multirow{{{}}}{{*}}{{{}}}", rs.span, formatted));
         } else {
@@ -790,7 +807,9 @@ pub fn to_latex_booktabs(table: &PublicationTable, spec: &TableFormatSpec) -> Re
             if spec.env == TableEnv::Tabular {
                 out.push_str(&format!("\\begin{{tabular}}{{{col_spec}}}\n"));
             } else {
-                out.push_str(&format!("\\begin{{tabularx}}{{\\textwidth}}{{{col_spec}}}\n"));
+                out.push_str(&format!(
+                    "\\begin{{tabularx}}{{\\textwidth}}{{{col_spec}}}\n"
+                ));
             }
             out.push_str("\\toprule\n");
             for (h_idx, h_row) in header_rows.iter().enumerate() {
@@ -1054,7 +1073,11 @@ pub fn to_ooxml_table_xml(table: &PublicationTable, spec: &TableFormatSpec) -> R
                 cells.get(c).map(String::as_str).unwrap_or("")
             };
 
-            let rpr = if is_header { "<w:rPr><w:b/></w:rPr>" } else { "" };
+            let rpr = if is_header {
+                "<w:rPr><w:b/></w:rPr>"
+            } else {
+                ""
+            };
             out.push_str(&format!(
                 r#"<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/>{gridspan_xml}{vmerge_xml}{borders_xml}</w:tcPr><w:p><w:r>{rpr}<w:t xml:space="preserve">{text}</w:t></w:r></w:p></w:tc>"#,
                 text = xml_escape(cell_text)
@@ -1104,11 +1127,7 @@ pub fn to_markdown(table: &PublicationTable, spec: &TableFormatSpec) -> Result<S
             "TabulaPress cannot export an empty table with 0 columns".into(),
         ));
     }
-    let esc = |s: &str| {
-        s.replace('\r', "")
-            .replace('\n', " ")
-            .replace('|', "\\|")
-    };
+    let esc = |s: &str| s.replace('\r', "").replace('\n', " ").replace('|', "\\|");
     let mut out = String::new();
     if !spec.caption.trim().is_empty() {
         out.push_str(&format!("**{}**\n\n", spec.caption.trim()));
@@ -1169,13 +1188,15 @@ pub fn to_html(table: &PublicationTable, spec: &TableFormatSpec) -> Result<Strin
         .map(|s| format!(r#" data-short-caption="{}""#, xml_escape(s)))
         .unwrap_or_default();
 
-    let mut out = format!(
-        r#"<figure class="tabulapress-table{landscape_cls}"{label_attr}{short_attr}>"#
-    );
+    let mut out =
+        format!(r#"<figure class="tabulapress-table{landscape_cls}"{label_attr}{short_attr}>"#);
     out.push('\n');
     out.push_str("<table class=\"booktabs\">\n");
     if !spec.caption.trim().is_empty() {
-        out.push_str(&format!("<caption>{}</caption>\n", xml_escape(spec.caption.trim())));
+        out.push_str(&format!(
+            "<caption>{}</caption>\n",
+            xml_escape(spec.caption.trim())
+        ));
     }
 
     if !header_rows.is_empty() {
@@ -1186,8 +1207,12 @@ pub fn to_html(table: &PublicationTable, spec: &TableFormatSpec) -> Result<Strin
             while c < col_count {
                 // Skip cells covered by an earlier `colspan` or `rowspan` so HTML5 table geometry
                 // remains strictly rectangular while XML-escaping every emitted cell string.
-                if spans.col_covered.contains(&(TableSection::Header, h_idx, c))
-                    || spans.row_covered.contains(&(TableSection::Header, h_idx, c))
+                if spans
+                    .col_covered
+                    .contains(&(TableSection::Header, h_idx, c))
+                    || spans
+                        .row_covered
+                        .contains(&(TableSection::Header, h_idx, c))
                 {
                     c += 1;
                     continue;
@@ -1836,9 +1861,7 @@ pub fn parse_latex_tables_all(tex: &str) -> Result<Vec<(PublicationTable, TableF
     }
     if out.is_empty() {
         return Err(last_err.unwrap_or_else(|| {
-            HeyHoError::InvalidFormat(
-                "no parseable LaTeX table environments found in input".into(),
-            )
+            HeyHoError::InvalidFormat("no parseable LaTeX table environments found in input".into())
         }));
     }
     Ok(out)
@@ -1996,8 +2019,12 @@ fn parse_single_latex_table_chunk(
         SkipFoot,
     }
     let mut lt_zone = LtZone::Normal;
-    let mut raw_rows: Vec<(Vec<String>, Vec<(usize, usize, Option<String>)>, Vec<(usize, usize)>)> =
-        Vec::new();
+    type ParsedLatexRow = (
+        Vec<String>,
+        Vec<(usize, usize, Option<String>)>,
+        Vec<(usize, usize)>,
+    );
+    let mut raw_rows: Vec<ParsedLatexRow> = Vec::new();
     let mut header_row_count: Option<usize> = None;
     let mut row_accum = String::new();
 
@@ -2066,8 +2093,12 @@ fn parse_single_latex_table_chunk(
             if !trimmed_row.is_empty()
                 && !trimmed_row.starts_with("\\caption")
                 && !trimmed_row.starts_with("\\label{")
-                && !trimmed_row.to_ascii_lowercase().contains("continued on next")
-                && !trimmed_row.to_ascii_lowercase().contains("continued from previous")
+                && !trimmed_row
+                    .to_ascii_lowercase()
+                    .contains("continued on next")
+                && !trimmed_row
+                    .to_ascii_lowercase()
+                    .contains("continued from previous")
             {
                 let mut cells = Vec::new();
                 let mut row_c_spans = Vec::new();
@@ -2120,7 +2151,9 @@ fn parse_single_latex_table_chunk(
         cells.resize(col_count, String::new());
     }
 
-    let hdr_cnt = header_row_count.unwrap_or(1).clamp(1, raw_rows.len().min(3));
+    let hdr_cnt = header_row_count
+        .unwrap_or(1)
+        .clamp(1, raw_rows.len().min(3));
     let header_slice: Vec<_> = raw_rows.drain(0..hdr_cnt).collect();
     let body_slice_rows = raw_rows;
 
@@ -2353,7 +2386,10 @@ mod tests {
                 text: Some("Injected".into()),
             });
             assert!(
-                matches!(to_latex_booktabs(&table, &spec), Err(HeyHoError::InvalidFormat(_))),
+                matches!(
+                    to_latex_booktabs(&table, &spec),
+                    Err(HeyHoError::InvalidFormat(_))
+                ),
                 "expected align '{bad_align}' to be rejected"
             );
         }
@@ -2382,7 +2418,9 @@ mod tests {
                 text: Some("Safe".into()),
             });
             let tex = to_latex_booktabs(&table, &spec).expect("valid align should pass");
-            assert!(tex.contains(&format!("\\multicolumn{{2}}{{{good_align}}}{{\\textbf{{Safe}}}}")));
+            assert!(tex.contains(&format!(
+                "\\multicolumn{{2}}{{{good_align}}}{{\\textbf{{Safe}}}}"
+            )));
         }
     }
 
@@ -2432,15 +2470,18 @@ mod tests {
     fn rt2_table_exporter_enforces_col_spec_short_caption_and_csv_formula_guards() {
         let table = PublicationTable::new(
             vec!["Sample".into(), "Formula".into(), "Signed".into()],
-            vec![vec![
-                "S1".into(),
-                "\u{feff}=CMD|' /C calc'!A0".into(),
-                "-3.14".into(),
-            ], vec![
-                "\u{200b}+SUM(1,2)".into(),
-                "  @HYPERLINK(\"http://evil\")".into(),
-                "-3.14\n=1+1".into(),
-            ]],
+            vec![
+                vec![
+                    "S1".into(),
+                    "\u{feff}=CMD|' /C calc'!A0".into(),
+                    "-3.14".into(),
+                ],
+                vec![
+                    "\u{200b}+SUM(1,2)".into(),
+                    "  @HYPERLINK(\"http://evil\")".into(),
+                    "-3.14\n=1+1".into(),
+                ],
+            ],
         );
 
         // Hostile col_spec injection payloads must be rejected.
@@ -2463,7 +2504,10 @@ mod tests {
                 ..TableFormatSpec::default()
             };
             assert!(
-                matches!(to_latex_booktabs(&table, &spec), Err(HeyHoError::InvalidFormat(_))),
+                matches!(
+                    to_latex_booktabs(&table, &spec),
+                    Err(HeyHoError::InvalidFormat(_))
+                ),
                 "expected hostile col_spec '{bad_spec}' to be rejected"
             );
         }
@@ -2518,7 +2562,10 @@ GATK-gCNV & 0.94 & 0.92 \\
         assert!(spec.landscape);
         assert_eq!(spec.env, TableEnv::TabularX);
         assert_eq!(spec.label.as_deref(), Some("tab:caller_strat"));
-        assert_eq!(spec.short_caption.as_deref(), Some("Stratified caller accuracy"));
+        assert_eq!(
+            spec.short_caption.as_deref(),
+            Some("Stratified caller accuracy")
+        );
         assert_eq!(table.headers, vec!["Caller", "Recall", "Precision"]);
         assert_eq!(table.rows.len(), 2);
         assert_eq!(table.rows[0][1], "0.91 ± 0.02");

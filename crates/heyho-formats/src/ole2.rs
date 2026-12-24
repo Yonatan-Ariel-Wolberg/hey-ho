@@ -168,9 +168,8 @@ impl<'a> Ole2CompoundFile<'a> {
         }
 
         // 1. Collect FAT sector IDs from Header DIFAT (109 entries) + DIFAT chain
-        let mut fat_sector_ids: Vec<u32> = Vec::with_capacity(
-            (num_fat_sectors as usize).min(HEADER_DIFAT_ENTRIES * 4),
-        );
+        let mut fat_sector_ids: Vec<u32> =
+            Vec::with_capacity((num_fat_sectors as usize).min(HEADER_DIFAT_ENTRIES * 4));
         for i in 0..HEADER_DIFAT_ENTRIES {
             let sid = read_u32_le(data, 76 + i * 4)?;
             if sid == FREESECT || sid == ENDOFCHAIN {
@@ -348,9 +347,9 @@ impl<'a> Ole2CompoundFile<'a> {
     /// Finds the first non-unknown directory entry matching `name` (case-insensitive).
     #[must_use]
     pub fn find_entry(&self, name: &str) -> Option<&DirectoryEntry> {
-        self.entries.iter().find(|e| {
-            e.object_type != OBJ_UNKNOWN && e.name.eq_ignore_ascii_case(name)
-        })
+        self.entries
+            .iter()
+            .find(|e| e.object_type != OBJ_UNKNOWN && e.name.eq_ignore_ascii_case(name))
     }
 
     /// Reads an entire named stream from either the MiniStream (via MiniFAT) or regular FAT,
@@ -666,7 +665,9 @@ pub fn extract_ole2_word_text(bytes: &[u8]) -> Result<String> {
             let len = fib.lcb_clx as usize;
             if let Some(end) = start.checked_add(len) {
                 if let Some(clx_slice) = table_stream.get(start..end) {
-                    if let Some(raw_text) = parse_clx_piece_table(clx_slice, &word_doc, fib.ccp_text)? {
+                    if let Some(raw_text) =
+                        parse_clx_piece_table(clx_slice, &word_doc, fib.ccp_text)?
+                    {
                         let cleaned = clean_word_control_chars(&raw_text);
                         if !cleaned.trim().is_empty() {
                             return Ok(cleaned);
@@ -706,11 +707,7 @@ pub fn extract_ole2_word_text(bytes: &[u8]) -> Result<String> {
 
 /// Parses an `[MS-DOC]` `Clx` structure (`Prc*` + `Pcdt` -> `PlcPcd`) and reconstructs
 /// all CP1252 (compressed 8-bit) and UTF-16LE (uncompressed 16-bit) text pieces in order.
-fn parse_clx_piece_table(
-    clx: &[u8],
-    word_doc: &[u8],
-    ccp_text: u32,
-) -> Result<Option<String>> {
+fn parse_clx_piece_table(clx: &[u8], word_doc: &[u8], ccp_text: u32) -> Result<Option<String>> {
     let mut pos = 0usize;
     let mut plc_pcd: Option<&[u8]> = None;
 
@@ -731,9 +728,9 @@ fn parse_clx_piece_table(
                     ));
                 }
                 let advance = 3usize.saturating_add(cb_grpprl as usize);
-                pos = pos.checked_add(advance).ok_or_else(|| {
-                    HeyHoError::InvalidFormat("Clx Prc offset overflow".into())
-                })?;
+                pos = pos
+                    .checked_add(advance)
+                    .ok_or_else(|| HeyHoError::InvalidFormat("Clx Prc offset overflow".into()))?;
                 if pos > clx.len() {
                     return Err(HeyHoError::InvalidFormat(
                         "Clx Prc record extends past end of Clx".into(),
@@ -749,13 +746,11 @@ fn parse_clx_piece_table(
                 }
                 let lcb = read_u32_le(clx, pos + 1)? as usize;
                 let data_start = pos + 5;
-                let data_end = data_start.checked_add(lcb).ok_or_else(|| {
-                    HeyHoError::InvalidFormat("Clx Pcdt length overflow".into())
-                })?;
+                let data_end = data_start
+                    .checked_add(lcb)
+                    .ok_or_else(|| HeyHoError::InvalidFormat("Clx Pcdt length overflow".into()))?;
                 let slice = clx.get(data_start..data_end).ok_or_else(|| {
-                    HeyHoError::InvalidFormat(
-                        "Clx Pcdt PlcPcd extends past end of Clx".into(),
-                    )
+                    HeyHoError::InvalidFormat("Clx Pcdt PlcPcd extends past end of Clx".into())
                 })?;
                 plc_pcd = Some(slice);
                 break;
@@ -820,9 +815,9 @@ fn parse_clx_piece_table(
         if is_compressed {
             // 8-bit CP1252 compressed text: byte offset in WordDocument is fc / 2
             let byte_start = fc_val / 2;
-            let byte_end = byte_start.checked_add(char_count).ok_or_else(|| {
-                HeyHoError::InvalidFormat("CP1252 piece offset overflow".into())
-            })?;
+            let byte_end = byte_start
+                .checked_add(char_count)
+                .ok_or_else(|| HeyHoError::InvalidFormat("CP1252 piece offset overflow".into()))?;
             let slice = word_doc.get(byte_start..byte_end).ok_or_else(|| {
                 HeyHoError::InvalidFormat(format!(
                     "CP1252 piece {i} (bytes {byte_start}..{byte_end}) out of WordDocument bounds ({})",
@@ -1418,9 +1413,13 @@ mod tests {
         assert_eq!(cfb_v3.header().major_version, 3);
         assert_eq!(cfb_v3.header().sector_size, 512);
         let text_v3 = extract_ole2_word_text(&doc_v3_mini).unwrap();
-        assert!(text_v3.contains("Chapter One \u{2014} \u{201C}Clean CP1252\u{201D} budget \u{20AC}500"));
+        assert!(text_v3
+            .contains("Chapter One \u{2014} \u{201C}Clean CP1252\u{201D} budget \u{20AC}500"));
         assert!(text_v3.contains("Unicode run: Zan\u{00E9} & \u{03B1}-level Visible Link."));
-        assert!(!text_v3.contains("HYPERLINK"), "Word field instruction must be stripped");
+        assert!(
+            !text_v3.contains("HYPERLINK"),
+            "Word field instruction must be stripped"
+        );
 
         // Case B: MS-CFB v4 (4096-byte sectors), large WordDocument (>= 4096 B) -> exercised via regular FAT + 0Table!
         let doc_v4_fat = build_synthetic_word_doc(
@@ -1518,7 +1517,7 @@ mod tests {
         // Append one extra sector to serve as a self-referencing DIFAT sector
         let difat_sid = ((doc.len() / 512) - 1) as u32;
         let mut difat_sec = vec![0xFFu8; 512]; // FREESECT entries
-        // Last u32 points right back to difat_sid -> cycle!
+                                               // Last u32 points right back to difat_sid -> cycle!
         difat_sec[508..512].copy_from_slice(&difat_sid.to_le_bytes());
         doc.extend_from_slice(&difat_sec);
         // Point header first_difat_sector (68..72) & num_difat_sectors (72..76) at it

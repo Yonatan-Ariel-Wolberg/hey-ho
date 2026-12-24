@@ -145,12 +145,7 @@ pub fn templates_catalog_json() -> JsonValue {
     );
     m.insert(
         "templates".into(),
-        JsonValue::Array(
-            BUILTIN_TEMPLATES
-                .iter()
-                .map(|t| t.to_json(false))
-                .collect(),
-        ),
+        JsonValue::Array(BUILTIN_TEMPLATES.iter().map(|t| t.to_json(false)).collect()),
     );
     JsonValue::Object(m)
 }
@@ -424,7 +419,10 @@ fn parse_delimited_records(text: &str, delim: char) -> Result<Vec<BTreeMap<Strin
             if key.is_empty() {
                 continue;
             }
-            let val = raw_row.get(idx).map(|s| s.trim().to_string()).unwrap_or_default();
+            let val = raw_row
+                .get(idx)
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
             map.insert(key.clone(), val);
         }
         records.push(map);
@@ -570,7 +568,10 @@ fn eval_template_slice<F: Fn(&str) -> String>(
         let tag_end = start + 2 + end_rel + 2;
         let tag = tpl[start + 2..start + 2 + end_rel].trim();
 
-        if let Some(cond_field) = tag.strip_prefix("#if ").or_else(|| tag.strip_prefix("#if\t")) {
+        if let Some(cond_field) = tag
+            .strip_prefix("#if ")
+            .or_else(|| tag.strip_prefix("#if\t"))
+        {
             let field_name = cond_field.trim();
             if let Some((then_body, else_body, after_endif)) = find_matching_if_block(tpl, tag_end)
             {
@@ -1302,7 +1303,11 @@ mod tests {
             assert!(!t.name.is_empty());
             assert!(!t.description.is_empty());
             assert!(!t.content.is_empty());
-            assert!(!t.fields.is_empty(), "template '{}' has no merge fields", t.id);
+            assert!(
+                !t.fields.is_empty(),
+                "template '{}' has no merge fields",
+                t.id
+            );
             assert!(get_template(t.id).is_some());
             // Guarantee zero private cohort identifiers
             let banned = [
@@ -1348,12 +1353,30 @@ mod tests {
         }
 
         // Verify exact category counts summing to 50
-        assert_eq!(list_templates_by_category(TemplateCategory::AcademicAndThesis).len(), 18);
-        assert_eq!(list_templates_by_category(TemplateCategory::FictionAndNarrative).len(), 9);
-        assert_eq!(list_templates_by_category(TemplateCategory::BusinessAndFinance).len(), 10);
-        assert_eq!(list_templates_by_category(TemplateCategory::CareerAndPersonal).len(), 5);
-        assert_eq!(list_templates_by_category(TemplateCategory::TechnicalAndSoftware).len(), 4);
-        assert_eq!(list_templates_by_category(TemplateCategory::Publishing).len(), 4);
+        assert_eq!(
+            list_templates_by_category(TemplateCategory::AcademicAndThesis).len(),
+            18
+        );
+        assert_eq!(
+            list_templates_by_category(TemplateCategory::FictionAndNarrative).len(),
+            9
+        );
+        assert_eq!(
+            list_templates_by_category(TemplateCategory::BusinessAndFinance).len(),
+            10
+        );
+        assert_eq!(
+            list_templates_by_category(TemplateCategory::CareerAndPersonal).len(),
+            5
+        );
+        assert_eq!(
+            list_templates_by_category(TemplateCategory::TechnicalAndSoftware).len(),
+            4
+        );
+        assert_eq!(
+            list_templates_by_category(TemplateCategory::Publishing).len(),
+            4
+        );
     }
 
     #[test]
@@ -1400,7 +1423,9 @@ mod tests {
             );
             let rendered = rep.outputs[0].rendered_text.as_deref().unwrap();
             assert!(
-                !rendered.contains("{{") && !rendered.contains("{{#if") && !rendered.contains("{{/if"),
+                !rendered.contains("{{")
+                    && !rendered.contains("{{#if")
+                    && !rendered.contains("{{/if"),
                 "template '{}' left unresolved merge markers in rendered output",
                 t.id
             );
@@ -1505,7 +1530,8 @@ mod tests {
         assert_eq!(rep_md.missing_field_diagnostics.len(), 2);
 
         // 2. HTML context-aware escaping on raw HTML template
-        let html_tpl = "<html><body><p>Client: {{name}}</p>{{#if vip}}<span>VIP</span>{{/if}}</body></html>";
+        let html_tpl =
+            "<html><body><p>Client: {{name}}</p>{{#if vip}}<span>VIP</span>{{/if}}</body></html>";
         let rep_html = run_mail_merge(
             html_tpl,
             csv_data,
@@ -1553,7 +1579,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rep_docx.outputs.len(), 2);
-        assert_eq!(rep_docx.outputs[0].suggested_filename, "invoice_2026-101.docx");
+        assert_eq!(
+            rep_docx.outputs[0].suggested_filename,
+            "invoice_2026-101.docx"
+        );
         for out in &rep_docx.outputs {
             crate::validate_xml_archive_bytes(&out.rendered_bytes).unwrap();
         }

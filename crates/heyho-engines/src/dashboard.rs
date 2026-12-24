@@ -242,8 +242,10 @@ impl MultiPanelFigure {
         let top_header = if self.title.is_some() { 42.0 } else { 12.0 };
         let footer_h = if self.caption.is_some() { 42.0 } else { 12.0 };
         let total_w = self.cols as f64 * self.panel_width + (self.cols + 1) as f64 * gap;
-        let total_h =
-            top_header + self.rows as f64 * self.panel_height + (self.rows + 1) as f64 * gap + footer_h;
+        let total_h = top_header
+            + self.rows as f64 * self.panel_height
+            + (self.rows + 1) as f64 * gap
+            + footer_h;
 
         let short_meta = self
             .short_caption
@@ -364,6 +366,7 @@ fn series_color(series: &PlotSeries, idx: usize) -> &str {
         .unwrap_or(OKABE_ITO_PALETTE[idx % OKABE_ITO_PALETTE.len()])
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_axes_frame(
     px: f64,
     py: f64,
@@ -460,6 +463,7 @@ fn render_axes_frame(
     out.push('\n');
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_overlays(
     panel: &PlotPanel,
     px: f64,
@@ -477,7 +481,11 @@ fn render_overlays(
 
     for rl in &panel.reference_lines {
         let color = rl.color.as_deref().unwrap_or("#64748b");
-        let dash = if rl.dashed { r##" stroke-dasharray="5,3""## } else { "" };
+        let dash = if rl.dashed {
+            r##" stroke-dasharray="5,3""##
+        } else {
+            ""
+        };
         match rl.orientation {
             RefOrientation::Horizontal => {
                 let tv = transform_coord(rl.value, panel.log_y, "reference_line.y")?;
@@ -647,13 +655,17 @@ fn render_single_panel(
         PanelChartKind::Scatter { series } | PanelChartKind::Line { series } => {
             let is_line = matches!(panel.kind, PanelChartKind::Line { .. });
             if series.is_empty() {
-                return Err(HeyHoError::InvalidFormat("empty Scatter/Line series".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "empty Scatter/Line series".into(),
+                ));
             }
             let mut xs = Vec::new();
             let mut ys = Vec::new();
             for s in series {
                 if s.x.len() != s.y.len() || s.x.is_empty() {
-                    return Err(HeyHoError::InvalidFormat("mismatched or empty x/y series".into()));
+                    return Err(HeyHoError::InvalidFormat(
+                        "mismatched or empty x/y series".into(),
+                    ));
                 }
                 for i in 0..s.x.len() {
                     xs.push(transform_coord(s.x[i], panel.log_x, "x")?);
@@ -670,18 +682,26 @@ fn render_single_panel(
             let raw_x_min = xs.iter().copied().fold(f64::INFINITY, f64::min);
             let raw_x_max = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
             let (x_min, x_max) = if panel.log_x {
-                (raw_x_min.floor(), raw_x_max.ceil().max(raw_x_min.floor() + 1.0))
+                (
+                    raw_x_min.floor(),
+                    raw_x_max.ceil().max(raw_x_min.floor() + 1.0),
+                )
             } else {
                 nice_range(raw_x_min, raw_x_max, 0.06)
             };
             let raw_y_min = ys.iter().copied().fold(f64::INFINITY, f64::min);
             let raw_y_max = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
             let (y_min, y_max) = if panel.log_y {
-                (raw_y_min.floor(), raw_y_max.ceil().max(raw_y_min.floor() + 1.0))
+                (
+                    raw_y_min.floor(),
+                    raw_y_max.ceil().max(raw_y_min.floor() + 1.0),
+                )
             } else {
                 nice_range(raw_y_min, raw_y_max, 0.08)
             };
-            render_axes_frame(px, py, pw, ph, x_min, x_max, y_min, y_max, panel, true, true, out);
+            render_axes_frame(
+                px, py, pw, ph, x_min, x_max, y_min, y_max, panel, true, true, out,
+            );
 
             let map_x = |v: f64| px + ((v - x_min) / (x_max - x_min).max(1e-12)) * pw;
             let map_y = |v: f64| py + ph - ((v - y_min) / (y_max - y_min).max(1e-12)) * ph;
@@ -760,9 +780,15 @@ fn render_single_panel(
                 render_legend(&legend_items, px, py, pw, out);
             }
         }
-        PanelChartKind::Bar { categories, values, errors } => {
+        PanelChartKind::Bar {
+            categories,
+            values,
+            errors,
+        } => {
             if categories.is_empty() || categories.len() != values.len() {
-                return Err(HeyHoError::InvalidFormat("Bar requires matching non-empty categories/values".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "Bar requires matching non-empty categories/values".into(),
+                ));
             }
             let mut y_lo = 0.0_f64;
             let mut y_hi = 0.0_f64;
@@ -773,11 +799,32 @@ fn render_single_panel(
                 y_hi = y_hi.max(tv + err);
             }
             let (y_min, y_max) = nice_range(y_lo, y_hi, 0.1);
-            let y_min = if y_lo >= 0.0 && !panel.log_y { 0.0 } else { y_min };
-            render_axes_frame(px, py, pw, ph, 0.0, categories.len() as f64, y_min, y_max, panel, false, true, out);
+            let y_min = if y_lo >= 0.0 && !panel.log_y {
+                0.0
+            } else {
+                y_min
+            };
+            render_axes_frame(
+                px,
+                py,
+                pw,
+                ph,
+                0.0,
+                categories.len() as f64,
+                y_min,
+                y_max,
+                panel,
+                false,
+                true,
+                out,
+            );
 
             let map_y = |v: f64| py + ph - ((v - y_min) / (y_max - y_min).max(1e-12)) * ph;
-            let base_y = map_y(if y_min <= 0.0 && y_max >= 0.0 { 0.0 } else { y_min });
+            let base_y = map_y(if y_min <= 0.0 && y_max >= 0.0 {
+                0.0
+            } else {
+                y_min
+            });
             let slot = pw / categories.len() as f64;
             let bw = (slot * 0.62).max(8.0);
 
@@ -817,11 +864,24 @@ fn render_single_panel(
                 ));
                 out.push('\n');
             }
-            render_overlays(panel, px, py, pw, ph, 0.0, categories.len() as f64, y_min, y_max, out)?;
+            render_overlays(
+                panel,
+                px,
+                py,
+                pw,
+                ph,
+                0.0,
+                categories.len() as f64,
+                y_min,
+                y_max,
+                out,
+            )?;
         }
         PanelChartKind::GroupedBar { categories, series } => {
             if categories.is_empty() || series.is_empty() {
-                return Err(HeyHoError::InvalidFormat("GroupedBar requires categories and series".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "GroupedBar requires categories and series".into(),
+                ));
             }
             let mut y_lo = 0.0_f64;
             let mut y_hi = 0.0_f64;
@@ -834,11 +894,32 @@ fn render_single_panel(
                 }
             }
             let (y_min, y_max) = nice_range(y_lo, y_hi, 0.1);
-            let y_min = if y_lo >= 0.0 && !panel.log_y { 0.0 } else { y_min };
-            render_axes_frame(px, py, pw, ph, 0.0, categories.len() as f64, y_min, y_max, panel, false, true, out);
+            let y_min = if y_lo >= 0.0 && !panel.log_y {
+                0.0
+            } else {
+                y_min
+            };
+            render_axes_frame(
+                px,
+                py,
+                pw,
+                ph,
+                0.0,
+                categories.len() as f64,
+                y_min,
+                y_max,
+                panel,
+                false,
+                true,
+                out,
+            );
 
             let map_y = |v: f64| py + ph - ((v - y_min) / (y_max - y_min).max(1e-12)) * ph;
-            let base_y = map_y(if y_min <= 0.0 && y_max >= 0.0 { 0.0 } else { y_min });
+            let base_y = map_y(if y_min <= 0.0 && y_max >= 0.0 {
+                0.0
+            } else {
+                y_min
+            });
             let n_cat = categories.len();
             let n_ser = series.len();
             let group_w = pw / n_cat as f64;
@@ -887,22 +968,40 @@ fn render_single_panel(
         }
         PanelChartKind::BoxPlot { groups } => {
             if groups.is_empty() {
-                return Err(HeyHoError::InvalidFormat("BoxPlot requires >= 1 group".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "BoxPlot requires >= 1 group".into(),
+                ));
             }
             let mut lo = f64::INFINITY;
             let mut hi = f64::NEG_INFINITY;
             for g in groups {
-                for &v in [g.min, g.q1, g.median, g.q3, g.max].iter().chain(g.outliers.iter()) {
+                for &v in [g.min, g.q1, g.median, g.q3, g.max]
+                    .iter()
+                    .chain(g.outliers.iter())
+                {
                     let tv = transform_coord(v, panel.log_y, "boxplot")?;
                     lo = lo.min(tv);
                     hi = hi.max(tv);
                 }
             }
             let (y_min, y_max) = nice_range(lo, hi, 0.1);
-            render_axes_frame(px, py, pw, ph, 0.0, groups.len() as f64, y_min, y_max, panel, false, true, out);
+            render_axes_frame(
+                px,
+                py,
+                pw,
+                ph,
+                0.0,
+                groups.len() as f64,
+                y_min,
+                y_max,
+                panel,
+                false,
+                true,
+                out,
+            );
             let map_y = |v: f64| py + ph - ((v - y_min) / (y_max - y_min).max(1e-12)) * ph;
             let slot = pw / groups.len() as f64;
-            let bw = (slot * 0.45).min(46.0).max(12.0);
+            let bw = (slot * 0.45).clamp(12.0, 46.0);
 
             for (i, g) in groups.iter().enumerate() {
                 let cx = px + (i as f64 + 0.5) * slot;
@@ -946,17 +1045,32 @@ fn render_single_panel(
                 ));
                 out.push('\n');
             }
-            render_overlays(panel, px, py, pw, ph, 0.0, groups.len() as f64, y_min, y_max, out)?;
+            render_overlays(
+                panel,
+                px,
+                py,
+                pw,
+                ph,
+                0.0,
+                groups.len() as f64,
+                y_min,
+                y_max,
+                out,
+            )?;
         }
         PanelChartKind::Violin { groups } => {
             if groups.is_empty() {
-                return Err(HeyHoError::InvalidFormat("Violin requires >= 1 group".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "Violin requires >= 1 group".into(),
+                ));
             }
             let mut all_t = Vec::new();
             let mut group_t = Vec::with_capacity(groups.len());
             for g in groups {
                 if g.samples.len() < 2 {
-                    return Err(HeyHoError::InvalidFormat("Violin group requires >= 2 samples".into()));
+                    return Err(HeyHoError::InvalidFormat(
+                        "Violin group requires >= 2 samples".into(),
+                    ));
                 }
                 let mut vals = Vec::with_capacity(g.samples.len());
                 for &v in &g.samples {
@@ -972,20 +1086,37 @@ fn render_single_panel(
                 all_t.iter().copied().fold(f64::NEG_INFINITY, f64::max),
                 0.12,
             );
-            render_axes_frame(px, py, pw, ph, 0.0, groups.len() as f64, y_min, y_max, panel, false, true, out);
+            render_axes_frame(
+                px,
+                py,
+                pw,
+                ph,
+                0.0,
+                groups.len() as f64,
+                y_min,
+                y_max,
+                panel,
+                false,
+                true,
+                out,
+            );
             let map_y = |v: f64| py + ph - ((v - y_min) / (y_max - y_min).max(1e-12)) * ph;
             let slot = pw / groups.len() as f64;
-            let half_max_w = (slot * 0.38).min(38.0).max(10.0);
+            let half_max_w = (slot * 0.38).clamp(10.0, 38.0);
 
             for (i, (g, vals)) in groups.iter().zip(group_t.iter()).enumerate() {
                 let cx = px + (i as f64 + 0.5) * slot;
                 let col = OKABE_ITO_PALETTE[i % OKABE_ITO_PALETTE.len()];
                 let n = vals.len() as f64;
                 let mean = vals.iter().sum::<f64>() / n;
-                let std = (vals.iter().map(|&v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0).max(1.0)).sqrt();
+                let std = (vals.iter().map(|&v| (v - mean).powi(2)).sum::<f64>()
+                    / (n - 1.0).max(1.0))
+                .sqrt();
                 // Silverman's rule-of-thumb Gaussian KDE bandwidth (`1.06 * s * n^{-1/5}`) with
                 // a range floor so constant or tightly clustered samples still render a smooth violin.
-                let bw = (1.06 * std * n.powf(-0.2)).max((vals[vals.len() - 1] - vals[0]) * 0.1).max(1e-3);
+                let bw = (1.06 * std * n.powf(-0.2))
+                    .max((vals[vals.len() - 1] - vals[0]) * 0.1)
+                    .max(1e-3);
 
                 let grid_n = 28usize;
                 let g_lo = vals[0];
@@ -1040,21 +1171,43 @@ fn render_single_panel(
                 ));
                 out.push('\n');
             }
-            render_overlays(panel, px, py, pw, ph, 0.0, groups.len() as f64, y_min, y_max, out)?;
+            render_overlays(
+                panel,
+                px,
+                py,
+                pw,
+                ph,
+                0.0,
+                groups.len() as f64,
+                y_min,
+                y_max,
+                out,
+            )?;
         }
-        PanelChartKind::Heatmap { row_labels, col_labels, values, show_values } => {
+        PanelChartKind::Heatmap {
+            row_labels,
+            col_labels,
+            values,
+            show_values,
+        } => {
             if row_labels.is_empty() || col_labels.is_empty() || values.len() != row_labels.len() {
-                return Err(HeyHoError::InvalidFormat("Heatmap requires non-empty matching matrix".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "Heatmap requires non-empty matching matrix".into(),
+                ));
             }
             let mut vmin = f64::INFINITY;
             let mut vmax = f64::NEG_INFINITY;
             for row in values {
                 if row.len() != col_labels.len() {
-                    return Err(HeyHoError::InvalidFormat("Heatmap matrix must be rectangular".into()));
+                    return Err(HeyHoError::InvalidFormat(
+                        "Heatmap matrix must be rectangular".into(),
+                    ));
                 }
                 for &v in row {
                     if !v.is_finite() {
-                        return Err(HeyHoError::InvalidFormat("Heatmap contains non-finite value".into()));
+                        return Err(HeyHoError::InvalidFormat(
+                            "Heatmap contains non-finite value".into(),
+                        ));
                     }
                     vmin = vmin.min(v);
                     vmax = vmax.max(v);
@@ -1073,7 +1226,11 @@ fn render_single_panel(
                         r##"<rect x="{rx:.1}" y="{ry:.1}" width="{cw:.1}" height="{ch:.1}" fill="{fill}" stroke="#ffffff" stroke-width="0.8"/>"##
                     ));
                     if *show_values {
-                        let txt_col = if !(0.22..=0.78).contains(&norm) { "#ffffff" } else { "#0f172a" };
+                        let txt_col = if !(0.22..=0.78).contains(&norm) {
+                            "#ffffff"
+                        } else {
+                            "#0f172a"
+                        };
                         out.push_str(&format!(
                             r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="8.5" fill="{txt_col}">{v:.2}</text>"##,
                             rx + cw * 0.5,
@@ -1123,7 +1280,9 @@ fn render_single_panel(
         }
         PanelChartKind::Histogram { values, bins } => {
             if values.is_empty() || *bins == 0 {
-                return Err(HeyHoError::InvalidFormat("Histogram requires values and bins >= 1".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "Histogram requires values and bins >= 1".into(),
+                ));
             }
             let mut tvals = Vec::with_capacity(values.len());
             for &v in values {
@@ -1159,7 +1318,9 @@ fn render_single_panel(
         }
         PanelChartKind::ForestPlot { rows, null_value } => {
             if rows.is_empty() {
-                return Err(HeyHoError::InvalidFormat("ForestPlot requires >= 1 row".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "ForestPlot requires >= 1 row".into(),
+                ));
             }
             let mut lo = transform_coord(*null_value, panel.log_x, "null_value")?;
             let mut hi = lo;
@@ -1171,7 +1332,20 @@ fn render_single_panel(
                 }
             }
             let (x_min, x_max) = nice_range(lo, hi, 0.12);
-            render_axes_frame(px, py, pw, ph, x_min, x_max, 0.0, rows.len() as f64, panel, true, false, out);
+            render_axes_frame(
+                px,
+                py,
+                pw,
+                ph,
+                x_min,
+                x_max,
+                0.0,
+                rows.len() as f64,
+                panel,
+                true,
+                false,
+                out,
+            );
             let map_x = |v: f64| px + ((v - x_min) / (x_max - x_min).max(1e-12)) * pw;
             let null_x = map_x(transform_coord(*null_value, panel.log_x, "null_value")?);
             out.push_str(&format!(
@@ -1184,7 +1358,11 @@ fn render_single_panel(
                 let x_lo = map_x(transform_coord(r.ci_low, panel.log_x, "ci_low")?);
                 let x_est = map_x(transform_coord(r.estimate, panel.log_x, "estimate")?);
                 let x_hi = map_x(transform_coord(r.ci_high, panel.log_x, "ci_high")?);
-                let col = if r.is_summary { OKABE_ITO_PALETTE[3] } else { OKABE_ITO_PALETTE[0] };
+                let col = if r.is_summary {
+                    OKABE_ITO_PALETTE[3]
+                } else {
+                    OKABE_ITO_PALETTE[0]
+                };
                 out.push_str(&format!(
                     r##"<text x="{:.1}" y="{:.1}" text-anchor="end" font-size="9.2" font-weight="{}" fill="#1e293b">{}</text>"##,
                     px - 6.0,
@@ -1195,7 +1373,8 @@ fn render_single_panel(
                 if r.is_summary {
                     let pts = format!(
                         "{x_lo:.1},{cy:.1} {x_est:.1},{:.1} {x_hi:.1},{cy:.1} {x_est:.1},{:.1}",
-                        cy - 5.5, cy + 5.5
+                        cy - 5.5,
+                        cy + 5.5
                     );
                     out.push_str(&format!(r##"<polygon points="{pts}" fill="{col}"/>"##));
                 } else {
@@ -1204,16 +1383,34 @@ fn render_single_panel(
                     ));
                     out.push_str(&format!(
                         r##"<rect x="{:.1}" y="{:.1}" width="7" height="7" fill="{col}"/>"##,
-                        x_est - 3.5, cy - 3.5
+                        x_est - 3.5,
+                        cy - 3.5
                     ));
                 }
                 out.push('\n');
             }
-            render_overlays(panel, px, py, pw, ph, x_min, x_max, 0.0, rows.len() as f64, out)?;
+            render_overlays(
+                panel,
+                px,
+                py,
+                pw,
+                ph,
+                x_min,
+                x_max,
+                0.0,
+                rows.len() as f64,
+                out,
+            )?;
         }
-        PanelChartKind::RocPrCurve { series, is_pr, auc_values } => {
+        PanelChartKind::RocPrCurve {
+            series,
+            is_pr,
+            auc_values,
+        } => {
             if series.is_empty() {
-                return Err(HeyHoError::InvalidFormat("RocPrCurve requires >= 1 series".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "RocPrCurve requires >= 1 series".into(),
+                ));
             }
             render_axes_frame(px, py, pw, ph, 0.0, 1.0, 0.0, 1.0, panel, true, true, out);
             let map_x = |v: f64| px + v.clamp(0.0, 1.0) * pw;
@@ -1227,7 +1424,9 @@ fn render_single_panel(
             let mut legend_items = Vec::new();
             for (s_idx, s) in series.iter().enumerate() {
                 if s.x.len() != s.y.len() || s.x.is_empty() {
-                    return Err(HeyHoError::InvalidFormat("RocPrCurve mismatched/empty series".into()));
+                    return Err(HeyHoError::InvalidFormat(
+                        "RocPrCurve mismatched/empty series".into(),
+                    ));
                 }
                 let col = series_color(s, s_idx);
                 let label = if let Some(&auc) = auc_values.get(s_idx) {
@@ -1239,7 +1438,9 @@ fn render_single_panel(
                 let mut d_parts = Vec::with_capacity(s.x.len());
                 for i in 0..s.x.len() {
                     if !s.x[i].is_finite() || !s.y[i].is_finite() {
-                        return Err(HeyHoError::InvalidFormat("RocPrCurve non-finite point".into()));
+                        return Err(HeyHoError::InvalidFormat(
+                            "RocPrCurve non-finite point".into(),
+                        ));
                     }
                     let cmd = if i == 0 { "M" } else { "L" };
                     d_parts.push(format!("{cmd}{:.1},{:.1}", map_x(s.x[i]), map_y(s.y[i])));
@@ -1257,7 +1458,9 @@ fn render_single_panel(
         }
         PanelChartKind::Waterfall { bars } => {
             if bars.is_empty() {
-                return Err(HeyHoError::InvalidFormat("Waterfall requires >= 1 bar".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "Waterfall requires >= 1 bar".into(),
+                ));
             }
             let mut running = 0.0_f64;
             let mut spans = Vec::with_capacity(bars.len());
@@ -1265,7 +1468,9 @@ fn render_single_panel(
             let mut hi = 0.0_f64;
             for b in bars {
                 if !b.delta.is_finite() {
-                    return Err(HeyHoError::InvalidFormat("Waterfall non-finite delta".into()));
+                    return Err(HeyHoError::InvalidFormat(
+                        "Waterfall non-finite delta".into(),
+                    ));
                 }
                 let (start, end) = if b.is_total {
                     (0.0, running)
@@ -1279,7 +1484,20 @@ fn render_single_panel(
                 spans.push((start, end));
             }
             let (y_min, y_max) = nice_range(lo, hi, 0.12);
-            render_axes_frame(px, py, pw, ph, 0.0, bars.len() as f64, y_min, y_max, panel, false, true, out);
+            render_axes_frame(
+                px,
+                py,
+                pw,
+                ph,
+                0.0,
+                bars.len() as f64,
+                y_min,
+                y_max,
+                panel,
+                false,
+                true,
+                out,
+            );
             let map_y = |v: f64| py + ph - ((v - y_min) / (y_max - y_min).max(1e-12)) * ph;
             let slot = pw / bars.len() as f64;
             let bw = (slot * 0.58).max(8.0);
@@ -1316,7 +1534,18 @@ fn render_single_panel(
                 ));
                 out.push('\n');
             }
-            render_overlays(panel, px, py, pw, ph, 0.0, bars.len() as f64, y_min, y_max, out)?;
+            render_overlays(
+                panel,
+                px,
+                py,
+                pw,
+                ph,
+                0.0,
+                bars.len() as f64,
+                y_min,
+                y_max,
+                out,
+            )?;
         }
     }
 
@@ -1466,7 +1695,11 @@ pub struct SmartDiagram {
 impl SmartDiagram {
     /// Renders this **FlowSketch** diagram to a self-contained publication vector SVG.
     pub fn render_svg(&self) -> Result<String> {
-        if !self.width.is_finite() || !self.height.is_finite() || self.width < 200.0 || self.height < 140.0 {
+        if !self.width.is_finite()
+            || !self.height.is_finite()
+            || self.width < 200.0
+            || self.height < 140.0
+        {
             return Err(HeyHoError::InvalidFormat(
                 "SmartDiagram width/height must be finite and >= 200x140".into(),
             ));
@@ -1499,16 +1732,36 @@ impl SmartDiagram {
         let body_w = (w - 32.0).max(160.0);
 
         match &self.kind {
-            DiagramKind::Flowchart { direction, nodes, edges } => {
-                render_flowchart_svg(*direction, nodes, edges, 16.0, top_y, body_w, body_h, &mut svg)?;
+            DiagramKind::Flowchart {
+                direction,
+                nodes,
+                edges,
+            } => {
+                render_flowchart_svg(
+                    *direction, nodes, edges, 16.0, top_y, body_w, body_h, &mut svg,
+                )?;
             }
             DiagramKind::Dag { nodes, edges } => {
                 render_dag_svg(nodes, edges, 16.0, top_y, body_w, body_h, &mut svg)?;
             }
-            DiagramKind::Sequence { participants, messages } => {
-                render_sequence_svg(participants, messages, 16.0, top_y, body_w, body_h, &mut svg)?;
+            DiagramKind::Sequence {
+                participants,
+                messages,
+            } => {
+                render_sequence_svg(
+                    participants,
+                    messages,
+                    16.0,
+                    top_y,
+                    body_w,
+                    body_h,
+                    &mut svg,
+                )?;
             }
-            DiagramKind::EntityRelationship { entities, relations } => {
+            DiagramKind::EntityRelationship {
+                entities,
+                relations,
+            } => {
                 render_er_svg(entities, relations, 16.0, top_y, body_w, body_h, &mut svg)?;
             }
             DiagramKind::Gantt { tasks, time_unit } => {
@@ -1546,8 +1799,8 @@ fn assign_topological_layers(node_ids: &[String], edges: &[(String, String)]) ->
     }
     let mut rank = vec![0usize; n];
     let mut q = VecDeque::new();
-    for i in 0..n {
-        if indeg[i] == 0 {
+    for (i, &deg) in indeg.iter().enumerate().take(n) {
+        if deg == 0 {
             q.push_back(i);
         }
     }
@@ -1591,10 +1844,15 @@ fn render_flowchart_svg(
     out: &mut String,
 ) -> Result<()> {
     if nodes.is_empty() {
-        return Err(HeyHoError::InvalidFormat("Flowchart requires >= 1 node".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "Flowchart requires >= 1 node".into(),
+        ));
     }
     let ids: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();
-    let pairs: Vec<(String, String)> = edges.iter().map(|e| (e.from.clone(), e.to.clone())).collect();
+    let pairs: Vec<(String, String)> = edges
+        .iter()
+        .map(|e| (e.from.clone(), e.to.clone()))
+        .collect();
     let layers = assign_topological_layers(&ids, &pairs);
     let n_layers = layers.len().max(1);
 
@@ -1664,7 +1922,10 @@ fn render_flowchart_svg(
             FlowNodeShape::Decision => {
                 let pts = format!(
                     "{cx:.1},{:.1} {:.1},{cy:.1} {cx:.1},{:.1} {:.1},{cy:.1}",
-                    cy - nh * 0.6, cx + nw * 0.55, cy + nh * 0.6, cx - nw * 0.55
+                    cy - nh * 0.6,
+                    cx + nw * 0.55,
+                    cy + nh * 0.6,
+                    cx - nw * 0.55
                 );
                 out.push_str(&format!(
                     r##"<polygon points="{pts}" fill="#fffbeb" stroke="#E69F00" stroke-width="1.6"/>"##
@@ -1674,10 +1935,14 @@ fn render_flowchart_svg(
                 let skew = 12.0;
                 let pts = format!(
                     "{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
-                    cx - nw * 0.5 + skew, cy - nh * 0.5,
-                    cx + nw * 0.5, cy - nh * 0.5,
-                    cx + nw * 0.5 - skew, cy + nh * 0.5,
-                    cx - nw * 0.5, cy + nh * 0.5
+                    cx - nw * 0.5 + skew,
+                    cy - nh * 0.5,
+                    cx + nw * 0.5,
+                    cy - nh * 0.5,
+                    cx + nw * 0.5 - skew,
+                    cy + nh * 0.5,
+                    cx - nw * 0.5,
+                    cy + nh * 0.5
                 );
                 out.push_str(&format!(
                     r##"<polygon points="{pts}" fill="#f5f3ff" stroke="#CC79A7" stroke-width="1.6"/>"##
@@ -1721,7 +1986,10 @@ fn render_dag_svg(
         return Err(HeyHoError::InvalidFormat("DAG requires >= 1 node".into()));
     }
     let ids: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();
-    let pairs: Vec<(String, String)> = edges.iter().map(|e| (e.from.clone(), e.to.clone())).collect();
+    let pairs: Vec<(String, String)> = edges
+        .iter()
+        .map(|e| (e.from.clone(), e.to.clone()))
+        .collect();
     let layers = assign_topological_layers(&ids, &pairs);
     let n_layers = layers.len().max(1);
 
@@ -1781,7 +2049,8 @@ fn render_dag_svg(
         ));
         out.push_str(&format!(
             r##"<rect x="{:.1}" y="{:.1}" width="6" height="{nh:.1}" rx="3" fill="{accent}"/>"##,
-            cx - nw * 0.5, cy - nh * 0.5
+            cx - nw * 0.5,
+            cy - nh * 0.5
         ));
         out.push_str(&format!(
             r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="10.2" font-weight="600" fill="#0f172a">{}</text>"##,
@@ -1812,7 +2081,9 @@ fn render_sequence_svg(
     out: &mut String,
 ) -> Result<()> {
     if participants.len() < 2 {
-        return Err(HeyHoError::InvalidFormat("Sequence diagram requires >= 2 participants".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "Sequence diagram requires >= 2 participants".into(),
+        ));
     }
     let n = participants.len();
     let step_x = bw / n as f64;
@@ -1846,7 +2117,11 @@ fn render_sequence_svg(
     for (idx, msg) in messages.iter().enumerate() {
         if let (Some(&x1), Some(&x2)) = (xs.get(msg.from.as_str()), xs.get(msg.to.as_str())) {
             let y = oy + box_h + 20.0 + idx as f64 * msg_step;
-            let dash = if msg.dashed { r##" stroke-dasharray="5,3""## } else { "" };
+            let dash = if msg.dashed {
+                r##" stroke-dasharray="5,3""##
+            } else {
+                ""
+            };
             out.push_str(&format!(
                 r##"<line x1="{x1:.1}" y1="{y:.1}" x2="{x2:.1}" y2="{y:.1}" stroke="#1e293b" stroke-width="1.5"{dash} marker-end="url(#fs-arrow)"/>"##
             ));
@@ -1872,10 +2147,12 @@ fn render_er_svg(
     out: &mut String,
 ) -> Result<()> {
     if entities.is_empty() {
-        return Err(HeyHoError::InvalidFormat("EntityRelationship requires >= 1 entity".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "EntityRelationship requires >= 1 entity".into(),
+        ));
     }
     let cols = (entities.len() as f64).sqrt().ceil() as usize;
-    let rows = (entities.len() + cols - 1) / cols;
+    let rows = entities.len().div_ceil(cols);
     let cell_w = bw / cols as f64;
     let cell_h = bh / rows as f64;
     let mut centers: HashMap<&str, (f64, f64, f64, f64)> = HashMap::new();
@@ -1949,13 +2226,17 @@ fn render_gantt_svg(
     out: &mut String,
 ) -> Result<()> {
     if tasks.is_empty() {
-        return Err(HeyHoError::InvalidFormat("Gantt diagram requires >= 1 task".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "Gantt diagram requires >= 1 task".into(),
+        ));
     }
     let mut t_min = f64::INFINITY;
     let mut t_max = f64::NEG_INFINITY;
     for t in tasks {
         if !t.start.is_finite() || !t.end.is_finite() || t.end < t.start {
-            return Err(HeyHoError::InvalidFormat("Gantt task has invalid start/end".into()));
+            return Err(HeyHoError::InvalidFormat(
+                "Gantt task has invalid start/end".into(),
+            ));
         }
         t_min = t_min.min(t.start);
         t_max = t_max.max(t.end);
@@ -1993,7 +2274,10 @@ fn render_gantt_svg(
 
     for (i, t) in tasks.iter().enumerate() {
         let cy = oy + (i as f64 + 0.5) * row_h;
-        let col = sec_colors.get(t.section.as_str()).copied().unwrap_or(OKABE_ITO_PALETTE[0]);
+        let col = sec_colors
+            .get(t.section.as_str())
+            .copied()
+            .unwrap_or(OKABE_ITO_PALETTE[0]);
         out.push_str(&format!(
             r##"<text x="{:.1}" y="{:.1}" text-anchor="end" font-size="9.5" fill="#1e293b">{}</text>"##,
             chart_x - 8.0,
@@ -2003,7 +2287,13 @@ fn render_gantt_svg(
         let x1 = chart_x + ((t.start - t_min) / t_span) * chart_w;
         let x2 = chart_x + ((t.end - t_min) / t_span) * chart_w;
         if t.milestone {
-            let pts = format!("{x1:.1},{:.1} {:.1},{cy:.1} {x1:.1},{:.1} {:.1},{cy:.1}", cy - 6.0, x1 + 6.0, cy + 6.0, x1 - 6.0);
+            let pts = format!(
+                "{x1:.1},{:.1} {:.1},{cy:.1} {x1:.1},{:.1} {:.1},{cy:.1}",
+                cy - 6.0,
+                x1 + 6.0,
+                cy + 6.0,
+                x1 - 6.0
+            );
             out.push_str(&format!(r##"<polygon points="{pts}" fill="{col}"/>"##));
         } else {
             let bar_h = (row_h * 0.56).clamp(10.0, 22.0);
@@ -2026,18 +2316,11 @@ fn render_gantt_svg(
     Ok(())
 }
 
-fn render_mindmap_svg(
-    root: &MindMapNode,
-    ox: f64,
-    oy: f64,
-    bw: f64,
-    bh: f64,
-    out: &mut String,
-) {
+fn render_mindmap_svg(root: &MindMapNode, ox: f64, oy: f64, bw: f64, bh: f64, out: &mut String) {
     let cx = ox + bw * 0.5;
     let cy = oy + bh * 0.5;
     let total = root.children.len();
-    let mid = (total + 1) / 2;
+    let mid = total.div_ceil(2);
     let right_branches = &root.children[..mid];
     let left_branches = &root.children[mid..];
 
@@ -2112,7 +2395,9 @@ fn render_timeline_svg(
     out: &mut String,
 ) -> Result<()> {
     if events.is_empty() {
-        return Err(HeyHoError::InvalidFormat("Timeline requires >= 1 event".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "Timeline requires >= 1 event".into(),
+        ));
     }
     let spine_y = oy + bh * 0.5;
     out.push_str(&format!(
@@ -2135,9 +2420,16 @@ fn render_timeline_svg(
 
     for (i, ev) in events.iter().enumerate() {
         let cx = ox + 30.0 + (i as f64 + 0.5) * step;
-        let col = cat_colors.get(ev.category.as_str()).copied().unwrap_or(OKABE_ITO_PALETTE[0]);
+        let col = cat_colors
+            .get(ev.category.as_str())
+            .copied()
+            .unwrap_or(OKABE_ITO_PALETTE[0]);
         let above = i % 2 == 0;
-        let stem_end = if above { spine_y - 24.0 } else { spine_y + 24.0 };
+        let stem_end = if above {
+            spine_y - 24.0
+        } else {
+            spine_y + 24.0
+        };
         let card_y = if above { stem_end - card_h } else { stem_end };
 
         out.push_str(&format!(
@@ -2271,8 +2563,12 @@ impl ReactiveDashboard {
 
         let mut html = String::with_capacity(16384);
         html.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n");
-        html.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>\n");
-        html.push_str("<meta name=\"generator\" content=\"Hey-Ho MetricBoard (Offline Zero-CDN)\"/>\n");
+        html.push_str(
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>\n",
+        );
+        html.push_str(
+            "<meta name=\"generator\" content=\"Hey-Ho MetricBoard (Offline Zero-CDN)\"/>\n",
+        );
         html.push_str(&format!("<title>{}</title>\n", xml_escape(&self.title)));
         html.push_str("<style>\n");
         html.push_str(
@@ -2328,7 +2624,9 @@ impl ReactiveDashboard {
 
         // KPI Cards.
         if !self.kpis.is_empty() {
-            html.push_str("<section class=\"kpi-grid\" aria-label=\"Key Performance Indicators\">\n");
+            html.push_str(
+                "<section class=\"kpi-grid\" aria-label=\"Key Performance Indicators\">\n",
+            );
             for kpi in &self.kpis {
                 let (cls, arrow) = match kpi.trend {
                     KpiTrend::Up => ("up", "▲"),
@@ -2534,12 +2832,20 @@ mod tests {
                 groups: vec![
                     BoxPlotGroup {
                         label: "G1".into(),
-                        min: 1.0, q1: 2.0, median: 3.0, q3: 4.5, max: 6.0,
+                        min: 1.0,
+                        q1: 2.0,
+                        median: 3.0,
+                        q3: 4.5,
+                        max: 6.0,
                         outliers: vec![7.5],
                     },
                     BoxPlotGroup {
                         label: "G2".into(),
-                        min: 2.0, q1: 3.5, median: 4.5, q3: 5.5, max: 7.0,
+                        min: 2.0,
+                        q1: 3.5,
+                        median: 4.5,
+                        q3: 5.5,
+                        max: 7.0,
                         outliers: vec![],
                     },
                 ],
@@ -2550,8 +2856,14 @@ mod tests {
             "Violin Density",
             PanelChartKind::Violin {
                 groups: vec![
-                    ViolinGroup { label: "Ctrl".into(), samples: vec![1.0, 1.4, 1.8, 2.0, 2.1, 2.6, 3.0] },
-                    ViolinGroup { label: "Case".into(), samples: vec![2.5, 3.0, 3.2, 3.5, 3.8, 4.1, 4.9] },
+                    ViolinGroup {
+                        label: "Ctrl".into(),
+                        samples: vec![1.0, 1.4, 1.8, 2.0, 2.1, 2.6, 3.0],
+                    },
+                    ViolinGroup {
+                        label: "Case".into(),
+                        samples: vec![2.5, 3.0, 3.2, 3.5, 3.8, 4.1, 4.9],
+                    },
                 ],
             },
         );
@@ -2578,9 +2890,27 @@ mod tests {
             "Forest Odds Ratios",
             PanelChartKind::ForestPlot {
                 rows: vec![
-                    ForestEntry { label: "Site 1".into(), estimate: 1.4, ci_low: 1.1, ci_high: 1.8, is_summary: false },
-                    ForestEntry { label: "Site 2".into(), estimate: 1.6, ci_low: 1.2, ci_high: 2.1, is_summary: false },
-                    ForestEntry { label: "Pooled".into(), estimate: 1.5, ci_low: 1.25, ci_high: 1.78, is_summary: true },
+                    ForestEntry {
+                        label: "Site 1".into(),
+                        estimate: 1.4,
+                        ci_low: 1.1,
+                        ci_high: 1.8,
+                        is_summary: false,
+                    },
+                    ForestEntry {
+                        label: "Site 2".into(),
+                        estimate: 1.6,
+                        ci_low: 1.2,
+                        ci_high: 2.1,
+                        is_summary: false,
+                    },
+                    ForestEntry {
+                        label: "Pooled".into(),
+                        estimate: 1.5,
+                        ci_low: 1.25,
+                        ci_high: 1.78,
+                        is_summary: true,
+                    },
                 ],
                 null_value: 1.0,
             },
@@ -2589,7 +2919,11 @@ mod tests {
         let p_roc = PlotPanel::new(
             "ROC Curves",
             PanelChartKind::RocPrCurve {
-                series: vec![PlotSeries::new("Ensemble", vec![0.0, 0.1, 0.3, 1.0], vec![0.0, 0.82, 0.94, 1.0])],
+                series: vec![PlotSeries::new(
+                    "Ensemble",
+                    vec![0.0, 0.1, 0.3, 1.0],
+                    vec![0.0, 0.82, 0.94, 1.0],
+                )],
                 is_pr: false,
                 auc_values: vec![0.935],
             },
@@ -2599,11 +2933,31 @@ mod tests {
             "Attribution Waterfall",
             PanelChartKind::Waterfall {
                 bars: vec![
-                    WaterfallBar { label: "Base".into(), delta: 0.60, is_total: false },
-                    WaterfallBar { label: "+QC".into(), delta: 0.18, is_total: false },
-                    WaterfallBar { label: "+ML".into(), delta: 0.14, is_total: false },
-                    WaterfallBar { label: "Penalty".into(), delta: -0.04, is_total: false },
-                    WaterfallBar { label: "Final".into(), delta: 0.0, is_total: true },
+                    WaterfallBar {
+                        label: "Base".into(),
+                        delta: 0.60,
+                        is_total: false,
+                    },
+                    WaterfallBar {
+                        label: "+QC".into(),
+                        delta: 0.18,
+                        is_total: false,
+                    },
+                    WaterfallBar {
+                        label: "+ML".into(),
+                        delta: 0.14,
+                        is_total: false,
+                    },
+                    WaterfallBar {
+                        label: "Penalty".into(),
+                        delta: -0.04,
+                        is_total: false,
+                    },
+                    WaterfallBar {
+                        label: "Final".into(),
+                        delta: 0.0,
+                        is_total: true,
+                    },
                 ],
             },
         );
@@ -2634,7 +2988,9 @@ mod tests {
         assert!(svg.contains("(K)"));
         assert!(svg.contains("10^1"));
         assert!(svg.contains("r = 0.99"));
-        assert!(fig.latex_caption().contains(r"\caption[Multi-panel benchmark summary]"));
+        assert!(fig
+            .latex_caption()
+            .contains(r"\caption[Multi-panel benchmark summary]"));
     }
 
     #[test]
@@ -2647,17 +3003,53 @@ mod tests {
                 kind: DiagramKind::Flowchart {
                     direction: FlowDirection::LeftRight,
                     nodes: vec![
-                        FlowNode { id: "start".into(), label: "Start".into(), shape: FlowNodeShape::Terminator },
-                        FlowNode { id: "qc".into(), label: "QC Pass?".into(), shape: FlowNodeShape::Decision },
-                        FlowNode { id: "db".into(), label: "Store".into(), shape: FlowNodeShape::Database },
-                        FlowNode { id: "io".into(), label: "Export".into(), shape: FlowNodeShape::Data },
-                        FlowNode { id: "run".into(), label: "Score".into(), shape: FlowNodeShape::Process },
+                        FlowNode {
+                            id: "start".into(),
+                            label: "Start".into(),
+                            shape: FlowNodeShape::Terminator,
+                        },
+                        FlowNode {
+                            id: "qc".into(),
+                            label: "QC Pass?".into(),
+                            shape: FlowNodeShape::Decision,
+                        },
+                        FlowNode {
+                            id: "db".into(),
+                            label: "Store".into(),
+                            shape: FlowNodeShape::Database,
+                        },
+                        FlowNode {
+                            id: "io".into(),
+                            label: "Export".into(),
+                            shape: FlowNodeShape::Data,
+                        },
+                        FlowNode {
+                            id: "run".into(),
+                            label: "Score".into(),
+                            shape: FlowNodeShape::Process,
+                        },
                     ],
                     edges: vec![
-                        FlowEdge { from: "start".into(), to: "qc".into(), label: None },
-                        FlowEdge { from: "qc".into(), to: "run".into(), label: Some("Yes".into()) },
-                        FlowEdge { from: "run".into(), to: "db".into(), label: None },
-                        FlowEdge { from: "db".into(), to: "io".into(), label: None },
+                        FlowEdge {
+                            from: "start".into(),
+                            to: "qc".into(),
+                            label: None,
+                        },
+                        FlowEdge {
+                            from: "qc".into(),
+                            to: "run".into(),
+                            label: Some("Yes".into()),
+                        },
+                        FlowEdge {
+                            from: "run".into(),
+                            to: "db".into(),
+                            label: None,
+                        },
+                        FlowEdge {
+                            from: "db".into(),
+                            to: "io".into(),
+                            label: None,
+                        },
                     ],
                 },
             },
@@ -2667,16 +3059,48 @@ mod tests {
                 height: 300.0,
                 kind: DiagramKind::Dag {
                     nodes: vec![
-                        DagNode { id: "n1".into(), label: "Ingest".into(), stage: Some("Stage 1".into()) },
-                        DagNode { id: "n2".into(), label: "Caller A".into(), stage: Some("Stage 2".into()) },
-                        DagNode { id: "n3".into(), label: "Caller B".into(), stage: Some("Stage 2".into()) },
-                        DagNode { id: "n4".into(), label: "Merge".into(), stage: Some("Stage 3".into()) },
+                        DagNode {
+                            id: "n1".into(),
+                            label: "Ingest".into(),
+                            stage: Some("Stage 1".into()),
+                        },
+                        DagNode {
+                            id: "n2".into(),
+                            label: "Caller A".into(),
+                            stage: Some("Stage 2".into()),
+                        },
+                        DagNode {
+                            id: "n3".into(),
+                            label: "Caller B".into(),
+                            stage: Some("Stage 2".into()),
+                        },
+                        DagNode {
+                            id: "n4".into(),
+                            label: "Merge".into(),
+                            stage: Some("Stage 3".into()),
+                        },
                     ],
                     edges: vec![
-                        DagEdge { from: "n1".into(), to: "n2".into(), label: None },
-                        DagEdge { from: "n1".into(), to: "n3".into(), label: None },
-                        DagEdge { from: "n2".into(), to: "n4".into(), label: Some("VCF".into()) },
-                        DagEdge { from: "n3".into(), to: "n4".into(), label: Some("VCF".into()) },
+                        DagEdge {
+                            from: "n1".into(),
+                            to: "n2".into(),
+                            label: None,
+                        },
+                        DagEdge {
+                            from: "n1".into(),
+                            to: "n3".into(),
+                            label: None,
+                        },
+                        DagEdge {
+                            from: "n2".into(),
+                            to: "n4".into(),
+                            label: Some("VCF".into()),
+                        },
+                        DagEdge {
+                            from: "n3".into(),
+                            to: "n4".into(),
+                            label: Some("VCF".into()),
+                        },
                     ],
                 },
             },
@@ -2687,9 +3111,24 @@ mod tests {
                 kind: DiagramKind::Sequence {
                     participants: vec!["Client".into(), "DataLoom".into(), "StatLens".into()],
                     messages: vec![
-                        SeqMessage { from: "Client".into(), to: "DataLoom".into(), label: "Run ETL".into(), dashed: false },
-                        SeqMessage { from: "DataLoom".into(), to: "StatLens".into(), label: "Cleaned Table".into(), dashed: false },
-                        SeqMessage { from: "StatLens".into(), to: "Client".into(), label: "Report".into(), dashed: true },
+                        SeqMessage {
+                            from: "Client".into(),
+                            to: "DataLoom".into(),
+                            label: "Run ETL".into(),
+                            dashed: false,
+                        },
+                        SeqMessage {
+                            from: "DataLoom".into(),
+                            to: "StatLens".into(),
+                            label: "Cleaned Table".into(),
+                            dashed: false,
+                        },
+                        SeqMessage {
+                            from: "StatLens".into(),
+                            to: "Client".into(),
+                            label: "Report".into(),
+                            dashed: true,
+                        },
                     ],
                 },
             },
@@ -2699,8 +3138,18 @@ mod tests {
                 height: 300.0,
                 kind: DiagramKind::EntityRelationship {
                     entities: vec![
-                        ErEntity { name: "Cohort".into(), attributes: vec!["PK cohort_id".into(), "name".into()] },
-                        ErEntity { name: "Run".into(), attributes: vec!["PK run_id".into(), "FK cohort_id".into(), "f1_score".into()] },
+                        ErEntity {
+                            name: "Cohort".into(),
+                            attributes: vec!["PK cohort_id".into(), "name".into()],
+                        },
+                        ErEntity {
+                            name: "Run".into(),
+                            attributes: vec![
+                                "PK run_id".into(),
+                                "FK cohort_id".into(),
+                                "f1_score".into(),
+                            ],
+                        },
                     ],
                     relations: vec![ErRelation {
                         from: "Cohort".into(),
@@ -2717,9 +3166,33 @@ mod tests {
                 kind: DiagramKind::Gantt {
                     time_unit: "wk".into(),
                     tasks: vec![
-                        GanttBar { id: "t1".into(), section: "Dev".into(), label: "Engine".into(), start: 0.0, end: 4.0, progress: 1.0, milestone: false },
-                        GanttBar { id: "t2".into(), section: "QA".into(), label: "Bench".into(), start: 4.0, end: 8.0, progress: 0.5, milestone: false },
-                        GanttBar { id: "m1".into(), section: "QA".into(), label: "Release".into(), start: 8.0, end: 8.0, progress: 1.0, milestone: true },
+                        GanttBar {
+                            id: "t1".into(),
+                            section: "Dev".into(),
+                            label: "Engine".into(),
+                            start: 0.0,
+                            end: 4.0,
+                            progress: 1.0,
+                            milestone: false,
+                        },
+                        GanttBar {
+                            id: "t2".into(),
+                            section: "QA".into(),
+                            label: "Bench".into(),
+                            start: 4.0,
+                            end: 8.0,
+                            progress: 0.5,
+                            milestone: false,
+                        },
+                        GanttBar {
+                            id: "m1".into(),
+                            section: "QA".into(),
+                            label: "Release".into(),
+                            start: 8.0,
+                            end: 8.0,
+                            progress: 1.0,
+                            milestone: true,
+                        },
                     ],
                 },
             },
@@ -2734,17 +3207,29 @@ mod tests {
                             MindMapNode {
                                 label: "StatLens".into(),
                                 children: vec![
-                                    MindMapNode { label: "Hypothesis".into(), children: vec![] },
-                                    MindMapNode { label: "Simplex LP".into(), children: vec![] },
+                                    MindMapNode {
+                                        label: "Hypothesis".into(),
+                                        children: vec![],
+                                    },
+                                    MindMapNode {
+                                        label: "Simplex LP".into(),
+                                        children: vec![],
+                                    },
                                 ],
                             },
                             MindMapNode {
                                 label: "DataLoom".into(),
-                                children: vec![MindMapNode { label: "10-Step ETL".into(), children: vec![] }],
+                                children: vec![MindMapNode {
+                                    label: "10-Step ETL".into(),
+                                    children: vec![],
+                                }],
                             },
                             MindMapNode {
                                 label: "VectorPlot".into(),
-                                children: vec![MindMapNode { label: "Multi-Panel".into(), children: vec![] }],
+                                children: vec![MindMapNode {
+                                    label: "Multi-Panel".into(),
+                                    children: vec![],
+                                }],
                             },
                         ],
                     },
@@ -2756,9 +3241,24 @@ mod tests {
                 height: 280.0,
                 kind: DiagramKind::Timeline {
                     events: vec![
-                        TimelineEvent { date: "Q1".into(), title: "Core".into(), detail: "WAL + Vault".into(), category: "Core".into() },
-                        TimelineEvent { date: "Q2".into(), title: "Engines".into(), detail: "StatLens + DataLoom".into(), category: "Data".into() },
-                        TimelineEvent { date: "Q3".into(), title: "Visuals".into(), detail: "VectorPlot + FlowSketch".into(), category: "Viz".into() },
+                        TimelineEvent {
+                            date: "Q1".into(),
+                            title: "Core".into(),
+                            detail: "WAL + Vault".into(),
+                            category: "Core".into(),
+                        },
+                        TimelineEvent {
+                            date: "Q2".into(),
+                            title: "Engines".into(),
+                            detail: "StatLens + DataLoom".into(),
+                            category: "Data".into(),
+                        },
+                        TimelineEvent {
+                            date: "Q3".into(),
+                            title: "Visuals".into(),
+                            detail: "VectorPlot + FlowSketch".into(),
+                            category: "Viz".into(),
+                        },
                     ],
                 },
             },

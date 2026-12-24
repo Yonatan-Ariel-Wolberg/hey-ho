@@ -46,9 +46,9 @@ impl CsvTable {
     pub fn parse(input: &str, delimiter: char) -> Self {
         let clean = input.strip_prefix('\u{feff}').unwrap_or(input);
         let records = parse_delimited_records(clean, delimiter);
-        let mut iter = records.into_iter().filter(|r| {
-            !(r.is_empty() || (r.len() == 1 && r[0].trim().is_empty()))
-        });
+        let mut iter = records
+            .into_iter()
+            .filter(|r| !(r.is_empty() || (r.len() == 1 && r[0].trim().is_empty())));
         let Some(headers) = iter.next() else {
             return Self::default();
         };
@@ -392,19 +392,14 @@ fn reject_recursive_union_cte(upper_sql: &str) -> Result<()> {
 
     // Walk comma-separated CTE definitions: `<cte_name> [(cols)] AS [NOT MATERIALIZED|MATERIALIZED] (<body...>)`
     let mut defined_ctes: Vec<String> = Vec::new();
-    loop {
-        let Some(cte_name) = read_ident(&mut pos) else {
-            break;
-        };
+    while let Some(cte_name) = read_ident(&mut pos) {
         if matches!(cte_name.as_str(), "SELECT" | "EXPLAIN" | "VALUES") {
             break;
         }
         skip_ws(&mut pos);
         // Optional column list `(col1, col2)`
-        if pos < len && bytes[pos] == b'(' {
-            if skip_balanced_parens(&mut pos).is_none() {
-                break;
-            }
+        if pos < len && bytes[pos] == b'(' && skip_balanced_parens(&mut pos).is_none() {
+            break;
         }
         // Expect `AS`
         let Some(as_tok) = read_ident(&mut pos) else {
@@ -769,8 +764,14 @@ mod tests {
             );
         }
 
-        assert!(validate_readonly_sql("SELECT\n  sample_id,\n  f1\nFROM benchmarks\nWHERE action = 'DELETE'").is_ok());
-        assert!(validate_readonly_sql("-- header comment\nWITH\n  cte AS (SELECT 1)\nSELECT * FROM cte").is_ok());
+        assert!(validate_readonly_sql(
+            "SELECT\n  sample_id,\n  f1\nFROM benchmarks\nWHERE action = 'DELETE'"
+        )
+        .is_ok());
+        assert!(validate_readonly_sql(
+            "-- header comment\nWITH\n  cte AS (SELECT 1)\nSELECT * FROM cte"
+        )
+        .is_ok());
         assert!(validate_readonly_sql("EXPLAIN\nSELECT 1").is_ok());
 
         let uri = encode_sqlite_ro_uri(Path::new("/tmp/café db?mode=rw#frag%20.sqlite"));
@@ -817,10 +818,7 @@ mod tests {
         }
 
         // Real sqlite3 roundtrip (when sqlite3 CLI is installed): safe query passes and dot-command fails closed.
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "heyho_rt2_sqlite_{}",
-            std::process::id()
-        ));
+        let tmp_dir = std::env::temp_dir().join(format!("heyho_rt2_sqlite_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp_dir);
         std::fs::create_dir_all(&tmp_dir).unwrap();
         let db_path = tmp_dir.join("test.sqlite");

@@ -139,7 +139,8 @@ pub fn review_card(
         (state.repetitions.saturating_add(1), interval, state.lapses)
     };
 
-    let due_epoch_secs = now_epoch_secs.saturating_add(u64::from(next_interval).saturating_mul(86_400));
+    let due_epoch_secs =
+        now_epoch_secs.saturating_add(u64::from(next_interval).saturating_mul(86_400));
 
     Ok(CardReviewState {
         card_id: state.card_id.clone(),
@@ -392,7 +393,10 @@ impl FlashcardDeck {
     #[must_use]
     pub fn to_json(&self) -> JsonValue {
         let mut root = BTreeMap::new();
-        root.insert("schema".into(), JsonValue::String("heyho-memodeck-v1".into()));
+        root.insert(
+            "schema".into(),
+            JsonValue::String("heyho-memodeck-v1".into()),
+        );
         root.insert("name".into(), JsonValue::String(self.name.clone()));
         root.insert(
             "cards".into(),
@@ -408,11 +412,17 @@ impl FlashcardDeck {
                         m.insert(
                             "tags".into(),
                             JsonValue::Array(
-                                c.tags.iter().map(|t| JsonValue::String(t.clone())).collect(),
+                                c.tags
+                                    .iter()
+                                    .map(|t| JsonValue::String(t.clone()))
+                                    .collect(),
                             ),
                         );
                         m.insert("source".into(), JsonValue::String(c.source.clone()));
-                        m.insert("line_number".into(), JsonValue::Number(c.line_number as f64));
+                        m.insert(
+                            "line_number".into(),
+                            JsonValue::Number(c.line_number as f64),
+                        );
                         JsonValue::Object(m)
                     })
                     .collect(),
@@ -422,12 +432,24 @@ impl FlashcardDeck {
         for (id, st) in &self.states {
             let mut m = BTreeMap::new();
             m.insert("card_id".into(), JsonValue::String(st.card_id.clone()));
-            m.insert("repetitions".into(), JsonValue::Number(f64::from(st.repetitions)));
-            m.insert("interval_days".into(), JsonValue::Number(f64::from(st.interval_days)));
+            m.insert(
+                "repetitions".into(),
+                JsonValue::Number(f64::from(st.repetitions)),
+            );
+            m.insert(
+                "interval_days".into(),
+                JsonValue::Number(f64::from(st.interval_days)),
+            );
             m.insert("ease_factor".into(), JsonValue::Number(st.ease_factor));
-            m.insert("due_epoch_secs".into(), JsonValue::Number(st.due_epoch_secs as f64));
+            m.insert(
+                "due_epoch_secs".into(),
+                JsonValue::Number(st.due_epoch_secs as f64),
+            );
             if let Some(last) = st.last_reviewed_epoch_secs {
-                m.insert("last_reviewed_epoch_secs".into(), JsonValue::Number(last as f64));
+                m.insert(
+                    "last_reviewed_epoch_secs".into(),
+                    JsonValue::Number(last as f64),
+                );
             }
             m.insert("lapses".into(), JsonValue::Number(f64::from(st.lapses)));
             state_map.insert(id.clone(), JsonValue::Object(m));
@@ -466,8 +488,10 @@ impl FlashcardDeck {
                         })
                         .unwrap_or_default(),
                     source: get_str(c, "source"),
-                    line_number: c.get("line_number").and_then(JsonValue::as_u64).unwrap_or(0)
-                        as usize,
+                    line_number: c
+                        .get("line_number")
+                        .and_then(JsonValue::as_u64)
+                        .unwrap_or(0) as usize,
                 });
             }
         }
@@ -475,14 +499,20 @@ impl FlashcardDeck {
             for (k, st) in obj {
                 let card_id = {
                     let s = get_str(st, "card_id");
-                    if s.is_empty() { k.clone() } else { s }
+                    if s.is_empty() {
+                        k.clone()
+                    } else {
+                        s
+                    }
                 };
                 deck.states.insert(
                     k.clone(),
                     CardReviewState {
                         card_id,
-                        repetitions: st.get("repetitions").and_then(JsonValue::as_u64).unwrap_or(0)
-                            as u32,
+                        repetitions: st
+                            .get("repetitions")
+                            .and_then(JsonValue::as_u64)
+                            .unwrap_or(0) as u32,
                         interval_days: st
                             .get("interval_days")
                             .and_then(JsonValue::as_u64)
@@ -784,7 +814,11 @@ fn strip_and_collect_tags(input: &str) -> (String, Vec<String>) {
     for tok in input.split_whitespace() {
         if let Some(rest) = tok.strip_prefix('#') {
             if !rest.is_empty()
-                && rest.chars().next().map(char::is_alphabetic).unwrap_or(false)
+                && rest
+                    .chars()
+                    .next()
+                    .map(char::is_alphabetic)
+                    .unwrap_or(false)
                 && rest
                     .chars()
                     .all(|c| c.is_alphanumeric() || matches!(c, '/' | '-' | '_'))
@@ -844,7 +878,10 @@ use std::collections::BTreeMap;
         // 2 Q/A + 1 basic :: + 2 bidirectional ::: + 2 cloze (c1, c2) = 7 cards
         assert_eq!(cards.len(), 7);
         assert_eq!(cards[0].kind, CardKind::Basic);
-        assert_eq!(cards[0].front, "What is the minimum ease factor enforced by SM-2?");
+        assert_eq!(
+            cards[0].front,
+            "What is the minimum ease factor enforced by SM-2?"
+        );
         assert_eq!(cards[0].tags, vec!["sm2", "spaced-repetition"]);
 
         assert_eq!(cards[1].back, "$e^{i\\pi} + 1 = 0$");
@@ -988,7 +1025,10 @@ Multi-cloze: {{c1::ACMG}} and {{c1::ClinGen}} define tiering.
         let cards = extract_flashcards(latex, "methods.tex");
         assert_eq!(cards.len(), 2);
         assert_eq!(cards[0].tags, vec!["ml/cv"]);
-        assert_eq!(cards[1].front, "Multi-cloze: [...] and [...] define tiering.");
+        assert_eq!(
+            cards[1].front,
+            "Multi-cloze: [...] and [...] define tiering."
+        );
 
         // Every data line in TSV must have strictly 3 tab-separated columns (2 tabs)
         let tsv = export_tsv(&cards);

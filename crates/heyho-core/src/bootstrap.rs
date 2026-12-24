@@ -168,7 +168,10 @@ impl RuntimeDetectionReport {
             "ai_user_dir".into(),
             JsonValue::String(self.ai_dir.display().to_string()),
         );
-        map.insert("offline_read_only".into(), JsonValue::Bool(self.offline_read_only));
+        map.insert(
+            "offline_read_only".into(),
+            JsonValue::Bool(self.offline_read_only),
+        );
         map.insert("rootless".into(), JsonValue::Bool(self.rootless));
         map.insert("summary".into(), JsonValue::Object(by_name));
         map.insert(
@@ -216,20 +219,35 @@ impl TurboEcoProfile {
     #[must_use]
     pub fn to_json(&self) -> JsonValue {
         let mut m = BTreeMap::new();
-        m.insert("profile_name".into(), JsonValue::String(self.profile_name.clone()));
+        m.insert(
+            "profile_name".into(),
+            JsonValue::String(self.profile_name.clone()),
+        );
         m.insert("model".into(), JsonValue::String(self.model.clone()));
         m.insert(
             "kv_cache_quantization".into(),
             JsonValue::String(self.kv_cache_quantization.clone()),
         );
-        m.insert("flash_attention".into(), JsonValue::Bool(self.flash_attention));
+        m.insert(
+            "flash_attention".into(),
+            JsonValue::Bool(self.flash_attention),
+        );
         m.insert(
             "max_loaded_models".into(),
             JsonValue::Number(f64::from(self.max_loaded_models)),
         );
-        m.insert("keep_alive".into(), JsonValue::String(self.keep_alive.clone()));
-        m.insert("bind_host".into(), JsonValue::String(self.bind_host.clone()));
-        m.insert("bind_port".into(), JsonValue::Number(f64::from(self.bind_port)));
+        m.insert(
+            "keep_alive".into(),
+            JsonValue::String(self.keep_alive.clone()),
+        );
+        m.insert(
+            "bind_host".into(),
+            JsonValue::String(self.bind_host.clone()),
+        );
+        m.insert(
+            "bind_port".into(),
+            JsonValue::Number(f64::from(self.bind_port)),
+        );
         JsonValue::Object(m)
     }
 }
@@ -275,7 +293,10 @@ impl BootstrapPlan {
             "sha256_verification_required".into(),
             JsonValue::Bool(self.sha256_verification_required),
         );
-        m.insert("download_url".into(), JsonValue::String(self.download_url.clone()));
+        m.insert(
+            "download_url".into(),
+            JsonValue::String(self.download_url.clone()),
+        );
         m.insert(
             "checksum_manifest_url".into(),
             JsonValue::String(self.checksum_manifest_url.clone()),
@@ -310,7 +331,12 @@ impl BootstrapPlan {
         );
         m.insert(
             "notes".into(),
-            JsonValue::Array(self.notes.iter().map(|n| JsonValue::String(n.clone())).collect()),
+            JsonValue::Array(
+                self.notes
+                    .iter()
+                    .map(|n| JsonValue::String(n.clone()))
+                    .collect(),
+            ),
         );
         JsonValue::Object(m)
     }
@@ -394,7 +420,10 @@ pub fn user_data_root() -> PathBuf {
         }
         if let Ok(home) = env::var("HOME") {
             if !home.trim().is_empty() {
-                return PathBuf::from(home).join(".local").join("share").join("hey-ho");
+                return PathBuf::from(home)
+                    .join(".local")
+                    .join("share")
+                    .join("hey-ho");
             }
         }
         PathBuf::from(".local").join("share").join("hey-ho")
@@ -407,7 +436,11 @@ fn candidate_bin_names(name: &str) -> Vec<String> {
         if name.ends_with(".exe") {
             vec![name.to_string()]
         } else {
-            vec![format!("{name}.exe"), format!("{name}.cmd"), name.to_string()]
+            vec![
+                format!("{name}.exe"),
+                format!("{name}.cmd"),
+                name.to_string(),
+            ]
         }
     } else {
         vec![name.to_string()]
@@ -539,7 +572,11 @@ fn validate_safe_bootstrap_root(dir: &Path) -> Result<()> {
         ));
     }
     if raw.chars().any(|c| {
-        c.is_control() || matches!(c, '\0' | '"' | '\'' | '`' | '$' | ';' | '&' | '|' | '<' | '>')
+        c.is_control()
+            || matches!(
+                c,
+                '\0' | '"' | '\'' | '`' | '$' | ';' | '&' | '|' | '<' | '>'
+            )
     }) {
         return Err(HeyHoError::SecurityViolation(format!(
             "unsafe control or shell metacharacters in bootstrap target directory '{}'",
@@ -713,8 +750,14 @@ pub fn plan_ai_bootstrap_in(
 
     let mut env_overrides = BTreeMap::new();
     env_overrides.insert("HEYHO_AI_ROOT".into(), target_display.clone());
-    env_overrides.insert("HEYHO_AI_BIND".into(), format!("{}:{}", turbo.bind_host, turbo.bind_port));
-    env_overrides.insert("HEYHO_AI_KV_CACHE".into(), turbo.kv_cache_quantization.clone());
+    env_overrides.insert(
+        "HEYHO_AI_BIND".into(),
+        format!("{}:{}", turbo.bind_host, turbo.bind_port),
+    );
+    env_overrides.insert(
+        "HEYHO_AI_KV_CACHE".into(),
+        turbo.kv_cache_quantization.clone(),
+    );
     env_overrides.insert("HEYHO_AI_FLASH_ATTENTION".into(), "1".into());
     env_overrides.insert("HEYHO_AI_MAX_LOADED_MODELS".into(), "1".into());
     env_overrides.insert("HEYHO_AI_KEEP_ALIVE".into(), turbo.keep_alive.clone());
@@ -797,7 +840,9 @@ pub fn plan_ai_bootstrap_in(
         commands,
         env_overrides,
         turbo_eco: Some(turbo),
-        builtin_fallback: "LocalMuse 68-Skill Always-On Auto-Router + Deterministic Zero-LLM pure-Rust analyser".into(),
+        builtin_fallback:
+            "LocalMuse 68-Skill Always-On Auto-Router + Deterministic Zero-LLM pure-Rust analyser"
+                .into(),
         notes,
     })
 }
@@ -866,7 +911,9 @@ pub fn verify_and_stage_local_artifact(
                 && !n.contains("..")
                 && !n.chars().any(char::is_control)
         })
-        .ok_or_else(|| HeyHoError::SecurityViolation("invalid bootstrap artifact filename".into()))?;
+        .ok_or_else(|| {
+            HeyHoError::SecurityViolation("invalid bootstrap artifact filename".into())
+        })?;
     fs::create_dir_all(target_dir)?;
     let dest = safe_join(target_dir, file_name)?;
     let data = fs::read(source_file)?;
@@ -955,11 +1002,7 @@ pub fn execute_bootstrap_plan(
         })
         .unwrap_or("bootstrap-artifact.bin");
     let final_path = safe_join(&plan.target_dir, archive_name)?;
-    let tmp_name = format!(
-        "heyho_dl_{}_{}.tmp",
-        std::process::id(),
-        archive_name
-    );
+    let tmp_name = format!("heyho_dl_{}_{}.tmp", std::process::id(), archive_name);
     let tmp_path = safe_join(&plan.target_dir, &tmp_name)?;
 
     let status = if cfg!(windows) {
@@ -1059,10 +1102,18 @@ mod tests {
         } else {
             "mistralrs-server"
         };
-        let py_name = if cfg!(windows) { "python3.exe" } else { "python3" };
+        let py_name = if cfg!(windows) {
+            "python3.exe"
+        } else {
+            "python3"
+        };
 
         fs::write(data_root.join("tex/typst/bin").join(typst_name), b"stub").unwrap();
-        fs::write(data_root.join("ai/mistralrs/bin").join(mistral_name), b"stub").unwrap();
+        fs::write(
+            data_root.join("ai/mistralrs/bin").join(mistral_name),
+            b"stub",
+        )
+        .unwrap();
         fs::write(fake_path.join(py_name), b"stub").unwrap();
 
         let rep = detect_runtimes_with_roots(&data_root, &[fake_path]);
@@ -1084,13 +1135,22 @@ mod tests {
 
         for missing in ["pdflatex", "biber", "tectonic", "ollama", "Rscript"] {
             let p = rep.find(missing).unwrap();
-            assert!(!p.available, "{missing} should be missing in isolated fixture");
+            assert!(
+                !p.available,
+                "{missing} should be missing in isolated fixture"
+            );
             assert_eq!(p.source, "missing");
         }
 
         let json = rep.to_json();
-        assert_eq!(json.get("offline_read_only").and_then(JsonValue::as_bool), Some(true));
-        assert_eq!(json.get("rootless").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(
+            json.get("offline_read_only").and_then(JsonValue::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            json.get("rootless").and_then(JsonValue::as_bool),
+            Some(true)
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -1130,8 +1190,14 @@ mod tests {
             assert_eq!(te.bind_host, "127.0.0.1");
             assert_eq!(te.model, "qwen2.5:3b-instruct-q8_0");
             for cmd in &plan.commands {
-                assert!(!cmd.contains("0.0.0.0"), "AI command must bind loopback only: {cmd}");
-                assert!(!cmd.contains("sudo "), "forbidden sudo in AI command: {cmd}");
+                assert!(
+                    !cmd.contains("0.0.0.0"),
+                    "AI command must bind loopback only: {cmd}"
+                );
+                assert!(
+                    !cmd.contains("sudo "),
+                    "forbidden sudo in AI command: {cmd}"
+                );
             }
         }
         assert!(plan_ai_bootstrap_in("bad-backend", None, &root).is_err());
@@ -1178,7 +1244,10 @@ mod tests {
         // 4. Local artifact SHA-256 verification passes on exact hash and rejects 1-byte tamper
         let payload = b"verified-rootless-typst-binary-fixture";
         let good_hash = sha256_hex(payload);
-        assert_eq!(verify_artifact_sha256(payload, &good_hash).unwrap(), good_hash);
+        assert_eq!(
+            verify_artifact_sha256(payload, &good_hash).unwrap(),
+            good_hash
+        );
         let mut tampered = payload.to_vec();
         tampered[0] ^= 0x01;
         assert!(matches!(

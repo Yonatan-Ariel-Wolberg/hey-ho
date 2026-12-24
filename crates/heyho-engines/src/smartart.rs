@@ -347,7 +347,10 @@ impl SmartArtOutput {
     pub fn to_json(&self) -> JsonValue {
         let mut m = BTreeMap::new();
         m.insert("engine".into(), JsonValue::String("FlowSketch".into()));
-        m.insert("layout".into(), JsonValue::String(self.layout.as_str().into()));
+        m.insert(
+            "layout".into(),
+            JsonValue::String(self.layout.as_str().into()),
+        );
         m.insert(
             "palette".into(),
             JsonValue::String(self.palette.as_str().into()),
@@ -555,10 +558,7 @@ pub fn wrap_text(text: &str, max_chars_per_line: usize, max_lines: usize) -> Vec
             if lines.len() >= max_l {
                 if let Some(last) = lines.last_mut() {
                     if !last.ends_with('…') {
-                        let clipped: String = last
-                            .chars()
-                            .take(cap.saturating_sub(1))
-                            .collect();
+                        let clipped: String = last.chars().take(cap.saturating_sub(1)).collect();
                         *last = format!("{clipped}…");
                     }
                 }
@@ -582,6 +582,7 @@ pub fn wrap_text(text: &str, max_chars_per_line: usize, max_lines: usize) -> Vec
     lines
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_wrapped_text(
     svg: &mut String,
     text: &str,
@@ -880,7 +881,11 @@ fn render_circular_cycle(spec: &SmartArtSpec, w: f64, h: f64, svg: &mut String) 
             svg,
             &node.title,
             nx,
-            if node.subtitle.is_some() { ny - 10.0 } else { ny },
+            if node.subtitle.is_some() {
+                ny - 10.0
+            } else {
+                ny
+            },
             19,
             2,
             12.5,
@@ -1031,17 +1036,7 @@ fn render_inverted_funnel(spec: &SmartArtSpec, w: f64, h: f64, svg: &mut String)
         };
         let max_chars = (((hw0 + hw1) / 7.2).max(12.0)) as usize;
         push_wrapped_text(
-            svg,
-            &label,
-            cx,
-            mid_y,
-            max_chars,
-            2,
-            12.5,
-            15.0,
-            "#FFFFFF",
-            "700",
-            "middle",
+            svg, &label, cx, mid_y, max_chars, 2, 12.5, 15.0, "#FFFFFF", "700", "middle",
         );
 
         // Right-hand stage annotation if bullets are supplied.
@@ -1088,22 +1083,52 @@ fn render_venn_diagram(spec: &SmartArtSpec, w: f64, h: f64, svg: &mut String) {
             ));
         }
         for (i, node) in spec.nodes.iter().take(2).enumerate() {
-            let lx = if i == 0 { cx - dx - r * 0.34 } else { cx + dx + r * 0.34 };
+            let lx = if i == 0 {
+                cx - dx - r * 0.34
+            } else {
+                cx + dx + r * 0.34
+            };
             let fill = spec.palette.fill_for(i);
-            push_wrapped_text(svg, &node.title, lx, cy - 22.0, 16, 2, 14.0, 17.0, fill, "700", "middle");
+            push_wrapped_text(
+                svg,
+                &node.title,
+                lx,
+                cy - 22.0,
+                16,
+                2,
+                14.0,
+                17.0,
+                fill,
+                "700",
+                "middle",
+            );
             let detail = node
                 .subtitle
                 .clone()
                 .unwrap_or_else(|| node.bullets.join(" • "));
             if !detail.is_empty() {
-                push_wrapped_text(svg, &detail, lx, cy + 20.0, 18, 3, 11.0, 14.0, "#1E293B", "400", "middle");
+                push_wrapped_text(
+                    svg,
+                    &detail,
+                    lx,
+                    cy + 20.0,
+                    18,
+                    3,
+                    11.0,
+                    14.0,
+                    "#1E293B",
+                    "400",
+                    "middle",
+                );
             }
         }
         let overlap = spec
             .venn_intersection_label
             .as_deref()
             .unwrap_or("Consensus");
-        push_wrapped_text(svg, overlap, cx, cy, 12, 3, 12.5, 15.0, "#0F172A", "700", "middle");
+        push_wrapped_text(
+            svg, overlap, cx, cy, 12, 3, 12.5, 15.0, "#0F172A", "700", "middle",
+        );
     } else {
         let r = (w.min(h) * 0.27).min(132.0);
         let offset = r * 0.56;
@@ -1132,20 +1157,56 @@ fn render_venn_diagram(spec: &SmartArtSpec, w: f64, h: f64, svg: &mut String) {
         for (i, node) in spec.nodes.iter().take(3).enumerate() {
             let (lx, ly) = label_pos[i];
             let fill = spec.palette.fill_for(i);
-            push_wrapped_text(svg, &node.title, lx, ly - 10.0, 15, 2, 13.0, 15.5, fill, "700", "middle");
+            push_wrapped_text(
+                svg,
+                &node.title,
+                lx,
+                ly - 10.0,
+                15,
+                2,
+                13.0,
+                15.5,
+                fill,
+                "700",
+                "middle",
+            );
             let detail = node
                 .subtitle
                 .clone()
                 .unwrap_or_else(|| node.bullets.join(" • "));
             if !detail.is_empty() {
-                push_wrapped_text(svg, &detail, lx, ly + 18.0, 16, 2, 10.5, 13.0, "#1E293B", "400", "middle");
+                push_wrapped_text(
+                    svg,
+                    &detail,
+                    lx,
+                    ly + 18.0,
+                    16,
+                    2,
+                    10.5,
+                    13.0,
+                    "#1E293B",
+                    "400",
+                    "middle",
+                );
             }
         }
         let overlap = spec
             .venn_intersection_label
             .as_deref()
             .unwrap_or("3-Way Core");
-        push_wrapped_text(svg, overlap, cx, cy + 8.0, 11, 2, 11.5, 14.0, "#0F172A", "700", "middle");
+        push_wrapped_text(
+            svg,
+            overlap,
+            cx,
+            cy + 8.0,
+            11,
+            2,
+            11.5,
+            14.0,
+            "#0F172A",
+            "700",
+            "middle",
+        );
     }
 }
 
@@ -1159,10 +1220,12 @@ fn render_matrix_2x2(spec: &SmartArtSpec, w: f64, h: f64, svg: &mut String) {
     let cell_w = (right - left - gap) / 2.0;
     let cell_h = (bottom - top - gap) / 2.0;
 
-    let (x_axis, y_axis) = spec
-        .matrix_axes
-        .clone()
-        .unwrap_or_else(|| ("Horizontal Dimension →".into(), "Vertical Dimension ↑".into()));
+    let (x_axis, y_axis) = spec.matrix_axes.clone().unwrap_or_else(|| {
+        (
+            "Horizontal Dimension →".into(),
+            "Vertical Dimension ↑".into(),
+        )
+    });
 
     svg.push_str(&format!(
         "  <text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"12.5\" font-weight=\"700\" fill=\"#334155\">{}</text>\n",
@@ -1214,12 +1277,36 @@ fn render_matrix_2x2(spec: &SmartArtSpec, w: f64, h: f64, svg: &mut String) {
             let mut cy = y + 58.0;
             let chars = ((cell_w - 28.0) / 6.8).max(14.0) as usize;
             if let Some(ref sub) = node.subtitle {
-                push_wrapped_text(svg, sub, x + 16.0, cy, chars, 2, 12.0, 15.0, "#0F172A", "600", "start");
+                push_wrapped_text(
+                    svg,
+                    sub,
+                    x + 16.0,
+                    cy,
+                    chars,
+                    2,
+                    12.0,
+                    15.0,
+                    "#0F172A",
+                    "600",
+                    "start",
+                );
                 cy += 36.0;
             }
             for b in node.bullets.iter().take(4) {
                 let line = format!("• {b}");
-                push_wrapped_text(svg, &line, x + 16.0, cy, chars, 2, 11.5, 14.0, "#334155", "400", "start");
+                push_wrapped_text(
+                    svg,
+                    &line,
+                    x + 16.0,
+                    cy,
+                    chars,
+                    2,
+                    11.5,
+                    14.0,
+                    "#334155",
+                    "400",
+                    "start",
+                );
                 cy += 28.0;
             }
         }
@@ -1238,7 +1325,11 @@ fn render_radial_hub(spec: &SmartArtSpec, w: f64, h: f64, svg: &mut String) {
         (&spec.nodes[0].title, &spec.nodes[1..])
     } else {
         (
-            if spec.title.is_empty() { "Core Hub" } else { &spec.title },
+            if spec.title.is_empty() {
+                "Core Hub"
+            } else {
+                &spec.title
+            },
             &spec.nodes[..],
         )
     };
@@ -1262,7 +1353,9 @@ fn render_radial_hub(spec: &SmartArtSpec, w: f64, h: f64, svg: &mut String) {
     svg.push_str(&format!(
         "  <circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{hub_r:.1}\" fill=\"{hub_fill}\" stroke=\"#FFFFFF\" stroke-width=\"3\"/>\n"
     ));
-    push_wrapped_text(svg, hub_title, cx, cy, 14, 3, 13.5, 16.0, "#FFFFFF", "700", "middle");
+    push_wrapped_text(
+        svg, hub_title, cx, cy, 14, 3, 13.5, 16.0, "#FFFFFF", "700", "middle",
+    );
 
     // Satellite cards.
     for (i, sat) in satellites.iter().take(sat_count).enumerate() {
@@ -1280,7 +1373,11 @@ fn render_radial_hub(spec: &SmartArtSpec, w: f64, h: f64, svg: &mut String) {
             svg,
             &sat.title,
             sx,
-            if sat.subtitle.is_some() { sy - 11.0 } else { sy },
+            if sat.subtitle.is_some() {
+                sy - 11.0
+            } else {
+                sy
+            },
             20,
             2,
             12.0,
@@ -1290,7 +1387,19 @@ fn render_radial_hub(spec: &SmartArtSpec, w: f64, h: f64, svg: &mut String) {
             "middle",
         );
         if let Some(ref sub) = sat.subtitle {
-            push_wrapped_text(svg, sub, sx, sy + 15.0, 22, 2, 10.5, 12.5, "#334155", "400", "middle");
+            push_wrapped_text(
+                svg,
+                sub,
+                sx,
+                sy + 15.0,
+                22,
+                2,
+                10.5,
+                12.5,
+                "#334155",
+                "400",
+                "middle",
+            );
         }
     }
 }
@@ -1432,12 +1541,36 @@ fn render_pillar_cards(spec: &SmartArtSpec, w: f64, h: f64, svg: &mut String) {
         let mut cy = col_top + 76.0;
         let chars = ((col_w - 22.0) / 6.8).max(10.0) as usize;
         if let Some(ref sub) = node.subtitle {
-            push_wrapped_text(svg, sub, x + 12.0, cy, chars, 3, 11.5, 14.5, "#0F172A", "600", "start");
+            push_wrapped_text(
+                svg,
+                sub,
+                x + 12.0,
+                cy,
+                chars,
+                3,
+                11.5,
+                14.5,
+                "#0F172A",
+                "600",
+                "start",
+            );
             cy += 44.0;
         }
         for b in node.bullets.iter().take(5) {
             let line = format!("• {b}");
-            push_wrapped_text(svg, &line, x + 12.0, cy, chars, 2, 11.0, 14.0, "#334155", "400", "start");
+            push_wrapped_text(
+                svg,
+                &line,
+                x + 12.0,
+                cy,
+                chars,
+                2,
+                11.0,
+                14.0,
+                "#334155",
+                "400",
+                "start",
+            );
             cy += 30.0;
         }
     }
@@ -1540,13 +1673,19 @@ mod tests {
                 .with_bullets(vec!["Coverage uniformity".into(), "Sex concordance".into()]),
             SmartArtNode::new("Multi-Caller Ensemble")
                 .with_subtitle("8 orthogonal callers")
-                .with_bullets(vec!["Read-depth & assembly".into(), "Consensus clustering".into()]),
+                .with_bullets(vec![
+                    "Read-depth & assembly".into(),
+                    "Consensus clustering".into(),
+                ]),
             SmartArtNode::new("ML Prioritisation")
                 .with_subtitle("Calibrated gradient trees")
                 .with_bullets(vec!["GroupKFold CV".into(), "Prior-shift guard".into()]),
             SmartArtNode::new("Clinical Sign-Out")
                 .with_subtitle("ACMG / ClinGen tiers")
-                .with_bullets(vec!["Trio inheritance".into(), "Orthogonal validation".into()]),
+                .with_bullets(vec![
+                    "Trio inheritance".into(),
+                    "Orthogonal validation".into(),
+                ]),
         ]
     }
 
@@ -1565,7 +1704,9 @@ mod tests {
             validate_well_formed_xml(&out.svg)
                 .unwrap_or_else(|e| panic!("invalid SVG for {:?}: {e}", layout));
             assert!(out.svg.contains("<svg "));
-            assert!(out.svg.contains(&format!("<title>Short LOF {}</title>", layout.as_str())));
+            assert!(out
+                .svg
+                .contains(&format!("<title>Short LOF {}</title>", layout.as_str())));
             assert!(out.svg.contains(&format!(
                 "<desc>Full publication caption for {}.</desc>",
                 layout.as_str()
@@ -1638,7 +1779,11 @@ mod tests {
             assert_eq!(SmartArtPalette::parse(pal.as_str()).unwrap(), pal);
             assert_eq!(pal.colors().len(), 6);
         }
-        let wrapped = wrap_text("Multi-caller copy number variant prioritisation pipeline", 16, 4);
+        let wrapped = wrap_text(
+            "Multi-caller copy number variant prioritisation pipeline",
+            16,
+            4,
+        );
         assert!(wrapped.len() >= 3);
         assert!(wrapped.iter().all(|l| l.chars().count() <= 16));
     }
@@ -1658,7 +1803,8 @@ mod tests {
         ));
 
         // 2. Malicious figure_label passed programmatically is rejected by render_smartart.
-        let mut bad_spec = SmartArtSpec::new(SmartArtLayout::ChevronProcess, "Test", sample_nodes());
+        let mut bad_spec =
+            SmartArtSpec::new(SmartArtLayout::ChevronProcess, "Test", sample_nodes());
         bad_spec.metadata.figure_label = Some(r"fig:a}\immediate\write18{pwn}".into());
         assert!(matches!(
             render_smartart(&bad_spec),
@@ -1678,7 +1824,9 @@ mod tests {
         };
         let latex = hostile_out.to_latex_figure(r"fig.pdf}\write18{canary}\iffalse{");
         assert!(!latex.contains(r"\write18"));
-        assert!(latex.contains(r"\includegraphics[width=\linewidth]{figures/flowsketch_smartart.pdf}"));
+        assert!(
+            latex.contains(r"\includegraphics[width=\linewidth]{figures/flowsketch_smartart.pdf}")
+        );
         assert!(latex.contains(r"\label{fig:flowsketch_smartart}"));
         assert!(latex.contains(r"\caption[Short{]}\textbackslash{}write18\{canary\}{[}Title]"));
 

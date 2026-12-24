@@ -309,7 +309,7 @@ pub fn normal_quantile(p: f64) -> f64 {
         -3.969_683_028_665_376e+01,
         2.209_460_984_245_205e+02,
         -2.759_285_104_469_687e+02,
-        1.383_577_518_672_690e+02,
+        1.383_577_518_672_69e2,
         -3.066_479_806_614_716e+01,
         2.506_628_277_459_239e+00,
     ];
@@ -812,7 +812,11 @@ pub fn two_sample_t_test(x: &[f64], y: &[f64], welch: bool) -> Result<TTestResul
 
     let t_stat = diff / se;
     let p_value = student_t_two_tailed_p(t_stat, df);
-    let cohens_d = if pooled_sd > 0.0 { diff / pooled_sd } else { 0.0 };
+    let cohens_d = if pooled_sd > 0.0 {
+        diff / pooled_sd
+    } else {
+        0.0
+    };
     verify_finite_ttest(
         TTestResult {
             t_stat,
@@ -822,7 +826,11 @@ pub fn two_sample_t_test(x: &[f64], y: &[f64], welch: bool) -> Result<TTestResul
             std_error: se,
             cohens_d,
         },
-        if welch { "welch_t_test" } else { "student_t_test" },
+        if welch {
+            "welch_t_test"
+        } else {
+            "student_t_test"
+        },
     )
 }
 
@@ -1002,7 +1010,11 @@ pub fn wilcoxon_signed_rank(x: &[f64], y: &[f64]) -> Result<WilcoxonResult> {
     let var_w = (nf * (nf + 1.0) * (2.0 * nf + 1.0) / 24.0) - tie_sum / 48.0;
     let z_score = if var_w > 0.0 {
         let z_abs = ((w_plus - mean_w).abs() - 0.5).max(0.0) / var_w.sqrt();
-        if w_plus >= mean_w { z_abs } else { -z_abs }
+        if w_plus >= mean_w {
+            z_abs
+        } else {
+            -z_abs
+        }
     } else {
         0.0
     };
@@ -1606,9 +1618,7 @@ pub fn ols_multiple(x_features: &[Vec<f64>], y: &[f64], add_intercept: bool) -> 
     let mut a = vec![vec![0.0_f64; n]; p];
     let col_offset = usize::from(add_intercept);
     if add_intercept {
-        for slot in &mut a[0] {
-            *slot = 1.0;
-        }
+        a[0].fill(1.0);
     }
     for j in 0..raw_p {
         let s = x_features
@@ -1637,8 +1647,8 @@ pub fn ols_multiple(x_features: &[Vec<f64>], y: &[f64], add_intercept: bool) -> 
 
     for k in 0..p {
         let mut col_max = 0.0_f64;
-        for i in k..n {
-            col_max = col_max.max(a[k][i].abs());
+        for &val in &a[k][k..n] {
+            col_max = col_max.max(val.abs());
         }
         if !col_max.is_finite() || col_max == 0.0 {
             return Err(HeyHoError::InvalidFormat(
@@ -1646,8 +1656,8 @@ pub fn ols_multiple(x_features: &[Vec<f64>], y: &[f64], add_intercept: bool) -> 
             ));
         }
         let mut norm_sq_scaled = 0.0_f64;
-        for i in k..n {
-            let u = a[k][i] / col_max;
+        for &val in &a[k][k..n] {
+            let u = val / col_max;
             norm_sq_scaled += u * u;
         }
         let norm = col_max * norm_sq_scaled.sqrt();
@@ -1660,9 +1670,7 @@ pub fn ols_multiple(x_features: &[Vec<f64>], y: &[f64], add_intercept: bool) -> 
         let alpha = if a[k][k] >= 0.0 { -norm } else { norm };
         let mut v = vec![0.0; n - k];
         v[0] = a[k][k] - alpha;
-        for i in (k + 1)..n {
-            v[i - k] = a[k][i];
-        }
+        v[1..(n - k)].copy_from_slice(&a[k][(k + 1)..n]);
         let v_max = v.iter().map(|val| val.abs()).fold(0.0_f64, f64::max);
         if v_max < 1e-30 || !v_max.is_finite() {
             continue;
@@ -1674,14 +1682,14 @@ pub fn ols_multiple(x_features: &[Vec<f64>], y: &[f64], add_intercept: bool) -> 
         if v_norm_sq < 1e-30 || !v_norm_sq.is_finite() {
             continue;
         }
-        for j in k..p {
+        for col in &mut a[k..p] {
             let mut dot = 0.0;
             for i in k..n {
-                dot += v[i - k] * a[j][i];
+                dot += v[i - k] * col[i];
             }
             let scale = 2.0 * dot / v_norm_sq;
             for i in k..n {
-                a[j][i] -= scale * v[i - k];
+                col[i] -= scale * v[i - k];
             }
         }
         let mut dot_y = 0.0;
@@ -1762,12 +1770,21 @@ pub fn ols_multiple(x_features: &[Vec<f64>], y: &[f64], add_intercept: bool) -> 
             yhat_tilde += beta_tilde[0];
         }
         for j in 0..raw_p {
-            yhat_tilde += beta_tilde[col_offset + j] * (x_features[i][j] / col_scales[col_offset + j]);
+            yhat_tilde +=
+                beta_tilde[col_offset + j] * (x_features[i][j] / col_scales[col_offset + j]);
         }
         let res_tilde = y_scaled[i] - yhat_tilde;
         rss_tilde += res_tilde * res_tilde;
-        let yhat = if y_max_abs == 0.0 { 0.0 } else { yhat_tilde * y_scale };
-        let res = if y_max_abs == 0.0 { 0.0 } else { res_tilde * y_scale };
+        let yhat = if y_max_abs == 0.0 {
+            0.0
+        } else {
+            yhat_tilde * y_scale
+        };
+        let res = if y_max_abs == 0.0 {
+            0.0
+        } else {
+            res_tilde * y_scale
+        };
         if !yhat.is_finite() || !res.is_finite() {
             return Err(HeyHoError::InvalidFormat(
                 "ols_multiple fitted/residual value overflowed finite f64 range".into(),
@@ -1939,9 +1956,9 @@ fn solve_symmetric_system(mut mat: Vec<Vec<f64>>, mut rhs: Vec<f64>) -> Result<V
     for k in 0..n {
         let mut piv = k;
         let mut max_v = mat[k][k].abs();
-        for i in (k + 1)..n {
-            if mat[i][k].abs() > max_v {
-                max_v = mat[i][k].abs();
+        for (i, row) in mat.iter().enumerate().skip(k + 1).take(n - k - 1) {
+            if row[k].abs() > max_v {
+                max_v = row[k].abs();
                 piv = i;
             }
         }
@@ -2383,7 +2400,11 @@ pub fn benjamini_hochberg(p_values: &[f64]) -> Result<Vec<f64>> {
         return Ok(Vec::new());
     }
     let mut order: Vec<usize> = (0..m).collect();
-    order.sort_by(|&a, &b| p_values[a].partial_cmp(&p_values[b]).unwrap_or(Ordering::Equal));
+    order.sort_by(|&a, &b| {
+        p_values[a]
+            .partial_cmp(&p_values[b])
+            .unwrap_or(Ordering::Equal)
+    });
 
     // Step-up monotonicity enforcement: sweep largest-to-smallest rank taking cumulative min
     // of `p_(k) * m / k` so BH-adjusted q-values remain non-decreasing with raw p-value rank.
@@ -2418,7 +2439,11 @@ pub fn holm_bonferroni(p_values: &[f64]) -> Result<Vec<f64>> {
         return Ok(Vec::new());
     }
     let mut order: Vec<usize> = (0..m).collect();
-    order.sort_by(|&a, &b| p_values[a].partial_cmp(&p_values[b]).unwrap_or(Ordering::Equal));
+    order.sort_by(|&a, &b| {
+        p_values[a]
+            .partial_cmp(&p_values[b])
+            .unwrap_or(Ordering::Equal)
+    });
 
     // Step-down monotonicity enforcement: sweep smallest-to-largest rank taking cumulative max
     // of `p_(k) * (m - k + 1)` so Holm-adjusted p-values never drop below a smaller rank.
@@ -2664,7 +2689,11 @@ pub fn roc_auc(y_true: &[bool], y_score: &[f64]) -> Result<RocResult> {
     }
 
     let mut order: Vec<usize> = (0..y_true.len()).collect();
-    order.sort_by(|&a, &b| y_score[b].partial_cmp(&y_score[a]).unwrap_or(Ordering::Equal));
+    order.sort_by(|&a, &b| {
+        y_score[b]
+            .partial_cmp(&y_score[a])
+            .unwrap_or(Ordering::Equal)
+    });
 
     let mut fpr = vec![0.0];
     let mut tpr = vec![0.0];
@@ -2725,7 +2754,11 @@ pub fn pr_auc(y_true: &[bool], y_score: &[f64]) -> Result<PrResult> {
     }
 
     let mut order: Vec<usize> = (0..y_true.len()).collect();
-    order.sort_by(|&a, &b| y_score[b].partial_cmp(&y_score[a]).unwrap_or(Ordering::Equal));
+    order.sort_by(|&a, &b| {
+        y_score[b]
+            .partial_cmp(&y_score[a])
+            .unwrap_or(Ordering::Equal)
+    });
 
     let mut recall = vec![0.0];
     let mut precision = vec![1.0];
@@ -3104,8 +3137,8 @@ mod tests {
         assert!((holm[2] - 0.08).abs() < 1e-12);
         assert!((holm[3] - 0.25).abs() < 1e-12);
 
-        let km = kaplan_meier(&[2.0, 3.0, 5.0, 5.0, 8.0], &[true, false, true, true, true])
-            .expect("km");
+        let km =
+            kaplan_meier(&[2.0, 3.0, 5.0, 5.0, 8.0], &[true, false, true, true, true]).expect("km");
         assert_eq!(km.n_subjects, 5);
         assert_eq!(km.total_events, 4);
         assert!((km.steps[0].survival - 0.8).abs() < 1e-12);
@@ -3171,7 +3204,9 @@ mod tests {
         assert!(ds_const.skewness.is_finite() && ds_const.kurtosis.is_finite());
 
         // 1e100 scale: naive d^4 kurtosis overflows to inf/NaN, rescaled kurtosis is exact & finite.
-        let scaled_1e100 = [2.0e100, 4.0e100, 4.0e100, 4.0e100, 5.0e100, 5.0e100, 7.0e100, 9.0e100];
+        let scaled_1e100 = [
+            2.0e100, 4.0e100, 4.0e100, 4.0e100, 5.0e100, 5.0e100, 7.0e100, 9.0e100,
+        ];
         let ds_base = descriptive_stats(&[2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]).unwrap();
         let ds_1e100 = descriptive_stats(&scaled_1e100).expect("1e100 descriptive_stats");
         assert!((ds_1e100.skewness - ds_base.skewness).abs() < 1e-12);
@@ -3216,7 +3251,10 @@ mod tests {
         )
         .unwrap();
         let pr_huge = pearson_correlation(&px, &py).expect("1e307 pearson_correlation");
-        assert!(pr_huge.coefficient.is_finite() && (pr_huge.coefficient - pr_base.coefficient).abs() < 1e-12);
+        assert!(
+            pr_huge.coefficient.is_finite()
+                && (pr_huge.coefficient - pr_base.coefficient).abs() < 1e-12
+        );
         assert!(pr_huge.t_stat.is_finite() && (pr_huge.t_stat - pr_base.t_stat).abs() < 1e-10);
         assert!(pr_huge.p_value.is_finite() && (pr_huge.p_value - pr_base.p_value).abs() < 1e-12);
     }

@@ -13,7 +13,7 @@ exclude = [
 [workspace.package]
 version = "1.0.0"
 edition = "2021"
-rust-version = "1.75"
+rust-version = "1.82"
 license = "MIT OR Apache-2.0"
 authors = ["Yonatan Ariel Wolberg"]
 repository = "https://github.com/Yonatan-Ariel-Wolberg/hey-ho"

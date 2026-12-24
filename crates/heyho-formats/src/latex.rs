@@ -39,7 +39,10 @@ pub fn markdown_to_latex(md: &str, standalone: bool) -> String {
                     }
                 }
                 if let Some(fmt) = dir.page_number {
-                    body.push_str(&format!("\\pagenumbering{{{}}}\n", fmt.to_latex_numbering()));
+                    body.push_str(&format!(
+                        "\\pagenumbering{{{}}}\n",
+                        fmt.to_latex_numbering()
+                    ));
                     if fmt == PageNumberFormat::None {
                         body.push_str("\\thispagestyle{empty}\n");
                     }
@@ -49,9 +52,7 @@ pub fn markdown_to_latex(md: &str, standalone: bool) -> String {
                 if let Some(start) = dir.page_start {
                     body.push_str(&format!("\\setcounter{{page}}{{{start}}}\n"));
                 }
-                if dir.page_number.is_some()
-                    || dir.page_start.is_some()
-                    || dir.different_first_page
+                if dir.page_number.is_some() || dir.page_start.is_some() || dir.different_first_page
                 {
                     body.push('\n');
                 }
@@ -557,8 +558,7 @@ pub fn latex_to_markdown(tex: &str) -> String {
         if let Some((prefix, h, rest_after)) = extract_heading_cmd(&trimmed) {
             let mut label = extract_label_from_str(rest_after);
             if label.is_none() && i + 1 < lines.len() {
-                if let Some((lbl, _)) =
-                    extract_braced_cmd_with_rest(lines[i + 1].trim(), "\\label")
+                if let Some((lbl, _)) = extract_braced_cmd_with_rest(lines[i + 1].trim(), "\\label")
                 {
                     label = Some(lbl);
                     i += 1;
@@ -1215,9 +1215,7 @@ fn is_dangerous_pass_options_call(expr: &str, after_cmd: usize) -> bool {
     ];
     if opts.split(',').any(|tok| {
         let key = tok.split('=').next().unwrap_or(tok);
-        DANGEROUS_OPTS
-            .iter()
-            .any(|d| key == *d || tok.contains(*d))
+        DANGEROUS_OPTS.iter().any(|d| key == *d || tok.contains(*d))
     }) {
         return true;
     }
@@ -1280,9 +1278,7 @@ fn sanitize_latex_math(expr: &str) -> String {
 
     let should_neutralize_at = |name_start: usize| -> Option<usize> {
         let mut j_std = name_start;
-        while j_std < bytes.len()
-            && (bytes[j_std].is_ascii_alphabetic() || bytes[j_std] == b'@')
-        {
+        while j_std < bytes.len() && (bytes[j_std].is_ascii_alphabetic() || bytes[j_std] == b'@') {
             j_std += 1;
         }
         let j_expl3 = scan_expl3_cmd_end(bytes, name_start);
@@ -1863,7 +1859,9 @@ mod tests {
         assert!(!clean.contains("^^"), "caret sequence survived: {clean}");
         assert!(clean.contains(r"\textasciicircum{}\textasciicircum{}5cwrite18"));
         assert!(clean.contains("E = mc^2"));
-        assert!(clean.contains(r"x^n") || sanitize_latex_math(r"x^n + \alpha_i") == r"x^n + \alpha_i");
+        assert!(
+            clean.contains(r"x^n") || sanitize_latex_math(r"x^n + \alpha_i") == r"x^n + \alpha_i"
+        );
     }
 
     #[test]
@@ -1872,7 +1870,10 @@ mod tests {
         let md_caret = "![Plot](^^5cwrite18{id}.png)\n\n[Link](https://example.org/^^5cwrite18)\n\n[Jump](#sec]foo[bar\\write18{id})\n";
         let tex_caret = markdown_to_latex(md_caret, false);
         assert!(!tex_caret.contains("^^"), "caret leaked:\n{tex_caret}");
-        assert!(!tex_caret.contains("\\write18"), "write18 leaked:\n{tex_caret}");
+        assert!(
+            !tex_caret.contains("\\write18"),
+            "write18 leaked:\n{tex_caret}"
+        );
         assert!(
             !tex_caret.contains("\\hyperref[sec]"),
             "unescaped ] broke out of \\hyperref[...]:\n{tex_caret}"
@@ -1944,7 +1945,8 @@ mod tests {
             strip_latex_line_comment("hello % comment\rworld"),
             "hello \nworld"
         );
-        let cr_tex = "\\begin{document}\n\\section{First}% comment\r\\section{Second}\n\\end{document}\n";
+        let cr_tex =
+            "\\begin{document}\n\\section{First}% comment\r\\section{Second}\n\\end{document}\n";
         let cr_md = latex_to_markdown(cr_tex);
         assert!(cr_md.contains("# First"));
         assert!(cr_md.contains("# Second"));

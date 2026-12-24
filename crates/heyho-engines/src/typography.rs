@@ -99,44 +99,275 @@ pub const BUNDLED_HEBREW_SCRIPT_FONTS: [BundledHebrewFont; 3] = [
 /// Hebrew Ktav Yad `Gveret Levin`, and Sephardic Cursive `Solitreo`) + Office system-ref aliases.
 pub const FONT_CATALOG: [FontEntry; 28] = [
     // SIL OFL 1.1 / Apache-2.0 open publication fonts
-    FontEntry { name: "Carlito", category: "sans", license: "SIL OFL 1.1", css_stack: "'Carlito', 'Calibri', sans-serif", latex_font: "carlito", is_office_alias: false },
-    FontEntry { name: "Caladea", category: "serif", license: "SIL OFL 1.1", css_stack: "'Caladea', 'Cambria', Georgia, serif", latex_font: "caladea", is_office_alias: false },
-    FontEntry { name: "Liberation Serif", category: "serif", license: "SIL OFL 1.1", css_stack: "'Liberation Serif', 'Times New Roman', serif", latex_font: "Liberation Serif", is_office_alias: false },
-    FontEntry { name: "Liberation Sans", category: "sans", license: "SIL OFL 1.1", css_stack: "'Liberation Sans', 'Arial', sans-serif", latex_font: "Liberation Sans", is_office_alias: false },
-    FontEntry { name: "Inter", category: "sans", license: "SIL OFL 1.1", css_stack: "'Inter', system-ui, sans-serif", latex_font: "Inter", is_office_alias: false },
-    FontEntry { name: "IBM Plex Sans", category: "sans", license: "SIL OFL 1.1", css_stack: "'IBM Plex Sans', sans-serif", latex_font: "IBM Plex Sans", is_office_alias: false },
-    FontEntry { name: "IBM Plex Serif", category: "serif", license: "SIL OFL 1.1", css_stack: "'IBM Plex Serif', Georgia, serif", latex_font: "IBM Plex Serif", is_office_alias: false },
-    FontEntry { name: "Source Serif 4", category: "serif", license: "SIL OFL 1.1", css_stack: "'Source Serif 4', Georgia, serif", latex_font: "Source Serif 4", is_office_alias: false },
-    FontEntry { name: "Source Sans 3", category: "sans", license: "SIL OFL 1.1", css_stack: "'Source Sans 3', sans-serif", latex_font: "Source Sans 3", is_office_alias: false },
-    FontEntry { name: "EB Garamond", category: "serif", license: "SIL OFL 1.1", css_stack: "'EB Garamond', Garamond, serif", latex_font: "EB Garamond", is_office_alias: false },
-    FontEntry { name: "Libertinus Serif", category: "serif", license: "SIL OFL 1.1", css_stack: "'Libertinus Serif', Georgia, serif", latex_font: "Libertinus Serif", is_office_alias: false },
-    FontEntry { name: "Latin Modern Roman", category: "serif", license: "GUST Font License (Permissive)", css_stack: "'Latin Modern Roman', 'Computer Modern', Georgia, serif", latex_font: "lmodern", is_office_alias: false },
-    FontEntry { name: "STIX Two Text", category: "serif", license: "SIL OFL 1.1", css_stack: "'STIX Two Text', 'Times New Roman', serif", latex_font: "STIX Two Text", is_office_alias: false },
-    FontEntry { name: "JetBrains Mono", category: "mono", license: "SIL OFL 1.1", css_stack: "'JetBrains Mono', ui-monospace, monospace", latex_font: "JetBrains Mono", is_office_alias: false },
-    FontEntry { name: "Fira Code", category: "mono", license: "SIL OFL 1.1", css_stack: "'Fira Code', ui-monospace, monospace", latex_font: "Fira Code", is_office_alias: false },
-    FontEntry { name: "Source Code Pro", category: "mono", license: "SIL OFL 1.1", css_stack: "'Source Code Pro', ui-monospace, monospace", latex_font: "Source Code Pro", is_office_alias: false },
-    FontEntry { name: "Noto Sans", category: "sans", license: "SIL OFL 1.1", css_stack: "'Noto Sans', sans-serif", latex_font: "Noto Sans", is_office_alias: false },
-    FontEntry { name: "Noto Serif", category: "serif", license: "SIL OFL 1.1", css_stack: "'Noto Serif', serif", latex_font: "Noto Serif", is_office_alias: false },
+    FontEntry {
+        name: "Carlito",
+        category: "sans",
+        license: "SIL OFL 1.1",
+        css_stack: "'Carlito', 'Calibri', sans-serif",
+        latex_font: "carlito",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "Caladea",
+        category: "serif",
+        license: "SIL OFL 1.1",
+        css_stack: "'Caladea', 'Cambria', Georgia, serif",
+        latex_font: "caladea",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "Liberation Serif",
+        category: "serif",
+        license: "SIL OFL 1.1",
+        css_stack: "'Liberation Serif', 'Times New Roman', serif",
+        latex_font: "Liberation Serif",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "Liberation Sans",
+        category: "sans",
+        license: "SIL OFL 1.1",
+        css_stack: "'Liberation Sans', 'Arial', sans-serif",
+        latex_font: "Liberation Sans",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "Inter",
+        category: "sans",
+        license: "SIL OFL 1.1",
+        css_stack: "'Inter', system-ui, sans-serif",
+        latex_font: "Inter",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "IBM Plex Sans",
+        category: "sans",
+        license: "SIL OFL 1.1",
+        css_stack: "'IBM Plex Sans', sans-serif",
+        latex_font: "IBM Plex Sans",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "IBM Plex Serif",
+        category: "serif",
+        license: "SIL OFL 1.1",
+        css_stack: "'IBM Plex Serif', Georgia, serif",
+        latex_font: "IBM Plex Serif",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "Source Serif 4",
+        category: "serif",
+        license: "SIL OFL 1.1",
+        css_stack: "'Source Serif 4', Georgia, serif",
+        latex_font: "Source Serif 4",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "Source Sans 3",
+        category: "sans",
+        license: "SIL OFL 1.1",
+        css_stack: "'Source Sans 3', sans-serif",
+        latex_font: "Source Sans 3",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "EB Garamond",
+        category: "serif",
+        license: "SIL OFL 1.1",
+        css_stack: "'EB Garamond', Garamond, serif",
+        latex_font: "EB Garamond",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "Libertinus Serif",
+        category: "serif",
+        license: "SIL OFL 1.1",
+        css_stack: "'Libertinus Serif', Georgia, serif",
+        latex_font: "Libertinus Serif",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "Latin Modern Roman",
+        category: "serif",
+        license: "GUST Font License (Permissive)",
+        css_stack: "'Latin Modern Roman', 'Computer Modern', Georgia, serif",
+        latex_font: "lmodern",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "STIX Two Text",
+        category: "serif",
+        license: "SIL OFL 1.1",
+        css_stack: "'STIX Two Text', 'Times New Roman', serif",
+        latex_font: "STIX Two Text",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "JetBrains Mono",
+        category: "mono",
+        license: "SIL OFL 1.1",
+        css_stack: "'JetBrains Mono', ui-monospace, monospace",
+        latex_font: "JetBrains Mono",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "Fira Code",
+        category: "mono",
+        license: "SIL OFL 1.1",
+        css_stack: "'Fira Code', ui-monospace, monospace",
+        latex_font: "Fira Code",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "Source Code Pro",
+        category: "mono",
+        license: "SIL OFL 1.1",
+        css_stack: "'Source Code Pro', ui-monospace, monospace",
+        latex_font: "Source Code Pro",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "Noto Sans",
+        category: "sans",
+        license: "SIL OFL 1.1",
+        css_stack: "'Noto Sans', sans-serif",
+        latex_font: "Noto Sans",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "Noto Serif",
+        category: "serif",
+        license: "SIL OFL 1.1",
+        css_stack: "'Noto Serif', serif",
+        latex_font: "Noto Serif",
+        is_office_alias: false,
+    },
     // SIL OFL 1.1 Hebrew, Rashi Script & Cursive (Ktav Yad / Solitreo) publication fonts
-    FontEntry { name: "Noto Rashi Hebrew", category: "hebrew-rashi", license: "SIL OFL 1.1", css_stack: "'Noto Rashi Hebrew', 'Rashi', serif", latex_font: "Noto Rashi Hebrew", is_office_alias: false },
-    FontEntry { name: "Gveret Levin", category: "hebrew-cursive", license: "SIL OFL 1.1", css_stack: "'Gveret Levin', 'Cursive Hebrew', cursive", latex_font: "Gveret Levin", is_office_alias: false },
-    FontEntry { name: "Solitreo", category: "hebrew-solitreo", license: "SIL OFL 1.1", css_stack: "'Solitreo', 'Sephardic Cursive Hebrew', cursive", latex_font: "Solitreo", is_office_alias: false },
-    FontEntry { name: "Noto Serif Hebrew", category: "hebrew-serif", license: "SIL OFL 1.1", css_stack: "'Noto Serif Hebrew', 'Frank Ruhl Libre', serif", latex_font: "Noto Serif Hebrew", is_office_alias: false },
-    FontEntry { name: "Frank Ruhl Libre", category: "hebrew-serif", license: "SIL OFL 1.1", css_stack: "'Frank Ruhl Libre', 'Noto Serif Hebrew', serif", latex_font: "Frank Ruhl Libre", is_office_alias: false },
+    FontEntry {
+        name: "Noto Rashi Hebrew",
+        category: "hebrew-rashi",
+        license: "SIL OFL 1.1",
+        css_stack: "'Noto Rashi Hebrew', 'Rashi', serif",
+        latex_font: "Noto Rashi Hebrew",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "Gveret Levin",
+        category: "hebrew-cursive",
+        license: "SIL OFL 1.1",
+        css_stack: "'Gveret Levin', 'Cursive Hebrew', cursive",
+        latex_font: "Gveret Levin",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "Solitreo",
+        category: "hebrew-solitreo",
+        license: "SIL OFL 1.1",
+        css_stack: "'Solitreo', 'Sephardic Cursive Hebrew', cursive",
+        latex_font: "Solitreo",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "Noto Serif Hebrew",
+        category: "hebrew-serif",
+        license: "SIL OFL 1.1",
+        css_stack: "'Noto Serif Hebrew', 'Frank Ruhl Libre', serif",
+        latex_font: "Noto Serif Hebrew",
+        is_office_alias: false,
+    },
+    FontEntry {
+        name: "Frank Ruhl Libre",
+        category: "hebrew-serif",
+        license: "SIL OFL 1.1",
+        css_stack: "'Frank Ruhl Libre', 'Noto Serif Hebrew', serif",
+        latex_font: "Frank Ruhl Libre",
+        is_office_alias: false,
+    },
     // Office system-reference aliases
-    FontEntry { name: "Calibri", category: "sans", license: "System-Ref Alias (Carlito-compatible)", css_stack: "'Calibri', 'Carlito', sans-serif", latex_font: "Carlito", is_office_alias: true },
-    FontEntry { name: "Times New Roman", category: "serif", license: "System-Ref Alias (Liberation Serif-compatible)", css_stack: "'Times New Roman', 'Liberation Serif', serif", latex_font: "Liberation Serif", is_office_alias: true },
-    FontEntry { name: "Arial", category: "sans", license: "System-Ref Alias (Liberation Sans-compatible)", css_stack: "'Arial', 'Liberation Sans', sans-serif", latex_font: "Liberation Sans", is_office_alias: true },
-    FontEntry { name: "Georgia", category: "serif", license: "System-Ref Alias", css_stack: "'Georgia', 'Caladea', serif", latex_font: "Caladea", is_office_alias: true },
-    FontEntry { name: "Consolas", category: "mono", license: "System-Ref Alias (JetBrains Mono-compatible)", css_stack: "'Consolas', 'JetBrains Mono', monospace", latex_font: "JetBrains Mono", is_office_alias: true },
+    FontEntry {
+        name: "Calibri",
+        category: "sans",
+        license: "System-Ref Alias (Carlito-compatible)",
+        css_stack: "'Calibri', 'Carlito', sans-serif",
+        latex_font: "Carlito",
+        is_office_alias: true,
+    },
+    FontEntry {
+        name: "Times New Roman",
+        category: "serif",
+        license: "System-Ref Alias (Liberation Serif-compatible)",
+        css_stack: "'Times New Roman', 'Liberation Serif', serif",
+        latex_font: "Liberation Serif",
+        is_office_alias: true,
+    },
+    FontEntry {
+        name: "Arial",
+        category: "sans",
+        license: "System-Ref Alias (Liberation Sans-compatible)",
+        css_stack: "'Arial', 'Liberation Sans', sans-serif",
+        latex_font: "Liberation Sans",
+        is_office_alias: true,
+    },
+    FontEntry {
+        name: "Georgia",
+        category: "serif",
+        license: "System-Ref Alias",
+        css_stack: "'Georgia', 'Caladea', serif",
+        latex_font: "Caladea",
+        is_office_alias: true,
+    },
+    FontEntry {
+        name: "Consolas",
+        category: "mono",
+        license: "System-Ref Alias (JetBrains Mono-compatible)",
+        css_stack: "'Consolas', 'JetBrains Mono', monospace",
+        latex_font: "JetBrains Mono",
+        is_office_alias: true,
+    },
 ];
 
 /// All 40 supported Code Block & inline-code syntax languages.
 pub const CODE_LANGUAGES: [&str; 40] = [
-    "python", "r", "bash", "nextflow", "latex", "javascript", "typescript", "rust", "c", "cpp",
-    "csharp", "go", "java", "kotlin", "swift", "julia", "matlab", "fortran", "perl", "awk",
-    "ruby", "php", "scala", "sql", "html", "css", "json", "yaml", "toml", "xml", "markdown",
-    "snakemake", "groovy", "dockerfile", "powershell", "makefile", "diff", "typst", "graphql",
+    "python",
+    "r",
+    "bash",
+    "nextflow",
+    "latex",
+    "javascript",
+    "typescript",
+    "rust",
+    "c",
+    "cpp",
+    "csharp",
+    "go",
+    "java",
+    "kotlin",
+    "swift",
+    "julia",
+    "matlab",
+    "fortran",
+    "perl",
+    "awk",
+    "ruby",
+    "php",
+    "scala",
+    "sql",
+    "html",
+    "css",
+    "json",
+    "yaml",
+    "toml",
+    "xml",
+    "markdown",
+    "snakemake",
+    "groovy",
+    "dockerfile",
+    "powershell",
+    "makefile",
+    "diff",
+    "typst",
+    "graphql",
     "plain",
 ];
 
@@ -148,15 +379,74 @@ pub fn highlight_code_html(code: &str, lang: &str) -> String {
         return xml_escape(code);
     }
     let keywords: &[&str] = match l.as_str() {
-        "python" | "snakemake" => &["def", "class", "import", "from", "return", "if", "elif", "else", "for", "while", "with", "as", "in", "not", "and", "or", "True", "False", "None", "rule", "input", "output", "shell"],
-        "rust" => &["fn", "let", "mut", "pub", "struct", "enum", "impl", "trait", "match", "if", "else", "for", "while", "loop", "return", "use", "mod", "const", "type", "where", "async", "await"],
-        "r" => &["function", "if", "else", "for", "while", "in", "return", "library", "TRUE", "FALSE", "NULL", "NA"],
-        "bash" | "powershell" | "makefile" => &["if", "then", "else", "fi", "for", "do", "done", "case", "esac", "function", "export", "local", "echo", "set"],
-        "nextflow" | "groovy" => &["process", "workflow", "input", "output", "script", "publishDir", "container", "cpus", "memory", "def", "if", "else", "return", "emit", "take", "main"],
-        "sql" => &["SELECT", "FROM", "WHERE", "JOIN", "LEFT", "INNER", "GROUP", "BY", "ORDER", "LIMIT", "WITH", "AS", "AND", "OR", "COUNT", "SUM", "AVG", "DISTINCT", "HAVING"],
-        "javascript" | "typescript" => &["function", "const", "let", "var", "return", "if", "else", "for", "while", "class", "import", "export", "async", "await", "type", "interface", "true", "false", "null"],
-        "c" | "cpp" | "csharp" | "java" | "kotlin" | "swift" | "go" | "scala" => &["int", "void", "char", "float", "double", "struct", "class", "public", "private", "static", "return", "if", "else", "for", "while", "func", "package", "import", "const"],
-        _ => &["if", "else", "for", "while", "return", "true", "false", "null"],
+        "python" | "snakemake" => &[
+            "def", "class", "import", "from", "return", "if", "elif", "else", "for", "while",
+            "with", "as", "in", "not", "and", "or", "True", "False", "None", "rule", "input",
+            "output", "shell",
+        ],
+        "rust" => &[
+            "fn", "let", "mut", "pub", "struct", "enum", "impl", "trait", "match", "if", "else",
+            "for", "while", "loop", "return", "use", "mod", "const", "type", "where", "async",
+            "await",
+        ],
+        "r" => &[
+            "function", "if", "else", "for", "while", "in", "return", "library", "TRUE", "FALSE",
+            "NULL", "NA",
+        ],
+        "bash" | "powershell" | "makefile" => &[
+            "if", "then", "else", "fi", "for", "do", "done", "case", "esac", "function", "export",
+            "local", "echo", "set",
+        ],
+        "nextflow" | "groovy" => &[
+            "process",
+            "workflow",
+            "input",
+            "output",
+            "script",
+            "publishDir",
+            "container",
+            "cpus",
+            "memory",
+            "def",
+            "if",
+            "else",
+            "return",
+            "emit",
+            "take",
+            "main",
+        ],
+        "sql" => &[
+            "SELECT", "FROM", "WHERE", "JOIN", "LEFT", "INNER", "GROUP", "BY", "ORDER", "LIMIT",
+            "WITH", "AS", "AND", "OR", "COUNT", "SUM", "AVG", "DISTINCT", "HAVING",
+        ],
+        "javascript" | "typescript" => &[
+            "function",
+            "const",
+            "let",
+            "var",
+            "return",
+            "if",
+            "else",
+            "for",
+            "while",
+            "class",
+            "import",
+            "export",
+            "async",
+            "await",
+            "type",
+            "interface",
+            "true",
+            "false",
+            "null",
+        ],
+        "c" | "cpp" | "csharp" | "java" | "kotlin" | "swift" | "go" | "scala" => &[
+            "int", "void", "char", "float", "double", "struct", "class", "public", "private",
+            "static", "return", "if", "else", "for", "while", "func", "package", "import", "const",
+        ],
+        _ => &[
+            "if", "else", "for", "while", "return", "true", "false", "null",
+        ],
     };
 
     let hash_comments = matches!(
@@ -319,14 +609,8 @@ pub const SYMBOL_CATEGORIES: [&str; 14] = [
 
 fn resolve_bundled_hebrew_font(script_or_font: &str) -> &'static BundledHebrewFont {
     match script_or_font.trim().to_ascii_lowercase().as_str() {
-        "gveret levin"
-        | "gveret_levin"
-        | "gveret-levin"
-        | "ktav"
-        | "ktav yad"
-        | "cursive"
-        | "cursive hebrew"
-        | "hebrew-cursive" => &BUNDLED_HEBREW_SCRIPT_FONTS[1],
+        "gveret levin" | "gveret_levin" | "gveret-levin" | "ktav" | "ktav yad" | "cursive"
+        | "cursive hebrew" | "hebrew-cursive" => &BUNDLED_HEBREW_SCRIPT_FONTS[1],
         "solitreo"
         | "sephardic"
         | "sephardic cursive"
@@ -481,7 +765,10 @@ pub fn typography_catalog_to_json() -> JsonValue {
                 .map(|f| {
                     let mut m = BTreeMap::new();
                     m.insert("name".into(), JsonValue::String(f.name.into()));
-                    m.insert("style_label".into(), JsonValue::String(f.style_label.into()));
+                    m.insert(
+                        "style_label".into(),
+                        JsonValue::String(f.style_label.into()),
+                    );
                     m.insert("css_class".into(), JsonValue::String(f.css_class.into()));
                     m.insert("css_stack".into(), JsonValue::String(f.css_stack.into()));
                     m.insert("license".into(), JsonValue::String(f.license.into()));
@@ -705,30 +992,105 @@ const SYMBOL_ENTRIES: &[SymbolEntry] = &[
     sym!("∏", "\\prod", "product", "Calculus & Linear Algebra"),
     sym!("∐", "\\coprod", "coproduct", "Calculus & Linear Algebra"),
     sym!("∫", "\\int", "integral", "Calculus & Linear Algebra"),
-    sym!("∬", "\\iint", "double integral", "Calculus & Linear Algebra"),
-    sym!("∭", "\\iiint", "triple integral", "Calculus & Linear Algebra"),
-    sym!("∮", "\\oint", "contour integral", "Calculus & Linear Algebra"),
-    sym!("∯", "\\oiint", "surface integral", "Calculus & Linear Algebra"),
-    sym!("∂", "\\partial", "partial derivative", "Calculus & Linear Algebra"),
-    sym!("∇", "\\nabla", "nabla / gradient", "Calculus & Linear Algebra"),
+    sym!(
+        "∬",
+        "\\iint",
+        "double integral",
+        "Calculus & Linear Algebra"
+    ),
+    sym!(
+        "∭",
+        "\\iiint",
+        "triple integral",
+        "Calculus & Linear Algebra"
+    ),
+    sym!(
+        "∮",
+        "\\oint",
+        "contour integral",
+        "Calculus & Linear Algebra"
+    ),
+    sym!(
+        "∯",
+        "\\oiint",
+        "surface integral",
+        "Calculus & Linear Algebra"
+    ),
+    sym!(
+        "∂",
+        "\\partial",
+        "partial derivative",
+        "Calculus & Linear Algebra"
+    ),
+    sym!(
+        "∇",
+        "\\nabla",
+        "nabla / gradient",
+        "Calculus & Linear Algebra"
+    ),
     sym!("∞", "\\infty", "infinity", "Calculus & Linear Algebra"),
     sym!("ℓ", "\\ell", "script l", "Calculus & Linear Algebra"),
     sym!("′", "'", "prime", "Calculus & Linear Algebra"),
     sym!("″", "''", "double prime", "Calculus & Linear Algebra"),
     sym!("‴", "'''", "triple prime", "Calculus & Linear Algebra"),
-    sym!("∆", "\\Delta", "Laplacian / increment", "Calculus & Linear Algebra"),
-    sym!("□", "\\Box", "d'Alembertian / QED", "Calculus & Linear Algebra"),
-    sym!("■", "\\blacksquare", "filled QED", "Calculus & Linear Algebra"),
-    sym!("⊤", "^\\top", "matrix transpose", "Calculus & Linear Algebra"),
-    sym!("†", "^\\dagger", "Hermitian adjoint", "Calculus & Linear Algebra"),
-    sym!("⊗", "\\otimes", "Kronecker product", "Calculus & Linear Algebra"),
-    sym!("⊕", "\\oplus", "block direct sum", "Calculus & Linear Algebra"),
-    sym!("‖", "\\|", "matrix/vector norm", "Calculus & Linear Algebra"),
+    sym!(
+        "∆",
+        "\\Delta",
+        "Laplacian / increment",
+        "Calculus & Linear Algebra"
+    ),
+    sym!(
+        "□",
+        "\\Box",
+        "d'Alembertian / QED",
+        "Calculus & Linear Algebra"
+    ),
+    sym!(
+        "■",
+        "\\blacksquare",
+        "filled QED",
+        "Calculus & Linear Algebra"
+    ),
+    sym!(
+        "⊤",
+        "^\\top",
+        "matrix transpose",
+        "Calculus & Linear Algebra"
+    ),
+    sym!(
+        "†",
+        "^\\dagger",
+        "Hermitian adjoint",
+        "Calculus & Linear Algebra"
+    ),
+    sym!(
+        "⊗",
+        "\\otimes",
+        "Kronecker product",
+        "Calculus & Linear Algebra"
+    ),
+    sym!(
+        "⊕",
+        "\\oplus",
+        "block direct sum",
+        "Calculus & Linear Algebra"
+    ),
+    sym!(
+        "‖",
+        "\\|",
+        "matrix/vector norm",
+        "Calculus & Linear Algebra"
+    ),
     sym!("⟨", "\\langle", "bra angle", "Calculus & Linear Algebra"),
     sym!("⟩", "\\rangle", "ket angle", "Calculus & Linear Algebra"),
     sym!("ℜ", "\\Re", "real part", "Calculus & Linear Algebra"),
     sym!("ℑ", "\\Im", "imaginary part", "Calculus & Linear Algebra"),
-    sym!("ℏ", "\\hbar", "reduced Planck constant", "Calculus & Linear Algebra"),
+    sym!(
+        "ℏ",
+        "\\hbar",
+        "reduced Planck constant",
+        "Calculus & Linear Algebra"
+    ),
     // 6. Arrows (36)
     sym!("→", "\\rightarrow", "right arrow", "Arrows"),
     sym!("←", "\\leftarrow", "left arrow", "Arrows"),
@@ -746,7 +1108,12 @@ const SYMBOL_ENTRIES: &[SymbolEntry] = &[
     sym!("⟼", "\\longmapsto", "long maps to", "Arrows"),
     sym!("⟶", "\\longrightarrow", "long right arrow", "Arrows"),
     sym!("⟵", "\\longleftarrow", "long left arrow", "Arrows"),
-    sym!("⟷", "\\longleftrightarrow", "long left-right arrow", "Arrows"),
+    sym!(
+        "⟷",
+        "\\longleftrightarrow",
+        "long left-right arrow",
+        "Arrows"
+    ),
     sym!("⟹", "\\Longrightarrow", "long implies", "Arrows"),
     sym!("⟸", "\\Longleftarrow", "long implied by", "Arrows"),
     sym!("⟺", "\\Longleftrightarrow", "long iff", "Arrows"),
@@ -812,14 +1179,34 @@ const SYMBOL_ENTRIES: &[SymbolEntry] = &[
     sym!("⟫", "\\rrangle", "right double angle", "Delimiters"),
     sym!("«", "\\guillemotleft", "left guillemet", "Delimiters"),
     sym!("»", "\\guillemotright", "right guillemet", "Delimiters"),
-    sym!("‹", "\\guilsinglleft", "single left angle quote", "Delimiters"),
-    sym!("›", "\\guilsinglright", "single right angle quote", "Delimiters"),
+    sym!(
+        "‹",
+        "\\guilsinglleft",
+        "single left angle quote",
+        "Delimiters"
+    ),
+    sym!(
+        "›",
+        "\\guilsinglright",
+        "single right angle quote",
+        "Delimiters"
+    ),
     sym!("⌜", "\\ulcorner", "upper left corner", "Delimiters"),
     sym!("⌝", "\\urcorner", "upper right corner", "Delimiters"),
     // 9. Science & Units (30)
     sym!("°", "^\\circ", "degree", "Science & Units"),
-    sym!("℃", "^\\circ\\text{C}", "degrees Celsius", "Science & Units"),
-    sym!("℉", "^\\circ\\text{F}", "degrees Fahrenheit", "Science & Units"),
+    sym!(
+        "℃",
+        "^\\circ\\text{C}",
+        "degrees Celsius",
+        "Science & Units"
+    ),
+    sym!(
+        "℉",
+        "^\\circ\\text{F}",
+        "degrees Fahrenheit",
+        "Science & Units"
+    ),
     sym!("µ", "\\mu", "micro prefix", "Science & Units"),
     sym!("µL", "\\mu\\text{L}", "microlitre", "Science & Units"),
     sym!("µM", "\\mu\\text{M}", "micromolar", "Science & Units"),
@@ -828,25 +1215,70 @@ const SYMBOL_ENTRIES: &[SymbolEntry] = &[
     sym!("Å", "\\text{\\AA}", "Angstrom", "Science & Units"),
     sym!("Ω", "\\Omega", "Ohm", "Science & Units"),
     sym!("‰", "\\textperthousand", "per mille", "Science & Units"),
-    sym!("‱", "\\textpertenthousand", "basis point", "Science & Units"),
+    sym!(
+        "‱",
+        "\\textpertenthousand",
+        "basis point",
+        "Science & Units"
+    ),
     sym!("♀", "\\female", "female", "Science & Units"),
     sym!("♂", "\\male", "male", "Science & Units"),
-    sym!("⚥", "\\hermaphrodite", "intersex / combined", "Science & Units"),
-    sym!("⇌", "\\rightleftharpoons", "reversible reaction", "Science & Units"),
-    sym!("↑", "\\uparrow", "upregulated / gas evolved", "Science & Units"),
-    sym!("↓", "\\downarrow", "downregulated / precipitate", "Science & Units"),
+    sym!(
+        "⚥",
+        "\\hermaphrodite",
+        "intersex / combined",
+        "Science & Units"
+    ),
+    sym!(
+        "⇌",
+        "\\rightleftharpoons",
+        "reversible reaction",
+        "Science & Units"
+    ),
+    sym!(
+        "↑",
+        "\\uparrow",
+        "upregulated / gas evolved",
+        "Science & Units"
+    ),
+    sym!(
+        "↓",
+        "\\downarrow",
+        "downregulated / precipitate",
+        "Science & Units"
+    ),
     sym!("∆", "\\Delta", "change in", "Science & Units"),
     sym!("λ", "\\lambda", "wavelength", "Science & Units"),
     sym!("ν", "\\nu", "frequency", "Science & Units"),
     sym!("χ²", "\\chi^2", "chi-squared statistic", "Science & Units"),
-    sym!("R²", "R^2", "coefficient of determination", "Science & Units"),
-    sym!("p < 0.05", "p < 0.05", "significance p<0.05", "Science & Units"),
-    sym!("p < 0.001", "p < 0.001", "significance p<0.001", "Science & Units"),
+    sym!(
+        "R²",
+        "R^2",
+        "coefficient of determination",
+        "Science & Units"
+    ),
+    sym!(
+        "p < 0.05",
+        "p < 0.05",
+        "significance p<0.05",
+        "Science & Units"
+    ),
+    sym!(
+        "p < 0.001",
+        "p < 0.001",
+        "significance p<0.001",
+        "Science & Units"
+    ),
     sym!("log₂", "\\log_2", "log base 2", "Science & Units"),
     sym!("log₁₀", "\\log_{10}", "log base 10", "Science & Units"),
     sym!("H₀", "H_0", "null hypothesis", "Science & Units"),
     sym!("H₁", "H_1", "alternative hypothesis", "Science & Units"),
-    sym!("α = 0.05", "\\alpha = 0.05", "significance level alpha", "Science & Units"),
+    sym!(
+        "α = 0.05",
+        "\\alpha = 0.05",
+        "significance level alpha",
+        "Science & Units"
+    ),
     // 10. Typographic & Legal (30)
     sym!("—", "---", "em dash", "Typographic & Legal"),
     sym!("–", "--", "en dash", "Typographic & Legal"),
@@ -855,19 +1287,59 @@ const SYMBOL_ENTRIES: &[SymbolEntry] = &[
     sym!("§", "\\S", "section sign", "Typographic & Legal"),
     sym!("¶", "\\P", "pilcrow paragraph", "Typographic & Legal"),
     sym!("©", "\\copyright", "copyright", "Typographic & Legal"),
-    sym!("®", "\\textregistered", "registered trademark", "Typographic & Legal"),
+    sym!(
+        "®",
+        "\\textregistered",
+        "registered trademark",
+        "Typographic & Legal"
+    ),
     sym!("™", "\\texttrademark", "trademark", "Typographic & Legal"),
-    sym!("℠", "\\textservicemark", "service mark", "Typographic & Legal"),
-    sym!("℗", "\\textcircled{P}", "sound recording copyright", "Typographic & Legal"),
+    sym!(
+        "℠",
+        "\\textservicemark",
+        "service mark",
+        "Typographic & Legal"
+    ),
+    sym!(
+        "℗",
+        "\\textcircled{P}",
+        "sound recording copyright",
+        "Typographic & Legal"
+    ),
     sym!("№", "\\textnumero", "numero sign", "Typographic & Legal"),
-    sym!("ª", "\\textordfeminine", "feminine ordinal", "Typographic & Legal"),
-    sym!("º", "\\textordmasculine", "masculine ordinal", "Typographic & Legal"),
+    sym!(
+        "ª",
+        "\\textordfeminine",
+        "feminine ordinal",
+        "Typographic & Legal"
+    ),
+    sym!(
+        "º",
+        "\\textordmasculine",
+        "masculine ordinal",
+        "Typographic & Legal"
+    ),
     sym!("†", "\\dag", "footnote dagger", "Typographic & Legal"),
-    sym!("‡", "\\ddag", "footnote double dagger", "Typographic & Legal"),
+    sym!(
+        "‡",
+        "\\ddag",
+        "footnote double dagger",
+        "Typographic & Legal"
+    ),
     sym!("•", "\\textbullet", "bullet", "Typographic & Legal"),
     sym!("◦", "\\circ", "hollow bullet", "Typographic & Legal"),
-    sym!("‣", "\\triangleright", "triangular bullet", "Typographic & Legal"),
-    sym!("※", "\\textreferencemark", "reference mark", "Typographic & Legal"),
+    sym!(
+        "‣",
+        "\\triangleright",
+        "triangular bullet",
+        "Typographic & Legal"
+    ),
+    sym!(
+        "※",
+        "\\textreferencemark",
+        "reference mark",
+        "Typographic & Legal"
+    ),
     sym!("✓", "\\checkmark", "check mark", "Typographic & Legal"),
     sym!("✗", "\\times", "ballot cross", "Typographic & Legal"),
     sym!("★", "\\bigstar", "filled star", "Typographic & Legal"),
@@ -914,11 +1386,36 @@ const SYMBOL_ENTRIES: &[SymbolEntry] = &[
     sym!("⁷", "^7", "superscript 7", "Super/Subscripts & Fractions"),
     sym!("⁸", "^8", "superscript 8", "Super/Subscripts & Fractions"),
     sym!("⁹", "^9", "superscript 9", "Super/Subscripts & Fractions"),
-    sym!("⁺", "^+", "superscript plus", "Super/Subscripts & Fractions"),
-    sym!("⁻", "^-", "superscript minus", "Super/Subscripts & Fractions"),
-    sym!("⁼", "^=", "superscript equals", "Super/Subscripts & Fractions"),
-    sym!("⁽", "^(", "superscript left paren", "Super/Subscripts & Fractions"),
-    sym!("⁾", "^)", "superscript right paren", "Super/Subscripts & Fractions"),
+    sym!(
+        "⁺",
+        "^+",
+        "superscript plus",
+        "Super/Subscripts & Fractions"
+    ),
+    sym!(
+        "⁻",
+        "^-",
+        "superscript minus",
+        "Super/Subscripts & Fractions"
+    ),
+    sym!(
+        "⁼",
+        "^=",
+        "superscript equals",
+        "Super/Subscripts & Fractions"
+    ),
+    sym!(
+        "⁽",
+        "^(",
+        "superscript left paren",
+        "Super/Subscripts & Fractions"
+    ),
+    sym!(
+        "⁾",
+        "^)",
+        "superscript right paren",
+        "Super/Subscripts & Fractions"
+    ),
     sym!("ⁿ", "^n", "superscript n", "Super/Subscripts & Fractions"),
     sym!("ⁱ", "^i", "superscript i", "Super/Subscripts & Fractions"),
     sym!("₀", "_0", "subscript 0", "Super/Subscripts & Fractions"),
@@ -933,136 +1430,731 @@ const SYMBOL_ENTRIES: &[SymbolEntry] = &[
     sym!("₉", "_9", "subscript 9", "Super/Subscripts & Fractions"),
     sym!("₊", "_+", "subscript plus", "Super/Subscripts & Fractions"),
     sym!("₋", "_-", "subscript minus", "Super/Subscripts & Fractions"),
-    sym!("₌", "_=", "subscript equals", "Super/Subscripts & Fractions"),
-    sym!("₍", "_(", "subscript left paren", "Super/Subscripts & Fractions"),
-    sym!("₎", "_)", "subscript right paren", "Super/Subscripts & Fractions"),
+    sym!(
+        "₌",
+        "_=",
+        "subscript equals",
+        "Super/Subscripts & Fractions"
+    ),
+    sym!(
+        "₍",
+        "_(",
+        "subscript left paren",
+        "Super/Subscripts & Fractions"
+    ),
+    sym!(
+        "₎",
+        "_)",
+        "subscript right paren",
+        "Super/Subscripts & Fractions"
+    ),
     sym!("ᵢ", "_i", "subscript i", "Super/Subscripts & Fractions"),
     sym!("ⱼ", "_j", "subscript j", "Super/Subscripts & Fractions"),
     sym!("ₖ", "_k", "subscript k", "Super/Subscripts & Fractions"),
     sym!("ₙ", "_n", "subscript n", "Super/Subscripts & Fractions"),
-    sym!("½", "\\frac{1}{2}", "one half", "Super/Subscripts & Fractions"),
-    sym!("⅓", "\\frac{1}{3}", "one third", "Super/Subscripts & Fractions"),
-    sym!("⅔", "\\frac{2}{3}", "two thirds", "Super/Subscripts & Fractions"),
-    sym!("¼", "\\frac{1}{4}", "one quarter", "Super/Subscripts & Fractions"),
-    sym!("¾", "\\frac{3}{4}", "three quarters", "Super/Subscripts & Fractions"),
-    sym!("⅕", "\\frac{1}{5}", "one fifth", "Super/Subscripts & Fractions"),
-    sym!("⅛", "\\frac{1}{8}", "one eighth", "Super/Subscripts & Fractions"),
-    sym!("⅜", "\\frac{3}{8}", "three eighths", "Super/Subscripts & Fractions"),
+    sym!(
+        "½",
+        "\\frac{1}{2}",
+        "one half",
+        "Super/Subscripts & Fractions"
+    ),
+    sym!(
+        "⅓",
+        "\\frac{1}{3}",
+        "one third",
+        "Super/Subscripts & Fractions"
+    ),
+    sym!(
+        "⅔",
+        "\\frac{2}{3}",
+        "two thirds",
+        "Super/Subscripts & Fractions"
+    ),
+    sym!(
+        "¼",
+        "\\frac{1}{4}",
+        "one quarter",
+        "Super/Subscripts & Fractions"
+    ),
+    sym!(
+        "¾",
+        "\\frac{3}{4}",
+        "three quarters",
+        "Super/Subscripts & Fractions"
+    ),
+    sym!(
+        "⅕",
+        "\\frac{1}{5}",
+        "one fifth",
+        "Super/Subscripts & Fractions"
+    ),
+    sym!(
+        "⅛",
+        "\\frac{1}{8}",
+        "one eighth",
+        "Super/Subscripts & Fractions"
+    ),
+    sym!(
+        "⅜",
+        "\\frac{3}{8}",
+        "three eighths",
+        "Super/Subscripts & Fractions"
+    ),
     // 13. Hebrew Letters & Punctuation (32: 22 letters + 5 Sofit finals + 5 punctuation/currency)
-    sym!("\u{05D0}", "\\texthebrew{\u{05D0}}", "Alef / Aleph (אלף, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05D1}", "\\texthebrew{\u{05D1}}", "Bet / Vet (בית, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05D2}", "\\texthebrew{\u{05D2}}", "Gimel (גימל, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05D3}", "\\texthebrew{\u{05D3}}", "Dalet (דלת, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05D4}", "\\texthebrew{\u{05D4}}", "He / Hey (הא, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05D5}", "\\texthebrew{\u{05D5}}", "Vav / Waw (וו, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05D6}", "\\texthebrew{\u{05D6}}", "Zayin (זין, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05D7}", "\\texthebrew{\u{05D7}}", "Chet / Het (חית, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05D8}", "\\texthebrew{\u{05D8}}", "Tet (טית, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05D9}", "\\texthebrew{\u{05D9}}", "Yod / Yud (יוד, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05DB}", "\\texthebrew{\u{05DB}}", "Kaf / Khaf (כף, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05DC}", "\\texthebrew{\u{05DC}}", "Lamed (למד, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05DE}", "\\texthebrew{\u{05DE}}", "Mem (מם, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05E0}", "\\texthebrew{\u{05E0}}", "Nun (נון, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05E1}", "\\texthebrew{\u{05E1}}", "Samekh / Samech (סמך, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05E2}", "\\texthebrew{\u{05E2}}", "Ayin (עין, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05E4}", "\\texthebrew{\u{05E4}}", "Pe / Fe (פא, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05E6}", "\\texthebrew{\u{05E6}}", "Tsadi / Tzadi (צדי, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05E7}", "\\texthebrew{\u{05E7}}", "Qof / Kuf (קוף, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05E8}", "\\texthebrew{\u{05E8}}", "Resh (ריש, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05E9}", "\\texthebrew{\u{05E9}}", "Shin / Sin (שין, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05EA}", "\\texthebrew{\u{05EA}}", "Tav / Taf (תו, Hebrew letter)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05DA}", "\\texthebrew{\u{05DA}}", "Kaf Sofit / Final Kaf (כף סופית, Hebrew final)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05DD}", "\\texthebrew{\u{05DD}}", "Mem Sofit / Final Mem (מם סופית, Hebrew final)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05DF}", "\\texthebrew{\u{05DF}}", "Nun Sofit / Final Nun (נון סופית, Hebrew final)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05E3}", "\\texthebrew{\u{05E3}}", "Pe Sofit / Final Pe (פא סופית, Hebrew final)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05E5}", "\\texthebrew{\u{05E5}}", "Tsadi Sofit / Final Tzadi (צדי סופית, Hebrew final)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05F3}", "\\texthebrew{\u{05F3}}", "Geresh (גרש, Hebrew abbreviation punctuation)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05F4}", "\\texthebrew{\u{05F4}}", "Gershayim (גרשיים, Hebrew acronym punctuation)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05BE}", "\\texthebrew{\u{05BE}}", "Maqaf / Maqqef (מקף, Hebrew hyphen punctuation)", "Hebrew Letters & Punctuation"),
-    sym!("\u{05C3}", "\\texthebrew{\u{05C3}}", "Sof Pasuq (סוף פסוק, Hebrew verse end punctuation)", "Hebrew Letters & Punctuation"),
-    sym!("\u{20AA}", "\\texthebrew{\u{20AA}}", "Shekel / NIS (שקל חדש, Israeli New Shekel)", "Hebrew Letters & Punctuation"),
+    sym!(
+        "\u{05D0}",
+        "\\texthebrew{\u{05D0}}",
+        "Alef / Aleph (אלף, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05D1}",
+        "\\texthebrew{\u{05D1}}",
+        "Bet / Vet (בית, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05D2}",
+        "\\texthebrew{\u{05D2}}",
+        "Gimel (גימל, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05D3}",
+        "\\texthebrew{\u{05D3}}",
+        "Dalet (דלת, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05D4}",
+        "\\texthebrew{\u{05D4}}",
+        "He / Hey (הא, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05D5}",
+        "\\texthebrew{\u{05D5}}",
+        "Vav / Waw (וו, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05D6}",
+        "\\texthebrew{\u{05D6}}",
+        "Zayin (זין, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05D7}",
+        "\\texthebrew{\u{05D7}}",
+        "Chet / Het (חית, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05D8}",
+        "\\texthebrew{\u{05D8}}",
+        "Tet (טית, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05D9}",
+        "\\texthebrew{\u{05D9}}",
+        "Yod / Yud (יוד, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05DB}",
+        "\\texthebrew{\u{05DB}}",
+        "Kaf / Khaf (כף, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05DC}",
+        "\\texthebrew{\u{05DC}}",
+        "Lamed (למד, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05DE}",
+        "\\texthebrew{\u{05DE}}",
+        "Mem (מם, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05E0}",
+        "\\texthebrew{\u{05E0}}",
+        "Nun (נון, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05E1}",
+        "\\texthebrew{\u{05E1}}",
+        "Samekh / Samech (סמך, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05E2}",
+        "\\texthebrew{\u{05E2}}",
+        "Ayin (עין, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05E4}",
+        "\\texthebrew{\u{05E4}}",
+        "Pe / Fe (פא, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05E6}",
+        "\\texthebrew{\u{05E6}}",
+        "Tsadi / Tzadi (צדי, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05E7}",
+        "\\texthebrew{\u{05E7}}",
+        "Qof / Kuf (קוף, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05E8}",
+        "\\texthebrew{\u{05E8}}",
+        "Resh (ריש, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05E9}",
+        "\\texthebrew{\u{05E9}}",
+        "Shin / Sin (שין, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05EA}",
+        "\\texthebrew{\u{05EA}}",
+        "Tav / Taf (תו, Hebrew letter)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05DA}",
+        "\\texthebrew{\u{05DA}}",
+        "Kaf Sofit / Final Kaf (כף סופית, Hebrew final)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05DD}",
+        "\\texthebrew{\u{05DD}}",
+        "Mem Sofit / Final Mem (מם סופית, Hebrew final)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05DF}",
+        "\\texthebrew{\u{05DF}}",
+        "Nun Sofit / Final Nun (נון סופית, Hebrew final)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05E3}",
+        "\\texthebrew{\u{05E3}}",
+        "Pe Sofit / Final Pe (פא סופית, Hebrew final)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05E5}",
+        "\\texthebrew{\u{05E5}}",
+        "Tsadi Sofit / Final Tzadi (צדי סופית, Hebrew final)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05F3}",
+        "\\texthebrew{\u{05F3}}",
+        "Geresh (גרש, Hebrew abbreviation punctuation)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05F4}",
+        "\\texthebrew{\u{05F4}}",
+        "Gershayim (גרשיים, Hebrew acronym punctuation)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05BE}",
+        "\\texthebrew{\u{05BE}}",
+        "Maqaf / Maqqef (מקף, Hebrew hyphen punctuation)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{05C3}",
+        "\\texthebrew{\u{05C3}}",
+        "Sof Pasuq (סוף פסוק, Hebrew verse end punctuation)",
+        "Hebrew Letters & Punctuation"
+    ),
+    sym!(
+        "\u{20AA}",
+        "\\texthebrew{\u{20AA}}",
+        "Shekel / NIS (שקל חדש, Israeli New Shekel)",
+        "Hebrew Letters & Punctuation"
+    ),
     // 14. Hebrew Vowelisation (Niqqud & Vocalised) (76: 16 standalone combining marks + 60 pre-vocalised letters)
     // 14a. All 16 standalone combining Niqqud / Dagesh / Shin-Sin / Rafe / Meteg marks (U+05B0..U+05C2)
-    sym!("\u{05B0}", "\\texthebrew{\u{05B0}}", "Shva / Sheva (שווא, niqqud nikud combining U+05B0)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05B1}", "\\texthebrew{\u{05B1}}", "Chataf Segol / Hataf Segol (חטף סגול, niqqud combining U+05B1)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05B2}", "\\texthebrew{\u{05B2}}", "Chataf Patach / Hataf Patah (חטף פתח, niqqud combining U+05B2)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05B3}", "\\texthebrew{\u{05B3}}", "Chataf Kamatz / Hataf Qamats (חטף קמץ, niqqud combining U+05B3)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05B4}", "\\texthebrew{\u{05B4}}", "Chirik / Hiriq (חיריק, niqqud vowel i, U+05B4)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05B5}", "\\texthebrew{\u{05B5}}", "Tzere / Tsere (צירה, niqqud vowel e, U+05B5)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05B6}", "\\texthebrew{\u{05B6}}", "Segol (סגול, niqqud vowel e, U+05B6)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05B7}", "\\texthebrew{\u{05B7}}", "Patach / Patah (פתח, niqqud vowel a, U+05B7)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05B8}", "\\texthebrew{\u{05B8}}", "Kamatz / Qamats (קמץ, niqqud vowel a/o, U+05B8)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05B9}", "\\texthebrew{\u{05B9}}", "Cholam / Holam (חולם, niqqud vowel o, U+05B9)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05BB}", "\\texthebrew{\u{05BB}}", "Kubutz / Qubuts (קובוץ, niqqud vowel u, U+05BB)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05BC}", "\\texthebrew{\u{05BC}}", "Dagesh / Mapiq / Shuruq (דגש ומפיק, niqqud dot, U+05BC)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05BD}", "\\texthebrew{\u{05BD}}", "Meteg / Siluq (מתג, Hebrew stress mark, U+05BD)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05BF}", "\\texthebrew{\u{05BF}}", "Rafe / Raphe (רפה, Hebrew fricative bar, U+05BF)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05C1}", "\\texthebrew{\u{05C1}}", "Shin Dot Right (נקודת שין ימנית, niqqud sh, U+05C1)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05C2}", "\\texthebrew{\u{05C2}}", "Sin Dot Left (נקודת שין שמאלית, niqqud s, U+05C2)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!(
+        "\u{05B0}",
+        "\\texthebrew{\u{05B0}}",
+        "Shva / Sheva (שווא, niqqud nikud combining U+05B0)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05B1}",
+        "\\texthebrew{\u{05B1}}",
+        "Chataf Segol / Hataf Segol (חטף סגול, niqqud combining U+05B1)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05B2}",
+        "\\texthebrew{\u{05B2}}",
+        "Chataf Patach / Hataf Patah (חטף פתח, niqqud combining U+05B2)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05B3}",
+        "\\texthebrew{\u{05B3}}",
+        "Chataf Kamatz / Hataf Qamats (חטף קמץ, niqqud combining U+05B3)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05B4}",
+        "\\texthebrew{\u{05B4}}",
+        "Chirik / Hiriq (חיריק, niqqud vowel i, U+05B4)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05B5}",
+        "\\texthebrew{\u{05B5}}",
+        "Tzere / Tsere (צירה, niqqud vowel e, U+05B5)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05B6}",
+        "\\texthebrew{\u{05B6}}",
+        "Segol (סגול, niqqud vowel e, U+05B6)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05B7}",
+        "\\texthebrew{\u{05B7}}",
+        "Patach / Patah (פתח, niqqud vowel a, U+05B7)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05B8}",
+        "\\texthebrew{\u{05B8}}",
+        "Kamatz / Qamats (קמץ, niqqud vowel a/o, U+05B8)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05B9}",
+        "\\texthebrew{\u{05B9}}",
+        "Cholam / Holam (חולם, niqqud vowel o, U+05B9)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05BB}",
+        "\\texthebrew{\u{05BB}}",
+        "Kubutz / Qubuts (קובוץ, niqqud vowel u, U+05BB)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05BC}",
+        "\\texthebrew{\u{05BC}}",
+        "Dagesh / Mapiq / Shuruq (דגש ומפיק, niqqud dot, U+05BC)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05BD}",
+        "\\texthebrew{\u{05BD}}",
+        "Meteg / Siluq (מתג, Hebrew stress mark, U+05BD)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05BF}",
+        "\\texthebrew{\u{05BF}}",
+        "Rafe / Raphe (רפה, Hebrew fricative bar, U+05BF)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05C1}",
+        "\\texthebrew{\u{05C1}}",
+        "Shin Dot Right (נקודת שין ימנית, niqqud sh, U+05C1)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05C2}",
+        "\\texthebrew{\u{05C2}}",
+        "Sin Dot Left (נקודת שין שמאלית, niqqud s, U+05C2)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
     // 14b. Pre-vocalised Alef with all 11 vowels (11)
-    sym!("\u{05D0}\u{05B8}", "\\texthebrew{\u{05D0}\u{05B8}}", "Alef Kamatz (אלף קמץ, a, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D0}\u{05B7}", "\\texthebrew{\u{05D0}\u{05B7}}", "Alef Patach (אלף פתח, a, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D0}\u{05B5}", "\\texthebrew{\u{05D0}\u{05B5}}", "Alef Tzere (אלף צירה, e, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D0}\u{05B6}", "\\texthebrew{\u{05D0}\u{05B6}}", "Alef Segol (אלף סגול, e, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D0}\u{05B4}", "\\texthebrew{\u{05D0}\u{05B4}}", "Alef Chirik (אלף חיריק, i, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D0}\u{05B9}", "\\texthebrew{\u{05D0}\u{05B9}}", "Alef Cholam (אלף חולם, o, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D0}\u{05BB}", "\\texthebrew{\u{05D0}\u{05BB}}", "Alef Kubutz (אלף קובוץ, u, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D0}\u{05B0}", "\\texthebrew{\u{05D0}\u{05B0}}", "Alef Shva (אלף שווא, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D0}\u{05B1}", "\\texthebrew{\u{05D0}\u{05B1}}", "Alef Chataf Segol (אלף חטף סגול, e, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D0}\u{05B2}", "\\texthebrew{\u{05D0}\u{05B2}}", "Alef Chataf Patach (אלף חטף פתח, a, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D0}\u{05B3}", "\\texthebrew{\u{05D0}\u{05B3}}", "Alef Chataf Kamatz (אלף חטף קמץ, o, vocalised)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!(
+        "\u{05D0}\u{05B8}",
+        "\\texthebrew{\u{05D0}\u{05B8}}",
+        "Alef Kamatz (אלף קמץ, a, vocalised)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D0}\u{05B7}",
+        "\\texthebrew{\u{05D0}\u{05B7}}",
+        "Alef Patach (אלף פתח, a, vocalised)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D0}\u{05B5}",
+        "\\texthebrew{\u{05D0}\u{05B5}}",
+        "Alef Tzere (אלף צירה, e, vocalised)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D0}\u{05B6}",
+        "\\texthebrew{\u{05D0}\u{05B6}}",
+        "Alef Segol (אלף סגול, e, vocalised)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D0}\u{05B4}",
+        "\\texthebrew{\u{05D0}\u{05B4}}",
+        "Alef Chirik (אלף חיריק, i, vocalised)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D0}\u{05B9}",
+        "\\texthebrew{\u{05D0}\u{05B9}}",
+        "Alef Cholam (אלף חולם, o, vocalised)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D0}\u{05BB}",
+        "\\texthebrew{\u{05D0}\u{05BB}}",
+        "Alef Kubutz (אלף קובוץ, u, vocalised)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D0}\u{05B0}",
+        "\\texthebrew{\u{05D0}\u{05B0}}",
+        "Alef Shva (אלף שווא, vocalised)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D0}\u{05B1}",
+        "\\texthebrew{\u{05D0}\u{05B1}}",
+        "Alef Chataf Segol (אלף חטף סגול, e, vocalised)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D0}\u{05B2}",
+        "\\texthebrew{\u{05D0}\u{05B2}}",
+        "Alef Chataf Patach (אלף חטף פתח, a, vocalised)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D0}\u{05B3}",
+        "\\texthebrew{\u{05D0}\u{05B3}}",
+        "Alef Chataf Kamatz (אלף חטף קמץ, o, vocalised)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
     // 14c. Begadkefat with Dagesh & Rafe (12)
-    sym!("\u{05D1}\u{05BC}", "\\texthebrew{\u{05D1}\u{05BC}}", "Bet Dagesh (בית דגושה, b, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D1}\u{05BF}", "\\texthebrew{\u{05D1}\u{05BF}}", "Bet Rafe / Vet (בית רפה, v, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D2}\u{05BC}", "\\texthebrew{\u{05D2}\u{05BC}}", "Gimel Dagesh (גימל דגושה, g, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D3}\u{05BC}", "\\texthebrew{\u{05D3}\u{05BC}}", "Dalet Dagesh (דלת דגושה, d, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05DB}\u{05BC}", "\\texthebrew{\u{05DB}\u{05BC}}", "Kaf Dagesh (כף דגושה, k, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05DA}\u{05BC}", "\\texthebrew{\u{05DA}\u{05BC}}", "Kaf Sofit Dagesh (כף סופית דגושה, final k)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05DB}\u{05BF}", "\\texthebrew{\u{05DB}\u{05BF}}", "Kaf Rafe / Khaf (כף רפה, kh, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E4}\u{05BC}", "\\texthebrew{\u{05E4}\u{05BC}}", "Pe Dagesh (פא דגושה, p, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E3}\u{05BC}", "\\texthebrew{\u{05E3}\u{05BC}}", "Pe Sofit Dagesh (פא סופית דגושה, final p)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E4}\u{05BF}", "\\texthebrew{\u{05E4}\u{05BF}}", "Pe Rafe / Fe (פא רפה, f, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05EA}\u{05BC}", "\\texthebrew{\u{05EA}\u{05BC}}", "Tav Dagesh (תו דגושה, t, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05EA}\u{05BF}", "\\texthebrew{\u{05EA}\u{05BF}}", "Tav Rafe (תו רפה, th/s, begadkefat)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!(
+        "\u{05D1}\u{05BC}",
+        "\\texthebrew{\u{05D1}\u{05BC}}",
+        "Bet Dagesh (בית דגושה, b, begadkefat)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D1}\u{05BF}",
+        "\\texthebrew{\u{05D1}\u{05BF}}",
+        "Bet Rafe / Vet (בית רפה, v, begadkefat)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D2}\u{05BC}",
+        "\\texthebrew{\u{05D2}\u{05BC}}",
+        "Gimel Dagesh (גימל דגושה, g, begadkefat)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D3}\u{05BC}",
+        "\\texthebrew{\u{05D3}\u{05BC}}",
+        "Dalet Dagesh (דלת דגושה, d, begadkefat)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05DB}\u{05BC}",
+        "\\texthebrew{\u{05DB}\u{05BC}}",
+        "Kaf Dagesh (כף דגושה, k, begadkefat)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05DA}\u{05BC}",
+        "\\texthebrew{\u{05DA}\u{05BC}}",
+        "Kaf Sofit Dagesh (כף סופית דגושה, final k)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05DB}\u{05BF}",
+        "\\texthebrew{\u{05DB}\u{05BF}}",
+        "Kaf Rafe / Khaf (כף רפה, kh, begadkefat)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E4}\u{05BC}",
+        "\\texthebrew{\u{05E4}\u{05BC}}",
+        "Pe Dagesh (פא דגושה, p, begadkefat)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E3}\u{05BC}",
+        "\\texthebrew{\u{05E3}\u{05BC}}",
+        "Pe Sofit Dagesh (פא סופית דגושה, final p)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E4}\u{05BF}",
+        "\\texthebrew{\u{05E4}\u{05BF}}",
+        "Pe Rafe / Fe (פא רפה, f, begadkefat)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05EA}\u{05BC}",
+        "\\texthebrew{\u{05EA}\u{05BC}}",
+        "Tav Dagesh (תו דגושה, t, begadkefat)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05EA}\u{05BF}",
+        "\\texthebrew{\u{05EA}\u{05BF}}",
+        "Tav Rafe (תו רפה, th/s, begadkefat)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
     // 14d. Vav, Shin/Sin, He Mapiq, Yod (10)
-    sym!("\u{05D5}\u{05BC}", "\\texthebrew{\u{05D5}\u{05BC}}", "Vav Shuruq (שורוק, u, Vav Dagesh)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D5}\u{05B9}", "\\texthebrew{\u{05D5}\u{05B9}}", "Vav Cholam Male (חולם מלא, o, Vav Cholam)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E9}\u{05C1}", "\\texthebrew{\u{05E9}\u{05C1}}", "Shin with Right Dot (שין ימנית, sh)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E9}\u{05C2}", "\\texthebrew{\u{05E9}\u{05C2}}", "Sin with Left Dot (שין שמאלית, s)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E9}\u{05BC}\u{05C1}", "\\texthebrew{\u{05E9}\u{05BC}\u{05C1}}", "Shin with Dagesh (שין ימנית דגושה, sh)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E9}\u{05BC}\u{05C2}", "\\texthebrew{\u{05E9}\u{05BC}\u{05C2}}", "Sin with Dagesh (שין שמאלית דגושה, s)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D4}\u{05BC}", "\\texthebrew{\u{05D4}\u{05BC}}", "He Mapiq (הא במפיק, pronounced final h)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D9}\u{05B4}", "\\texthebrew{\u{05D9}\u{05B4}}", "Yod Chirik (יוד חיריק, yi)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D9}\u{05BC}", "\\texthebrew{\u{05D9}\u{05BC}}", "Yod Dagesh (יוד דגושה, yy)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D9}\u{05B0}", "\\texthebrew{\u{05D9}\u{05B0}}", "Yod Shva (יוד שווא, prefix ye-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!(
+        "\u{05D5}\u{05BC}",
+        "\\texthebrew{\u{05D5}\u{05BC}}",
+        "Vav Shuruq (שורוק, u, Vav Dagesh)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D5}\u{05B9}",
+        "\\texthebrew{\u{05D5}\u{05B9}}",
+        "Vav Cholam Male (חולם מלא, o, Vav Cholam)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E9}\u{05C1}",
+        "\\texthebrew{\u{05E9}\u{05C1}}",
+        "Shin with Right Dot (שין ימנית, sh)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E9}\u{05C2}",
+        "\\texthebrew{\u{05E9}\u{05C2}}",
+        "Sin with Left Dot (שין שמאלית, s)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E9}\u{05BC}\u{05C1}",
+        "\\texthebrew{\u{05E9}\u{05BC}\u{05C1}}",
+        "Shin with Dagesh (שין ימנית דגושה, sh)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E9}\u{05BC}\u{05C2}",
+        "\\texthebrew{\u{05E9}\u{05BC}\u{05C2}}",
+        "Sin with Dagesh (שין שמאלית דגושה, s)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D4}\u{05BC}",
+        "\\texthebrew{\u{05D4}\u{05BC}}",
+        "He Mapiq (הא במפיק, pronounced final h)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D9}\u{05B4}",
+        "\\texthebrew{\u{05D9}\u{05B4}}",
+        "Yod Chirik (יוד חיריק, yi)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D9}\u{05BC}",
+        "\\texthebrew{\u{05D9}\u{05BC}}",
+        "Yod Dagesh (יוד דגושה, yy)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D9}\u{05B0}",
+        "\\texthebrew{\u{05D9}\u{05B0}}",
+        "Yod Shva (יוד שווא, prefix ye-)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
     // 14e. Common vocalised letters, guttural Chatafim, and prefixes (27)
-    sym!("\u{05DC}\u{05B8}", "\\texthebrew{\u{05DC}\u{05B8}}", "Lamed Kamatz (למד קמץ, la)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05DC}\u{05B0}", "\\texthebrew{\u{05DC}\u{05B0}}", "Lamed Shva (למד שווא, prefix le-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05DC}\u{05B6}", "\\texthebrew{\u{05DC}\u{05B6}}", "Lamed Segol (למד סגול, le)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05DC}\u{05B4}", "\\texthebrew{\u{05DC}\u{05B4}}", "Lamed Chirik (למד חיריק, li)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05DE}\u{05B8}", "\\texthebrew{\u{05DE}\u{05B8}}", "Mem Kamatz (מם קמץ, ma)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05DE}\u{05B0}", "\\texthebrew{\u{05DE}\u{05B0}}", "Mem Shva (מם שווא, me)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05DE}\u{05B4}", "\\texthebrew{\u{05DE}\u{05B4}}", "Mem Chirik (מם חיריק, prefix mi-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05DE}\u{05B5}", "\\texthebrew{\u{05DE}\u{05B5}}", "Mem Tzere (מם צירה, me)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E0}\u{05B8}", "\\texthebrew{\u{05E0}\u{05B8}}", "Nun Kamatz (נון קמץ, na)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E0}\u{05B0}", "\\texthebrew{\u{05E0}\u{05B0}}", "Nun Shva (נון שווא, ne)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E0}\u{05B4}", "\\texthebrew{\u{05E0}\u{05B4}}", "Nun Chirik (נון חיריק, ni)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E8}\u{05B8}", "\\texthebrew{\u{05E8}\u{05B8}}", "Resh Kamatz (ריש קמץ, ra)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E8}\u{05B0}", "\\texthebrew{\u{05E8}\u{05B0}}", "Resh Shva (ריש שווא, re)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E8}\u{05B4}", "\\texthebrew{\u{05E8}\u{05B4}}", "Resh Chirik (ריש חיריק, ri)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D7}\u{05B2}", "\\texthebrew{\u{05D7}\u{05B2}}", "Chet Chataf Patach (חית חטף פתח, cha)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D7}\u{05B1}", "\\texthebrew{\u{05D7}\u{05B1}}", "Chet Chataf Segol (חית חטף סגול, che)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D7}\u{05B3}", "\\texthebrew{\u{05D7}\u{05B3}}", "Chet Chataf Kamatz (חית חטף קמץ, cho)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E2}\u{05B2}", "\\texthebrew{\u{05E2}\u{05B2}}", "Ayin Chataf Patach (עין חטף פתח, a)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E2}\u{05B1}", "\\texthebrew{\u{05E2}\u{05B1}}", "Ayin Chataf Segol (עין חטף סגול, e)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E2}\u{05B3}", "\\texthebrew{\u{05E2}\u{05B3}}", "Ayin Chataf Kamatz (עין חטף קמץ, o)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D4}\u{05B7}", "\\texthebrew{\u{05D4}\u{05B7}}", "He Patach (הא פתח, definite article ha-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D4}\u{05B8}", "\\texthebrew{\u{05D4}\u{05B8}}", "He Kamatz (הא קמץ, definite article ha-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D4}\u{05B2}", "\\texthebrew{\u{05D4}\u{05B2}}", "He Chataf Patach (הא חטף פתח, interrogative ha-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D5}\u{05B0}", "\\texthebrew{\u{05D5}\u{05B0}}", "Vav Shva (וו שווא, conjunction ve-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05D1}\u{05B0}\u{05BC}", "\\texthebrew{\u{05D1}\u{05B0}\u{05BC}}", "Bet Dagesh Shva (בית דגושה שווא, prefix be-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05DB}\u{05B0}\u{05BC}", "\\texthebrew{\u{05DB}\u{05B0}\u{05BC}}", "Kaf Dagesh Shva (כף דגושה שווא, prefix ke-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
-    sym!("\u{05E9}\u{05B6}\u{05C1}", "\\texthebrew{\u{05E9}\u{05B6}\u{05C1}}", "Shin Segol (שין סגול, relative prefix she-)", "Hebrew Vowelisation (Niqqud & Vocalised)"),
+    sym!(
+        "\u{05DC}\u{05B8}",
+        "\\texthebrew{\u{05DC}\u{05B8}}",
+        "Lamed Kamatz (למד קמץ, la)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05DC}\u{05B0}",
+        "\\texthebrew{\u{05DC}\u{05B0}}",
+        "Lamed Shva (למד שווא, prefix le-)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05DC}\u{05B6}",
+        "\\texthebrew{\u{05DC}\u{05B6}}",
+        "Lamed Segol (למד סגול, le)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05DC}\u{05B4}",
+        "\\texthebrew{\u{05DC}\u{05B4}}",
+        "Lamed Chirik (למד חיריק, li)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05DE}\u{05B8}",
+        "\\texthebrew{\u{05DE}\u{05B8}}",
+        "Mem Kamatz (מם קמץ, ma)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05DE}\u{05B0}",
+        "\\texthebrew{\u{05DE}\u{05B0}}",
+        "Mem Shva (מם שווא, me)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05DE}\u{05B4}",
+        "\\texthebrew{\u{05DE}\u{05B4}}",
+        "Mem Chirik (מם חיריק, prefix mi-)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05DE}\u{05B5}",
+        "\\texthebrew{\u{05DE}\u{05B5}}",
+        "Mem Tzere (מם צירה, me)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E0}\u{05B8}",
+        "\\texthebrew{\u{05E0}\u{05B8}}",
+        "Nun Kamatz (נון קמץ, na)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E0}\u{05B0}",
+        "\\texthebrew{\u{05E0}\u{05B0}}",
+        "Nun Shva (נון שווא, ne)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E0}\u{05B4}",
+        "\\texthebrew{\u{05E0}\u{05B4}}",
+        "Nun Chirik (נון חיריק, ni)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E8}\u{05B8}",
+        "\\texthebrew{\u{05E8}\u{05B8}}",
+        "Resh Kamatz (ריש קמץ, ra)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E8}\u{05B0}",
+        "\\texthebrew{\u{05E8}\u{05B0}}",
+        "Resh Shva (ריש שווא, re)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E8}\u{05B4}",
+        "\\texthebrew{\u{05E8}\u{05B4}}",
+        "Resh Chirik (ריש חיריק, ri)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D7}\u{05B2}",
+        "\\texthebrew{\u{05D7}\u{05B2}}",
+        "Chet Chataf Patach (חית חטף פתח, cha)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D7}\u{05B1}",
+        "\\texthebrew{\u{05D7}\u{05B1}}",
+        "Chet Chataf Segol (חית חטף סגול, che)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D7}\u{05B3}",
+        "\\texthebrew{\u{05D7}\u{05B3}}",
+        "Chet Chataf Kamatz (חית חטף קמץ, cho)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E2}\u{05B2}",
+        "\\texthebrew{\u{05E2}\u{05B2}}",
+        "Ayin Chataf Patach (עין חטף פתח, a)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E2}\u{05B1}",
+        "\\texthebrew{\u{05E2}\u{05B1}}",
+        "Ayin Chataf Segol (עין חטף סגול, e)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E2}\u{05B3}",
+        "\\texthebrew{\u{05E2}\u{05B3}}",
+        "Ayin Chataf Kamatz (עין חטף קמץ, o)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D4}\u{05B7}",
+        "\\texthebrew{\u{05D4}\u{05B7}}",
+        "He Patach (הא פתח, definite article ha-)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D4}\u{05B8}",
+        "\\texthebrew{\u{05D4}\u{05B8}}",
+        "He Kamatz (הא קמץ, definite article ha-)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D4}\u{05B2}",
+        "\\texthebrew{\u{05D4}\u{05B2}}",
+        "He Chataf Patach (הא חטף פתח, interrogative ha-)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D5}\u{05B0}",
+        "\\texthebrew{\u{05D5}\u{05B0}}",
+        "Vav Shva (וו שווא, conjunction ve-)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05D1}\u{05B0}\u{05BC}",
+        "\\texthebrew{\u{05D1}\u{05B0}\u{05BC}}",
+        "Bet Dagesh Shva (בית דגושה שווא, prefix be-)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05DB}\u{05B0}\u{05BC}",
+        "\\texthebrew{\u{05DB}\u{05B0}\u{05BC}}",
+        "Kaf Dagesh Shva (כף דגושה שווא, prefix ke-)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
+    sym!(
+        "\u{05E9}\u{05B6}\u{05C1}",
+        "\\texthebrew{\u{05E9}\u{05B6}\u{05C1}}",
+        "Shin Segol (שין סגול, relative prefix she-)",
+        "Hebrew Vowelisation (Niqqud & Vocalised)"
+    ),
 ];
 
 #[cfg(test)]
@@ -1072,7 +2164,11 @@ mod tests {
 
     #[test]
     fn catalogs_meet_symbol_font_size_and_language_counts() {
-        assert!(symbol_catalog().len() >= 500, "got {}", symbol_catalog().len());
+        assert!(
+            symbol_catalog().len() >= 500,
+            "got {}",
+            symbol_catalog().len()
+        );
         assert_eq!(symbol_catalog().len(), 508);
         assert_eq!(SYMBOL_CATEGORIES.len(), 14);
         assert!(!SYMBOL_CATEGORIES.contains(&"Hebrew Rashi Script (27 Letters)"));
@@ -1086,7 +2182,9 @@ mod tests {
         assert!(FONT_CATALOG.iter().any(|f| f.name == "Carlito"));
         assert!(FONT_CATALOG.iter().any(|f| f.name == "STIX Two Text"));
         assert!(FONT_CATALOG.iter().any(|f| f.name == "JetBrains Mono"));
-        assert!(FONT_CATALOG.iter().any(|f| f.name == "Calibri" && f.is_office_alias));
+        assert!(FONT_CATALOG
+            .iter()
+            .any(|f| f.name == "Calibri" && f.is_office_alias));
         assert!(validate_font_size_pt(10.5).is_ok());
         assert!(validate_font_size_pt(2.0).is_err());
 
@@ -1096,7 +2194,10 @@ mod tests {
         assert!(hl.contains("tok-str"));
 
         // Rust attributes (#[derive]) and lifetimes ('a) must not be mis-highlighted
-        let rust_hl = highlight_code_html("#[derive(Debug)]\nfn f<'a>(x: &'a str) -> char { 'z' }\n", "rust");
+        let rust_hl = highlight_code_html(
+            "#[derive(Debug)]\nfn f<'a>(x: &'a str) -> char { 'z' }\n",
+            "rust",
+        );
         assert!(!rust_hl.contains("tok-cmt"));
         assert!(rust_hl.contains("tok-kw"));
         assert!(rust_hl.contains(r#"<span class="tok-str">&apos;z&apos;</span>"#));
@@ -1122,14 +2223,32 @@ mod tests {
         }
         assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS.len(), 3);
         assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[0].name, "Noto Rashi Hebrew");
-        assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[0].woff_file, "NotoRashiHebrew-Regular.woff");
-        assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[0].ttf_file, "NotoRashiHebrew-Regular.ttf");
+        assert_eq!(
+            BUNDLED_HEBREW_SCRIPT_FONTS[0].woff_file,
+            "NotoRashiHebrew-Regular.woff"
+        );
+        assert_eq!(
+            BUNDLED_HEBREW_SCRIPT_FONTS[0].ttf_file,
+            "NotoRashiHebrew-Regular.ttf"
+        );
         assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[1].name, "Gveret Levin");
-        assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[1].woff_file, "GveretLevin-Regular.woff");
-        assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[1].ttf_file, "GveretLevin-Regular.ttf");
+        assert_eq!(
+            BUNDLED_HEBREW_SCRIPT_FONTS[1].woff_file,
+            "GveretLevin-Regular.woff"
+        );
+        assert_eq!(
+            BUNDLED_HEBREW_SCRIPT_FONTS[1].ttf_file,
+            "GveretLevin-Regular.ttf"
+        );
         assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[2].name, "Solitreo");
-        assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[2].woff_file, "Solitreo-Regular.woff");
-        assert_eq!(BUNDLED_HEBREW_SCRIPT_FONTS[2].ttf_file, "Solitreo-Regular.ttf");
+        assert_eq!(
+            BUNDLED_HEBREW_SCRIPT_FONTS[2].woff_file,
+            "Solitreo-Regular.woff"
+        );
+        assert_eq!(
+            BUNDLED_HEBREW_SCRIPT_FONTS[2].ttf_file,
+            "Solitreo-Regular.ttf"
+        );
 
         let rashi_font = FONT_CATALOG
             .iter()
@@ -1167,7 +2286,11 @@ mod tests {
         assert_eq!(hebrew.len(), 32);
 
         let unicodes: HashSet<&str> = hebrew.iter().map(|s| s.unicode).collect();
-        assert_eq!(unicodes.len(), 32, "duplicate unicode in Hebrew Letters & Punctuation");
+        assert_eq!(
+            unicodes.len(),
+            32,
+            "duplicate unicode in Hebrew Letters & Punctuation"
+        );
 
         // All 27 Hebrew letters (U+05D0..=U+05EA: 22 letters + 5 Sofit finals)
         for cp in 0x05D0u32..=0x05EAu32 {
@@ -1192,7 +2315,11 @@ mod tests {
                 .find(|s| s.unicode == sym_u)
                 .unwrap_or_else(|| panic!("missing Hebrew punctuation {tag}"));
             assert_eq!(entry.latex, format!("\\texthebrew{{{sym_u}}}"));
-            assert!(entry.name.contains(tag), "missing tag '{tag}' in '{}'", entry.name);
+            assert!(
+                entry.name.contains(tag),
+                "missing tag '{tag}' in '{}'",
+                entry.name
+            );
         }
     }
 
@@ -1203,7 +2330,11 @@ mod tests {
         assert_eq!(niqqud.len(), 76);
 
         let unicodes: HashSet<&str> = niqqud.iter().map(|s| s.unicode).collect();
-        assert_eq!(unicodes.len(), niqqud.len(), "duplicate unicode in Hebrew Vowelisation");
+        assert_eq!(
+            unicodes.len(),
+            niqqud.len(),
+            "duplicate unicode in Hebrew Vowelisation"
+        );
 
         // All 16 standalone combining Niqqud / Dagesh / Shin-Sin / Rafe / Meteg marks
         let expected_marks: [char; 16] = [
@@ -1241,17 +2372,44 @@ mod tests {
 
         // Spot-check all explicitly required pre-vocalised clusters
         let required_clusters = [
-            "\u{05D0}\u{05B8}", "\u{05D0}\u{05B7}", "\u{05D0}\u{05B5}", "\u{05D0}\u{05B6}",
-            "\u{05D0}\u{05B4}", "\u{05D0}\u{05B9}", "\u{05D0}\u{05BB}", "\u{05D0}\u{05B0}",
-            "\u{05D0}\u{05B1}", "\u{05D0}\u{05B2}", "\u{05D0}\u{05B3}",
-            "\u{05D1}\u{05BC}", "\u{05D1}\u{05BF}", "\u{05D2}\u{05BC}", "\u{05D3}\u{05BC}",
-            "\u{05DB}\u{05BC}", "\u{05DA}\u{05BC}", "\u{05DB}\u{05BF}", "\u{05E4}\u{05BC}",
-            "\u{05E3}\u{05BC}", "\u{05E4}\u{05BF}", "\u{05EA}\u{05BC}", "\u{05EA}\u{05BF}",
-            "\u{05D5}\u{05BC}", "\u{05D5}\u{05B9}",
-            "\u{05E9}\u{05C1}", "\u{05E9}\u{05C2}", "\u{05E9}\u{05BC}\u{05C1}", "\u{05E9}\u{05BC}\u{05C2}",
-            "\u{05D4}\u{05BC}", "\u{05D9}\u{05B4}", "\u{05D9}\u{05BC}",
-            "\u{05DC}\u{05B8}", "\u{05DE}\u{05B8}", "\u{05E0}\u{05B8}", "\u{05E8}\u{05B8}",
-            "\u{05D7}\u{05B2}", "\u{05E2}\u{05B2}",
+            "\u{05D0}\u{05B8}",
+            "\u{05D0}\u{05B7}",
+            "\u{05D0}\u{05B5}",
+            "\u{05D0}\u{05B6}",
+            "\u{05D0}\u{05B4}",
+            "\u{05D0}\u{05B9}",
+            "\u{05D0}\u{05BB}",
+            "\u{05D0}\u{05B0}",
+            "\u{05D0}\u{05B1}",
+            "\u{05D0}\u{05B2}",
+            "\u{05D0}\u{05B3}",
+            "\u{05D1}\u{05BC}",
+            "\u{05D1}\u{05BF}",
+            "\u{05D2}\u{05BC}",
+            "\u{05D3}\u{05BC}",
+            "\u{05DB}\u{05BC}",
+            "\u{05DA}\u{05BC}",
+            "\u{05DB}\u{05BF}",
+            "\u{05E4}\u{05BC}",
+            "\u{05E3}\u{05BC}",
+            "\u{05E4}\u{05BF}",
+            "\u{05EA}\u{05BC}",
+            "\u{05EA}\u{05BF}",
+            "\u{05D5}\u{05BC}",
+            "\u{05D5}\u{05B9}",
+            "\u{05E9}\u{05C1}",
+            "\u{05E9}\u{05C2}",
+            "\u{05E9}\u{05BC}\u{05C1}",
+            "\u{05E9}\u{05BC}\u{05C2}",
+            "\u{05D4}\u{05BC}",
+            "\u{05D9}\u{05B4}",
+            "\u{05D9}\u{05BC}",
+            "\u{05DC}\u{05B8}",
+            "\u{05DE}\u{05B8}",
+            "\u{05E0}\u{05B8}",
+            "\u{05E8}\u{05B8}",
+            "\u{05D7}\u{05B2}",
+            "\u{05E2}\u{05B2}",
         ];
         for cluster in required_clusters {
             assert!(
@@ -1268,7 +2426,10 @@ mod tests {
 
         // Preserved Rashi LaTeX formatter (normal + injection-safe escaping)
         assert_eq!(format_rashi_latex("בראשית"), "\\rashi{בראשית}");
-        assert_eq!(format_rashi_latex("א}\\cmd{x}"), "\\rashi{א\\}\\textbackslash{}cmd\\{x\\}}");
+        assert_eq!(
+            format_rashi_latex("א}\\cmd{x}"),
+            "\\rashi{א\\}\\textbackslash{}cmd\\{x\\}}"
+        );
 
         // Preserved Rashi HTML & OOXML wrappers (identical contract)
         let html = format_rashi_html("רש״י <script>&");
@@ -1305,7 +2466,10 @@ mod tests {
 
         // JSON catalog export reflects 14 categories, 508 symbols, 28 fonts, and all 3 bundled Hebrew script fonts
         let catalog = typography_catalog_to_json();
-        assert_eq!(catalog.get("symbol_count").and_then(JsonValue::as_u64), Some(508));
+        assert_eq!(
+            catalog.get("symbol_count").and_then(JsonValue::as_u64),
+            Some(508)
+        );
         assert_eq!(
             catalog
                 .get("symbol_categories")

@@ -236,7 +236,9 @@ impl CiteVaultRecord {
             .get("pmid")
             .cloned()
             .or_else(|| c.extra.get("pubmed").cloned())
-            .or_else(|| extract_pmid_from_text(c.extra.get("extra").map(String::as_str).unwrap_or("")))
+            .or_else(|| {
+                extract_pmid_from_text(c.extra.get("extra").map(String::as_str).unwrap_or(""))
+            })
             .map(|p| normalize_pmid(&p))
             .unwrap_or_default();
         let publisher = c.extra.get("publisher").cloned().unwrap_or_default();
@@ -341,7 +343,10 @@ impl CiteVaultRecord {
     pub fn to_json(&self) -> JsonValue {
         let mut m = BTreeMap::new();
         m.insert("key".into(), JsonValue::String(self.key.clone()));
-        m.insert("entry_type".into(), JsonValue::String(self.entry_type.clone()));
+        m.insert(
+            "entry_type".into(),
+            JsonValue::String(self.entry_type.clone()),
+        );
         m.insert(
             "authors".into(),
             JsonValue::Array(
@@ -764,10 +769,13 @@ impl CiteVaultImporter {
         let mut creator_map: HashMap<String, Vec<AuthorName>> = HashMap::new();
         for row in &creators_tbl.rows {
             if row.len() >= 3 {
-                creator_map.entry(row[0].clone()).or_default().push(AuthorName {
-                    given: row[1].trim().to_string(),
-                    family: row[2].trim().to_string(),
-                });
+                creator_map
+                    .entry(row[0].clone())
+                    .or_default()
+                    .push(AuthorName {
+                        given: row[1].trim().to_string(),
+                        family: row[2].trim().to_string(),
+                    });
             }
         }
 
@@ -850,10 +858,13 @@ impl CiteVaultImporter {
         let mut author_map: HashMap<String, Vec<AuthorName>> = HashMap::new();
         for row in &contrib_tbl.rows {
             if row.len() >= 3 {
-                author_map.entry(row[0].clone()).or_default().push(AuthorName {
-                    given: row[1].trim().to_string(),
-                    family: row[2].trim().to_string(),
-                });
+                author_map
+                    .entry(row[0].clone())
+                    .or_default()
+                    .push(AuthorName {
+                        given: row[1].trim().to_string(),
+                        family: row[2].trim().to_string(),
+                    });
             }
         }
 
@@ -1328,7 +1339,11 @@ fn format_authors_harvard(authors: &[AuthorName]) -> String {
         2 => format!("{} and {}", fmt(&authors[0]), fmt(&authors[1])),
         _ => {
             let head: Vec<String> = authors[..authors.len() - 1].iter().map(fmt).collect();
-            format!("{} and {}", head.join(", "), fmt(&authors[authors.len() - 1]))
+            format!(
+                "{} and {}",
+                head.join(", "),
+                fmt(&authors[authors.len() - 1])
+            )
         }
     }
 }
@@ -1418,7 +1433,11 @@ fn format_authors_chicago(authors: &[AuthorName]) -> String {
             for a in &authors[1..n - 1] {
                 parts.push(a.given_family());
             }
-            format!("{}, and {}", parts.join(", "), authors[n - 1].given_family())
+            format!(
+                "{}, and {}",
+                parts.join(", "),
+                authors[n - 1].given_family()
+            )
         }
     }
 }
@@ -1514,8 +1533,15 @@ mod tests {
         let after_bytes = fs::read(&db).unwrap();
 
         assert_eq!(kind, LibrarySourceKind::ZoteroSqlite);
-        assert_eq!(before_bytes, after_bytes, "live source DB must remain bit-identical");
-        assert_eq!(records.len(), 1, "attachment & deleted items must be excluded");
+        assert_eq!(
+            before_bytes, after_bytes,
+            "live source DB must remain bit-identical"
+        );
+        assert_eq!(
+            records.len(),
+            1,
+            "attachment & deleted items must be excluded"
+        );
         assert_eq!(records[0].doi, "10.1093/bioinformatics/btz001");
         assert_eq!(records[0].pmid, "39123456");
         assert_eq!(records[0].year, "2026");

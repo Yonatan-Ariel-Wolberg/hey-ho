@@ -103,7 +103,10 @@ impl EpubAuditReport {
         );
         m.insert("language".into(), JsonValue::String(self.language.clone()));
         m.insert("modified".into(), JsonValue::String(self.modified.clone()));
-        m.insert("mimetype_valid".into(), JsonValue::Bool(self.mimetype_valid));
+        m.insert(
+            "mimetype_valid".into(),
+            JsonValue::Bool(self.mimetype_valid),
+        );
         m.insert(
             "container_valid".into(),
             JsonValue::Bool(self.container_valid),
@@ -414,15 +417,17 @@ pub fn audit_epub_bytes(bytes: &[u8]) -> EpubAuditReport {
             "OPF <metadata> missing non-empty <dc:identifier>",
         );
     } else if let Some(ref uid) = unique_id_attr {
-        let matched = identifiers
-            .iter()
-            .any(|(tag, val)| extract_attr(tag, "id").as_deref() == Some(uid.as_str()) && !val.trim().is_empty());
+        let matched = identifiers.iter().any(|(tag, val)| {
+            extract_attr(tag, "id").as_deref() == Some(uid.as_str()) && !val.trim().is_empty()
+        });
         if !matched {
             push_err(
                 &mut report.issues,
                 "META_UNIQUE_ID_UNMATCHED",
                 &opf_loc,
-                format!("unique-identifier='{uid}' does not match any <dc:identifier id=\"{uid}\">"),
+                format!(
+                    "unique-identifier='{uid}' does not match any <dc:identifier id=\"{uid}\">"
+                ),
             );
         }
     }
@@ -544,11 +549,7 @@ pub fn audit_epub_bytes(bytes: &[u8]) -> EpubAuditReport {
             );
         }
 
-        if item
-            .properties
-            .split_whitespace()
-            .any(|tok| tok == "nav")
-        {
+        if item.properties.split_whitespace().any(|tok| tok == "nav") {
             nav_items.push(item.clone());
         }
         manifest_by_id.insert(item.id.clone(), item.clone());
@@ -1526,7 +1527,11 @@ mod tests {
         let md = "# Chapter One {#ch1}\n\nWelcome to PressForge. Jump to [Chapter Two](#ch2).\n\n# Chapter Two {#ch2}\n\nSecond chapter text.\n";
         let epub_bytes = markdown_to_epub_bytes(md).unwrap();
         let report = audit_epub_bytes(&epub_bytes);
-        assert!(report.passed, "expected valid EPUB 3 to pass: {:?}", report.issues);
+        assert!(
+            report.passed,
+            "expected valid EPUB 3 to pass: {:?}",
+            report.issues
+        );
         assert!(report.mimetype_valid);
         assert!(report.container_valid);
         assert!(report.nav_present);
@@ -1549,7 +1554,8 @@ mod tests {
 </container>"#,
         )
         .unwrap();
-        zip.add_deflated("mimetype", b"application/epub+zip\n").unwrap();
+        zip.add_deflated("mimetype", b"application/epub+zip\n")
+            .unwrap();
         // Defect 2: missing dcterms:modified, missing nav, missing manifest file, unknown spine idref
         zip.add_deflated(
             "OEBPS/content.opf",
@@ -1590,7 +1596,8 @@ mod tests {
         // Defect 4: malformed XHTML
         zip.add_deflated("OEBPS/bad.xhtml", b"<html><body><p>Unclosed</body></html>")
             .unwrap();
-        zip.add_stored("OEBPS/fig1.png", b"\x89PNG\r\n\x1a\n").unwrap();
+        zip.add_stored("OEBPS/fig1.png", b"\x89PNG\r\n\x1a\n")
+            .unwrap();
 
         let bytes = zip.finish().unwrap();
         let rep = audit_epub_bytes(&bytes);

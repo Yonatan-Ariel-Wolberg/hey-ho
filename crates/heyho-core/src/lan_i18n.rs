@@ -214,7 +214,10 @@ impl LanSyncEnvelope {
             "timestamp_epoch".into(),
             JsonValue::Number(self.timestamp_epoch as f64),
         );
-        m.insert("nonce_hex".into(), JsonValue::String(self.nonce_hex.clone()));
+        m.insert(
+            "nonce_hex".into(),
+            JsonValue::String(self.nonce_hex.clone()),
+        );
         m.insert(
             "ciphertext_hex".into(),
             JsonValue::String(self.ciphertext_hex.clone()),
@@ -229,7 +232,9 @@ impl LanSyncEnvelope {
             v.get(k)
                 .and_then(JsonValue::as_str)
                 .map(ToString::to_string)
-                .ok_or_else(|| HeyHoError::InvalidFormat(format!("missing LAN envelope field '{k}'")))
+                .ok_or_else(|| {
+                    HeyHoError::InvalidFormat(format!("missing LAN envelope field '{k}'"))
+                })
         };
         let peer_id = get("peer_id")?;
         validate_peer_id(&peer_id)?;
@@ -783,7 +788,9 @@ impl PluginRegistry {
         manifest: PluginManifest,
     ) -> Result<String> {
         if manifest.id.trim().is_empty() {
-            return Err(HeyHoError::InvalidFormat("plugin id must not be empty".into()));
+            return Err(HeyHoError::InvalidFormat(
+                "plugin id must not be empty".into(),
+            ));
         }
         for perm in &manifest.permissions {
             let p = perm.trim().to_ascii_lowercase();
@@ -1138,7 +1145,8 @@ mod tests {
             Err(HeyHoError::SecurityViolation(_))
         ));
 
-        let env = LanSyncEnvelope::seal("lan-secret-2026", "peer-alpha", 7, b"Chapter diff").unwrap();
+        let env =
+            LanSyncEnvelope::seal("lan-secret-2026", "peer-alpha", 7, b"Chapter diff").unwrap();
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let addr = listener.local_addr().unwrap();
         let recv_thread = thread::spawn(move || {
@@ -1211,7 +1219,10 @@ mod tests {
 
         // Legacy bare "en" maps smoothly to UK English ("en-GB")
         let en_json = cat.locale_to_json("en");
-        assert_eq!(en_json.get("locale").and_then(JsonValue::as_str), Some("en-GB"));
+        assert_eq!(
+            en_json.get("locale").and_then(JsonValue::as_str),
+            Some("en-GB")
+        );
         assert_eq!(
             en_json.get("default_locale").and_then(JsonValue::as_str),
             Some("en-GB")
@@ -1227,7 +1238,10 @@ mod tests {
             assert_eq!(cat.translate(loc, "customise"), "Customise");
             assert_eq!(cat.translate(loc, "visualise"), "Visualise");
             assert_eq!(cat.translate(loc, "organise"), "Organise");
-            assert_eq!(cat.translate(loc, "humaniser"), "De-AI / Anti-Slop Humaniser");
+            assert_eq!(
+                cat.translate(loc, "humaniser"),
+                "De-AI / Anti-Slop Humaniser"
+            );
         }
 
         // American English (en-US) labels
@@ -1261,11 +1275,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "heyho_plugins_{}_{}",
-            std::process::id(),
-            nanos
-        ));
+        let root =
+            std::env::temp_dir().join(format!("heyho_plugins_{}_{}", std::process::id(), nanos));
         fs::create_dir_all(&root).unwrap();
         let plugin_script = root.join("formatter.json");
         let content = br#"{"op":"trim"}"#;
@@ -1322,9 +1333,13 @@ mod tests {
 
         // Verify .desktop quoting, newline stripping, and .reg quote escaping
         let tricky = generate_file_associations("/opt/My \"App\"\nEvil=1/hey-ho");
-        assert!(tricky.linux_desktop.contains("Exec=\"/opt/My \\\"App\\\"Evil=1/hey-ho\" serve %f"));
+        assert!(tricky
+            .linux_desktop
+            .contains("Exec=\"/opt/My \\\"App\\\"Evil=1/hey-ho\" serve %f"));
         assert!(!tricky.linux_desktop.contains("\nEvil=1"));
-        assert!(tricky.windows_hkcu_reg.contains("\\\\opt\\\\My \\\"App\\\"Evil=1\\\\hey-ho"));
+        assert!(tricky
+            .windows_hkcu_reg
+            .contains("\\\\opt\\\\My \\\"App\\\"Evil=1\\\\hey-ho"));
         assert!(tricky.windows_hkcu_reg_utf16le().starts_with(&[0xff, 0xfe]));
 
         let assoc_dir = root.join("assoc");

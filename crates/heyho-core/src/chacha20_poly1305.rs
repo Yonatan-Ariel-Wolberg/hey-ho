@@ -119,7 +119,11 @@ pub fn quarter_round(state: &mut [u32; 16], a: usize, b: usize, c: usize, d: usi
 
 /// RFC 8439 Section 2.3 ChaCha20 block function producing 64 keystream bytes.
 #[must_use]
-pub fn chacha20_block(key: &[u8; KEY_SIZE], counter: u32, nonce: &[u8; NONCE_SIZE]) -> [u8; BLOCK_SIZE] {
+pub fn chacha20_block(
+    key: &[u8; KEY_SIZE],
+    counter: u32,
+    nonce: &[u8; NONCE_SIZE],
+) -> [u8; BLOCK_SIZE] {
     let mut initial = [0u32; 16];
     initial[0..4].copy_from_slice(&CHACHA20_CONSTANTS);
     for i in 0..8 {
@@ -432,7 +436,12 @@ pub fn poly1305_mac(one_time_key: &[u8; KEY_SIZE], message: &[u8]) -> [u8; TAG_S
 
 /// Computes the RFC 8439 §2.8 AEAD Poly1305 tag over `AAD || pad16 || CT || pad16 || le64(|AAD|) || le64(|CT|)`
 /// in streaming fashion without allocating a concatenated MAC transcript buffer.
-fn compute_aead_tag(key: &[u8; KEY_SIZE], nonce: &[u8; NONCE_SIZE], aad: &[u8], ct: &[u8]) -> [u8; TAG_SIZE] {
+fn compute_aead_tag(
+    key: &[u8; KEY_SIZE],
+    nonce: &[u8; NONCE_SIZE],
+    aad: &[u8],
+    ct: &[u8],
+) -> [u8; TAG_SIZE] {
     let otk = SecretBuf::new(poly1305_key_gen(key, nonce));
     let mut mac = Poly1305::new(&otk.0);
     mac.update(aad);
@@ -523,7 +532,10 @@ mod tests {
     use super::*;
 
     fn hex_decode(s: &str) -> Vec<u8> {
-        let clean: String = s.chars().filter(|c| !c.is_whitespace() && *c != ':').collect();
+        let clean: String = s
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != ':')
+            .collect();
         assert_eq!(clean.len() % 2, 0);
         let mut out = Vec::with_capacity(clean.len() / 2);
         for chunk in clean.as_bytes().chunks_exact(2) {
@@ -560,11 +572,10 @@ mod tests {
 
     #[test]
     fn rfc8439_section_2_3_2_chacha20_block_kat() {
-        let key: [u8; 32] = hex_decode(
-            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
-        )
-        .try_into()
-        .unwrap();
+        let key: [u8; 32] =
+            hex_decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+                .try_into()
+                .unwrap();
         let nonce: [u8; 12] = hex_decode("000000090000004a00000000").try_into().unwrap();
         let expected = hex_decode(
             "10f1e7e4d13b5915500fdd1fa32071c4\
@@ -578,11 +589,10 @@ mod tests {
 
     #[test]
     fn rfc8439_section_2_4_2_chacha20_encrypt_kat() {
-        let key: [u8; 32] = hex_decode(
-            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
-        )
-        .try_into()
-        .unwrap();
+        let key: [u8; 32] =
+            hex_decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+                .try_into()
+                .unwrap();
         let nonce: [u8; 12] = hex_decode("000000000000004a00000000").try_into().unwrap();
         let plaintext = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
         let expected_ct = hex_decode(
@@ -603,11 +613,10 @@ mod tests {
 
     #[test]
     fn rfc8439_section_2_5_2_poly1305_kat() {
-        let otk: [u8; 32] = hex_decode(
-            "85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b",
-        )
-        .try_into()
-        .unwrap();
+        let otk: [u8; 32] =
+            hex_decode("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b")
+                .try_into()
+                .unwrap();
         let msg = b"Cryptographic Forum Research Group";
         let tag = poly1305_mac(&otk, msg);
         assert_eq!(hex_encode(&tag), "a8061dc1305136c6c22b8baf0c0127a9");
@@ -624,11 +633,10 @@ mod tests {
 
     #[test]
     fn rfc8439_section_2_6_2_poly1305_keygen_kat() {
-        let key: [u8; 32] = hex_decode(
-            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
-        )
-        .try_into()
-        .unwrap();
+        let key: [u8; 32] =
+            hex_decode("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
+                .try_into()
+                .unwrap();
         let nonce: [u8; 12] = hex_decode("000000000001020304050607").try_into().unwrap();
         let otk = poly1305_key_gen(&key, &nonce);
         assert_eq!(
@@ -639,11 +647,10 @@ mod tests {
 
     #[test]
     fn rfc8439_section_2_8_2_aead_chacha20_poly1305_kat() {
-        let key: [u8; 32] = hex_decode(
-            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
-        )
-        .try_into()
-        .unwrap();
+        let key: [u8; 32] =
+            hex_decode("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
+                .try_into()
+                .unwrap();
         let nonce: [u8; 12] = hex_decode("070000004041424344454647").try_into().unwrap();
         let aad = hex_decode("50515253c0c1c2c3c4c5c6c7");
         let plaintext = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
@@ -671,7 +678,10 @@ mod tests {
         // Seal/open concatenated helper parity
         let sealed = aead_seal(&key, &nonce, &aad, plaintext).unwrap();
         assert_eq!(sealed.len(), plaintext.len() + TAG_SIZE);
-        assert_eq!(aead_open(&key, &nonce, &aad, &sealed).unwrap().as_slice(), plaintext.as_slice());
+        assert_eq!(
+            aead_open(&key, &nonce, &aad, &sealed).unwrap().as_slice(),
+            plaintext.as_slice()
+        );
 
         // Exhaustive 1-bit tamper check on AAD, ciphertext, nonce, key, and every single tag byte
         for i in 0..aad.len() {
@@ -723,12 +733,16 @@ mod tests {
             Err(HeyHoError::SecurityViolation(_))
         ));
         // Empty payload is always valid
-        assert!(chacha20_xor(sk.as_bytes(), u32::MAX, &nonce, &[]).unwrap().is_empty());
+        assert!(chacha20_xor(sk.as_bytes(), u32::MAX, &nonce, &[])
+            .unwrap()
+            .is_empty());
         // Empty plaintext AEAD roundtrip
         let (empty_ct, empty_tag) = aead_encrypt(sk.as_bytes(), &nonce, b"hdr", b"").unwrap();
         assert!(empty_ct.is_empty());
-        assert!(aead_decrypt(sk.as_bytes(), &nonce, b"hdr", &empty_ct, &empty_tag)
-            .unwrap()
-            .is_empty());
+        assert!(
+            aead_decrypt(sk.as_bytes(), &nonce, b"hdr", &empty_ct, &empty_tag)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

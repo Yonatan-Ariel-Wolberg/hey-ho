@@ -107,8 +107,7 @@ pub fn export_odt_bytes(doc: &Document) -> Result<Vec<u8>> {
                 emitted_any_block = true;
                 let list_style = if *ordered { "L2" } else { "L1" };
                 if let Some((mp, start, brk)) = pending_break.take() {
-                    let sname =
-                        register_break_style(&mut break_styles, "Standard", mp, start, brk);
+                    let sname = register_break_style(&mut break_styles, "Standard", mp, start, brk);
                     body_xml.push_str(&format!(r#"<text:p text:style-name="{sname}"/>"#));
                     body_xml.push('\n');
                 }
@@ -123,8 +122,7 @@ pub fn export_odt_bytes(doc: &Document) -> Result<Vec<u8>> {
             Block::Table(table) => {
                 emitted_any_block = true;
                 if let Some((mp, start, brk)) = pending_break.take() {
-                    let sname =
-                        register_break_style(&mut break_styles, "Standard", mp, start, brk);
+                    let sname = register_break_style(&mut break_styles, "Standard", mp, start, brk);
                     body_xml.push_str(&format!(r#"<text:p text:style-name="{sname}"/>"#));
                     body_xml.push('\n');
                 }
@@ -178,7 +176,9 @@ pub fn export_odt_bytes(doc: &Document) -> Result<Vec<u8>> {
             Block::HorizontalRule => {
                 emitted_any_block = true;
                 let style = take_break_style(&mut pending_break, &mut break_styles, "Standard");
-                body_xml.push_str(&format!(r#"<text:p text:style-name="{style}">---</text:p>"#));
+                body_xml.push_str(&format!(
+                    r#"<text:p text:style-name="{style}">---</text:p>"#
+                ));
                 body_xml.push('\n');
             }
             Block::Image { alt, .. } => {
@@ -324,8 +324,7 @@ pub fn import_odt_to_markdown(bytes: &[u8]) -> Result<String> {
                             if let Some((iend, ifull)) =
                                 find_matching_xml_close(list_inner, "text:list-item", iopen)
                             {
-                                let txt =
-                                    extract_odt_inline_markdown(&list_inner[iopen..iend]);
+                                let txt = extract_odt_inline_markdown(&list_inner[iopen..iend]);
                                 if !txt.trim().is_empty() {
                                     if ordered {
                                         items.push(format!("{idx}. {}", txt.trim()));
@@ -367,8 +366,7 @@ pub fn import_odt_to_markdown(bytes: &[u8]) -> Result<String> {
         if Some(rel) == next_p && is_odt_tag(&body[abs..], "<text:p") {
             if let Some(gt) = body[abs..].find('>') {
                 let open_end = abs + gt + 1;
-                let self_closing =
-                    body.as_bytes().get(open_end.saturating_sub(2)) == Some(&b'/');
+                let self_closing = body.as_bytes().get(open_end.saturating_sub(2)) == Some(&b'/');
                 if self_closing {
                     pos = open_end;
                     continue;
@@ -436,8 +434,7 @@ fn parse_odt_table(tbl_inner: &str) -> Option<String> {
                 cpos = copen;
                 continue;
             }
-            let Some((cend, cfull)) =
-                find_matching_xml_close(row_xml, "table:table-cell", copen)
+            let Some((cend, cfull)) = find_matching_xml_close(row_xml, "table:table-cell", copen)
             else {
                 break;
             };
@@ -505,8 +502,7 @@ fn extract_odt_inline_markdown(xml: &str) -> String {
                 continue;
             }
         } else if tag.starts_with("<text:span ") {
-            if let Some((end_inner, full_end)) = find_matching_xml_close(xml, "text:span", gt + 1)
-            {
+            if let Some((end_inner, full_end)) = find_matching_xml_close(xml, "text:span", gt + 1) {
                 let text = extract_odt_inline_markdown(&xml[gt + 1..end_inner]);
                 let style = extract_attr(tag, "text:style-name").unwrap_or_default();
                 if style == "T_Bold" {
@@ -717,18 +713,78 @@ fn build_content_xml(break_styles: &[OdtSectionBreakStyle], body_xml: &str) -> S
 
 fn build_styles_xml() -> String {
     let specs = [
-        ("Standard", "PM_P_Decimal", SectionOrientation::Portrait, PageNumberFormat::Decimal),
-        ("MP_Portrait_Roman", "PM_P_Roman", SectionOrientation::Portrait, PageNumberFormat::LowerRoman),
-        ("MP_Portrait_UpperRoman", "PM_P_URoman", SectionOrientation::Portrait, PageNumberFormat::UpperRoman),
-        ("MP_Portrait_LowerAlph", "PM_P_LAlph", SectionOrientation::Portrait, PageNumberFormat::LowerLetter),
-        ("MP_Portrait_UpperAlph", "PM_P_UAlph", SectionOrientation::Portrait, PageNumberFormat::UpperLetter),
-        ("MP_Portrait_None", "PM_P_None", SectionOrientation::Portrait, PageNumberFormat::None),
-        ("Landscape", "PM_L_Decimal", SectionOrientation::Landscape, PageNumberFormat::Decimal),
-        ("MP_Landscape_Roman", "PM_L_Roman", SectionOrientation::Landscape, PageNumberFormat::LowerRoman),
-        ("MP_Landscape_UpperRoman", "PM_L_URoman", SectionOrientation::Landscape, PageNumberFormat::UpperRoman),
-        ("MP_Landscape_LowerAlph", "PM_L_LAlph", SectionOrientation::Landscape, PageNumberFormat::LowerLetter),
-        ("MP_Landscape_UpperAlph", "PM_L_UAlph", SectionOrientation::Landscape, PageNumberFormat::UpperLetter),
-        ("MP_Landscape_None", "PM_L_None", SectionOrientation::Landscape, PageNumberFormat::None),
+        (
+            "Standard",
+            "PM_P_Decimal",
+            SectionOrientation::Portrait,
+            PageNumberFormat::Decimal,
+        ),
+        (
+            "MP_Portrait_Roman",
+            "PM_P_Roman",
+            SectionOrientation::Portrait,
+            PageNumberFormat::LowerRoman,
+        ),
+        (
+            "MP_Portrait_UpperRoman",
+            "PM_P_URoman",
+            SectionOrientation::Portrait,
+            PageNumberFormat::UpperRoman,
+        ),
+        (
+            "MP_Portrait_LowerAlph",
+            "PM_P_LAlph",
+            SectionOrientation::Portrait,
+            PageNumberFormat::LowerLetter,
+        ),
+        (
+            "MP_Portrait_UpperAlph",
+            "PM_P_UAlph",
+            SectionOrientation::Portrait,
+            PageNumberFormat::UpperLetter,
+        ),
+        (
+            "MP_Portrait_None",
+            "PM_P_None",
+            SectionOrientation::Portrait,
+            PageNumberFormat::None,
+        ),
+        (
+            "Landscape",
+            "PM_L_Decimal",
+            SectionOrientation::Landscape,
+            PageNumberFormat::Decimal,
+        ),
+        (
+            "MP_Landscape_Roman",
+            "PM_L_Roman",
+            SectionOrientation::Landscape,
+            PageNumberFormat::LowerRoman,
+        ),
+        (
+            "MP_Landscape_UpperRoman",
+            "PM_L_URoman",
+            SectionOrientation::Landscape,
+            PageNumberFormat::UpperRoman,
+        ),
+        (
+            "MP_Landscape_LowerAlph",
+            "PM_L_LAlph",
+            SectionOrientation::Landscape,
+            PageNumberFormat::LowerLetter,
+        ),
+        (
+            "MP_Landscape_UpperAlph",
+            "PM_L_UAlph",
+            SectionOrientation::Landscape,
+            PageNumberFormat::UpperLetter,
+        ),
+        (
+            "MP_Landscape_None",
+            "PM_L_None",
+            SectionOrientation::Landscape,
+            PageNumberFormat::None,
+        ),
     ];
 
     let mut layouts = String::new();

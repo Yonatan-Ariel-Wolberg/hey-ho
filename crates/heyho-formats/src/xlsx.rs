@@ -228,9 +228,7 @@ fn is_dangerous_formula(expr: &str) -> bool {
             }
             let token = upper[start..i].trim_end_matches('.');
             let rest = &upper[i..];
-            let next_char = rest
-                .chars()
-                .find(|c| !is_ignorable_formula_prefix_char(*c));
+            let next_char = rest.chars().find(|c| !is_ignorable_formula_prefix_char(*c));
             if next_char == Some('(') {
                 let is_blocked_fn = DANGEROUS_FORMULA_FUNCS.iter().any(|&func| {
                     token == func
@@ -241,9 +239,7 @@ fn is_dangerous_formula(expr: &str) -> bool {
                 if is_blocked_fn {
                     return true;
                 }
-            } else if next_char == Some('!')
-                && (token == "CMD" || token.ends_with(".CMD"))
-            {
+            } else if next_char == Some('!') && (token == "CMD" || token.ends_with(".CMD")) {
                 return true;
             }
         } else {
@@ -286,10 +282,16 @@ pub fn parse_cell_with_policy(raw: &str, allow_formulas: bool) -> CellValue {
         return CellValue::Bool(false);
     }
     // Preserve leading-zero identifiers like "00123" as text
-    let digits_only = t.strip_prefix('-').or_else(|| t.strip_prefix('+')).unwrap_or(t);
+    let digits_only = t
+        .strip_prefix('-')
+        .or_else(|| t.strip_prefix('+'))
+        .unwrap_or(t);
     let has_leading_zero_id = digits_only.len() > 1
         && digits_only.starts_with('0')
-        && digits_only.as_bytes().get(1).is_some_and(u8::is_ascii_digit);
+        && digits_only
+            .as_bytes()
+            .get(1)
+            .is_some_and(u8::is_ascii_digit);
     if !has_leading_zero_id {
         if let Ok(n) = t.parse::<f64>() {
             if n.is_finite() {
@@ -416,9 +418,8 @@ pub fn import_xlsx_bytes(bytes: &[u8]) -> Result<Spreadsheet> {
                 break;
             };
             let tag = &wb_xml[start..=start + gt];
-            let name = extract_attr(tag, "name").unwrap_or_else(|| {
-                format!("Sheet{}", sheet_specs.len() + 1)
-            });
+            let name = extract_attr(tag, "name")
+                .unwrap_or_else(|| format!("Sheet{}", sheet_specs.len() + 1));
             let target = extract_attr(tag, "r:id")
                 .and_then(|rid| rel_targets.get(&rid).cloned())
                 .unwrap_or_else(|| format!("xl/worksheets/sheet{}.xml", sheet_specs.len() + 1));
@@ -474,13 +475,7 @@ pub fn import_xlsx_to_markdown(bytes: &[u8]) -> Result<String> {
             sections.push(block);
             continue;
         }
-        let max_cols = sheet
-            .rows
-            .iter()
-            .map(Vec::len)
-            .max()
-            .unwrap_or(1)
-            .max(1);
+        let max_cols = sheet.rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
         let format_row = |row: &[CellValue]| -> Vec<String> {
             let mut out = Vec::with_capacity(max_cols);
             for c in 0..max_cols {
@@ -494,7 +489,9 @@ pub fn import_xlsx_to_markdown(bytes: &[u8]) -> Result<String> {
                             "FALSE".to_string()
                         }
                     }
-                    Some(CellValue::Formula { cached: Some(v), .. }) => format_num(*v),
+                    Some(CellValue::Formula {
+                        cached: Some(v), ..
+                    }) => format_num(*v),
                     Some(CellValue::Formula { expr, cached: None }) => format!("={expr}"),
                     Some(CellValue::Empty) | None => String::new(),
                 };
@@ -615,7 +612,10 @@ fn parse_worksheet_rows(xml: &str, shared_strings: &[String]) -> Vec<Vec<CellVal
         let mut cpos = 0usize;
         while let Some(crel) = row_chunk[cpos..].find("<c") {
             let cstart = cpos + crel;
-            if !matches!(row_chunk.as_bytes().get(cstart + 2), Some(b'>' | b' ' | b'/')) {
+            if !matches!(
+                row_chunk.as_bytes().get(cstart + 2),
+                Some(b'>' | b' ' | b'/')
+            ) {
                 cpos = cstart + 2;
                 continue;
             }
@@ -623,7 +623,8 @@ fn parse_worksheet_rows(xml: &str, shared_strings: &[String]) -> Vec<Vec<CellVal
                 break;
             };
             let open_tag = &row_chunk[cstart..=cstart + cgt];
-            let self_closing = row_chunk.as_bytes().get(cstart + cgt.saturating_sub(1)) == Some(&b'/');
+            let self_closing =
+                row_chunk.as_bytes().get(cstart + cgt.saturating_sub(1)) == Some(&b'/');
             let cell_inner = if self_closing {
                 cpos = cstart + cgt + 1;
                 ""
@@ -747,9 +748,8 @@ where
                 }
                 CellValue::Number(n) => {
                     if n.is_finite() {
-                        rows_xml.push_str(&format!(
-                            r#"<c r="{col_ref}"{style_attr}><v>{n}</v></c>"#
-                        ));
+                        rows_xml
+                            .push_str(&format!(r#"<c r="{col_ref}"{style_attr}><v>{n}</v></c>"#));
                     }
                 }
                 CellValue::Bool(b) => {

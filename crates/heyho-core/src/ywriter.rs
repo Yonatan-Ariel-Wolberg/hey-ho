@@ -28,20 +28,15 @@ const MAX_XML_NESTING_DEPTH: usize = 64;
 pub type CastBook = CastBookProject;
 
 /// Scene drafting status matching yWriter 7 numeric status codes (`1`..`5`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub enum SceneStatus {
+    #[default]
     Outline,
     Draft,
     FirstEdit,
     SecondEdit,
     Done,
     Custom(String),
-}
-
-impl Default for SceneStatus {
-    fn default() -> Self {
-        Self::Outline
-    }
 }
 
 impl SceneStatus {
@@ -228,7 +223,11 @@ impl CastBookProject {
             .iter()
             .map(|s| {
                 let live = s.computed_word_count();
-                if live > 0 { live } else { s.word_count }
+                if live > 0 {
+                    live
+                } else {
+                    s.word_count
+                }
             })
             .sum()
     }
@@ -588,7 +587,11 @@ pub fn export_yw7_xml(project: &CastBookProject) -> Result<String> {
         push_tag(&mut xml, 6, "Status", sc.status.yw7_code());
         let wc = {
             let live = sc.computed_word_count();
-            if live > 0 { live } else { sc.word_count }
+            if live > 0 {
+                live
+            } else {
+                sc.word_count
+            }
         };
         push_tag(&mut xml, 6, "WordCount", &wc.to_string());
         if let Some(wt) = sc.word_target {
@@ -735,7 +738,11 @@ fn parse_optional_usize(raw: &str) -> Option<usize> {
 fn non_empty_opt(val: Option<String>) -> Option<String> {
     val.and_then(|s| {
         let t = s.trim().to_string();
-        if t.is_empty() { None } else { Some(t) }
+        if t.is_empty() {
+            None
+        } else {
+            Some(t)
+        }
     })
 }
 
@@ -743,7 +750,7 @@ fn split_tags(raw: Option<&str>) -> Vec<String> {
     let Some(s) = raw else {
         return Vec::new();
     };
-    s.split(|c| c == ';' || c == ',')
+    s.split([';', ','])
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .map(ToString::to_string)
@@ -1053,7 +1060,10 @@ mod tests {
         let reparsed = import_yw7_xml(&xml).unwrap();
         assert_eq!(reparsed, proj);
         assert_eq!(reparsed.scenes_for_chapter("1").len(), 2);
-        assert_eq!(reparsed.find_character("1").unwrap().full_name, "Mara Solis");
+        assert_eq!(
+            reparsed.find_character("1").unwrap().full_name,
+            "Mara Solis"
+        );
         assert_eq!(reparsed.find_location("10").unwrap().name, "Tidal Archive");
         assert_eq!(reparsed.find_item("20").unwrap().name, "Brass Astrolabe");
         assert_eq!(reparsed.total_word_count(), 21);
@@ -1179,7 +1189,10 @@ mod tests {
 
         let xml = export_yw7_xml(&proj).unwrap();
         let reparsed = import_yw7_xml(&xml).unwrap();
-        assert_eq!(reparsed.scenes[0].status, SceneStatus::Custom("Copyedit".into()));
+        assert_eq!(
+            reparsed.scenes[0].status,
+            SceneStatus::Custom("Copyedit".into())
+        );
         assert!(reparsed.chapters[0].is_unused);
         // Unused chapters are excluded from compiled Markdown
         assert!(!reparsed.to_markdown().contains("Cut Chapter"));

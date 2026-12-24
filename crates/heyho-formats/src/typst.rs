@@ -15,9 +15,7 @@
 //! figures/images, citations `[@key]`, bibliographies, CriticMarkup, section orientation/page
 //! numbering directives, and automated TOC/LOF/LOT outlines) into idiomatic Typst `.typ`.
 
-use crate::ir::{
-    Block, Document, Inline, PageNumberFormat, SectionOrientation, TocFieldKind,
-};
+use crate::ir::{Block, Document, Inline, PageNumberFormat, SectionOrientation, TocFieldKind};
 use crate::markdown::parse_markdown;
 
 /// Rendering configuration for [`markdown_to_typst_with_options`] and [`document_to_typst`].
@@ -112,8 +110,12 @@ pub fn document_to_typst(doc: &Document, opts: &TypstOptions) -> String {
                 let mut page_args = Vec::new();
                 if let Some(orient) = dir.orientation {
                     match orient {
-                        SectionOrientation::Landscape => page_args.push("flipped: true".to_string()),
-                        SectionOrientation::Portrait => page_args.push("flipped: false".to_string()),
+                        SectionOrientation::Landscape => {
+                            page_args.push("flipped: true".to_string())
+                        }
+                        SectionOrientation::Portrait => {
+                            page_args.push("flipped: false".to_string())
+                        }
                     }
                 }
                 if let Some(fmt) = dir.page_number {
@@ -593,13 +595,16 @@ fn replace_latex_token(input: &str, token: &str, replacement: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let bytes = input.as_bytes();
     let tlen = token.len();
-    let token_ends_alpha = token.bytes().last().is_some_and(|b| b.is_ascii_alphabetic());
+    let token_ends_alpha = token
+        .bytes()
+        .last()
+        .is_some_and(|b| b.is_ascii_alphabetic());
     let mut i = 0usize;
     while i < bytes.len() {
         if input[i..].starts_with(token) {
             let after = i + tlen;
-            let boundary_ok = !token_ends_alpha
-                || !bytes.get(after).is_some_and(|b| b.is_ascii_alphabetic());
+            let boundary_ok =
+                !token_ends_alpha || !bytes.get(after).is_some_and(|b| b.is_ascii_alphabetic());
             if boundary_ok {
                 out.push_str(replacement);
                 i = after;
@@ -777,7 +782,9 @@ fn score(tp: u64, fp: u64) -> f64 {
 ";
 
         let typ = markdown_to_typst(md);
-        assert!(typ.contains("#set document(title: \"Exome CNV Benchmarking\", author: \"A. Researcher\")"));
+        assert!(typ.contains(
+            "#set document(title: \"Exome CNV Benchmarking\", author: \"A. Researcher\")"
+        ));
         assert!(typ.contains("#set page(paper: \"a4\""));
         assert!(typ.contains("= Introduction <sec:intro>"));
         assert!(typ.contains("== Methods <sec:methods>"));

@@ -32,8 +32,8 @@ use crate::git_diff::{
 use crate::grammar_spell::{SpellingMode, StyleGuardConfig, StyleGuardEngine, StyleGuardReport};
 use crate::ollama::{validate_loopback_endpoint, OllamaClient};
 use crate::stats::{
-    benjamini_hochberg, clopper_pearson_ci, descriptive_stats, mann_whitney_u,
-    pearson_correlation, spearman_correlation, student_t_test, welch_t_test,
+    benjamini_hochberg, clopper_pearson_ci, descriptive_stats, mann_whitney_u, pearson_correlation,
+    spearman_correlation, student_t_test, welch_t_test,
 };
 use crate::table_exporter::PublicationTable;
 use heyho_core::error::{HeyHoError, Result};
@@ -276,7 +276,8 @@ pub fn load_project_custom_skills(project_root: &Path) -> Result<Vec<LocalMuseSk
     for path in md_paths {
         let file = fs::File::open(&path)?;
         let mut buf = Vec::new();
-        file.take(MAX_CUSTOM_SKILL_BYTES + 1).read_to_end(&mut buf)?;
+        file.take(MAX_CUSTOM_SKILL_BYTES + 1)
+            .read_to_end(&mut buf)?;
         if (buf.len() as u64) > MAX_CUSTOM_SKILL_BYTES {
             return Err(HeyHoError::InvalidFormat(format!(
                 "Custom skill '{}' exceeds 64 KiB safety cap",
@@ -284,7 +285,10 @@ pub fn load_project_custom_skills(project_root: &Path) -> Result<Vec<LocalMuseSk
             )));
         }
         let raw = String::from_utf8(buf).map_err(|_| {
-            HeyHoError::InvalidFormat(format!("Custom skill '{}' is not valid UTF-8", path.display()))
+            HeyHoError::InvalidFormat(format!(
+                "Custom skill '{}' is not valid UTF-8",
+                path.display()
+            ))
         })?;
         let stem = path
             .file_stem()
@@ -494,7 +498,8 @@ pub fn estimate_model_ram_gb(model: &str) -> ModelRamEstimate {
         params_billions: params_b,
         bytes_per_param,
         estimated_ram_gb,
-        fits_default_16gb: estimated_ram_gb.is_finite() && estimated_ram_gb <= DEFAULT_RAM_BUDGET_GB,
+        fits_default_16gb: estimated_ram_gb.is_finite()
+            && estimated_ram_gb <= DEFAULT_RAM_BUDGET_GB,
     }
 }
 
@@ -554,11 +559,7 @@ impl FactLedger {
         let mut ledger = Self::default();
         for (r_idx, row) in tbl.rows.iter().enumerate() {
             for (c_idx, cell) in row.iter().enumerate() {
-                let col_name = tbl
-                    .headers
-                    .get(c_idx)
-                    .map(String::as_str)
-                    .unwrap_or("col");
+                let col_name = tbl.headers.get(c_idx).map(String::as_str).unwrap_or("col");
                 if let Some((val, is_pct)) = parse_cell_number(cell) {
                     ledger.add_fact(format!("{col_name}[row {}]", r_idx + 1), val, is_pct);
                 }
@@ -750,9 +751,11 @@ fn extract_numeric_claims_from_line(line: &str) -> Vec<(String, f64, usize, bool
             let mut has_dot = false;
             while i < n {
                 let c = chars[i];
-                if c.is_ascii_digit() {
-                    i += 1;
-                } else if c == ',' && i + 3 < n && chars[i + 1..i + 4].iter().all(|d| d.is_ascii_digit()) {
+                if c.is_ascii_digit()
+                    || (c == ','
+                        && i + 3 < n
+                        && chars[i + 1..i + 4].iter().all(|d| d.is_ascii_digit()))
+                {
                     i += 1;
                 } else if c == '.' && !has_dot && i + 1 < n && chars[i + 1].is_ascii_digit() {
                     has_dot = true;
@@ -760,7 +763,9 @@ fn extract_numeric_claims_from_line(line: &str) -> Vec<(String, f64, usize, bool
                 } else if (c == 'e' || c == 'E') && i + 1 < n {
                     let next = chars[i + 1];
                     if next.is_ascii_digit()
-                        || ((next == '+' || next == '-') && i + 2 < n && chars[i + 2].is_ascii_digit())
+                        || ((next == '+' || next == '-')
+                            && i + 2 < n
+                            && chars[i + 2].is_ascii_digit())
                     {
                         i += 2;
                         while i < n && chars[i].is_ascii_digit() {
@@ -828,7 +833,13 @@ pub fn audit_citation_coverage(
     let mut total_markers = 0usize;
 
     // Extract \cite{...}, \citep{...}, \citet{...}, \parencite{...}, \textcite{...}.
-    for cmd in ["\\cite{", "\\citep{", "\\citet{", "\\parencite{", "\\textcite{"] {
+    for cmd in [
+        "\\cite{",
+        "\\citep{",
+        "\\citet{",
+        "\\parencite{",
+        "\\textcite{",
+    ] {
         let mut pos = 0usize;
         while let Some(rel) = text[pos..].find(cmd) {
             let body_start = pos + rel + cmd.len();
@@ -883,9 +894,7 @@ pub fn audit_citation_coverage(
             || lower.contains("has been shown")
             || lower.contains("well established")
             || lower.contains("according to");
-        let has_cite = s.contains("\\cite")
-            || s.contains("[@")
-            || has_author_year_paren(s);
+        let has_cite = s.contains("\\cite") || s.contains("[@") || has_author_year_paren(s);
         if needs_cite && !has_cite {
             uncited_claims.push(s.to_string());
         }
@@ -1195,7 +1204,10 @@ impl DetectedLocalBackend {
     #[must_use]
     pub fn to_json(&self) -> JsonValue {
         let mut m = BTreeMap::new();
-        m.insert("backend".into(), JsonValue::String(self.kind.as_str().into()));
+        m.insert(
+            "backend".into(),
+            JsonValue::String(self.kind.as_str().into()),
+        );
         m.insert(
             "endpoint".into(),
             match &self.endpoint {
@@ -1283,6 +1295,7 @@ impl OpenAiCompatLoopbackClient {
 
     /// Sends a non-streaming `POST /v1/chat/completions` request after enforcing the
     /// RAM budget guard, returning `choices[0].message.content`.
+    #[allow(clippy::too_many_arguments)]
     pub fn chat_completions(
         &self,
         model: &str,
@@ -1467,20 +1480,26 @@ pub fn detect_local_backend(
     let ollama_client = OllamaClient::new(ollama_endpoint, timeout_secs)?;
 
     let try_mistral = || -> Option<DetectedLocalBackend> {
-        mistral_client.list_models().ok().map(|models| DetectedLocalBackend {
-            kind: LocalBackendKind::MistralRsOpenAi,
-            endpoint: Some(mistral_client.endpoint().to_string()),
-            available_models: models,
-            rootless: true,
-        })
+        mistral_client
+            .list_models()
+            .ok()
+            .map(|models| DetectedLocalBackend {
+                kind: LocalBackendKind::MistralRsOpenAi,
+                endpoint: Some(mistral_client.endpoint().to_string()),
+                available_models: models,
+                rootless: true,
+            })
     };
     let try_ollama = || -> Option<DetectedLocalBackend> {
-        ollama_client.list_models().ok().map(|models| DetectedLocalBackend {
-            kind: LocalBackendKind::OllamaLocal,
-            endpoint: Some(ollama_endpoint.trim().trim_end_matches('/').to_string()),
-            available_models: models,
-            rootless: true,
-        })
+        ollama_client
+            .list_models()
+            .ok()
+            .map(|models| DetectedLocalBackend {
+                kind: LocalBackendKind::OllamaLocal,
+                endpoint: Some(ollama_endpoint.trim().trim_end_matches('/').to_string()),
+                available_models: models,
+                rootless: true,
+            })
     };
 
     let chosen = match preference {
@@ -1662,7 +1681,10 @@ impl LocalMuseRuntime {
                 report.tracked_changes.markup
             )
         };
-        Ok((LocalBackendKind::DeterministicOffline.as_str().into(), output))
+        Ok((
+            LocalBackendKind::DeterministicOffline.as_str().into(),
+            output,
+        ))
     }
 }
 
@@ -1816,11 +1838,7 @@ impl LabBenchSession {
 
     /// Runs a gated local Python cell wrapped inside a non-interactive `bdb.Bdb` step-debugger,
     /// returning structured line-by-line execution traces & breakpoint hits.
-    pub fn run_python_step_debug(
-        &mut self,
-        source: &str,
-        breakpoints: &[usize],
-    ) -> LabCellResult {
+    pub fn run_python_step_debug(&mut self, source: &str, breakpoints: &[usize]) -> LabCellResult {
         self.execution_counter += 1;
         let idx = self.cells.len();
         let started = Instant::now();
@@ -1911,7 +1929,9 @@ impl LabBenchSession {
                             HeyHoError::InvalidFormat(format!("invalid numeric literal '{t}'"))
                         })?;
                         if !n.is_finite() {
-                            return Err(HeyHoError::InvalidFormat("non-finite vector literal".into()));
+                            return Err(HeyHoError::InvalidFormat(
+                                "non-finite vector literal".into(),
+                            ));
                         }
                         vec.push(n);
                     }
@@ -1924,7 +1944,9 @@ impl LabBenchSession {
                     HeyHoError::InvalidFormat(format!("invalid scalar literal '{rhs}'"))
                 })?;
                 if !val.is_finite() {
-                    return Err(HeyHoError::InvalidFormat("non-finite scalar literal".into()));
+                    return Err(HeyHoError::InvalidFormat(
+                        "non-finite scalar literal".into(),
+                    ));
                 }
                 self.scalars.insert(name.clone(), val);
                 return Ok((format!("{name} = {val}"), Some(val), None));
@@ -1933,14 +1955,14 @@ impl LabBenchSession {
 
         // 2. GridCalc formula evaluation: `calc =SUM(10, 20, 30)` or `sheet load/eval`
         if let Some(expr) = line.strip_prefix("calc ") {
-            let sheet = self
-                .sheets
-                .get("default")
-                .cloned()
-                .unwrap_or_default();
+            let sheet = self.sheets.get("default").cloned().unwrap_or_default();
             let val = sheet.evaluate(expr.trim());
             let num = val.as_number();
-            return Ok((format!("GridCalc => {}", val.to_display_string()), num, None));
+            return Ok((
+                format!("GridCalc => {}", val.to_display_string()),
+                num,
+                None,
+            ));
         }
         if let Some(rest) = line.strip_prefix("sheet load ") {
             let (name, inline_csv) = rest.split_once(' ').ok_or_else(|| {
@@ -1950,7 +1972,11 @@ impl LabBenchSession {
             let sheet = CalcSheet::from_csv(&csv);
             let rows = sheet.rows.len();
             self.sheets.insert(name.trim().to_string(), sheet);
-            return Ok((format!("Loaded CalcSheet '{}' ({rows} rows)", name.trim()), Some(rows as f64), None));
+            return Ok((
+                format!("Loaded CalcSheet '{}' ({rows} rows)", name.trim()),
+                Some(rows as f64),
+                None,
+            ));
         }
         if let Some(rest) = line.strip_prefix("sheet eval ") {
             let (name, expr) = rest.split_once(' ').ok_or_else(|| {
@@ -1961,7 +1987,11 @@ impl LabBenchSession {
             })?;
             let val = sheet.evaluate(expr.trim());
             let num = val.as_number();
-            return Ok((format!("GridCalc[{}] => {}", name.trim(), val.to_display_string()), num, None));
+            return Ok((
+                format!("GridCalc[{}] => {}", name.trim(), val.to_display_string()),
+                num,
+                None,
+            ));
         }
 
         // 3. StatLens descriptive & hypothesis testing commands
@@ -2155,9 +2185,7 @@ impl LabBenchSession {
                 let src = self.tables.get(parts[0]).ok_or_else(|| {
                     HeyHoError::NotFound(format!("DataTable '{}' not found", parts[0]))
                 })?;
-                let descending = parts
-                    .get(5)
-                    .is_some_and(|d| d.eq_ignore_ascii_case("desc"));
+                let descending = parts.get(5).is_some_and(|d| d.eq_ignore_ascii_case("desc"));
                 let pipe = EtlPipeline::new(
                     "labbench_sort",
                     vec![EtlStep::Sort {
@@ -2171,7 +2199,10 @@ impl LabBenchSession {
                 let out_rows = rep.output_rows;
                 self.tables.insert(parts[2].to_string(), rep.result);
                 return Ok((
-                    format!("DataLoom sorted '{}' -> '{}' ({out_rows} rows)", parts[0], parts[2]),
+                    format!(
+                        "DataLoom sorted '{}' -> '{}' ({out_rows} rows)",
+                        parts[0], parts[2]
+                    ),
                     Some(out_rows as f64),
                     None,
                 ));
@@ -2204,7 +2235,10 @@ impl LabBenchSession {
                 let out_rows = rep.output_rows;
                 self.tables.insert(parts[2].to_string(), rep.result);
                 return Ok((
-                    format!("DataLoom aggregated '{}' -> '{}' ({out_rows} groups)", parts[0], parts[2]),
+                    format!(
+                        "DataLoom aggregated '{}' -> '{}' ({out_rows} groups)",
+                        parts[0], parts[2]
+                    ),
                     Some(out_rows as f64),
                     None,
                 ));
@@ -2240,7 +2274,9 @@ impl LabBenchSession {
                         }
                     }
                     if cats.is_empty() {
-                        return Err(HeyHoError::InvalidFormat("plot bar requires at least one cat:val".into()));
+                        return Err(HeyHoError::InvalidFormat(
+                            "plot bar requires at least one cat:val".into(),
+                        ));
                     }
                     ChartSpec {
                         title: title.trim().to_string(),
@@ -2261,7 +2297,9 @@ impl LabBenchSession {
                 }
                 "line" | "scatter" => {
                     let (vx_name, vy_name) = spec_rhs.split_once(" vs ").ok_or_else(|| {
-                        HeyHoError::InvalidFormat("usage: plot line|scatter <title> | <vx> vs <vy>".into())
+                        HeyHoError::InvalidFormat(
+                            "usage: plot line|scatter <title> | <vx> vs <vy>".into(),
+                        )
                     })?;
                     let xs = self.get_vector(vx_name.trim())?.clone();
                     let ys = self.get_vector(vy_name.trim())?.clone();
@@ -2294,7 +2332,10 @@ impl LabBenchSession {
             let key = format!("plot_{}", self.svgs.len() + 1);
             self.svgs.insert(key.clone(), svg.clone());
             return Ok((
-                format!("VectorPlot rendered SVG artifact '{key}' ({} bytes)", svg.len()),
+                format!(
+                    "VectorPlot rendered SVG artifact '{key}' ({} bytes)",
+                    svg.len()
+                ),
                 None,
                 Some(svg),
             ));
@@ -2306,9 +2347,9 @@ impl LabBenchSession {
     }
 
     fn get_vector(&self, name: &str) -> Result<&Vec<f64>> {
-        self.vectors.get(name).ok_or_else(|| {
-            HeyHoError::NotFound(format!("LabBench vector '{name}' is not defined"))
-        })
+        self.vectors
+            .get(name)
+            .ok_or_else(|| HeyHoError::NotFound(format!("LabBench vector '{name}' is not defined")))
     }
 
     fn execute_external_python(
@@ -2720,8 +2761,8 @@ fn run_bounded_subprocess(
 
 const MAX_PROJECT_INDEX_FILE_BYTES: u64 = 1024 * 1024;
 const ALLOWED_EDITABLE_EXTENSIONS: &[&str] = &[
-    "md", "markdown", "tex", "bib", "ris", "json", "fountain", "txt", "csv", "tsv", "yaml",
-    "yml", "toml", "sql", "svg", "ipynb", "qmd",
+    "md", "markdown", "tex", "bib", "ris", "json", "fountain", "txt", "csv", "tsv", "yaml", "yml",
+    "toml", "sql", "svg", "ipynb", "qmd",
 ];
 
 /// Logical module family inside an opened `hey-ho` project indexed by **LocalMuse**.
@@ -3301,9 +3342,10 @@ impl ManuscriptInteraction {
 
     /// Restores the latest modified project file to its exact byte-identical pre-edit content.
     pub fn undo_last_project_file(&mut self) -> Result<ManuscriptSnapshot> {
-        let snap = self.undo_stack.pop().ok_or_else(|| {
-            HeyHoError::NotFound("LocalMuse undo stack is empty".into())
-        })?;
+        let snap = self
+            .undo_stack
+            .pop()
+            .ok_or_else(|| HeyHoError::NotFound("LocalMuse undo stack is empty".into()))?;
         let target_path = self.resolve_jailed_editable_path(&snap.relative_path)?;
         atomic_write_bytes(&target_path, snap.previous_content.as_bytes())?;
         Ok(snap)
@@ -3595,7 +3637,11 @@ fn compute_edit(
             } else {
                 new_text.clone()
             };
-            Ok((paras.join("\n\n"), requested_mode, "rewrite_paragraph".into()))
+            Ok((
+                paras.join("\n\n"),
+                requested_mode,
+                "rewrite_paragraph".into(),
+            ))
         }
         ManuscriptEditAction::InsertBlock {
             after_paragraph,
@@ -3797,11 +3843,16 @@ Previous studies confirm this benchmark behaviour.";
         assert_eq!(report.grounding_report.ungrounded_claims, 1); // 99.9%
         assert_eq!(report.citation_report.unresolved_keys, vec!["missing2025"]);
         assert_eq!(report.citation_report.uncited_claim_sentences.len(), 1);
-        assert!(report.tracked_changes.markup.contains("{--In order to--}{++To++}"));
+        assert!(report
+            .tracked_changes
+            .markup
+            .contains("{--In order to--}{++To++}"));
         assert_eq!(reject_critic_markup(&report.tracked_changes.markup), draft);
         assert!(!accept_critic_markup(&report.tracked_changes.markup).contains("the the"));
         assert!(report.readiness_score < 100);
-        assert!(report.to_markdown().contains("LocalMuse Offline Manuscript Audit"));
+        assert!(report
+            .to_markdown()
+            .contains("LocalMuse Offline Manuscript Audit"));
     }
 
     #[test]
@@ -3809,7 +3860,9 @@ Previous studies confirm this benchmark behaviour.";
         let reg = SkillRegistry::for_project(None).unwrap();
         assert_eq!(reg.builtin_count(), 69);
         assert!(reg.get("ai_signature_watermark_auditor").is_some());
-        assert!(reg.get("ai_provenance_c2pa_and_forensics_playbook").is_some());
+        assert!(reg
+            .get("ai_provenance_c2pa_and_forensics_playbook")
+            .is_some());
         assert_eq!(
             reg.get("de_ai_humanize").unwrap().name,
             "De-AI / Anti-Slop Humaniser"
@@ -3836,7 +3889,12 @@ Previous studies confirm this benchmark behaviour.";
         assert!(out.contains("never a 100%"));
 
         let (pb_mode, pb_out) = rt
-            .run_skill(&reg, "ai_provenance_c2pa_and_forensics_playbook", sample, &ledger)
+            .run_skill(
+                &reg,
+                "ai_provenance_c2pa_and_forensics_playbook",
+                sample,
+                &ledger,
+            )
             .unwrap();
         assert_eq!(pb_mode, "zero_llm_deterministic_offline");
         assert!(pb_out.contains("C2PA v2.5 Content Credentials Provenance Probe"));
@@ -3874,7 +3932,9 @@ stats clopper 372 505 0.95
         assert_eq!(r1.status, LabCellStatus::Ok, "err: {:?}", r1.error_message);
         assert!(r1.text_output.contains("GridCalc => 60"));
         assert!(r1.text_output.contains("StatLens describe(group_a)"));
-        assert!(r1.text_output.contains("StatLens welch_t(group_a vs group_b)"));
+        assert!(r1
+            .text_output
+            .contains("StatLens welch_t(group_a vs group_b)"));
         assert!(r1.text_output.contains("StatLens clopper_pearson(372/505"));
 
         let r2 = nb.run_cell(
@@ -3887,9 +3947,16 @@ plot bar Caller Recall | Ensemble:0.94, SingleA:0.78, SingleB:0.81
 ",
         );
         assert_eq!(r2.status, LabCellStatus::Ok, "err: {:?}", r2.error_message);
-        assert!(r2.text_output.contains("DataLoom filtered 'cohort' -> 'high' (4 -> 2 rows"));
-        assert!(r2.text_output.contains("DataLoom aggregated 'cohort' -> 'grp' (2 groups)"));
-        let svg = r2.svg_output.as_ref().expect("VectorPlot SVG output expected");
+        assert!(r2
+            .text_output
+            .contains("DataLoom filtered 'cohort' -> 'high' (4 -> 2 rows"));
+        assert!(r2
+            .text_output
+            .contains("DataLoom aggregated 'cohort' -> 'grp' (2 groups)"));
+        let svg = r2
+            .svg_output
+            .as_ref()
+            .expect("VectorPlot SVG output expected");
         validate_well_formed_xml(svg).unwrap();
         assert!(svg.contains("<svg "));
     }
@@ -3927,10 +3994,18 @@ plot bar Caller Recall | Ensemble:0.94, SingleA:0.78, SingleB:0.81
             ..LabBenchPolicy::default()
         });
         let dbg = enabled.run_python_step_debug("x = 10\ny = x * 3\nprint(y)\n", &[2]);
-        assert_eq!(dbg.status, LabCellStatus::Ok, "err: {:?}", dbg.error_message);
+        assert_eq!(
+            dbg.status,
+            LabCellStatus::Ok,
+            "err: {:?}",
+            dbg.error_message
+        );
         assert_eq!(dbg.text_output.trim(), "30");
         assert!(dbg.debug_steps.len() >= 3);
-        assert!(dbg.debug_steps.iter().any(|s| s.line == 2 && s.hit_breakpoint));
+        assert!(dbg
+            .debug_steps
+            .iter()
+            .any(|s| s.line == 2 && s.hit_breakpoint));
     }
 
     #[test]
@@ -3968,7 +4043,10 @@ plot bar Caller Recall | Ensemble:0.94, SingleA:0.78, SingleB:0.81
         // (d) Automatic undo snapshot restores byte-identical original text!
         let restored = ctl.undo_last_project_file().unwrap();
         assert_eq!(restored.previous_content, original);
-        assert_eq!(fs::read_to_string(chapters.join("ch1.md")).unwrap(), original);
+        assert_eq!(
+            fs::read_to_string(chapters.join("ch1.md")).unwrap(),
+            original
+        );
 
         // (b) Inline comment & block insertion.
         let r_comment = ctl
@@ -4015,7 +4093,9 @@ plot bar Caller Recall | Ensemble:0.94, SingleA:0.78, SingleB:0.81
                 EditApplyMode::ReviewableTrackedChange,
             )
             .unwrap();
-        assert!(r_cm.updated_content.contains("{--describes--}{++evaluates++}"));
+        assert!(r_cm
+            .updated_content
+            .contains("{--describes--}{++evaluates++}"));
         assert_eq!(
             ManuscriptInteraction::reject_all_tracked_changes(&r_cm.updated_content),
             original
@@ -4053,13 +4133,41 @@ plot bar Caller Recall | Ensemble:0.94, SingleA:0.78, SingleB:0.81
         fs::create_dir_all(proj.join("references")).unwrap();
         fs::create_dir_all(proj.join("figures")).unwrap();
 
-        fs::write(proj.join("chapters/intro.md"), "# Introduction\nGenomic cohort overview.\n").unwrap();
-        fs::write(proj.join("slides/viva.md"), "# Viva Deck\nEnsemble recall slide.\n").unwrap();
-        fs::write(proj.join("screenplays/pilot.fountain"), "INT. LAB - DAY\nA researcher inspects coverage.\n").unwrap();
-        fs::write(proj.join("planning/arcboard.json"), "{\"beats\": [\"Setup\", \"Climax\"]}\n").unwrap();
-        fs::write(proj.join("data/metrics.csv"), "caller,recall\nensemble,0.942\n").unwrap();
-        fs::write(proj.join("references/library.bib"), "@article{k1, title={Exome CNV}, year={2026}}\n").unwrap();
-        fs::write(proj.join("figures/pipeline.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>\n").unwrap();
+        fs::write(
+            proj.join("chapters/intro.md"),
+            "# Introduction\nGenomic cohort overview.\n",
+        )
+        .unwrap();
+        fs::write(
+            proj.join("slides/viva.md"),
+            "# Viva Deck\nEnsemble recall slide.\n",
+        )
+        .unwrap();
+        fs::write(
+            proj.join("screenplays/pilot.fountain"),
+            "INT. LAB - DAY\nA researcher inspects coverage.\n",
+        )
+        .unwrap();
+        fs::write(
+            proj.join("planning/arcboard.json"),
+            "{\"beats\": [\"Setup\", \"Climax\"]}\n",
+        )
+        .unwrap();
+        fs::write(
+            proj.join("data/metrics.csv"),
+            "caller,recall\nensemble,0.942\n",
+        )
+        .unwrap();
+        fs::write(
+            proj.join("references/library.bib"),
+            "@article{k1, title={Exome CNV}, year={2026}}\n",
+        )
+        .unwrap();
+        fs::write(
+            proj.join("figures/pipeline.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>\n",
+        )
+        .unwrap();
 
         let mut ctl = ManuscriptInteraction::new(&proj).unwrap();
         let ctx = ctl.build_context(Some("ensemble recall"), 8_000).unwrap();
@@ -4101,7 +4209,10 @@ plot bar Caller Recall | Ensemble:0.94, SingleA:0.78, SingleB:0.81
         ctl.undo_last_project_file().unwrap();
         assert_eq!(ctl.read_project_file("slides/viva.md").unwrap(), orig_slide);
         ctl.undo_last_project_file().unwrap();
-        assert_eq!(ctl.read_project_file("references/library.bib").unwrap(), orig_bib);
+        assert_eq!(
+            ctl.read_project_file("references/library.bib").unwrap(),
+            orig_bib
+        );
 
         // Outside-project path still strictly rejected.
         assert!(matches!(
@@ -4210,13 +4321,8 @@ plot bar Caller Recall | Ensemble:0.94, SingleA:0.78, SingleB:0.81
         drop(closed_listener);
         let closed_url = format!("http://127.0.0.1:{closed_port}");
 
-        let detected = detect_local_backend(
-            LocalBackendPreference::Auto,
-            &mock_url,
-            &closed_url,
-            2,
-        )
-        .unwrap();
+        let detected =
+            detect_local_backend(LocalBackendPreference::Auto, &mock_url, &closed_url, 2).unwrap();
         assert_eq!(detected.kind, LocalBackendKind::MistralRsOpenAi);
         assert_eq!(detected.available_models, vec!["smollm2:1.7b"]);
         assert!(detected.rootless);
@@ -4229,23 +4335,29 @@ plot bar Caller Recall | Ensemble:0.94, SingleA:0.78, SingleB:0.81
         drop(closed_m);
         let closed_m_url = format!("http://127.0.0.1:{closed_m_port}");
 
-        let fallback = detect_local_backend(
-            LocalBackendPreference::Auto,
-            &closed_m_url,
-            &closed_url,
-            1,
-        )
-        .unwrap();
+        let fallback =
+            detect_local_backend(LocalBackendPreference::Auto, &closed_m_url, &closed_url, 1)
+                .unwrap();
         assert_eq!(fallback.kind, LocalBackendKind::DeterministicOffline);
         assert!(fallback.endpoint.is_none());
 
-        let rt = LocalMuseRuntime::new(&closed_url, DEFAULT_OFFLINE_MODEL, DEFAULT_RAM_BUDGET_GB, false)
-            .unwrap()
-            .with_mistralrs_endpoint(&closed_m_url, LocalBackendPreference::Auto)
-            .unwrap();
+        let rt = LocalMuseRuntime::new(
+            &closed_url,
+            DEFAULT_OFFLINE_MODEL,
+            DEFAULT_RAM_BUDGET_GB,
+            false,
+        )
+        .unwrap()
+        .with_mistralrs_endpoint(&closed_m_url, LocalBackendPreference::Auto)
+        .unwrap();
         let reg = SkillRegistry::for_project(None).unwrap();
         let (mode, output) = rt
-            .run_skill(&reg, "reviewer_rebuttal_drafter", "The cohort was analysed carefully.", &FactLedger::default())
+            .run_skill(
+                &reg,
+                "reviewer_rebuttal_drafter",
+                "The cohort was analysed carefully.",
+                &FactLedger::default(),
+            )
             .unwrap();
         assert_eq!(mode, LocalBackendKind::DeterministicOffline.as_str());
         assert!(output.contains("LocalMuse Zero-LLM Offline"));
@@ -4374,7 +4486,11 @@ plot bar Caller Recall | Ensemble:0.94, SingleA:0.78, SingleB:0.81
             fs::write(proj.join("run.sh"), "#!/bin/sh\n").unwrap();
 
             // Direct file symlinks with benign `.md`/`.yml`/`.json` front names
-            symlink(proj.join(".git/notes.md"), proj.join("chapters/git_link.md")).unwrap();
+            symlink(
+                proj.join(".git/notes.md"),
+                proj.join("chapters/git_link.md"),
+            )
+            .unwrap();
             symlink(
                 proj.join(".github/workflows/ci.yml"),
                 proj.join("chapters/ci_link.yml"),
@@ -4395,7 +4511,11 @@ plot bar Caller Recall | Ensemble:0.94, SingleA:0.78, SingleB:0.81
                 proj.join("chapters/dot_link.md"),
             )
             .unwrap();
-            symlink(proj.join("Cargo.toml"), proj.join("chapters/cargo_link.toml")).unwrap();
+            symlink(
+                proj.join("Cargo.toml"),
+                proj.join("chapters/cargo_link.toml"),
+            )
+            .unwrap();
             symlink(proj.join("run.sh"), proj.join("chapters/script_link.md")).unwrap();
 
             // Directory symlink to `.git` (testing both existing and non-existing leaf paths)
@@ -4446,7 +4566,11 @@ plot bar Caller Recall | Ensemble:0.94, SingleA:0.78, SingleB:0.81
 
             // Benign internal symlink to a normal editable manuscript remains safe & functional.
             fs::write(proj.join("chapters/real.md"), "Original benign content.").unwrap();
-            symlink(proj.join("chapters/real.md"), proj.join("chapters/alias.md")).unwrap();
+            symlink(
+                proj.join("chapters/real.md"),
+                proj.join("chapters/alias.md"),
+            )
+            .unwrap();
             assert_eq!(
                 ctl.read_project_file("chapters/alias.md").unwrap(),
                 "Original benign content."

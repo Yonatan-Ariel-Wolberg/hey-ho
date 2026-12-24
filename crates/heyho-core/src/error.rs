@@ -121,7 +121,12 @@ impl HeyHoError {
     /// Formats a user-facing diagnostic including error code, message, and remediation hint.
     #[must_use]
     pub fn formatted_diagnostic(&self) -> String {
-        format!("[{}] {} — Hint: {}", self.code(), self, self.remediation_hint())
+        format!(
+            "[{}] {} — Hint: {}",
+            self.code(),
+            self,
+            self.remediation_hint()
+        )
     }
 }
 
@@ -161,16 +166,48 @@ mod tests {
     #[test]
     fn every_error_variant_has_code_hint_and_status() {
         let cases: Vec<(HeyHoError, &str, u16)> = vec![
-            (HeyHoError::Io(io::Error::new(io::ErrorKind::NotFound, "missing")), "HH-E001", 404),
-            (HeyHoError::Io(io::Error::new(io::ErrorKind::PermissionDenied, "denied")), "HH-E002", 403),
-            (HeyHoError::Io(io::Error::new(io::ErrorKind::AlreadyExists, "exists")), "HH-E003", 409),
-            (HeyHoError::Io(io::Error::new(io::ErrorKind::Other, "disk")), "HH-E004", 500),
-            (HeyHoError::SecurityViolation("path traversal rejected".into()), "HH-E005", 403),
-            (HeyHoError::SecurityViolation("air-gap LAN guard rejected".into()), "HH-E006", 403),
-            (HeyHoError::SecurityViolation("CSPRNG entropy failed".into()), "HH-E007", 403),
-            (HeyHoError::LockHeld("held by PID 12".into()), "HH-E008", 409),
+            (
+                HeyHoError::Io(io::Error::new(io::ErrorKind::NotFound, "missing")),
+                "HH-E001",
+                404,
+            ),
+            (
+                HeyHoError::Io(io::Error::new(io::ErrorKind::PermissionDenied, "denied")),
+                "HH-E002",
+                403,
+            ),
+            (
+                HeyHoError::Io(io::Error::new(io::ErrorKind::AlreadyExists, "exists")),
+                "HH-E003",
+                409,
+            ),
+            (HeyHoError::Io(io::Error::other("disk")), "HH-E004", 500),
+            (
+                HeyHoError::SecurityViolation("path traversal rejected".into()),
+                "HH-E005",
+                403,
+            ),
+            (
+                HeyHoError::SecurityViolation("air-gap LAN guard rejected".into()),
+                "HH-E006",
+                403,
+            ),
+            (
+                HeyHoError::SecurityViolation("CSPRNG entropy failed".into()),
+                "HH-E007",
+                403,
+            ),
+            (
+                HeyHoError::LockHeld("held by PID 12".into()),
+                "HH-E008",
+                409,
+            ),
             (HeyHoError::InvalidFormat("bad json".into()), "HH-E009", 422),
-            (HeyHoError::IntegrityError("crc mismatch".into()), "HH-E010", 422),
+            (
+                HeyHoError::IntegrityError("crc mismatch".into()),
+                "HH-E010",
+                422,
+            ),
             (HeyHoError::NotFound("item ch99".into()), "HH-E011", 404),
             (HeyHoError::Other("unexpected".into()), "HH-E012", 500),
         ];

@@ -429,7 +429,11 @@ mod tests {
         let code_md = "# Code Example\n\n```tex\n\\section{Example} \\textbf{ok}\n```\n";
         let code_bytes = markdown_to_docx_bytes(code_md, &DocxOptions::default()).unwrap();
         let code_report = audit_docx(&code_bytes, None);
-        assert!(code_report.passed, "unexpected issues: {:?}", code_report.issues);
+        assert!(
+            code_report.passed,
+            "unexpected issues: {:?}",
+            code_report.issues
+        );
 
         // Zero-word ref vs non-empty docx flags WORD_PARITY_DRIFT
         let empty_ref_report = audit_docx(&bytes, Some(""));

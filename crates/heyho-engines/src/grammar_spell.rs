@@ -20,9 +20,10 @@ pub const SUPPORTED_ENGLISH_LOCALES: [&str; 5] = ["en-GB", "en-US", "en-IN", "en
 
 /// Target regional English dialect for **StyleGuard** spelling & lexical verification.
 /// Defaults to UK English (`SpellingMode::Uk` / `en-GB`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SpellingMode {
     /// UK English (`en-GB`, Default) — Commonwealth `-ise`/`-our`/`-re`/`-ogue`/`-ll-`.
+    #[default]
     Uk,
     /// American English (`en-US`) — `-ize`/`-or`/`-er`/`-og`/`-l-`.
     Us,
@@ -32,12 +33,6 @@ pub enum SpellingMode {
     Au,
     /// South African English (`en-ZA`) — Commonwealth conventions + South African academic/POPIA lexicon.
     Za,
-}
-
-impl Default for SpellingMode {
-    fn default() -> Self {
-        Self::Uk
-    }
 }
 
 impl SpellingMode {
@@ -169,7 +164,10 @@ impl StyleGuardReport {
         let mut root = BTreeMap::new();
         root.insert("engine".into(), JsonValue::String("StyleGuard".into()));
         root.insert("mode".into(), JsonValue::String(self.mode.as_str().into()));
-        root.insert("word_count".into(), JsonValue::Number(self.word_count as f64));
+        root.insert(
+            "word_count".into(),
+            JsonValue::Number(self.word_count as f64),
+        );
         root.insert(
             "sentence_count".into(),
             JsonValue::Number(self.sentence_count as f64),
@@ -245,7 +243,10 @@ impl StyleGuardReport {
                             .iter()
                             .map(|s| {
                                 let mut sm = BTreeMap::new();
-                                sm.insert("candidate".into(), JsonValue::String(s.candidate.clone()));
+                                sm.insert(
+                                    "candidate".into(),
+                                    JsonValue::String(s.candidate.clone()),
+                                );
                                 sm.insert(
                                     "edit_distance".into(),
                                     JsonValue::Number(s.edit_distance as f64),
@@ -712,27 +713,48 @@ const AI_CLICHES: &[(&str, &str)] = &[
     ("delving into", "replace with 'examining' or 'analysing'"),
     ("rich tapestry", "remove inflated metaphor"),
     ("tapestry of", "remove inflated metaphor"),
-    ("testament to", "state the direct empirical evidence instead"),
+    (
+        "testament to",
+        "state the direct empirical evidence instead",
+    ),
     ("pivotal role", "specify the exact measurable effect"),
-    ("of paramount importance", "replace with 'essential' or state the risk directly"),
-    ("groundbreaking", "replace with specific quantitative advance"),
+    (
+        "of paramount importance",
+        "replace with 'essential' or state the risk directly",
+    ),
+    (
+        "groundbreaking",
+        "replace with specific quantitative advance",
+    ),
     ("game-changer", "replace with concrete performance gain"),
     ("game-changing", "replace with concrete performance gain"),
     ("seamlessly", "describe the concrete interface or handoff"),
-    ("paradigm shift", "avoid hype; state the measurable methodological difference"),
+    (
+        "paradigm shift",
+        "avoid hype; state the measurable methodological difference",
+    ),
     ("cutting-edge", "cite exact version or benchmark instead"),
-    ("state-of-the-art", "name the exact baseline comparator instead"),
+    (
+        "state-of-the-art",
+        "name the exact baseline comparator instead",
+    ),
     ("unprecedented", "verify historical claim or remove hype"),
     ("ever-evolving", "remove filler adjective"),
     ("it is worth noting that", "cut throat-clearing opener"),
     ("it is important to note that", "cut throat-clearing opener"),
-    ("in conclusion, it is clear that", "state the conclusion directly"),
+    (
+        "in conclusion, it is clear that",
+        "state the conclusion directly",
+    ),
     ("unlock new insights", "state the exact finding"),
     ("comprehensive landscape", "replace with specific scope"),
     ("multifaceted", "list the concrete dimensions instead"),
     ("meticulously", "describe the exact protocol step instead"),
     ("spearhead", "replace with 'lead'"),
-    ("holistic approach", "specify the exact integrated components"),
+    (
+        "holistic approach",
+        "specify the exact integrated components",
+    ),
     ("foster collaboration", "state the concrete workflow"),
     ("in the realm of", "replace with 'in'"),
 ];
@@ -781,9 +803,32 @@ const WEASEL_WORDS: &[&str] = &[
 const BE_AUXILIARIES: &[&str] = &["is", "are", "was", "were", "be", "been", "being"];
 
 const IRREGULAR_PARTICIPLES: &[&str] = &[
-    "built", "chosen", "done", "drawn", "driven", "found", "given", "grown", "held", "known",
-    "led", "made", "paid", "proven", "put", "read", "run", "seen", "sent", "set", "shown",
-    "split", "taken", "told", "understood", "written",
+    "built",
+    "chosen",
+    "done",
+    "drawn",
+    "driven",
+    "found",
+    "given",
+    "grown",
+    "held",
+    "known",
+    "led",
+    "made",
+    "paid",
+    "proven",
+    "put",
+    "read",
+    "run",
+    "seen",
+    "sent",
+    "set",
+    "shown",
+    "split",
+    "taken",
+    "told",
+    "understood",
+    "written",
 ];
 
 /// Pure-Rust **StyleGuard** spellchecker & academic prose engine.
@@ -824,26 +869,88 @@ impl StyleGuardEngine {
         // Variant-specific accepted regional vocabulary (keeps valid regional terms out of spelling false positives)
         let regional_vocab: &[&str] = match config.mode {
             SpellingMode::Uk => &[
-                "nhs", "ukri", "nihr", "gbp", "postcode", "postcodes", "gcse", "bursary",
-                "bursaries", "pavement", "tap",
+                "nhs",
+                "ukri",
+                "nihr",
+                "gbp",
+                "postcode",
+                "postcodes",
+                "gcse",
+                "bursary",
+                "bursaries",
+                "pavement",
+                "tap",
             ],
             SpellingMode::Us => &[
                 "nih", "fda", "hipaa", "usd", "zipcode", "sidewalk", "faucet", "program",
             ],
             SpellingMode::In => &[
-                "lakh", "lakhs", "crore", "crores", "rupee", "rupees", "inr", "icmr", "aiims",
-                "dbt", "csir", "ugc", "naac", "nirf", "ayurveda", "ayurvedic", "panchayat",
-                "tehsil", "taluk", "aadhaar", "bharat", "prepone", "preponed", "felicitate",
-                "felicitation", "footpath", "tap",
+                "lakh",
+                "lakhs",
+                "crore",
+                "crores",
+                "rupee",
+                "rupees",
+                "inr",
+                "icmr",
+                "aiims",
+                "dbt",
+                "csir",
+                "ugc",
+                "naac",
+                "nirf",
+                "ayurveda",
+                "ayurvedic",
+                "panchayat",
+                "tehsil",
+                "taluk",
+                "aadhaar",
+                "bharat",
+                "prepone",
+                "preponed",
+                "felicitate",
+                "felicitation",
+                "footpath",
+                "tap",
             ],
             SpellingMode::Au => &[
-                "nhmrc", "csiro", "aud", "medicare", "outback", "bushfire", "bushfires",
-                "electorate", "postcode", "postcodes", "program", "footpath", "tap",
+                "nhmrc",
+                "csiro",
+                "aud",
+                "medicare",
+                "outback",
+                "bushfire",
+                "bushfires",
+                "electorate",
+                "postcode",
+                "postcodes",
+                "program",
+                "footpath",
+                "tap",
             ],
             SpellingMode::Za => &[
-                "popia", "hrec", "samrc", "nrf", "wits", "zar", "rand", "rands", "matric",
-                "bursary", "bursaries", "veld", "karoo", "fynbos", "ubuntu", "indaba",
-                "municipality", "provincial", "township", "townships", "cellphone", "pavement",
+                "popia",
+                "hrec",
+                "samrc",
+                "nrf",
+                "wits",
+                "zar",
+                "rand",
+                "rands",
+                "matric",
+                "bursary",
+                "bursaries",
+                "veld",
+                "karoo",
+                "fynbos",
+                "ubuntu",
+                "indaba",
+                "municipality",
+                "provincial",
+                "township",
+                "townships",
+                "cellphone",
+                "pavement",
                 "tap",
             ],
         };
@@ -1049,10 +1156,7 @@ impl StyleGuardEngine {
                     ("faucet", "tap"),
                     ("cell phone", "mobile phone"),
                 ],
-                SpellingMode::Us => &[
-                    ("postcode", "ZIP code"),
-                    ("pin code", "ZIP code"),
-                ],
+                SpellingMode::Us => &[("postcode", "ZIP code"), ("pin code", "ZIP code")],
                 SpellingMode::In => &[
                     ("zip code", "PIN code"),
                     ("sidewalk", "footpath"),
@@ -1082,7 +1186,10 @@ impl StyleGuardEngine {
                             "Regional lexical variant '{avoid_phrase}' detected under {} mode.",
                             self.config.mode.as_str()
                         ),
-                        suggestion: Some(format!("Prefer '{prefer_phrase}' for {}.", self.config.mode.as_str())),
+                        suggestion: Some(format!(
+                            "Prefer '{prefer_phrase}' for {}.",
+                            self.config.mode.as_str()
+                        )),
                     });
                 }
             }
@@ -1098,7 +1205,9 @@ impl StyleGuardEngine {
 
                 // 1. Consecutive repeated word detection ("the the", "is is").
                 if let Some(ref prev) = prev_word {
-                    if prev == &lower && lower.len() >= 2 && lower.chars().all(|c| c.is_alphabetic())
+                    if prev == &lower
+                        && lower.len() >= 2
+                        && lower.chars().all(|c| c.is_alphabetic())
                     {
                         repeated_word_count += 1;
                         prose_findings.push(ProseFinding {
@@ -1161,7 +1270,9 @@ impl StyleGuardEngine {
                         severity: ProseSeverity::Info,
                         line: line_no,
                         excerpt: token.clone(),
-                        message: format!("Zombie-noun nominalisation '{token}' weakens prose vigour."),
+                        message: format!(
+                            "Zombie-noun nominalisation '{token}' weakens prose vigour."
+                        ),
                         suggestion: Some(format!("Consider active verb '{verb}'.")),
                     });
                 }
@@ -1189,7 +1300,9 @@ impl StyleGuardEngine {
                         severity: ProseSeverity::Info,
                         line: line_no,
                         excerpt: token.clone(),
-                        message: format!("Imprecise weasel word '{token}'; replace with exact quantification."),
+                        message: format!(
+                            "Imprecise weasel word '{token}'; replace with exact quantification."
+                        ),
                         suggestion: None,
                     });
                 }
@@ -1216,11 +1329,24 @@ impl StyleGuardEngine {
                 line: 1,
                 excerpt: format!(
                     "UK: [{}] vs US: [{}]",
-                    seen_uk_words.iter().take(3).cloned().collect::<Vec<_>>().join(", "),
-                    seen_us_words.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+                    seen_uk_words
+                        .iter()
+                        .take(3)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    seen_us_words
+                        .iter()
+                        .take(3)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
                 message: "Mixed UK and US spellings detected in the same document.".into(),
-                suggestion: Some(format!("Standardise consistently to {}.", self.config.mode.as_str())),
+                suggestion: Some(format!(
+                    "Standardise consistently to {}.",
+                    self.config.mode.as_str()
+                )),
             });
         }
 
@@ -1260,7 +1386,9 @@ impl StyleGuardEngine {
                     line: *line_no,
                     excerpt: truncate_excerpt(sentence, 90),
                     message: format!("Passive construction detected ({clause_hits} clause(s))."),
-                    suggestion: Some("Prefer an active subject-verb construction where appropriate.".into()),
+                    suggestion: Some(
+                        "Prefer an active subject-verb construction where appropriate.".into(),
+                    ),
                 });
                 // Escalate passive voice to a `passive_chain` warning when either multiple
                 // passive clauses occur in one sentence or >= 2 consecutive sentences are passive.
@@ -1390,8 +1518,16 @@ fn strip_inline_latex_and_urls(line: &str) -> String {
             // and internal labels are not falsely flagged as misspelled English words.
             if matches!(
                 cmd.as_str(),
-                "cite" | "citep" | "citet" | "parencite" | "textcite" | "ref" | "eqref" | "label"
-                    | "url" | "href"
+                "cite"
+                    | "citep"
+                    | "citet"
+                    | "parencite"
+                    | "textcite"
+                    | "ref"
+                    | "eqref"
+                    | "label"
+                    | "url"
+                    | "href"
             ) && i < chars.len()
                 && chars[i] == '{'
             {
@@ -1631,7 +1767,9 @@ mod tests {
         assert_eq!(suggs[0].edit_distance, 1);
 
         let suggs2 = engine.suggest("calibraton", 5);
-        assert!(suggs2.iter().any(|s| s.candidate == "calibration" && s.edit_distance == 1));
+        assert!(suggs2
+            .iter()
+            .any(|s| s.candidate == "calibration" && s.edit_distance == 1));
     }
 
     #[test]
@@ -1658,7 +1796,10 @@ We analyzed the pediatric samples while optimising the colour palette.";
         assert!(report.sentence_wall_count >= 1);
         assert_eq!(report.repeated_word_count, 1);
         assert!(report.dialect_mismatch_count >= 2); // analyzed + pediatric under UK mode
-        assert!(report.prose_findings.iter().any(|f| f.category == "dialect_consistency"));
+        assert!(report
+            .prose_findings
+            .iter()
+            .any(|f| f.category == "dialect_consistency"));
         assert!(report.flesch_kincaid_grade > 8.0);
         assert!(report.gunning_fog_index > 10.0);
         assert!(report.flesch_reading_ease.is_finite());
@@ -1681,7 +1822,8 @@ We analyzed the pediatric samples while optimising the colour palette.";
         engine.add_custom_word("catboostx");
         assert!(engine.is_known_word("catboostx"));
 
-        let report = engine.audit("We analyzed the pediatric cohort using catboostx and optimized calibration.");
+        let report = engine
+            .audit("We analyzed the pediatric cohort using catboostx and optimized calibration.");
         assert_eq!(report.dialect_mismatch_count, 0);
         assert!(report.spelling_findings.is_empty());
     }
@@ -1708,7 +1850,10 @@ We analyzed the pediatric samples while optimising the colour palette.";
         assert!(in_rep
             .prose_findings
             .iter()
-            .any(|f| f.category == "regional_lexicon" && f.suggestion.as_deref().is_some_and(|s| s.contains("PIN code"))));
+            .any(|f| f.category == "regional_lexicon"
+                && f.suggestion
+                    .as_deref()
+                    .is_some_and(|s| s.contains("PIN code"))));
 
         // en-AU permits "program" while still flagging US "color" / "customize"
         let au_engine = StyleGuardEngine::new(StyleGuardConfig {
@@ -1716,7 +1861,8 @@ We analyzed the pediatric samples while optimising the colour palette.";
             ..StyleGuardConfig::default()
         });
         assert!(au_engine.is_known_word("bushfire"));
-        let au_rep = au_engine.audit("The CSIRO screening program will customize the color centre.");
+        let au_rep =
+            au_engine.audit("The CSIRO screening program will customize the color centre.");
         assert_eq!(au_rep.dialect_mismatch_count, 2); // customize + color (NOT program!)
 
         // en-ZA accepts South African academic/POPIA vocabulary and enforces Commonwealth orthography
@@ -1733,6 +1879,9 @@ We analyzed the pediatric samples while optimising the colour palette.";
         assert!(za_rep
             .prose_findings
             .iter()
-            .any(|f| f.category == "regional_lexicon" && f.suggestion.as_deref().is_some_and(|s| s.contains("postal code"))));
+            .any(|f| f.category == "regional_lexicon"
+                && f.suggestion
+                    .as_deref()
+                    .is_some_and(|s| s.contains("postal code"))));
     }
 }

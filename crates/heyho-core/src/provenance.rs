@@ -200,9 +200,15 @@ impl BuildReceipt {
     pub fn to_json(&self) -> JsonValue {
         let mut m = BTreeMap::new();
         m.insert("schema".into(), JsonValue::String(self.schema.clone()));
-        m.insert("receipt_id".into(), JsonValue::String(self.receipt_id.clone()));
+        m.insert(
+            "receipt_id".into(),
+            JsonValue::String(self.receipt_id.clone()),
+        );
         m.insert("sequence".into(), JsonValue::Number(self.sequence as f64));
-        m.insert("tool_name".into(), JsonValue::String(self.tool_name.clone()));
+        m.insert(
+            "tool_name".into(),
+            JsonValue::String(self.tool_name.clone()),
+        );
         m.insert(
             "tool_version".into(),
             JsonValue::String(self.tool_version.clone()),
@@ -329,9 +335,9 @@ impl ProofSealLedger {
             prev,
         )?;
         self.receipts.push(receipt);
-        self.receipts.last().ok_or_else(|| {
-            HeyHoError::Other("failed to append receipt to ProofSeal ledger".into())
-        })
+        self.receipts
+            .last()
+            .ok_or_else(|| HeyHoError::Other("failed to append receipt to ProofSeal ledger".into()))
     }
 
     /// Verifies the full receipt hash chain and optionally checks all fingerprinted files on disk.
@@ -753,7 +759,8 @@ mod tests {
         assert!(after_file_tamper
             .findings
             .iter()
-            .any(|f| f.kind == TamperKind::FileHashMismatch && f.path.as_deref() == Some("build/thesis.pdf")));
+            .any(|f| f.kind == TamperKind::FileHashMismatch
+                && f.path.as_deref() == Some("build/thesis.pdf")));
 
         // Verify individual receipt directly catches the 1-byte tamper
         let rv = verify_receipt(&loaded.receipts[0], Some(&dir), true);
@@ -804,15 +811,18 @@ mod tests {
         assert!(multi_tamper
             .findings
             .iter()
-            .any(|f| f.kind == TamperKind::FileSizeMismatch && f.path.as_deref() == Some("draft/ch1.md")));
+            .any(|f| f.kind == TamperKind::FileSizeMismatch
+                && f.path.as_deref() == Some("draft/ch1.md")));
         assert!(multi_tamper
             .findings
             .iter()
-            .any(|f| f.kind == TamperKind::FileHashMismatch && f.path.as_deref() == Some("draft/ch1.md")));
+            .any(|f| f.kind == TamperKind::FileHashMismatch
+                && f.path.as_deref() == Some("draft/ch1.md")));
         assert!(multi_tamper
             .findings
             .iter()
-            .any(|f| f.kind == TamperKind::MissingFile && f.path.as_deref() == Some("build/thesis.docx")));
+            .any(|f| f.kind == TamperKind::MissingFile
+                && f.path.as_deref() == Some("build/thesis.docx")));
 
         // Rejects duplicate artifact path and invalid prev hash
         assert!(BuildReceipt::seal(

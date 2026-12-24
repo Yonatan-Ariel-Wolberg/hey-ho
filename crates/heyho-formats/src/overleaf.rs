@@ -82,7 +82,11 @@ impl BibEntry {
         let auth_str = match authors.len() {
             0 => self.key.clone(),
             1 => surname,
-            2 => format!("{} and {}", extract_surname(&authors[0]), extract_surname(&authors[1])),
+            2 => format!(
+                "{} and {}",
+                extract_surname(&authors[0]),
+                extract_surname(&authors[1])
+            ),
             _ => format!("{surname} et al."),
         };
         if self.year.is_empty() {
@@ -178,9 +182,7 @@ pub struct PdfCompileReport {
 /// Read-only virtual filesystem backing either a local directory or an in-memory ZIP archive.
 enum ProjectSource<'a> {
     Dir(&'a Path),
-    Zip {
-        files: BTreeMap<String, Vec<u8>>,
-    },
+    Zip { files: BTreeMap<String, Vec<u8>> },
 }
 
 impl ProjectSource<'_> {
@@ -200,10 +202,10 @@ impl ProjectSource<'_> {
                 let raw = files
                     .get(&norm)
                     .ok_or_else(|| HeyHoError::NotFound(format!("ZIP entry '{norm}' not found")))?;
-                let text = String::from_utf8_lossy(&raw)
+                let text = String::from_utf8_lossy(raw)
                     .strip_prefix('\u{FEFF}')
                     .map(str::to_string)
-                    .unwrap_or_else(|| String::from_utf8_lossy(&raw).into_owned());
+                    .unwrap_or_else(|| String::from_utf8_lossy(raw).into_owned());
                 Ok(text)
             }
         }
@@ -237,11 +239,8 @@ impl ProjectSource<'_> {
                 out
             }
             Self::Zip { files } => {
-                let mut out: Vec<String> = files
-                    .keys()
-                    .filter(|k| !k.contains('/'))
-                    .cloned()
-                    .collect();
+                let mut out: Vec<String> =
+                    files.keys().filter(|k| !k.contains('/')).cloned().collect();
                 out.sort();
                 out
             }
@@ -278,9 +277,9 @@ impl OverleafProject {
             )));
         }
         let canon_file = fs::canonicalize(tex_path)?;
-        let parent = canon_file
-            .parent()
-            .ok_or_else(|| HeyHoError::InvalidFormat("LaTeX file has no parent directory".into()))?;
+        let parent = canon_file.parent().ok_or_else(|| {
+            HeyHoError::InvalidFormat("LaTeX file has no parent directory".into())
+        })?;
         let file_name = canon_file
             .file_name()
             .and_then(|n| n.to_str())
@@ -437,9 +436,11 @@ impl OverleafProject {
         bibliography.sort_by(|a, b| {
             let sa = a.primary_surname().to_ascii_lowercase();
             let sb = b.primary_surname().to_ascii_lowercase();
-            sa.cmp(&sb)
-                .then_with(|| a.year.cmp(&b.year))
-                .then_with(|| a.title.to_ascii_lowercase().cmp(&b.title.to_ascii_lowercase()))
+            sa.cmp(&sb).then_with(|| a.year.cmp(&b.year)).then_with(|| {
+                a.title
+                    .to_ascii_lowercase()
+                    .cmp(&b.title.to_ascii_lowercase())
+            })
         });
         // Deduplicate by key
         let mut seen_bib = HashSet::new();
@@ -462,18 +463,15 @@ impl OverleafProject {
             true,
         )?;
         let expanded_body = expand_macros_bounded(&expanded_body_raw, &macros);
-        let flattened_latex = format!("{expanded_preamble}\n\\begin{{document}}\n{expanded_body}\n\\end{{document}}\n");
+        let flattened_latex = format!(
+            "{expanded_preamble}\n\\begin{{document}}\n{expanded_body}\n\\end{{document}}\n"
+        );
 
         let (title, author) = extract_title_and_author(&expanded_preamble, &expanded_body);
 
         // Extract logical parts (`00_Front_Matter`, `01_Chapter_1`.., `09_Consolidated_References`, `10_Appendix_A`..)
-        let parts = partition_overleaf_parts(
-            &expanded_body,
-            &title,
-            &author,
-            &bibliography,
-            &bib_map,
-        );
+        let parts =
+            partition_overleaf_parts(&expanded_body, &title, &author, &bibliography, &bib_map);
 
         // Assemble full unified Document across all parts
         let mut full_doc = Document {
@@ -957,20 +955,14 @@ pub fn stage_overleaf_readonly_with_overlays_and_texmf(
         fs::create_dir_all(&fig_stage_dir)?;
 
         for rel in fig_rels {
-            let ext = rel
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("");
+            let ext = rel.extension().and_then(|e| e.to_str()).unwrap_or("");
             if !is_figure_extension(ext) {
                 continue;
             }
             let Some(fname) = rel.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let fstem = rel
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("");
+            let fstem = rel.file_stem().and_then(|s| s.to_str()).unwrap_or("");
             let src_file = safe_join(&canon_fdir, &rel)?;
             let data = fs::read(&src_file)?;
 
@@ -998,7 +990,7 @@ pub fn stage_overleaf_readonly_with_overlays_and_texmf(
             // under `images/` inside `--figures-dir`, while strictly enforcing `safe_join`.
             let rel_norm = rel.to_string_lossy().replace('\\', "/");
             if rel_norm.starts_with("images/") {
-                let img_dst = safe_join(&stage_dir, &format!("images/{fname}"))?;
+                let img_dst = safe_join(&stage_dir, format!("images/{fname}"))?;
                 atomic_write_bytes(&img_dst, &data)?;
                 let lbl = format!("images/{fname}");
                 if !matched_paths.contains(&lbl) {
@@ -1259,8 +1251,11 @@ pub fn compile_overleaf_to_pdf_with_overlays_and_texmf(
     let run_pdflatex = |pass: usize, warnings: &mut Vec<String>| -> Result<()> {
         let mut cmd = Command::new(&pdflatex);
         // Always enforce `-no-shell-escape` and wall-clock timeout inside the isolated staging directory.
-        cmd.current_dir(stage_dir)
-            .args(["-interaction=nonstopmode", "-no-shell-escape", &main_tex]);
+        cmd.current_dir(stage_dir).args([
+            "-interaction=nonstopmode",
+            "-no-shell-escape",
+            &main_tex,
+        ]);
         apply_texmf_env(&mut cmd);
         let out = run_command_with_timeout(&mut cmd, Duration::from_secs(PDF_PASS_TIMEOUT_SECS))?;
         if !out.status.success() {
@@ -1303,9 +1298,11 @@ pub fn compile_overleaf_to_pdf_with_overlays_and_texmf(
     // Optional makeindex nomenclature pass when `<stem>.nlo` exists
     let nlo_path = stage_dir.join(format!("{stem}.nlo"));
     if nlo_path.is_file() {
-        if let Some(makeindex) =
-            find_tool(&["makeindex", "/usr/bin/makeindex", "/usr/local/bin/makeindex"])
-        {
+        if let Some(makeindex) = find_tool(&[
+            "makeindex",
+            "/usr/bin/makeindex",
+            "/usr/local/bin/makeindex",
+        ]) {
             let ist_style = if stage_dir.join("nomencl.ist").is_file() {
                 "nomencl.ist"
             } else if stage_dir.join(".texmf/nomencl.ist").is_file() {
@@ -1476,7 +1473,10 @@ fn strip_single_zip_prefix(files: BTreeMap<String, Vec<u8>>) -> BTreeMap<String,
         .next()
         .and_then(|k| k.split_once('/').map(|(p, _)| format!("{p}/")));
     if let Some(prefix) = first_prefix {
-        if files.keys().all(|k| k.starts_with(&prefix) && k.len() > prefix.len()) {
+        if files
+            .keys()
+            .all(|k| k.starts_with(&prefix) && k.len() > prefix.len())
+        {
             return files
                 .into_iter()
                 .map(|(k, v)| (k[prefix.len()..].to_string(), v))
@@ -1576,12 +1576,12 @@ fn expand_includes_recursive(
             if let Some((raw_target, after)) = read_balanced_braces(trimmed, cmd.len()) {
                 let target_clean = raw_target.trim();
                 if !target_clean.is_empty() {
-                    let candidate = if target_clean.ends_with(".tex") || target_clean.ends_with(".ltx")
-                    {
-                        target_clean.to_string()
-                    } else {
-                        format!("{target_clean}.tex")
-                    };
+                    let candidate =
+                        if target_clean.ends_with(".tex") || target_clean.ends_with(".ltx") {
+                            target_clean.to_string()
+                        } else {
+                            format!("{target_clean}.tex")
+                        };
                     let norm = normalize_rel_path(&candidate)?;
                     // Cycle guard: reject any `\input`/`\include` pointing back to an active ancestor file.
                     if active_stack.contains(&norm) {
@@ -1752,7 +1752,9 @@ pub fn expand_macros_bounded(input: &str, macros: &BTreeMap<String, String>) -> 
             pos += ch.len_utf8();
         }
         current = next;
-        if !changed || total_expansions >= MAX_MACRO_EXPANSIONS || current.len() >= MAX_EXPANDED_BYTES
+        if !changed
+            || total_expansions >= MAX_MACRO_EXPANSIONS
+            || current.len() >= MAX_EXPANDED_BYTES
         {
             break;
         }
@@ -1841,9 +1843,7 @@ fn parse_caption_paragraph<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     let bytes = after_ws.as_bytes();
     let mut i = 0usize;
     let mut has_id_char = false;
-    while i < bytes.len()
-        && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'.' | b'-'))
-    {
+    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'.' | b'-')) {
         if bytes[i].is_ascii_digit() {
             has_id_char = true;
         }
@@ -1909,11 +1909,8 @@ fn normalize_docx_captions(blocks: Vec<Block>) -> Vec<Block> {
         let mut blk = blocks[i].clone();
         if let Block::Table(ref mut tbl) = blk {
             if tbl.short_caption.is_none() && tbl.caption.is_some() {
-                tbl.short_caption = Some(derive_short_caption(
-                    None,
-                    tbl.caption.as_deref(),
-                    "Table",
-                ));
+                tbl.short_caption =
+                    Some(derive_short_caption(None, tbl.caption.as_deref(), "Table"));
             }
         }
         out.push(blk);
@@ -2206,7 +2203,11 @@ fn partition_docx_blocks(
     }
 
     if appendix_groups.is_empty() && !wrapper_intro_blocks.is_empty() {
-        appendix_groups.push((None, "Technical Appendices".to_string(), wrapper_intro_blocks));
+        appendix_groups.push((
+            None,
+            "Technical Appendices".to_string(),
+            wrapper_intro_blocks,
+        ));
     }
 
     let mut parts = Vec::new();
@@ -2424,22 +2425,14 @@ fn partition_overleaf_parts(
                     Zone::Front => {
                         if fname.starts_with("chapters/") && is_top_level && has_chapter {
                             zone = Zone::Main;
-                            chapter_chunks.push((
-                                String::new(),
-                                vec![fname_owned],
-                                String::new(),
-                            ));
+                            chapter_chunks.push((String::new(), vec![fname_owned], String::new()));
                         } else if !front_files.contains(&fname_owned) {
                             front_files.push(fname_owned);
                         }
                     }
                     Zone::Main => {
                         if fname.starts_with("chapters/") && is_top_level && has_chapter {
-                            chapter_chunks.push((
-                                String::new(),
-                                vec![fname_owned],
-                                String::new(),
-                            ));
+                            chapter_chunks.push((String::new(), vec![fname_owned], String::new()));
                         } else if let Some(last) = chapter_chunks.last_mut() {
                             if !last.1.contains(&fname_owned) {
                                 last.1.push(fname_owned);
@@ -2448,11 +2441,7 @@ fn partition_overleaf_parts(
                     }
                     Zone::Appendix => {
                         if fname.starts_with("appendices/") && is_top_level && has_chapter {
-                            appendix_chunks.push((
-                                String::new(),
-                                vec![fname_owned],
-                                String::new(),
-                            ));
+                            appendix_chunks.push((String::new(), vec![fname_owned], String::new()));
                         } else if let Some(last) = appendix_chunks.last_mut() {
                             if !last.1.contains(&fname_owned) {
                                 last.1.push(fname_owned);
@@ -3333,7 +3322,13 @@ fn strip_layout_env_wrappers(input: &str) -> String {
         s.replace_range(pos..end, " ");
     }
     // Strip `\fontsize{a}{b}` and `\vspace*{...}` / `\vspace{...}`
-    for cmd in ["\\fontsize", "\\vspace*", "\\vspace", "\\hspace*", "\\hspace"] {
+    for cmd in [
+        "\\fontsize",
+        "\\vspace*",
+        "\\vspace",
+        "\\hspace*",
+        "\\hspace",
+    ] {
         while let Some(pos) = s.find(cmd) {
             let mut end = pos + cmd.len();
             let n_args = if cmd == "\\fontsize" { 2 } else { 1 };
@@ -3571,10 +3566,7 @@ struct ParsedCell {
     row_span: i32,
 }
 
-fn parse_rich_latex_table(
-    env_buf: &str,
-    bib_map: &HashMap<String, BibEntry>,
-) -> Option<Table> {
+fn parse_rich_latex_table(env_buf: &str, bib_map: &HashMap<String, BibEntry>) -> Option<Table> {
     let (raw_short, caption) = extract_caption_short_and_full(env_buf, bib_map);
     let short_caption = if raw_short.is_some() || caption.is_some() {
         Some(derive_short_caption(
@@ -3680,15 +3672,14 @@ fn parse_rich_latex_table(
             if !trimmed_row.is_empty()
                 && !trimmed_row.starts_with("\\caption")
                 && !trimmed_row.starts_with("\\label{")
-                && !trimmed_row.to_ascii_lowercase().contains("continued on next")
-                && !trimmed_row.to_ascii_lowercase().contains("continued from previous")
+                && !trimmed_row
+                    .to_ascii_lowercase()
+                    .contains("continued on next")
+                && !trimmed_row
+                    .to_ascii_lowercase()
+                    .contains("continued from previous")
             {
-                push_parsed_table_row(
-                    trimmed_row,
-                    bib_map,
-                    &mut parsed_rows,
-                    &mut pending_vmerge,
-                );
+                push_parsed_table_row(trimmed_row, bib_map, &mut parsed_rows, &mut pending_vmerge);
             }
             let next_rest = strip_leading_opt_bracket(rest).trim().to_string();
             row_accum = next_rest;
@@ -4681,9 +4672,7 @@ fn parse_bib_field_map(body: &str) -> BTreeMap<String, String> {
     let bytes = body.as_bytes();
     let mut pos = 0usize;
     while pos < bytes.len() {
-        while pos < bytes.len()
-            && (bytes[pos].is_ascii_whitespace() || bytes[pos] == b',')
-        {
+        while pos < bytes.len() && (bytes[pos].is_ascii_whitespace() || bytes[pos] == b',') {
             pos += 1;
         }
         if pos >= bytes.len() {
@@ -5009,8 +4998,11 @@ Ethics clearance protocol M2502103.
 
         // Cycle guard on \input
         let mut zw = ZipWriter::new();
-        zw.add_deflated("main.tex", br"\documentclass{article}\begin{document}\input{a}\end{document}")
-            .unwrap();
+        zw.add_deflated(
+            "main.tex",
+            br"\documentclass{article}\begin{document}\input{a}\end{document}",
+        )
+        .unwrap();
         zw.add_deflated("a.tex", br"\input{b}").unwrap();
         zw.add_deflated("b.tex", br"\input{a}").unwrap();
         let cyc_zip = zw.finish().unwrap();
@@ -5080,7 +5072,10 @@ Ethics clearance protocol M2502103.
         assert!(!proj.parts.is_empty());
         assert!(proj.parts.iter().any(|p| p.slug == "00_Front_Matter"));
         assert!(proj.parts.iter().any(|p| p.slug == "01_Chapter_1"));
-        assert!(proj.parts.iter().any(|p| p.slug.ends_with("_Consolidated_References")));
+        assert!(proj
+            .parts
+            .iter()
+            .any(|p| p.slug.ends_with("_Consolidated_References")));
         assert!(proj.parts.iter().any(|p| p.slug.ends_with("_Appendix_A")));
 
         let full_docx = compile_overleaf_to_docx(&proj, &DocxOptions::default()).unwrap();
@@ -5166,7 +5161,8 @@ Ethics clearance protocol M2502103.
     }
 
     #[test]
-    fn overleaf_table_parser_preserves_multirow_multicolumn_longtable_xltabular_landscape_and_math_symbols() {
+    fn overleaf_table_parser_preserves_multirow_multicolumn_longtable_xltabular_landscape_and_math_symbols(
+    ) {
         let mut zw = ZipWriter::new();
         let tex = r"\documentclass[12pt,a4paper]{report}
 \usepackage{booktabs}
@@ -5247,7 +5243,11 @@ ExomeDepth & Beta-Binomial & BF $\ge$ 10 \\
                 _ => None,
             })
             .collect();
-        assert_eq!(tables.len(), 3, "expected tabularx, longtable, and xltabular");
+        assert_eq!(
+            tables.len(),
+            3,
+            "expected tabularx, longtable, and xltabular"
+        );
 
         // Table 1: super_headers + multirow + multicolumn + clean math symbols
         let t1 = tables[0];
@@ -5379,7 +5379,12 @@ y_2 = \gamma + \delta
             .collect();
         assert_eq!(
             inline_maths,
-            vec!["E = mc^2", "\\alpha_i + \\beta^2", "\\frac{a}{b}", "x^2 + y^2 = r^2"]
+            vec![
+                "E = mc^2",
+                "\\alpha_i + \\beta^2",
+                "\\frac{a}{b}",
+                "x^2 + y^2 = r^2"
+            ]
         );
 
         // 2. Verify ALL 9 display math blocks preserved environment names AND explicit newlines!
@@ -5392,20 +5397,39 @@ y_2 = \gamma + \delta
                 _ => None,
             })
             .collect();
-        assert_eq!(math_blocks.len(), 9, "expected 9 display math blocks: {math_blocks:?}");
-        assert!(math_blocks[0].starts_with("\\begin{align}\n") && math_blocks[0].ends_with("\n\\end{align}"));
+        assert_eq!(
+            math_blocks.len(),
+            9,
+            "expected 9 display math blocks: {math_blocks:?}"
+        );
+        assert!(
+            math_blocks[0].starts_with("\\begin{align}\n")
+                && math_blocks[0].ends_with("\n\\end{align}")
+        );
         assert!(math_blocks[0].contains("\\tag{4.1}"));
         assert!(math_blocks[0].contains("\\nonumber"));
         assert!(math_blocks[0].contains("\\notag"));
         assert!(!math_blocks[0].contains("\\label{"));
-        assert!(math_blocks[1].starts_with("\\begin{align*}\n") && math_blocks[1].contains("\\begin{cases}"));
+        assert!(
+            math_blocks[1].starts_with("\\begin{align*}\n")
+                && math_blocks[1].contains("\\begin{cases}")
+        );
         assert!(math_blocks[2].starts_with("\\begin{gather}\n"));
         assert!(math_blocks[3].starts_with("\\begin{flalign*}\n"));
         assert!(math_blocks[4].starts_with("\\begin{multline}\n"));
         assert!(math_blocks[5].starts_with("\\begin{eqnarray*}\n"));
-        assert!(math_blocks[6].starts_with("\\begin{equation}\n") && math_blocks[6].contains("\\begin{split}\n"));
-        assert!(math_blocks[7].starts_with("\\begin{equation*}\n") && math_blocks[7].contains("\\begin{aligned}\n"));
-        assert!(math_blocks[8].contains('\n'), "display \\[...\\] must preserve explicit newlines");
+        assert!(
+            math_blocks[6].starts_with("\\begin{equation}\n")
+                && math_blocks[6].contains("\\begin{split}\n")
+        );
+        assert!(
+            math_blocks[7].starts_with("\\begin{equation*}\n")
+                && math_blocks[7].contains("\\begin{aligned}\n")
+        );
+        assert!(
+            math_blocks[8].contains('\n'),
+            "display \\[...\\] must preserve explicit newlines"
+        );
 
         // 3. Compile LaTeX -> DOCX 1 and validate OOXML structure
         let docx1 = compile_overleaf_to_docx(&proj, &DocxOptions::default()).unwrap();
@@ -5414,7 +5438,11 @@ y_2 = \gamma + \delta
             .unwrap()
             .read_text("word/document.xml")
             .unwrap();
-        assert_eq!(xml1.matches("<m:eqArr>").count(), 9, "all 9 display blocks should emit <m:eqArr>");
+        assert_eq!(
+            xml1.matches("<m:eqArr>").count(),
+            9,
+            "all 9 display blocks should emit <m:eqArr>"
+        );
         assert!(xml1.matches("<m:aln/>").count() >= 15);
         assert!(xml1.contains("(4.1)"));
         assert!(xml1.contains("(1)"));
@@ -5444,7 +5472,11 @@ y_2 = \gamma + \delta
                 _ => None,
             })
             .collect();
-        assert_eq!(rt_inline_maths.len(), 4, "all 4 inline formulas must stay inline");
+        assert_eq!(
+            rt_inline_maths.len(),
+            4,
+            "all 4 inline formulas must stay inline"
+        );
 
         let rt_display_maths: Vec<&str> = imported1
             .blocks
@@ -5454,7 +5486,11 @@ y_2 = \gamma + \delta
                 _ => None,
             })
             .collect();
-        assert_eq!(rt_display_maths.len(), 9, "all 9 display formulas must stay Block::MathBlock");
+        assert_eq!(
+            rt_display_maths.len(),
+            9,
+            "all 9 display formulas must stay Block::MathBlock"
+        );
         assert!(rt_display_maths[0].contains("\\tag{4.1}"));
         assert!(rt_display_maths[1].contains("\\begin{cases}"));
         assert!(rt_display_maths[1].contains("\\begin{bmatrix}"));

@@ -170,7 +170,10 @@ pub fn merge_three_way_labeled(
     let mut ti = 0usize;
 
     while oi < ours_hunks.len() || ti < theirs_hunks.len() {
-        let next_o = ours_hunks.get(oi).map(|h| h.base_start).unwrap_or(usize::MAX);
+        let next_o = ours_hunks
+            .get(oi)
+            .map(|h| h.base_start)
+            .unwrap_or(usize::MAX);
         let next_t = theirs_hunks
             .get(ti)
             .map(|h| h.base_start)
@@ -185,7 +188,8 @@ pub fn merge_three_way_labeled(
 
         // Case 1: Only `ours` has a hunk starting before `theirs` (non-overlapping).
         if oi < ours_hunks.len()
-            && (ti >= theirs_hunks.len() || hunk_strictly_before(&ours_hunks[oi], &theirs_hunks[ti]))
+            && (ti >= theirs_hunks.len()
+                || hunk_strictly_before(&ours_hunks[oi], &theirs_hunks[ti]))
         {
             let h = &ours_hunks[oi];
             for p in &ours_paras[h.mod_start..h.mod_end] {
@@ -504,7 +508,15 @@ const CHUNK_LCS_WINDOW: usize = 128;
 /// even on 25,000+ paragraph manuscripts).
 fn lcs_anchors(base: &[String], modified: &[String]) -> Vec<(usize, usize)> {
     let mut anchors = Vec::with_capacity(base.len().min(modified.len()));
-    lcs_anchors_range(base, 0, base.len(), modified, 0, modified.len(), &mut anchors);
+    lcs_anchors_range(
+        base,
+        0,
+        base.len(),
+        modified,
+        0,
+        modified.len(),
+        &mut anchors,
+    );
     anchors
 }
 
@@ -859,7 +871,10 @@ impl ReviewComment {
                 .get("created_epoch")
                 .and_then(JsonValue::as_u64)
                 .unwrap_or(0),
-            resolved: v.get("resolved").and_then(JsonValue::as_bool).unwrap_or(false),
+            resolved: v
+                .get("resolved")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false),
         })
     }
 }
@@ -900,7 +915,10 @@ impl ReviewChange {
             "after_text".into(),
             JsonValue::String(self.after_text.clone()),
         );
-        m.insert("rationale".into(), JsonValue::String(self.rationale.clone()));
+        m.insert(
+            "rationale".into(),
+            JsonValue::String(self.rationale.clone()),
+        );
         m.insert(
             "created_epoch".into(),
             JsonValue::Number(self.created_epoch as f64),
@@ -1000,7 +1018,10 @@ impl ReviewBundle {
     pub fn to_json(&self) -> JsonValue {
         let mut m = BTreeMap::new();
         m.insert("schema".into(), JsonValue::String(self.schema.clone()));
-        m.insert("bundle_id".into(), JsonValue::String(self.bundle_id.clone()));
+        m.insert(
+            "bundle_id".into(),
+            JsonValue::String(self.bundle_id.clone()),
+        );
         m.insert(
             "project_title".into(),
             JsonValue::String(self.project_title.clone()),
@@ -1605,10 +1626,7 @@ impl LanPairingSession {
                 self.expires_epoch
             )));
         }
-        if !ct_eq(
-            response.session_id.as_bytes(),
-            self.session_id.as_bytes(),
-        ) {
+        if !ct_eq(response.session_id.as_bytes(), self.session_id.as_bytes()) {
             return Err(HeyHoError::SecurityViolation(
                 "LAN pairing session_id mismatch".into(),
             ));
@@ -1664,7 +1682,8 @@ impl LanPairingSession {
         // via RFC 5869 HKDF-SHA256 with domain-separated `PAIRING_SESSION_KEY_INFO` (distinct
         // from `PAIRING_CHALLENGE_INFO`), then zeroize IKM and raw key buffers immediately.
         let salt = format!("{}:{}", self.challenge_nonce_hex, response.peer_nonce_hex);
-        let mut ikm = Vec::with_capacity(6 + 1 + self.session_id.len() + 1 + response.peer_id.len());
+        let mut ikm =
+            Vec::with_capacity(6 + 1 + self.session_id.len() + 1 + response.peer_id.len());
         ikm.extend_from_slice(&self.pin_bytes);
         ikm.push(b'|');
         ikm.extend_from_slice(self.session_id.as_bytes());
@@ -1850,11 +1869,15 @@ mod tests {
 
         assert!(res.merged.contains("Intro paragraph."));
         assert!(res.merged.contains("<<<<<<< OURS"));
-        assert!(res.merged.contains("Author A rewrote methodology with sensitivity focus."));
+        assert!(res
+            .merged
+            .contains("Author A rewrote methodology with sensitivity focus."));
         assert!(res.merged.contains("||||||| BASE"));
         assert!(res.merged.contains("Shared methodology sentence."));
         assert!(res.merged.contains("======="));
-        assert!(res.merged.contains("Author B rewrote methodology with precision focus."));
+        assert!(res
+            .merged
+            .contains("Author B rewrote methodology with precision focus."));
         assert!(res.merged.contains(">>>>>>> THEIRS"));
         assert!(res.merged.contains("Conclusion paragraph."));
 
@@ -1884,7 +1907,11 @@ mod tests {
             "Prof. Reviewer",
             base_doc,
             vec![sample_comment("c1", "Clarify sample inclusion criterion.")],
-            vec![sample_change("ch1", "Methods paragraph.", "Methods paragraph revised.")],
+            vec![sample_change(
+                "ch1",
+                "Methods paragraph.",
+                "Methods paragraph revised.",
+            )],
             meta,
             Some(sign_key),
         )
@@ -1939,7 +1966,11 @@ mod tests {
             "Dr. Coauthor",
             base_doc,
             vec![sample_comment("c1", "Check Table 2 confidence interval.")],
-            vec![sample_change("ch1", "Clinical cohort results.", "Updated clinical cohort results.")],
+            vec![sample_change(
+                "ch1",
+                "Clinical cohort results.",
+                "Updated clinical cohort results.",
+            )],
             BTreeMap::new(),
             Some(sign_key),
         )
@@ -2099,7 +2130,9 @@ mod tests {
         // table and timed out. Test both unique paragraphs (edits at ends defeating prefix/suffix
         // strip) AND repeated paragraphs (defeating unique Patience anchors) to guarantee < 0.5s.
         let n = 25_000usize;
-        let base_vec: Vec<String> = (0..n).map(|i| format!("Paragraph {i} body text.")).collect();
+        let base_vec: Vec<String> = (0..n)
+            .map(|i| format!("Paragraph {i} body text."))
+            .collect();
         let mut ours_vec = base_vec.clone();
         let mut theirs_vec = base_vec.clone();
         ours_vec[0] = "Paragraph 0 edited by OURS.".into();

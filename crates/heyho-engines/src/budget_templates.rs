@@ -215,7 +215,8 @@ impl AcademicGrantBudget {
                 },
                 GrantBudgetLine {
                     category: "Equipment".into(),
-                    description: "Dedicated encrypted archival storage appliance (>5k capex)".into(),
+                    description: "Dedicated encrypted archival storage appliance (>5k capex)"
+                        .into(),
                     yearly_amounts: vec![14_000.0, 0.0, 0.0],
                     mtdc_eligible: false,
                 },
@@ -276,7 +277,14 @@ impl AcademicGrantBudget {
                 row.push(self.currency.format_amount(amt));
             }
             row.push(self.currency.format_amount(line_total));
-            row.push(if line.mtdc_eligible { "Yes" } else { "No (Excluded)" }.into());
+            row.push(
+                if line.mtdc_eligible {
+                    "Yes"
+                } else {
+                    "No (Excluded)"
+                }
+                .into(),
+            );
             rows.push(row);
         }
 
@@ -329,7 +337,10 @@ impl AcademicGrantBudget {
         push_summary_row(
             &mut rows,
             "Indirect (F&A)",
-            &format!("Facilities & Administrative ({:.1}%)", self.indirect_rate_pct),
+            &format!(
+                "Facilities & Administrative ({:.1}%)",
+                self.indirect_rate_pct
+            ),
             &yearly_indirect,
             indirect_total,
             "Overhead",
@@ -433,13 +444,19 @@ impl InstitutionalTcoComparator {
         for (lbl, v) in [
             ("onprem_hardware_capex", self.onprem_hardware_capex),
             ("onprem_storage_capex", self.onprem_storage_capex),
-            ("onprem_annual_power_cooling", self.onprem_annual_power_cooling),
+            (
+                "onprem_annual_power_cooling",
+                self.onprem_annual_power_cooling,
+            ),
             ("onprem_annual_maintenance", self.onprem_annual_maintenance),
             ("onprem_annual_sysadmin", self.onprem_annual_sysadmin),
             ("cloud_annual_compute", self.cloud_annual_compute),
             ("cloud_annual_storage", self.cloud_annual_storage),
             ("cloud_annual_egress", self.cloud_annual_egress),
-            ("cloud_annual_platform_fees", self.cloud_annual_platform_fees),
+            (
+                "cloud_annual_platform_fees",
+                self.cloud_annual_platform_fees,
+            ),
             ("cloud_annual_ops", self.cloud_annual_ops),
         ] {
             validate_non_negative(v, lbl)?;
@@ -479,9 +496,15 @@ impl InstitutionalTcoComparator {
 
         let mut rows = Vec::new();
         let mut push_row = |dep: &str, comp: &str, base_amt: f64| -> Result<()> {
-            let usd = self.fx.convert(base_amt, self.base_currency, Currency::Usd)?;
-            let zar = self.fx.convert(base_amt, self.base_currency, Currency::Zar)?;
-            let eur = self.fx.convert(base_amt, self.base_currency, Currency::Eur)?;
+            let usd = self
+                .fx
+                .convert(base_amt, self.base_currency, Currency::Usd)?;
+            let zar = self
+                .fx
+                .convert(base_amt, self.base_currency, Currency::Zar)?;
+            let eur = self
+                .fx
+                .convert(base_amt, self.base_currency, Currency::Eur)?;
             rows.push(vec![
                 dep.to_string(),
                 comp.to_string(),
@@ -529,27 +552,33 @@ impl InstitutionalTcoComparator {
         let mut summary_totals = BTreeMap::new();
         summary_totals.insert(
             "onprem_total_usd".into(),
-            self.fx.convert(onprem_total, self.base_currency, Currency::Usd)?,
+            self.fx
+                .convert(onprem_total, self.base_currency, Currency::Usd)?,
         );
         summary_totals.insert(
             "onprem_total_zar".into(),
-            self.fx.convert(onprem_total, self.base_currency, Currency::Zar)?,
+            self.fx
+                .convert(onprem_total, self.base_currency, Currency::Zar)?,
         );
         summary_totals.insert(
             "onprem_total_eur".into(),
-            self.fx.convert(onprem_total, self.base_currency, Currency::Eur)?,
+            self.fx
+                .convert(onprem_total, self.base_currency, Currency::Eur)?,
         );
         summary_totals.insert(
             "cloud_total_usd".into(),
-            self.fx.convert(cloud_total, self.base_currency, Currency::Usd)?,
+            self.fx
+                .convert(cloud_total, self.base_currency, Currency::Usd)?,
         );
         summary_totals.insert(
             "cloud_total_zar".into(),
-            self.fx.convert(cloud_total, self.base_currency, Currency::Zar)?,
+            self.fx
+                .convert(cloud_total, self.base_currency, Currency::Zar)?,
         );
         summary_totals.insert(
             "cloud_total_eur".into(),
-            self.fx.convert(cloud_total, self.base_currency, Currency::Eur)?,
+            self.fx
+                .convert(cloud_total, self.base_currency, Currency::Eur)?,
         );
         summary_totals.insert(
             "net_savings_usd".into(),
@@ -561,9 +590,13 @@ impl InstitutionalTcoComparator {
         }
 
         let breakeven_note = if breakeven_years.is_finite() {
-            format!("On-premise CapEx break-even point: {:.2} years.", breakeven_years)
+            format!(
+                "On-premise CapEx break-even point: {:.2} years.",
+                breakeven_years
+            )
         } else {
-            "Cloud recurring OpEx is lower than or equal to on-premise OpEx; no CapEx break-even.".into()
+            "Cloud recurring OpEx is lower than or equal to on-premise OpEx; no CapEx break-even."
+                .into()
         };
 
         let spec = TableFormatSpec {
@@ -834,16 +867,25 @@ impl SampleCostLedger {
             ("library_prep_per_sample", self.library_prep_per_sample),
             ("exome_capture_per_sample", self.exome_capture_per_sample),
             ("sequencing_per_sample", self.sequencing_per_sample),
-            ("compute_storage_per_sample", self.compute_storage_per_sample),
+            (
+                "compute_storage_per_sample",
+                self.compute_storage_per_sample,
+            ),
             (
                 "orthogonal_validation_unit_cost",
                 self.orthogonal_validation_unit_cost,
             ),
-            ("qc_resequencing_overhead_pct", self.qc_resequencing_overhead_pct),
+            (
+                "qc_resequencing_overhead_pct",
+                self.qc_resequencing_overhead_pct,
+            ),
         ] {
             validate_non_negative(v, lbl)?;
         }
-        validate_finite(self.orthogonal_validation_fraction, "orthogonal_validation_fraction")?;
+        validate_finite(
+            self.orthogonal_validation_fraction,
+            "orthogonal_validation_fraction",
+        )?;
         if !(0.0..=1.0).contains(&self.orthogonal_validation_fraction) {
             return Err(HeyHoError::InvalidFormat(
                 "orthogonal_validation_fraction must lie in [0.0, 1.0]".into(),
@@ -863,7 +905,8 @@ impl SampleCostLedger {
         let val_count = (n * self.orthogonal_validation_fraction).ceil();
         let val_tot = val_count * self.orthogonal_validation_unit_cost;
         let base_wet_dry = prep_tot + cap_tot + seq_tot + comp_tot;
-        let qc_overhead = (prep_tot + cap_tot + seq_tot) * (self.qc_resequencing_overhead_pct / 100.0);
+        let qc_overhead =
+            (prep_tot + cap_tot + seq_tot) * (self.qc_resequencing_overhead_pct / 100.0);
         let grand_total = base_wet_dry + val_tot + qc_overhead;
         let effective_per_sample = grand_total / n;
 
@@ -918,7 +961,10 @@ impl SampleCostLedger {
             ],
             vec![
                 "Total Cohort Budget".into(),
-                format!("{}/sample", self.currency.format_amount(effective_per_sample)),
+                format!(
+                    "{}/sample",
+                    self.currency.format_amount(effective_per_sample)
+                ),
                 format!("{} samples", self.n_samples),
                 self.currency.format_amount(grand_total),
             ],

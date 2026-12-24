@@ -8,7 +8,9 @@
 //!
 //! Builds standards-compliant `.epub` 3.0 packages (`mimetype`, `META-INF/container.xml`, `OEBPS/content.opf`, `OEBPS/nav.xhtml`, XHTML5 chapters with cross-chapter `#anchor` rewriting and RTL language progression) and imports `.epub` spines back to Markdown.
 
-use crate::html::{extract_heading_anchor_html, html_to_markdown, render_blocks_html_with_rewriter};
+use crate::html::{
+    extract_heading_anchor_html, html_to_markdown, render_blocks_html_with_rewriter,
+};
 use crate::ir::{Block, Document, Inline};
 use crate::markdown::parse_markdown;
 use heyho_core::error::{HeyHoError, Result};
@@ -265,7 +267,11 @@ pub fn import_epub_to_markdown(bytes: &[u8]) -> Result<String> {
         let tag = &opf_xml[start..=start + gt];
         if let (Some(id), Some(href)) = (extract_attr(tag, "id"), extract_attr(tag, "href")) {
             let media = extract_attr(tag, "media-type").unwrap_or_default();
-            if media.contains("html") || href.ends_with(".xhtml") || href.ends_with(".html") || href.ends_with(".htm") {
+            if media.contains("html")
+                || href.ends_with(".xhtml")
+                || href.ends_with(".html")
+                || href.ends_with(".htm")
+            {
                 id_to_href.insert(id, format!("{opf_dir}{}", href.trim_start_matches('/')));
             }
         }

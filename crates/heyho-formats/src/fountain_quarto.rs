@@ -291,10 +291,9 @@ pub fn parse_fountain(input: &str) -> FountainScript {
             if !rest.is_empty() {
                 let (clean, inline_notes) = extract_inline_fountain_notes(rest);
                 script.notes.extend(inline_notes);
-                script.elements.push(FountainElement::Section {
-                    depth,
-                    text: clean,
-                });
+                script
+                    .elements
+                    .push(FountainElement::Section { depth, text: clean });
             } else {
                 script
                     .elements
@@ -394,7 +393,9 @@ pub fn parse_fountain(input: &str) -> FountainScript {
                 let d_trim = d_raw.trim();
                 if d_trim.is_empty() {
                     // Per Fountain spec, two spaces (`  `) keeps dialogue open across an empty line
-                    if d_raw == "  " && i + 1 < all_lines.len() && !all_lines[i + 1].trim().is_empty()
+                    if d_raw == "  "
+                        && i + 1 < all_lines.len()
+                        && !all_lines[i + 1].trim().is_empty()
                     {
                         items.push(DialogueItem::Line(String::new()));
                         i += 1;
@@ -626,15 +627,18 @@ fn is_fountain_scene_heading(line: &str) -> bool {
 
 fn extract_fountain_scene_number(heading: &str) -> (String, Option<String>) {
     let trimmed = heading.trim();
-    if trimmed.ends_with('#') {
-        if let Some(open) = trimmed[..trimmed.len() - 1].rfind('#') {
-            let num = trimmed[open + 1..trimmed.len() - 1].trim();
+    if let Some(without_trailing) = trimmed.strip_suffix('#') {
+        if let Some(open) = without_trailing.rfind('#') {
+            let num = without_trailing[open + 1..].trim();
             if !num.is_empty()
                 && num
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
             {
-                return (trimmed[..open].trim().to_string(), Some(num.to_string()));
+                return (
+                    without_trailing[..open].trim().to_string(),
+                    Some(num.to_string()),
+                );
             }
         }
     }
@@ -686,11 +690,7 @@ fn parse_character_cue(line: &str) -> (String, bool) {
         t = forced.trim();
     }
     let is_dual = t.ends_with('^');
-    let name = if is_dual {
-        t[..t.len() - 1].trim()
-    } else {
-        t
-    };
+    let name = if is_dual { t[..t.len() - 1].trim() } else { t };
     (name.to_uppercase(), is_dual)
 }
 
@@ -864,10 +864,7 @@ pub fn export_fountain_html(script: &FountainScript, standalone: bool) -> String
                 ));
             }
             FountainElement::Parenthetical(p) => {
-                body.push_str(&format!(
-                    "<p class=\"sp-paren\">{}</p>\n",
-                    xml_escape(p)
-                ));
+                body.push_str(&format!("<p class=\"sp-paren\">{}</p>\n", xml_escape(p)));
             }
             FountainElement::Dialogue(d) => {
                 body.push_str(&format!(
@@ -1449,9 +1446,15 @@ impl DeckPacingReport {
             .iter()
             .map(|s| {
                 let mut sm = BTreeMap::new();
-                sm.insert("slide_index".into(), JsonValue::Number(s.slide_index as f64));
+                sm.insert(
+                    "slide_index".into(),
+                    JsonValue::Number(s.slide_index as f64),
+                );
                 sm.insert("title".into(), JsonValue::String(s.title.clone()));
-                sm.insert("spoken_words".into(), JsonValue::Number(s.spoken_words as f64));
+                sm.insert(
+                    "spoken_words".into(),
+                    JsonValue::Number(s.spoken_words as f64),
+                );
                 sm.insert(
                     "on_slide_words".into(),
                     JsonValue::Number(s.on_slide_words as f64),
@@ -2308,7 +2311,10 @@ pub fn export_beamer_tex(deck: &SlideDeck) -> String {
         }
 
         if !slide.notes.trim().is_empty() {
-            out.push_str(&format!("  \\note{{{}}}\n", latex_escape(slide.notes.trim())));
+            out.push_str(&format!(
+                "  \\note{{{}}}\n",
+                latex_escape(slide.notes.trim())
+            ));
         }
         out.push_str("\\end{frame}\n\n");
     }
@@ -3361,7 +3367,9 @@ Note: Highlight the seven-point recall improvement and nine-point precision gain
         assert!(t1.elapsed().as_millis() < 500);
         assert_eq!(
             ml.elements,
-            vec![FountainElement::Action("[[unclosed note\nsecond line".into())]
+            vec![FountainElement::Action(
+                "[[unclosed note\nsecond line".into()
+            )]
         );
         assert_eq!(hash.elements.len(), 2);
     }

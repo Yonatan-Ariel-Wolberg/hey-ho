@@ -190,7 +190,9 @@ impl CellValue {
             (Self::Int(a), Self::Int(b)) => a.cmp(b),
             (Self::Float(a), Self::Float(b)) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
             (Self::Int(a), Self::Float(b)) => (*a as f64).partial_cmp(b).unwrap_or(Ordering::Equal),
-            (Self::Float(a), Self::Int(b)) => a.partial_cmp(&(*b as f64)).unwrap_or(Ordering::Equal),
+            (Self::Float(a), Self::Int(b)) => {
+                a.partial_cmp(&(*b as f64)).unwrap_or(Ordering::Equal)
+            }
             (Self::Bool(a), Self::Bool(b)) => a.cmp(b),
             (Self::Text(a), Self::Text(b)) => a.cmp(b),
             _ => self.to_display_string().cmp(&other.to_display_string()),
@@ -648,7 +650,9 @@ impl FilterOp {
             "starts_with" => Ok(Self::StartsWith),
             "is_null" => Ok(Self::IsNull),
             "is_not_null" => Ok(Self::IsNotNull),
-            other => Err(HeyHoError::InvalidFormat(format!("unknown FilterOp '{other}'"))),
+            other => Err(HeyHoError::InvalidFormat(format!(
+                "unknown FilterOp '{other}'"
+            ))),
         }
     }
 }
@@ -702,7 +706,9 @@ impl AggOp {
             "median" => Ok(Self::Median),
             "min" => Ok(Self::Min),
             "max" => Ok(Self::Max),
-            other => Err(HeyHoError::InvalidFormat(format!("unknown AggOp '{other}'"))),
+            other => Err(HeyHoError::InvalidFormat(format!(
+                "unknown AggOp '{other}'"
+            ))),
         }
     }
 }
@@ -738,7 +744,9 @@ impl JoinKind {
             "inner" => Ok(Self::Inner),
             "left" => Ok(Self::Left),
             "outer" | "full" => Ok(Self::Outer),
-            other => Err(HeyHoError::InvalidFormat(format!("unknown JoinKind '{other}'"))),
+            other => Err(HeyHoError::InvalidFormat(format!(
+                "unknown JoinKind '{other}'"
+            ))),
         }
     }
 }
@@ -820,12 +828,22 @@ impl EtlStep {
     pub fn summary(&self) -> String {
         match self {
             Self::Filter { column, op, value } => {
-                format!("filter {column} {} {}", op.as_str(), value.to_display_string())
+                format!(
+                    "filter {column} {} {}",
+                    op.as_str(),
+                    value.to_display_string()
+                )
             }
             Self::Select { columns } => format!("select [{}]", columns.join(", ")),
             Self::Rename { from, to } => format!("rename {from} -> {to}"),
-            Self::Mutate { new_column, expression } => format!("mutate {new_column} = {expression}"),
-            Self::CastType { column, target_type } => {
+            Self::Mutate {
+                new_column,
+                expression,
+            } => format!("mutate {new_column} = {expression}"),
+            Self::CastType {
+                column,
+                target_type,
+            } => {
                 format!("cast {column} as {}", target_type.as_str())
             }
             Self::FillNa { column, .. } => format!("fill_na {column}"),
@@ -844,13 +862,33 @@ impl EtlStep {
                     .collect();
                 format!("sort {}", parts.join(", "))
             }
-            Self::GroupAggregate { group_by, aggregations } => {
-                format!("group_by [{}] ({} aggs)", group_by.join(", "), aggregations.len())
+            Self::GroupAggregate {
+                group_by,
+                aggregations,
+            } => {
+                format!(
+                    "group_by [{}] ({} aggs)",
+                    group_by.join(", "),
+                    aggregations.len()
+                )
             }
-            Self::Join { right_table_name, left_on, right_on, kind } => {
-                format!("{} join {right_table_name} on {left_on}={right_on}", kind.as_str())
+            Self::Join {
+                right_table_name,
+                left_on,
+                right_on,
+                kind,
+            } => {
+                format!(
+                    "{} join {right_table_name} on {left_on}={right_on}",
+                    kind.as_str()
+                )
             }
-            Self::Pivot { index_cols, pivot_col, value_col, agg } => {
+            Self::Pivot {
+                index_cols,
+                pivot_col,
+                value_col,
+                agg,
+            } => {
                 format!(
                     "pivot index=[{}] col={pivot_col} val={value_col} ({})",
                     index_cols.join(", "),
@@ -879,11 +917,17 @@ impl EtlStep {
                 m.insert("from".into(), JsonValue::String(from.clone()));
                 m.insert("to".into(), JsonValue::String(to.clone()));
             }
-            Self::Mutate { new_column, expression } => {
+            Self::Mutate {
+                new_column,
+                expression,
+            } => {
                 m.insert("new_column".into(), JsonValue::String(new_column.clone()));
                 m.insert("expression".into(), JsonValue::String(expression.clone()));
             }
-            Self::CastType { column, target_type } => {
+            Self::CastType {
+                column,
+                target_type,
+            } => {
                 m.insert("column".into(), JsonValue::String(column.clone()));
                 m.insert(
                     "target_type".into(),
@@ -939,7 +983,10 @@ impl EtlStep {
                     .collect();
                 m.insert("by".into(), JsonValue::Array(arr));
             }
-            Self::GroupAggregate { group_by, aggregations } => {
+            Self::GroupAggregate {
+                group_by,
+                aggregations,
+            } => {
                 m.insert(
                     "group_by".into(),
                     JsonValue::Array(group_by.iter().cloned().map(JsonValue::String).collect()),
@@ -956,7 +1003,12 @@ impl EtlStep {
                     .collect();
                 m.insert("aggregations".into(), JsonValue::Array(aggs));
             }
-            Self::Join { right_table_name, left_on, right_on, kind } => {
+            Self::Join {
+                right_table_name,
+                left_on,
+                right_on,
+                kind,
+            } => {
                 m.insert(
                     "right_table_name".into(),
                     JsonValue::String(right_table_name.clone()),
@@ -965,7 +1017,12 @@ impl EtlStep {
                 m.insert("right_on".into(), JsonValue::String(right_on.clone()));
                 m.insert("kind".into(), JsonValue::String(kind.as_str().into()));
             }
-            Self::Pivot { index_cols, pivot_col, value_col, agg } => {
+            Self::Pivot {
+                index_cols,
+                pivot_col,
+                value_col,
+                agg,
+            } => {
                 m.insert(
                     "index_cols".into(),
                     JsonValue::Array(index_cols.iter().cloned().map(JsonValue::String).collect()),
@@ -983,18 +1040,19 @@ impl EtlStep {
             v.get(k)
                 .and_then(JsonValue::as_str)
                 .map(str::to_string)
-                .ok_or_else(|| HeyHoError::InvalidFormat(format!("ETL step missing string field '{k}'")))
+                .ok_or_else(|| {
+                    HeyHoError::InvalidFormat(format!("ETL step missing string field '{k}'"))
+                })
         };
         let req_str_arr = |k: &str| -> Result<Vec<String>> {
-            let arr = v
-                .get(k)
-                .and_then(JsonValue::as_array)
-                .ok_or_else(|| HeyHoError::InvalidFormat(format!("ETL step missing array field '{k}'")))?;
+            let arr = v.get(k).and_then(JsonValue::as_array).ok_or_else(|| {
+                HeyHoError::InvalidFormat(format!("ETL step missing array field '{k}'"))
+            })?;
             arr.iter()
                 .map(|x| {
-                    x.as_str()
-                        .map(str::to_string)
-                        .ok_or_else(|| HeyHoError::InvalidFormat(format!("non-string item in '{k}'")))
+                    x.as_str().map(str::to_string).ok_or_else(|| {
+                        HeyHoError::InvalidFormat(format!("non-string item in '{k}'"))
+                    })
                 })
                 .collect()
         };
@@ -1059,16 +1117,17 @@ impl EtlStep {
                 subset: opt_str_arr("subset")?,
             }),
             "sort" => {
-                let arr = v
-                    .get("by")
-                    .and_then(JsonValue::as_array)
-                    .ok_or_else(|| HeyHoError::InvalidFormat("sort step missing 'by' array".into()))?;
+                let arr = v.get("by").and_then(JsonValue::as_array).ok_or_else(|| {
+                    HeyHoError::InvalidFormat("sort step missing 'by' array".into())
+                })?;
                 let mut by = Vec::with_capacity(arr.len());
                 for item in arr {
                     let col = item
                         .get("column")
                         .and_then(JsonValue::as_str)
-                        .ok_or_else(|| HeyHoError::InvalidFormat("sort key missing 'column'".into()))?;
+                        .ok_or_else(|| {
+                            HeyHoError::InvalidFormat("sort key missing 'column'".into())
+                        })?;
                     let desc = item
                         .get("descending")
                         .and_then(JsonValue::as_bool)
@@ -1125,7 +1184,9 @@ impl EtlStep {
                 value_col: req_str("value_col")?,
                 agg: AggOp::parse(&req_str("agg")?)?,
             }),
-            other => Err(HeyHoError::InvalidFormat(format!("unknown ETL op '{other}'"))),
+            other => Err(HeyHoError::InvalidFormat(format!(
+                "unknown ETL op '{other}'"
+            ))),
         }
     }
 }
@@ -1198,7 +1259,9 @@ fn tokenize_expr(input: &str) -> Result<Vec<ExprToken>> {
                     i += 1;
                 }
                 if i >= chars.len() {
-                    return Err(HeyHoError::InvalidFormat("unclosed '[' in mutate expression".into()));
+                    return Err(HeyHoError::InvalidFormat(
+                        "unclosed '[' in mutate expression".into(),
+                    ));
                 }
                 let ident: String = chars[start..i].iter().collect();
                 i += 1;
@@ -1223,7 +1286,9 @@ fn tokenize_expr(input: &str) -> Result<Vec<ExprToken>> {
                     HeyHoError::InvalidFormat(format!("invalid numeric literal '{s}' in mutate"))
                 })?;
                 if !num.is_finite() {
-                    return Err(HeyHoError::InvalidFormat(format!("non-finite literal '{s}'")));
+                    return Err(HeyHoError::InvalidFormat(format!(
+                        "non-finite literal '{s}'"
+                    )));
                 }
                 out.push(ExprToken::Number(num));
             }
@@ -1365,7 +1430,9 @@ impl<'a> ExprParser<'a> {
                 self.pos += 1;
                 let inner = self.parse_add()?;
                 if !matches!(self.peek(), Some(ExprToken::RParen)) {
-                    return Err(HeyHoError::InvalidFormat("missing closing ')' in mutate".into()));
+                    return Err(HeyHoError::InvalidFormat(
+                        "missing closing ')' in mutate".into(),
+                    ));
                 }
                 self.pos += 1;
                 Ok(inner)
@@ -1574,9 +1641,9 @@ fn apply_step(
 ) -> Result<DataTable> {
     match step {
         EtlStep::Filter { column, op, value } => {
-            let c_idx = table
-                .column_index(column)
-                .ok_or_else(|| HeyHoError::NotFound(format!("Filter column '{column}' not found")))?;
+            let c_idx = table.column_index(column).ok_or_else(|| {
+                HeyHoError::NotFound(format!("Filter column '{column}' not found"))
+            })?;
             let col = &table.columns[c_idx];
             let mut keep = Vec::new();
             for (r, cell) in col.values.iter().enumerate() {
@@ -1585,15 +1652,37 @@ fn apply_step(
                     FilterOp::IsNotNull => !cell.is_null(),
                     FilterOp::Eq => cell == value,
                     FilterOp::Ne => cell != value,
-                    FilterOp::Gt => !cell.is_null() && !value.is_null() && cell.cmp_total(value) == Ordering::Greater,
-                    FilterOp::Ge => !cell.is_null() && !value.is_null() && cell.cmp_total(value) != Ordering::Less,
-                    FilterOp::Lt => !cell.is_null() && !value.is_null() && cell.cmp_total(value) == Ordering::Less,
-                    FilterOp::Le => !cell.is_null() && !value.is_null() && cell.cmp_total(value) != Ordering::Greater,
+                    FilterOp::Gt => {
+                        !cell.is_null()
+                            && !value.is_null()
+                            && cell.cmp_total(value) == Ordering::Greater
+                    }
+                    FilterOp::Ge => {
+                        !cell.is_null()
+                            && !value.is_null()
+                            && cell.cmp_total(value) != Ordering::Less
+                    }
+                    FilterOp::Lt => {
+                        !cell.is_null()
+                            && !value.is_null()
+                            && cell.cmp_total(value) == Ordering::Less
+                    }
+                    FilterOp::Le => {
+                        !cell.is_null()
+                            && !value.is_null()
+                            && cell.cmp_total(value) != Ordering::Greater
+                    }
                     FilterOp::Contains => {
-                        !cell.is_null() && cell.to_display_string().contains(&value.to_display_string())
+                        !cell.is_null()
+                            && cell
+                                .to_display_string()
+                                .contains(&value.to_display_string())
                     }
                     FilterOp::StartsWith => {
-                        !cell.is_null() && cell.to_display_string().starts_with(&value.to_display_string())
+                        !cell.is_null()
+                            && cell
+                                .to_display_string()
+                                .starts_with(&value.to_display_string())
                     }
                 };
                 if matched {
@@ -1605,16 +1694,18 @@ fn apply_step(
         EtlStep::Select { columns } => {
             let mut cols = Vec::with_capacity(columns.len());
             for name in columns {
-                let idx = table
-                    .column_index(name)
-                    .ok_or_else(|| HeyHoError::NotFound(format!("Select column '{name}' not found")))?;
+                let idx = table.column_index(name).ok_or_else(|| {
+                    HeyHoError::NotFound(format!("Select column '{name}' not found"))
+                })?;
                 cols.push(table.columns[idx].clone());
             }
             DataTable::new(cols)
         }
         EtlStep::Rename { from, to } => {
             if to.trim().is_empty() {
-                return Err(HeyHoError::InvalidFormat("Rename target must be non-empty".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "Rename target must be non-empty".into(),
+                ));
             }
             let idx = table
                 .column_index(from)
@@ -1623,13 +1714,20 @@ fn apply_step(
             cols[idx].name = to.clone();
             DataTable::new(cols)
         }
-        EtlStep::Mutate { new_column, expression } => {
+        EtlStep::Mutate {
+            new_column,
+            expression,
+        } => {
             if new_column.trim().is_empty() {
-                return Err(HeyHoError::InvalidFormat("Mutate new_column must be non-empty".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "Mutate new_column must be non-empty".into(),
+                ));
             }
             let tokens = tokenize_expr(expression)?;
             if tokens.is_empty() {
-                return Err(HeyHoError::InvalidFormat("Mutate expression is empty".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "Mutate expression is empty".into(),
+                ));
             }
             let col_map: HashMap<String, usize> = table
                 .columns
@@ -1669,10 +1767,13 @@ fn apply_step(
             }
             DataTable::new(cols)
         }
-        EtlStep::CastType { column, target_type } => {
-            let idx = table
-                .column_index(column)
-                .ok_or_else(|| HeyHoError::NotFound(format!("CastType column '{column}' not found")))?;
+        EtlStep::CastType {
+            column,
+            target_type,
+        } => {
+            let idx = table.column_index(column).ok_or_else(|| {
+                HeyHoError::NotFound(format!("CastType column '{column}' not found"))
+            })?;
             let mut cols = table.columns.clone();
             cols[idx].dtype = *target_type;
             cols[idx].values = cols[idx]
@@ -1683,9 +1784,9 @@ fn apply_step(
             DataTable::new(cols)
         }
         EtlStep::FillNa { column, strategy } => {
-            let idx = table
-                .column_index(column)
-                .ok_or_else(|| HeyHoError::NotFound(format!("FillNa column '{column}' not found")))?;
+            let idx = table.column_index(column).ok_or_else(|| {
+                HeyHoError::NotFound(format!("FillNa column '{column}' not found"))
+            })?;
             let mut cols = table.columns.clone();
             let col = &mut cols[idx];
             match strategy {
@@ -1710,7 +1811,8 @@ fn apply_step(
                     }
                 }
                 FillStrategy::Median => {
-                    let mut nums: Vec<f64> = col.values.iter().filter_map(CellValue::as_f64).collect();
+                    let mut nums: Vec<f64> =
+                        col.values.iter().filter_map(CellValue::as_f64).collect();
                     if !nums.is_empty() {
                         nums.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
                         let n = nums.len();
@@ -1759,14 +1861,15 @@ fn apply_step(
                 Some(names) => names
                     .iter()
                     .map(|n| {
-                        table
-                            .column_index(n)
-                            .ok_or_else(|| HeyHoError::NotFound(format!("DropNa column '{n}' not found")))
+                        table.column_index(n).ok_or_else(|| {
+                            HeyHoError::NotFound(format!("DropNa column '{n}' not found"))
+                        })
                     })
                     .collect::<Result<Vec<_>>>()?,
                 None => (0..table.col_count()).collect(),
             };
             let mut keep = Vec::new();
+            #[allow(clippy::needless_range_loop)]
             for r in 0..table.row_count() {
                 let any_null = check_indices
                     .iter()
@@ -1782,15 +1885,16 @@ fn apply_step(
                 Some(names) => names
                     .iter()
                     .map(|n| {
-                        table
-                            .column_index(n)
-                            .ok_or_else(|| HeyHoError::NotFound(format!("Deduplicate column '{n}' not found")))
+                        table.column_index(n).ok_or_else(|| {
+                            HeyHoError::NotFound(format!("Deduplicate column '{n}' not found"))
+                        })
                     })
                     .collect::<Result<Vec<_>>>()?,
                 None => (0..table.col_count()).collect(),
             };
             let mut seen = HashSet::new();
             let mut keep = Vec::new();
+            #[allow(clippy::needless_range_loop)]
             for r in 0..table.row_count() {
                 let key: Vec<String> = key_indices
                     .iter()
@@ -1809,9 +1913,9 @@ fn apply_step(
             let keys: Vec<(usize, bool)> = by
                 .iter()
                 .map(|k| {
-                    let idx = table
-                        .column_index(&k.column)
-                        .ok_or_else(|| HeyHoError::NotFound(format!("Sort column '{}' not found", k.column)))?;
+                    let idx = table.column_index(&k.column).ok_or_else(|| {
+                        HeyHoError::NotFound(format!("Sort column '{}' not found", k.column))
+                    })?;
                     Ok((idx, k.descending))
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -1826,7 +1930,11 @@ fn apply_step(
                         (false, true) => Ordering::Less,
                         (false, false) => {
                             let c = va.cmp_total(vb);
-                            if desc { c.reverse() } else { c }
+                            if desc {
+                                c.reverse()
+                            } else {
+                                c
+                            }
                         }
                     };
                     if ord != Ordering::Equal {
@@ -1837,7 +1945,10 @@ fn apply_step(
             });
             Ok(table.take_rows(&order))
         }
-        EtlStep::GroupAggregate { group_by, aggregations } => {
+        EtlStep::GroupAggregate {
+            group_by,
+            aggregations,
+        } => {
             if aggregations.is_empty() {
                 return Err(HeyHoError::InvalidFormat(
                     "GroupAggregate requires at least one aggregation".into(),
@@ -1846,23 +1957,24 @@ fn apply_step(
             let g_indices: Vec<usize> = group_by
                 .iter()
                 .map(|n| {
-                    table
-                        .column_index(n)
-                        .ok_or_else(|| HeyHoError::NotFound(format!("group_by column '{n}' not found")))
+                    table.column_index(n).ok_or_else(|| {
+                        HeyHoError::NotFound(format!("group_by column '{n}' not found"))
+                    })
                 })
                 .collect::<Result<Vec<_>>>()?;
             let agg_indices: Vec<(usize, AggOp, String)> = aggregations
                 .iter()
                 .map(|a| {
-                    let idx = table
-                        .column_index(&a.column)
-                        .ok_or_else(|| HeyHoError::NotFound(format!("agg column '{}' not found", a.column)))?;
+                    let idx = table.column_index(&a.column).ok_or_else(|| {
+                        HeyHoError::NotFound(format!("agg column '{}' not found", a.column))
+                    })?;
                     Ok((idx, a.op, a.alias.clone()))
                 })
                 .collect::<Result<Vec<_>>>()?;
 
             let mut group_order: Vec<Vec<String>> = Vec::new();
             let mut groups: HashMap<Vec<String>, Vec<usize>> = HashMap::new();
+            #[allow(clippy::needless_range_loop)]
             for r in 0..table.row_count() {
                 let key: Vec<String> = g_indices
                     .iter()
@@ -1915,22 +2027,28 @@ fn apply_step(
             }
             DataTable::new(out_cols)
         }
-        EtlStep::Join { right_table_name, left_on, right_on, kind } => {
+        EtlStep::Join {
+            right_table_name,
+            left_on,
+            right_on,
+            kind,
+        } => {
             let right = tables.get(right_table_name).ok_or_else(|| {
-                HeyHoError::NotFound(format!("Join right table '{right_table_name}' not registered"))
+                HeyHoError::NotFound(format!(
+                    "Join right table '{right_table_name}' not registered"
+                ))
             })?;
-            let l_key_idx = table
-                .column_index(left_on)
-                .ok_or_else(|| HeyHoError::NotFound(format!("Join left_on '{left_on}' not found")))?;
-            let r_key_idx = right
-                .column_index(right_on)
-                .ok_or_else(|| HeyHoError::NotFound(format!("Join right_on '{right_on}' not found")))?;
+            let l_key_idx = table.column_index(left_on).ok_or_else(|| {
+                HeyHoError::NotFound(format!("Join left_on '{left_on}' not found"))
+            })?;
+            let r_key_idx = right.column_index(right_on).ok_or_else(|| {
+                HeyHoError::NotFound(format!("Join right_on '{right_on}' not found"))
+            })?;
 
             // Hash-join build phase: index non-null right keys so `Null == Null` never spuriously
             // joins (matching SQL semantics), while tracking matched indices for `Outer` emission.
             let mut r_index: HashMap<String, Vec<usize>> = HashMap::new();
-            for r in 0..right.row_count() {
-                let cell = &right.columns[r_key_idx].values[r];
+            for (r, cell) in right.columns[r_key_idx].values.iter().enumerate() {
                 if !cell.is_null() {
                     r_index.entry(cell.canonical_key()).or_default().push(r);
                 }
@@ -1939,8 +2057,7 @@ fn apply_step(
             let mut matched_right = vec![false; right.row_count()];
             let mut pairs: Vec<(Option<usize>, Option<usize>)> = Vec::new();
 
-            for l_row in 0..table.row_count() {
-                let l_cell = &table.columns[l_key_idx].values[l_row];
+            for (l_row, l_cell) in table.columns[l_key_idx].values.iter().enumerate() {
                 let matches = if l_cell.is_null() {
                     None
                 } else {
@@ -1964,7 +2081,8 @@ fn apply_step(
                 }
             }
 
-            let left_names: HashSet<String> = table.columns.iter().map(|c| c.name.clone()).collect();
+            let left_names: HashSet<String> =
+                table.columns.iter().map(|c| c.name.clone()).collect();
             let mut out_cols = Vec::new();
             for (c_idx, l_col) in table.columns.iter().enumerate() {
                 let mut vals = Vec::with_capacity(pairs.len());
@@ -2012,7 +2130,12 @@ fn apply_step(
             }
             DataTable::new(out_cols)
         }
-        EtlStep::Pivot { index_cols, pivot_col, value_col, agg } => {
+        EtlStep::Pivot {
+            index_cols,
+            pivot_col,
+            value_col,
+            agg,
+        } => {
             if index_cols.is_empty() {
                 return Err(HeyHoError::InvalidFormat(
                     "Pivot requires at least one index column".into(),
@@ -2021,17 +2144,17 @@ fn apply_step(
             let idx_cols: Vec<usize> = index_cols
                 .iter()
                 .map(|n| {
-                    table
-                        .column_index(n)
-                        .ok_or_else(|| HeyHoError::NotFound(format!("Pivot index col '{n}' not found")))
+                    table.column_index(n).ok_or_else(|| {
+                        HeyHoError::NotFound(format!("Pivot index col '{n}' not found"))
+                    })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let piv_idx = table
-                .column_index(pivot_col)
-                .ok_or_else(|| HeyHoError::NotFound(format!("Pivot column '{pivot_col}' not found")))?;
-            let val_idx = table
-                .column_index(value_col)
-                .ok_or_else(|| HeyHoError::NotFound(format!("Pivot value col '{value_col}' not found")))?;
+            let piv_idx = table.column_index(pivot_col).ok_or_else(|| {
+                HeyHoError::NotFound(format!("Pivot column '{pivot_col}' not found"))
+            })?;
+            let val_idx = table.column_index(value_col).ok_or_else(|| {
+                HeyHoError::NotFound(format!("Pivot value col '{value_col}' not found"))
+            })?;
 
             let mut pivot_headers_set = BTreeSet::new();
             let mut row_order: Vec<Vec<String>> = Vec::new();
@@ -2173,7 +2296,9 @@ impl EtlPipeline {
         let step_vals = root
             .get("steps")
             .and_then(JsonValue::as_array)
-            .ok_or_else(|| HeyHoError::InvalidFormat("EtlPipeline JSON missing 'steps' array".into()))?;
+            .ok_or_else(|| {
+                HeyHoError::InvalidFormat("EtlPipeline JSON missing 'steps' array".into())
+            })?;
         let mut steps = Vec::with_capacity(step_vals.len());
         for sv in step_vals {
             steps.push(EtlStep::from_json_value(sv)?);
@@ -2255,7 +2380,10 @@ mod tests {
         let json_out = tbl.to_json();
         let from_json = DataTable::from_json(&json_out).expect("parse json");
         assert_eq!(from_json.row_count(), 3);
-        assert_eq!(from_json.column("sample").unwrap().values[0], CellValue::Text("S01".into()));
+        assert_eq!(
+            from_json.column("sample").unwrap().values[0],
+            CellValue::Text("S01".into())
+        );
     }
 
     #[test]
@@ -2279,7 +2407,9 @@ mod tests {
             "Cohort_QC_10Step",
             vec![
                 // 1. Deduplicate
-                EtlStep::Deduplicate { subset: Some(vec!["id".into()]) },
+                EtlStep::Deduplicate {
+                    subset: Some(vec!["id".into()]),
+                },
                 // 2. Filter out low-score / excluded rows
                 EtlStep::Filter {
                     column: "note".into(),
@@ -2292,7 +2422,9 @@ mod tests {
                     strategy: FillStrategy::Mean,
                 },
                 // 4. DropNa on weight
-                EtlStep::DropNa { columns: Some(vec!["weight".into()]) },
+                EtlStep::DropNa {
+                    columns: Some(vec!["weight".into()]),
+                },
                 // 5. CastType raw_score -> Float
                 EtlStep::CastType {
                     column: "raw_score".into(),
@@ -2304,7 +2436,10 @@ mod tests {
                     expression: "round(raw_score * weight + 10) / 2".into(),
                 },
                 // 7. Rename site -> site_code
-                EtlStep::Rename { from: "site".into(), to: "site_code".into() },
+                EtlStep::Rename {
+                    from: "site".into(),
+                    to: "site_code".into(),
+                },
                 // 8. Left Join with site_meta
                 EtlStep::Join {
                     right_table_name: "site_meta".into(),
@@ -2314,18 +2449,34 @@ mod tests {
                 },
                 // 9. Select relevant columns
                 EtlStep::Select {
-                    columns: vec!["id".into(), "site_code".into(), "region".into(), "weighted".into()],
+                    columns: vec![
+                        "id".into(),
+                        "site_code".into(),
+                        "region".into(),
+                        "weighted".into(),
+                    ],
                 },
                 // 10. Sort descending by weighted
                 EtlStep::Sort {
-                    by: vec![SortKey { column: "weighted".into(), descending: true }],
+                    by: vec![SortKey {
+                        column: "weighted".into(),
+                        descending: true,
+                    }],
                 },
                 // 11. GroupAggregate by region
                 EtlStep::GroupAggregate {
                     group_by: vec!["region".into()],
                     aggregations: vec![
-                        AggSpec { column: "id".into(), op: AggOp::Count, alias: "n".into() },
-                        AggSpec { column: "weighted".into(), op: AggOp::Mean, alias: "mean_weighted".into() },
+                        AggSpec {
+                            column: "id".into(),
+                            op: AggOp::Count,
+                            alias: "n".into(),
+                        },
+                        AggSpec {
+                            column: "weighted".into(),
+                            op: AggOp::Mean,
+                            alias: "mean_weighted".into(),
+                        },
                     ],
                 },
             ],
@@ -2336,7 +2487,9 @@ mod tests {
         let reparsed = EtlPipeline::from_json(&recipe_json).expect("recipe from_json");
         assert_eq!(reparsed, pipeline);
 
-        let report = reparsed.execute_with_tables(&input, &tables).expect("execute etl");
+        let report = reparsed
+            .execute_with_tables(&input, &tables)
+            .expect("execute etl");
         assert_eq!(report.input_rows, 6);
         assert_eq!(report.steps.len(), 11);
         assert_eq!(report.steps[0].rows_out, 5); // deduplicated S1
@@ -2375,8 +2528,14 @@ mod tests {
         let rep = pipe.execute(&tbl).expect("pivot");
         assert_eq!(rep.result.row_count(), 2);
         assert_eq!(rep.result.column_names(), vec!["caller", "F1", "Precision"]);
-        assert_eq!(rep.result.column("F1").unwrap().values[0], CellValue::Float(0.88));
-        assert_eq!(rep.result.column("Precision").unwrap().values[1], CellValue::Float(0.85));
+        assert_eq!(
+            rep.result.column("F1").unwrap().values[0],
+            CellValue::Float(0.88)
+        );
+        assert_eq!(
+            rep.result.column("Precision").unwrap().values[1],
+            CellValue::Float(0.85)
+        );
     }
 
     #[test]
@@ -2391,7 +2550,10 @@ mod tests {
                 expression: unary_minus,
             }],
         );
-        assert!(matches!(pipe_u.execute(&tbl), Err(HeyHoError::InvalidFormat(_))));
+        assert!(matches!(
+            pipe_u.execute(&tbl),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
 
         let unary_plus = format!("{}1", "+".repeat(200_000));
         let pipe_up = EtlPipeline::new(
@@ -2401,7 +2563,10 @@ mod tests {
                 expression: unary_plus,
             }],
         );
-        assert!(matches!(pipe_up.execute(&tbl), Err(HeyHoError::InvalidFormat(_))));
+        assert!(matches!(
+            pipe_up.execute(&tbl),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
 
         let pow_chain = format!("{}1", "1^".repeat(500));
         let pipe_p = EtlPipeline::new(
@@ -2411,7 +2576,10 @@ mod tests {
                 expression: pow_chain,
             }],
         );
-        assert!(matches!(pipe_p.execute(&tbl), Err(HeyHoError::InvalidFormat(_))));
+        assert!(matches!(
+            pipe_p.execute(&tbl),
+            Err(HeyHoError::InvalidFormat(_))
+        ));
 
         // Direct eval_expr recursion cap on a synthetically deep AST (> MAX_EVAL_DEPTH).
         let mut deep_ast = ExprNode::Lit(1.0);
@@ -2432,6 +2600,9 @@ mod tests {
             }],
         );
         let ok_rep = ok_pipe.execute(&tbl).expect("valid expression");
-        assert_eq!(ok_rep.result.column("y").unwrap().values[0], CellValue::Float(512.0));
+        assert_eq!(
+            ok_rep.result.column("y").unwrap().values[0],
+            CellValue::Float(512.0)
+        );
     }
 }

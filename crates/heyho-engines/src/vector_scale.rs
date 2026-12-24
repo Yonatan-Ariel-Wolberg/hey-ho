@@ -400,7 +400,10 @@ impl OpticalAuditReport {
             "status".into(),
             JsonValue::String(self.status.as_str().into()),
         );
-        m.insert("viewbox_width".into(), JsonValue::Number(self.viewbox_width));
+        m.insert(
+            "viewbox_width".into(),
+            JsonValue::Number(self.viewbox_width),
+        );
         m.insert(
             "viewbox_height".into(),
             JsonValue::Number(self.viewbox_height),
@@ -444,7 +447,10 @@ impl OpticalAuditReport {
             .iter()
             .map(|f| {
                 let mut fm = BTreeMap::new();
-                fm.insert("severity".into(), JsonValue::String(f.severity.as_str().into()));
+                fm.insert(
+                    "severity".into(),
+                    JsonValue::String(f.severity.as_str().into()),
+                );
                 fm.insert("kind".into(), JsonValue::String(f.kind.as_str().into()));
                 fm.insert("element".into(), JsonValue::String(f.element.clone()));
                 if let Some(v) = f.measured_pt {
@@ -531,7 +537,10 @@ impl EffectiveDpiReport {
             "effective_dpi_y".into(),
             JsonValue::Number(self.effective_dpi_y),
         );
-        m.insert("effective_dpi".into(), JsonValue::Number(self.effective_dpi));
+        m.insert(
+            "effective_dpi".into(),
+            JsonValue::Number(self.effective_dpi),
+        );
         m.insert(
             "target_dpi".into(),
             JsonValue::Number(f64::from(self.target_dpi)),
@@ -600,11 +609,7 @@ fn check_svg_positive_bound(val: f64, label: &str) -> Result<f64> {
 
 /// Rewrites an SVG's root `<svg ...>` attributes for `medium` using an explicit
 /// `bleed_mm` per-side margin (`>= 0.0`).
-pub fn scale_svg_with_bleed(
-    svg: &str,
-    medium: PhysicalMedium,
-    bleed_mm: f64,
-) -> Result<String> {
+pub fn scale_svg_with_bleed(svg: &str, medium: PhysicalMedium, bleed_mm: f64) -> Result<String> {
     if !bleed_mm.is_finite() || bleed_mm < 0.0 || bleed_mm > 50.0 {
         return Err(HeyHoError::InvalidFormat(format!(
             "bleed_mm must be finite and within 0..=50 mm, got {bleed_mm}"
@@ -648,7 +653,8 @@ pub fn scale_svg_with_bleed(
 
         // Hairline press registration stroke: 0.25 pt expressed in SVG user units.
         let crop_sw = check_svg_positive_bound((0.25 * MM_PER_PT) / scale_mm_per_unit, "crop_sw")?;
-        let guide_sw = check_svg_positive_bound((0.35 * MM_PER_PT) / scale_mm_per_unit, "guide_sw")?;
+        let guide_sw =
+            check_svg_positive_bound((0.35 * MM_PER_PT) / scale_mm_per_unit, "guide_sw")?;
         let dash = check_svg_positive_bound((1.5 * MM_PER_PT) / scale_mm_per_unit, "dash")?;
         let crop_gap = check_svg_positive_bound(bleed_u * 0.25, "crop_gap")?;
 
@@ -719,8 +725,14 @@ pub fn scale_svg_with_bleed(
     // Always pin root `xmlns` to the SVG namespace (never inheriting a hostile foreign default namespace).
     let mut new_attrs: Vec<(String, String)> = Vec::new();
     new_attrs.push(("xmlns".into(), "http://www.w3.org/2000/svg".to_string()));
-    new_attrs.push(("width".into(), format!("{}mm", format_clean_num(total_w_mm))));
-    new_attrs.push(("height".into(), format!("{}mm", format_clean_num(total_h_mm))));
+    new_attrs.push((
+        "width".into(),
+        format!("{}mm", format_clean_num(total_w_mm)),
+    ));
+    new_attrs.push((
+        "height".into(),
+        format!("{}mm", format_clean_num(total_h_mm)),
+    ));
     new_attrs.push((
         "viewBox".into(),
         format!(
@@ -777,9 +789,8 @@ pub fn scale_svg_with_bleed(
             format!("{prefix}{open_tag}/>{suffix}")
         }
     } else {
-        let (close_pos, close_end) = find_last_svg_close_tag(svg).ok_or_else(|| {
-            HeyHoError::InvalidFormat("SVG missing closing </svg> tag".into())
-        })?;
+        let (close_pos, close_end) = find_last_svg_close_tag(svg)
+            .ok_or_else(|| HeyHoError::InvalidFormat("SVG missing closing </svg> tag".into()))?;
         if close_pos < root.tag_end {
             return Err(HeyHoError::InvalidFormat(
                 "malformed SVG structure: </svg> precedes <svg>".into(),
@@ -791,7 +802,11 @@ pub fn scale_svg_with_bleed(
             sanitize_svg_fragment_strict_with_root_attrs(&stripped_inner, &root.attrs);
         let trailing = &svg[close_end..];
         if let Some(overlay) = bleed_overlay {
-            let sep = if cleaned_inner.ends_with('\n') { "" } else { "\n" };
+            let sep = if cleaned_inner.ends_with('\n') {
+                ""
+            } else {
+                "\n"
+            };
             format!("{prefix}{open_tag}>{cleaned_inner}{sep}{overlay}</svg>{trailing}")
         } else {
             format!("{prefix}{open_tag}>{cleaned_inner}</svg>{trailing}")
@@ -885,7 +900,9 @@ pub fn audit_svg_optical_legibility(svg: &str, medium: PhysicalMedium) -> Optica
             element: "svg".into(),
             measured_pt: None,
             required_floor_pt: None,
-            message: "root <svg> lacks a viewBox attribute; inferred coordinate frame from width/height".into(),
+            message:
+                "root <svg> lacks a viewBox attribute; inferred coordinate frame from width/height"
+                    .into(),
         });
     }
 
@@ -1037,7 +1054,15 @@ pub fn audit_svg_optical_legibility(svg: &str, medium: PhysicalMedium) -> Optica
 
         let is_non_rendered_container = matches!(
             tag_name.as_str(),
-            "defs" | "marker" | "clipPath" | "mask" | "pattern" | "symbol" | "metadata" | "title" | "desc"
+            "defs"
+                | "marker"
+                | "clipPath"
+                | "mask"
+                | "pattern"
+                | "symbol"
+                | "metadata"
+                | "title"
+                | "desc"
         );
 
         let skip_subtree = parent_skip || is_hidden || is_bleed_layer || is_non_rendered_container;
@@ -1078,8 +1103,8 @@ pub fn audit_svg_optical_legibility(svg: &str, medium: PhysicalMedium) -> Optica
             }
 
             // 2. Typography inspection on <text> (and <tspan> with explicit font-size override)
-            let inspect_text = tag_name == "text"
-                || (tag_name == "tspan" && explicit_font_raw.is_some());
+            let inspect_text =
+                tag_name == "text" || (tag_name == "tspan" && explicit_font_raw.is_some());
             if inspect_text {
                 let rendered_pt = eff_font_u * eff_ctm * pt_per_user_unit;
                 text_elements_inspected += 1;
@@ -1309,11 +1334,7 @@ fn parse_jpeg_sof(bytes: &[u8]) -> Option<(u32, u32)> {
         pos += 1;
 
         // Standalone markers with no 2-byte length field
-        if marker == 0x00
-            || marker == 0x01
-            || (0xD0..=0xD7).contains(&marker)
-            || marker == 0xD8
-        {
+        if marker == 0x00 || marker == 0x01 || (0xD0..=0xD7).contains(&marker) || marker == 0xD8 {
             continue;
         }
         // EOI (0xD9) or SOS (0xDA) reached before finding any SOF frame header
@@ -1460,8 +1481,8 @@ pub fn check_effective_raster_dpi(
             "Lossy JPEG container detected; prefer pure vector SVG/PDF or lossless PNG for charts and line art".into(),
         );
     }
-    let aspect_ratio_skew = (effective_dpi_x / effective_dpi_y)
-        .max(effective_dpi_y / effective_dpi_x);
+    let aspect_ratio_skew =
+        (effective_dpi_x / effective_dpi_y).max(effective_dpi_y / effective_dpi_x);
     if aspect_ratio_skew > 1.05 {
         notes.push(format!(
             "Anisotropic placement scaling detected (X={effective_dpi_x:.1} DPI vs Y={effective_dpi_y:.1} DPI; ratio {aspect_ratio_skew:.2}x)"
@@ -1588,16 +1609,17 @@ fn locate_root_svg(svg: &str) -> Result<RootSvgSpan> {
     ))
 }
 
-fn resolve_svg_viewbox(attrs: &[(String, String)], spec: &MediumSpec) -> Result<(f64, f64, f64, f64)> {
+fn resolve_svg_viewbox(
+    attrs: &[(String, String)],
+    spec: &MediumSpec,
+) -> Result<(f64, f64, f64, f64)> {
     if let Some(vb) = attr_lookup(attrs, "viewBox") {
         let nums: Vec<f64> = vb
             .split(|c: char| c.is_ascii_whitespace() || c == ',')
             .filter(|p| !p.is_empty())
             .map(str::parse::<f64>)
             .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|_| {
-                HeyHoError::InvalidFormat(format!("malformed SVG viewBox '{vb}'"))
-            })?;
+            .map_err(|_| HeyHoError::InvalidFormat(format!("malformed SVG viewBox '{vb}'")))?;
         if nums.len() != 4 {
             return Err(HeyHoError::InvalidFormat(format!(
                 "SVG viewBox '{vb}' must contain 4 finite numbers with positive width and height"
@@ -1614,14 +1636,12 @@ fn resolve_svg_viewbox(attrs: &[(String, String)], spec: &MediumSpec) -> Result<
     let h_attr = attr_lookup(attrs, "height");
     match (w_attr, h_attr) {
         (Some(w_raw), Some(h_raw)) => {
-            let w = parse_svg_length_user_units(w_raw, 16.0)
-                .ok_or_else(|| {
-                    HeyHoError::InvalidFormat(format!("invalid SVG width attribute '{w_raw}'"))
-                })?;
-            let h = parse_svg_length_user_units(h_raw, 16.0)
-                .ok_or_else(|| {
-                    HeyHoError::InvalidFormat(format!("invalid SVG height attribute '{h_raw}'"))
-                })?;
+            let w = parse_svg_length_user_units(w_raw, 16.0).ok_or_else(|| {
+                HeyHoError::InvalidFormat(format!("invalid SVG width attribute '{w_raw}'"))
+            })?;
+            let h = parse_svg_length_user_units(h_raw, 16.0).ok_or_else(|| {
+                HeyHoError::InvalidFormat(format!("invalid SVG height attribute '{h_raw}'"))
+            })?;
             let vw = check_svg_positive_bound(w, "width")?;
             let vh = check_svg_positive_bound(h, "height")?;
             Ok((0.0, 0.0, vw, vh))
@@ -1689,12 +1709,7 @@ fn parse_inline_style(style: &str) -> BTreeMap<String, String> {
     for decl in style.split(';') {
         if let Some((k, v)) = decl.split_once(':') {
             let key = k.trim().to_ascii_lowercase();
-            let val = v
-                .split("!important")
-                .next()
-                .unwrap_or(v)
-                .trim()
-                .to_string();
+            let val = v.split("!important").next().unwrap_or(v).trim().to_string();
             if !key.is_empty() && !val.is_empty() {
                 map.insert(key, val);
             }
@@ -1734,7 +1749,13 @@ fn parse_svg_length_user_units(raw: &str, parent_font_u: f64) -> Option<f64> {
         .unwrap_or(s.len());
     // Handle scientific notation suffix if `e`/`E` belongs to unit `em`
     let (num_str, unit_raw) = if s.ends_with("em") || s.ends_with("EM") {
-        let idx = s.len().saturating_sub(if s.ends_with("rem") || s.ends_with("REM") { 3 } else { 2 });
+        let idx = s
+            .len()
+            .saturating_sub(if s.ends_with("rem") || s.ends_with("REM") {
+                3
+            } else {
+                2
+            });
         (&s[..idx], &s[idx..])
     } else {
         (&s[..split], &s[split..])
@@ -1826,15 +1847,13 @@ fn strip_existing_bleed_group(inner: &str) -> String {
         return inner.to_string();
     };
     let g_end = marker_pos + g_end_rel + 4;
-    let line_start = inner[..g_start]
-        .rfind('\n')
-        .map_or(g_start, |nl| {
-            if inner[nl + 1..g_start].chars().all(char::is_whitespace) {
-                nl + 1
-            } else {
-                g_start
-            }
-        });
+    let line_start = inner[..g_start].rfind('\n').map_or(g_start, |nl| {
+        if inner[nl + 1..g_start].chars().all(char::is_whitespace) {
+            nl + 1
+        } else {
+            g_start
+        }
+    });
     let after_end = if inner[g_end..].starts_with('\n') {
         g_end + 1
     } else {
@@ -1926,48 +1945,46 @@ fn decode_xml_entities_for_security(raw: &str) -> String {
         if bytes[i] == b'&' {
             if let Some(rel_semi) = raw[i + 1..].find(';') {
                 let ent = &raw[i + 1..i + 1 + rel_semi];
-                let decoded = if let Some(hex) = ent
-                    .strip_prefix("#x")
-                    .or_else(|| ent.strip_prefix("#X"))
-                {
-                    let trimmed = hex.trim_start_matches('0');
-                    let val = if trimmed.is_empty() && !hex.is_empty() {
-                        Some(0u32)
-                    } else if trimmed.len() <= 8 {
-                        u32::from_str_radix(trimmed, 16).ok()
+                let decoded =
+                    if let Some(hex) = ent.strip_prefix("#x").or_else(|| ent.strip_prefix("#X")) {
+                        let trimmed = hex.trim_start_matches('0');
+                        let val = if trimmed.is_empty() && !hex.is_empty() {
+                            Some(0u32)
+                        } else if trimmed.len() <= 8 {
+                            u32::from_str_radix(trimmed, 16).ok()
+                        } else {
+                            None
+                        };
+                        val.and_then(char::from_u32)
+                    } else if let Some(dec) = ent.strip_prefix('#') {
+                        let trimmed = dec.trim_start_matches('0');
+                        let val = if trimmed.is_empty() && !dec.is_empty() {
+                            Some(0u32)
+                        } else if trimmed.len() <= 10 {
+                            trimmed.parse::<u32>().ok()
+                        } else {
+                            None
+                        };
+                        val.and_then(char::from_u32)
                     } else {
-                        None
+                        match ent.to_ascii_lowercase().as_str() {
+                            "amp" => Some('&'),
+                            "lt" => Some('<'),
+                            "gt" => Some('>'),
+                            "quot" => Some('"'),
+                            "apos" => Some('\''),
+                            "colon" => Some(':'),
+                            "tab" => Some('\t'),
+                            "newline" => Some('\n'),
+                            "lpar" => Some('('),
+                            "rpar" => Some(')'),
+                            "sol" => Some('/'),
+                            "bsol" => Some('\\'),
+                            "semi" => Some(';'),
+                            "commat" => Some('@'),
+                            _ => None,
+                        }
                     };
-                    val.and_then(char::from_u32)
-                } else if let Some(dec) = ent.strip_prefix('#') {
-                    let trimmed = dec.trim_start_matches('0');
-                    let val = if trimmed.is_empty() && !dec.is_empty() {
-                        Some(0u32)
-                    } else if trimmed.len() <= 10 {
-                        trimmed.parse::<u32>().ok()
-                    } else {
-                        None
-                    };
-                    val.and_then(char::from_u32)
-                } else {
-                    match ent.to_ascii_lowercase().as_str() {
-                        "amp" => Some('&'),
-                        "lt" => Some('<'),
-                        "gt" => Some('>'),
-                        "quot" => Some('"'),
-                        "apos" => Some('\''),
-                        "colon" => Some(':'),
-                        "tab" => Some('\t'),
-                        "newline" => Some('\n'),
-                        "lpar" => Some('('),
-                        "rpar" => Some(')'),
-                        "sol" => Some('/'),
-                        "bsol" => Some('\\'),
-                        "semi" => Some(';'),
-                        "commat" => Some('@'),
-                        _ => None,
-                    }
-                };
                 if let Some(ch) = decoded {
                     out.push(ch);
                     i = i + 1 + rel_semi + 1;
@@ -2077,13 +2094,7 @@ fn contains_external_css_url(compact: &str) -> bool {
 }
 
 fn contains_dangerous_css_func(compact: &str) -> bool {
-    const FUNCS: &[&str] = &[
-        "image-set(",
-        "cross-fade(",
-        "image(",
-        "src(",
-        "element(",
-    ];
+    const FUNCS: &[&str] = &["image-set(", "cross-fade(", "image(", "src(", "element("];
     let bytes = compact.as_bytes();
     for needle in FUNCS {
         let mut pos = 0usize;
@@ -2336,10 +2347,7 @@ pub(crate) fn sanitize_svg_fragment_strict_with_root_attrs(
             continue;
         }
 
-        let name_src = raw_tag
-            .trim_start_matches('/')
-            .trim_end_matches('/')
-            .trim();
+        let name_src = raw_tag.trim_start_matches('/').trim_end_matches('/').trim();
         let tag_name = name_src
             .split(|c: char| c.is_ascii_whitespace())
             .next()
@@ -2467,7 +2475,7 @@ mod tests {
     /// Builds a minimal valid JPEG byte stream with APP0 + SOF0 (0xC0) or SOF2 (0xC2).
     fn make_jpeg_header(width: u16, height: u16, sof_marker: u8) -> Vec<u8> {
         let mut out = vec![0xFF, 0xD8]; // SOI
-        // APP0 JFIF segment (length = 16)
+                                        // APP0 JFIF segment (length = 16)
         out.extend_from_slice(&[0xFF, 0xE0, 0x00, 0x10]);
         out.extend_from_slice(b"JFIF\0");
         out.extend_from_slice(&[1, 1, 0, 0, 1, 0, 1, 0, 0]);
@@ -2525,7 +2533,10 @@ mod tests {
         assert_eq!((j1.target_dpi, j1.min_effective_dpi), (600, 300));
 
         let j2 = PhysicalMedium::JournalDoubleCol.spec();
-        assert_eq!((j2.width_mm, j2.height_mm, j2.bleed_mm), (183.0, 120.0, 0.0));
+        assert_eq!(
+            (j2.width_mm, j2.height_mm, j2.bleed_mm),
+            (183.0, 120.0, 0.0)
+        );
         assert_eq!(
             (j2.min_body_font_pt, j2.min_title_font_pt, j2.min_stroke_pt),
             (7.5, 10.0, 0.6)
@@ -2533,7 +2544,10 @@ mod tests {
         assert_eq!((j2.target_dpi, j2.min_effective_dpi), (600, 300));
 
         let a4 = PhysicalMedium::A4Thesis.spec();
-        assert_eq!((a4.width_mm, a4.height_mm, a4.bleed_mm), (160.0, 110.0, 0.0));
+        assert_eq!(
+            (a4.width_mm, a4.height_mm, a4.bleed_mm),
+            (160.0, 110.0, 0.0)
+        );
         assert_eq!(
             (a4.min_body_font_pt, a4.min_title_font_pt, a4.min_stroke_pt),
             (8.0, 11.0, 0.75)
@@ -2541,7 +2555,10 @@ mod tests {
         assert_eq!((a4.target_dpi, a4.min_effective_dpi), (600, 300));
 
         let sl = PhysicalMedium::Slide16x9.spec();
-        assert_eq!((sl.width_mm, sl.height_mm, sl.bleed_mm), (338.67, 190.5, 0.0));
+        assert_eq!(
+            (sl.width_mm, sl.height_mm, sl.bleed_mm),
+            (338.67, 190.5, 0.0)
+        );
         assert_eq!(
             (sl.min_body_font_pt, sl.min_title_font_pt, sl.min_stroke_pt),
             (14.0, 24.0, 1.25)
@@ -2549,7 +2566,10 @@ mod tests {
         assert_eq!((sl.target_dpi, sl.min_effective_dpi), (300, 150));
 
         let a1 = PhysicalMedium::IsoA1Poster.spec();
-        assert_eq!((a1.width_mm, a1.height_mm, a1.bleed_mm), (594.0, 841.0, 3.0));
+        assert_eq!(
+            (a1.width_mm, a1.height_mm, a1.bleed_mm),
+            (594.0, 841.0, 3.0)
+        );
         assert_eq!(
             (a1.min_body_font_pt, a1.min_title_font_pt, a1.min_stroke_pt),
             (20.0, 56.0, 1.5)
@@ -2557,7 +2577,10 @@ mod tests {
         assert_eq!((a1.target_dpi, a1.min_effective_dpi), (300, 150));
 
         let a0 = PhysicalMedium::IsoA0Poster.spec();
-        assert_eq!((a0.width_mm, a0.height_mm, a0.bleed_mm), (841.0, 1189.0, 3.0));
+        assert_eq!(
+            (a0.width_mm, a0.height_mm, a0.bleed_mm),
+            (841.0, 1189.0, 3.0)
+        );
         assert_eq!(
             (a0.min_body_font_pt, a0.min_title_font_pt, a0.min_stroke_pt),
             (24.0, 72.0, 2.0)
@@ -2608,16 +2631,16 @@ mod tests {
             validate_well_formed_xml(&with_bleed).unwrap();
             let bleed_open_end = with_bleed.find('>').unwrap() + 1;
             let bleed_tag = &with_bleed[..bleed_open_end];
-            let exp_w = format!(
-                "{}mm",
-                format_clean_num(spec.width_with_bleed_mm(true))
+            let exp_w = format!("{}mm", format_clean_num(spec.width_with_bleed_mm(true)));
+            let exp_h = format!("{}mm", format_clean_num(spec.height_with_bleed_mm(true)));
+            assert_eq!(
+                extract_attr(bleed_tag, "width").as_deref(),
+                Some(exp_w.as_str())
             );
-            let exp_h = format!(
-                "{}mm",
-                format_clean_num(spec.height_with_bleed_mm(true))
+            assert_eq!(
+                extract_attr(bleed_tag, "height").as_deref(),
+                Some(exp_h.as_str())
             );
-            assert_eq!(extract_attr(bleed_tag, "width").as_deref(), Some(exp_w.as_str()));
-            assert_eq!(extract_attr(bleed_tag, "height").as_deref(), Some(exp_h.as_str()));
             assert_eq!(
                 extract_attr(bleed_tag, "preserveAspectRatio").as_deref(),
                 Some("xMidYMid meet")
@@ -2668,13 +2691,19 @@ mod tests {
             PhysicalMedium::BusinessCard.spec().height_pt()
         );
         let card_pass = audit_svg_optical_legibility(&crisp_card, PhysicalMedium::BusinessCard);
-        assert_eq!(card_pass.status, AuditStatus::Pass, "{:?}", card_pass.findings);
+        assert_eq!(
+            card_pass.status,
+            AuditStatus::Pass,
+            "{:?}",
+            card_pass.findings
+        );
         assert!((card_pass.min_rendered_font_pt.unwrap() - 7.5).abs() < 0.05);
         assert!((card_pass.max_rendered_font_pt.unwrap() - 10.5).abs() < 0.05);
         assert!((card_pass.min_rendered_stroke_pt.unwrap() - 0.75).abs() < 0.05);
 
         // Bleed-expanded version must preserve identical optical legibility & PASS!
-        let card_bleed = scale_svg_for_medium(&crisp_card, PhysicalMedium::BusinessCard, true).unwrap();
+        let card_bleed =
+            scale_svg_for_medium(&crisp_card, PhysicalMedium::BusinessCard, true).unwrap();
         let card_bleed_audit =
             audit_svg_optical_legibility(&card_bleed, PhysicalMedium::BusinessCard);
         assert_eq!(
@@ -2736,10 +2765,16 @@ mod tests {
     #[test]
     fn pure_rust_raster_header_reader_and_effective_dpi_preflight_work() {
         let png_hi = make_png_header(2008, 1300); // ~600 DPI on 85 x 55 mm BusinessCard
-        assert_eq!(inspect_raster_dimensions(&png_hi), Some((2008, 1300, "PNG")));
+        assert_eq!(
+            inspect_raster_dimensions(&png_hi),
+            Some((2008, 1300, "PNG"))
+        );
 
         let png_mid = make_png_header(1200, 780); // ~359 DPI on 85 x 55 mm -> WARN (300..600)
-        assert_eq!(inspect_raster_dimensions(&png_mid), Some((1200, 780, "PNG")));
+        assert_eq!(
+            inspect_raster_dimensions(&png_mid),
+            Some((1200, 780, "PNG"))
+        );
 
         let jpg_sof0_lo = make_jpeg_header(640, 480, 0xC0); // baseline SOF0 -> ~191 DPI on 85x55 -> FAIL
         assert_eq!(
@@ -2768,7 +2803,10 @@ mod tests {
         // Truncated / malformed inputs must safely return None without panic
         assert_eq!(inspect_raster_dimensions(&[]), None);
         assert_eq!(inspect_raster_dimensions(&[0x89, b'P', b'N', b'G']), None);
-        assert_eq!(inspect_raster_dimensions(&[0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x02]), None);
+        assert_eq!(
+            inspect_raster_dimensions(&[0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x02]),
+            None
+        );
         assert_eq!(inspect_raster_dimensions(&make_png_header(0, 500)), None);
 
         // Effective DPI preflight: PASS / WARN / FAIL
@@ -2809,8 +2847,7 @@ mod tests {
         let bad_bytes =
             check_effective_raster_dpi(b"not-an-image", 100.0, 100.0, PhysicalMedium::A4Thesis);
         assert_eq!(bad_bytes.status, AuditStatus::Fail);
-        let bad_dims =
-            check_effective_raster_dpi(&png_hi, 0.0, 55.0, PhysicalMedium::BusinessCard);
+        let bad_dims = check_effective_raster_dpi(&png_hi, 0.0, 55.0, PhysicalMedium::BusinessCard);
         assert_eq!(bad_dims.status, AuditStatus::Fail);
     }
 
@@ -2818,7 +2855,7 @@ mod tests {
     fn all_five_svg_emitters_carry_multiscale_precision_attributes() {
         let bar = chart_from_csv("Group,Score\nA,0.91\nB,0.96\n", "bar", "Accuracy").unwrap();
         let chart_svg = render_chart(&bar).unwrap();
-        let multi_svg = render_multipanel(&[bar.clone()], 1).unwrap();
+        let multi_svg = render_multipanel(std::slice::from_ref(&bar), 1).unwrap();
 
         let vp = MultiPanelFigure {
             rows: 1,
@@ -2884,7 +2921,8 @@ mod tests {
         });
         let ann_svg = canvas.render_svg();
 
-        let mmd_svg = compile_mermaid("flowchart LR\n  A[Start] --> B[End]\n", MermaidTheme::Light).unwrap();
+        let mmd_svg =
+            compile_mermaid("flowchart LR\n  A[Start] --> B[End]\n", MermaidTheme::Light).unwrap();
 
         for (name, svg) in [
             ("charts::render_chart", chart_svg),
@@ -3012,7 +3050,10 @@ mod tests {
         bmp_core.extend_from_slice(&12u32.to_le_bytes());
         bmp_core.extend_from_slice(&1200u16.to_le_bytes());
         bmp_core.extend_from_slice(&800u16.to_le_bytes());
-        assert_eq!(inspect_raster_dimensions(&bmp_core), Some((1200, 800, "BMP")));
+        assert_eq!(
+            inspect_raster_dimensions(&bmp_core),
+            Some((1200, 800, "BMP"))
+        );
 
         let mut gif87 = b"GIF87a".to_vec();
         gif87.extend_from_slice(&640u16.to_le_bytes());

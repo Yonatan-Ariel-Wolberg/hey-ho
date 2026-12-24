@@ -433,7 +433,11 @@ fn render_flowchart(source: &str, pal: ThemePalette) -> String {
                 ));
             }
             NodeShape::Rounded | NodeShape::Stadium => {
-                let rx = if n.shape == NodeShape::Stadium { 22 } else { 10 };
+                let rx = if n.shape == NodeShape::Stadium {
+                    22
+                } else {
+                    10
+                };
                 svg.push_str(&format!(
                     r#"  <rect x="{x:.1}" y="{y:.1}" width="{node_w:.1}" height="{node_h:.1}" rx="{rx}" fill="{}" stroke="{}" stroke-width="1.8"/>"#,
                     pal.node_fill, pal.node_stroke
@@ -730,8 +734,16 @@ fn render_state(source: &str, pal: ThemePalette) -> String {
 
     for (from, to, label) in &transitions {
         if let (Some(&(x1, y1)), Some(&(x2, y2))) = (coords.get(from), coords.get(to)) {
-            let r_from = if from == "__start__" || from == "__end__" { 14.0 } else { 64.0 };
-            let r_to = if to == "__start__" || to == "__end__" { 14.0 } else { 64.0 };
+            let r_from = if from == "__start__" || from == "__end__" {
+                14.0
+            } else {
+                64.0
+            };
+            let r_to = if to == "__start__" || to == "__end__" {
+                14.0
+            } else {
+                64.0
+            };
             let sx = x1 + r_from;
             let ex = x2 - r_to;
             svg.push_str(&format!(
@@ -1000,7 +1012,9 @@ fn render_pie(source: &str, pal: ThemePalette) -> Result<String> {
     }
 
     if slices.is_empty() {
-        return Err(HeyHoError::InvalidFormat("pie diagram has no positive slices".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "pie diagram has no positive slices".into(),
+        ));
     }
     let total: f64 = slices.iter().map(|(_, v)| *v).sum();
     let width = 560.0f64;

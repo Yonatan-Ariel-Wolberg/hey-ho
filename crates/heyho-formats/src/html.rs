@@ -188,10 +188,7 @@ where
                         xml_escape(alt)
                     ));
                 } else {
-                    out.push_str(&format!(
-                        "<p><em>[Figure: {}]</em></p>\n",
-                        xml_escape(alt)
-                    ));
+                    out.push_str(&format!("<p><em>[Figure: {}]</em></p>\n", xml_escape(alt)));
                 }
             }
             Block::TocField(kind) => {
@@ -274,9 +271,7 @@ where
                 "<span class=\"comment\">[Comment: {}]</span>",
                 xml_escape(note)
             )),
-            Inline::CriticHighlight(s) => {
-                out.push_str(&format!("<mark>{}</mark>", xml_escape(s)))
-            }
+            Inline::CriticHighlight(s) => out.push_str(&format!("<mark>{}</mark>", xml_escape(s))),
         }
     }
     out
@@ -299,7 +294,10 @@ fn deduplicate_html_id(slug: &str, seen: &mut HashSet<String>) -> String {
     slug.to_string()
 }
 
-pub(crate) fn extract_heading_anchor_html(inlines: &[Inline], plain: &str) -> (Vec<Inline>, String) {
+pub(crate) fn extract_heading_anchor_html(
+    inlines: &[Inline],
+    plain: &str,
+) -> (Vec<Inline>, String) {
     let trimmed = plain.trim_end();
     if let Some(start) = trimmed.rfind("{#") {
         if let Some(end_rel) = trimmed[start + 2..].find('}') {
@@ -480,16 +478,44 @@ pub fn html_to_markdown(html: &str) -> String {
                 out.push_str("\n```\n\n");
             }
             (false, "code") if !in_pre => {
-                push_text("`", in_cell, &mut cur_cell, &link_href, &mut link_text, &mut out);
+                push_text(
+                    "`",
+                    in_cell,
+                    &mut cur_cell,
+                    &link_href,
+                    &mut link_text,
+                    &mut out,
+                );
             }
             (true, "code") if !in_pre => {
-                push_text("`", in_cell, &mut cur_cell, &link_href, &mut link_text, &mut out);
+                push_text(
+                    "`",
+                    in_cell,
+                    &mut cur_cell,
+                    &link_href,
+                    &mut link_text,
+                    &mut out,
+                );
             }
             (false, "strong" | "b") | (true, "strong" | "b") => {
-                push_text("**", in_cell, &mut cur_cell, &link_href, &mut link_text, &mut out);
+                push_text(
+                    "**",
+                    in_cell,
+                    &mut cur_cell,
+                    &link_href,
+                    &mut link_text,
+                    &mut out,
+                );
             }
             (false, "em" | "i") | (true, "em" | "i") => {
-                push_text("*", in_cell, &mut cur_cell, &link_href, &mut link_text, &mut out);
+                push_text(
+                    "*",
+                    in_cell,
+                    &mut cur_cell,
+                    &link_href,
+                    &mut link_text,
+                    &mut out,
+                );
             }
             (false, "a") => {
                 let full_tag = &body[lt..=gt];
@@ -681,7 +707,8 @@ mod tests {
 
     #[test]
     fn html_blocks_backslash_urls_dedups_ids_and_imports_sanitized_html() {
-        let md = "# Intro\n\n# Intro\n\n[Bad](\\\\evil.example/x) and [Good](https://example.org).\n";
+        let md =
+            "# Intro\n\n# Intro\n\n[Bad](\\\\evil.example/x) and [Good](https://example.org).\n";
         let html = markdown_to_html(md, false);
         assert!(html.contains(r#"id="intro""#));
         assert!(html.contains(r#"id="intro-2""#));

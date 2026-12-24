@@ -172,7 +172,9 @@ impl KanbanBoard {
             .columns
             .iter_mut()
             .find(|c| c.id == column_id)
-            .ok_or_else(|| HeyHoError::NotFound(format!("kanban column '{column_id}' not found")))?;
+            .ok_or_else(|| {
+                HeyHoError::NotFound(format!("kanban column '{column_id}' not found"))
+            })?;
         col.cards.push(card);
         Ok(column_wip_warning(col))
     }
@@ -208,9 +210,13 @@ impl KanbanBoard {
             .iter_mut()
             .find(|c| c.id == target_column_id)
             .ok_or_else(|| {
-                HeyHoError::NotFound(format!("target kanban column '{target_column_id}' not found"))
+                HeyHoError::NotFound(format!(
+                    "target kanban column '{target_column_id}' not found"
+                ))
             })?;
-        let insert_idx = position.unwrap_or(dst_col.cards.len()).min(dst_col.cards.len());
+        let insert_idx = position
+            .unwrap_or(dst_col.cards.len())
+            .min(dst_col.cards.len());
         dst_col.cards.insert(insert_idx, card);
         Ok(column_wip_warning(dst_col))
     }
@@ -257,7 +263,11 @@ impl KanbanBoard {
                             title: card.title.clone(),
                             start_date: s.clone(),
                             end_date: d.clone(),
-                            progress_pct: if card.completed { 100 } else { card.progress_pct.min(100) },
+                            progress_pct: if card.completed {
+                                100
+                            } else {
+                                card.progress_pct.min(100)
+                            },
                             category: col.title.clone(),
                             assignee: card.assignee.clone(),
                             depends_on: Vec::new(),
@@ -384,7 +394,10 @@ impl KanbanBoard {
     #[must_use]
     pub fn to_json(&self) -> JsonValue {
         let mut root = BTreeMap::new();
-        root.insert("schema".into(), JsonValue::String("heyho-trackboard-v1".into()));
+        root.insert(
+            "schema".into(),
+            JsonValue::String("heyho-trackboard-v1".into()),
+        );
         root.insert("title".into(), JsonValue::String(self.title.clone()));
         root.insert(
             "columns".into(),
@@ -406,7 +419,10 @@ impl KanbanBoard {
                                     .map(|c| {
                                         let mut cm = BTreeMap::new();
                                         cm.insert("id".into(), JsonValue::String(c.id.clone()));
-                                        cm.insert("title".into(), JsonValue::String(c.title.clone()));
+                                        cm.insert(
+                                            "title".into(),
+                                            JsonValue::String(c.title.clone()),
+                                        );
                                         cm.insert(
                                             "description".into(),
                                             JsonValue::String(c.description.clone()),
@@ -425,13 +441,22 @@ impl KanbanBoard {
                                             ),
                                         );
                                         if let Some(ref a) = c.assignee {
-                                            cm.insert("assignee".into(), JsonValue::String(a.clone()));
+                                            cm.insert(
+                                                "assignee".into(),
+                                                JsonValue::String(a.clone()),
+                                            );
                                         }
                                         if let Some(ref s) = c.start_date {
-                                            cm.insert("start_date".into(), JsonValue::String(s.clone()));
+                                            cm.insert(
+                                                "start_date".into(),
+                                                JsonValue::String(s.clone()),
+                                            );
                                         }
                                         if let Some(ref d) = c.due_date {
-                                            cm.insert("due_date".into(), JsonValue::String(d.clone()));
+                                            cm.insert(
+                                                "due_date".into(),
+                                                JsonValue::String(d.clone()),
+                                            );
                                         }
                                         cm.insert(
                                             "progress_pct".into(),
@@ -457,7 +482,10 @@ impl KanbanBoard {
                         let mut m = BTreeMap::new();
                         m.insert("id".into(), JsonValue::String(ms.id.clone()));
                         m.insert("title".into(), JsonValue::String(ms.title.clone()));
-                        m.insert("start_date".into(), JsonValue::String(ms.start_date.clone()));
+                        m.insert(
+                            "start_date".into(),
+                            JsonValue::String(ms.start_date.clone()),
+                        );
                         m.insert("end_date".into(), JsonValue::String(ms.end_date.clone()));
                         m.insert(
                             "progress_pct".into(),
@@ -583,7 +611,10 @@ pub fn days_between_dates(start_ymd: &str, end_ymd: &str) -> Result<i64> {
 }
 
 /// Computes a structured deadline countdown and urgency band from `today_ymd` to `deadline_ymd`.
-pub fn calculate_deadline_countdown(today_ymd: &str, deadline_ymd: &str) -> Result<DeadlineCountdown> {
+pub fn calculate_deadline_countdown(
+    today_ymd: &str,
+    deadline_ymd: &str,
+) -> Result<DeadlineCountdown> {
     let days_remaining = days_between_dates(today_ymd, deadline_ymd)?;
     let abs_days = days_remaining.abs();
     let weeks_remaining = abs_days / 7;
@@ -692,7 +723,8 @@ pub fn render_gantt_svg(
     let width = (left_label_w + chart_w + right_pad) as usize;
     let height = (header_h + (milestones.len() as f64) * row_h + bottom_pad) as usize;
 
-    let day_to_x = |day: i64| -> f64 { left_label_w + (((day - min_day) as f64) / total_days) * chart_w };
+    let day_to_x =
+        |day: i64| -> f64 { left_label_w + (((day - min_day) as f64) / total_days) * chart_w };
 
     let mut svg = String::with_capacity(4096);
     svg.push_str(&format!(
@@ -737,7 +769,9 @@ pub fn render_gantt_svg(
         ));
     }
 
-    let palette = ["#2563eb", "#0d9488", "#7c3aed", "#d97706", "#059669", "#dc2626"];
+    let palette = [
+        "#2563eb", "#0d9488", "#7c3aed", "#d97706", "#059669", "#dc2626",
+    ];
     let mut bar_geom: BTreeMap<&str, (f64, f64, f64)> = BTreeMap::new();
 
     for (idx, (ms, &(s_day, e_day))) in milestones.iter().zip(parsed_spans.iter()).enumerate() {
@@ -786,7 +820,10 @@ pub fn render_gantt_svg(
             bar_y + 15.0
         ));
 
-        bar_geom.insert(ms.id.as_str(), (x_start, x_start + bar_w, bar_y + bar_h / 2.0));
+        bar_geom.insert(
+            ms.id.as_str(),
+            (x_start, x_start + bar_w, bar_y + bar_h / 2.0),
+        );
     }
 
     // Dependency arrows
@@ -897,7 +934,10 @@ fn parse_markdown_card(rest: &str, completed: bool, seq: usize) -> KanbanCard {
             id = Some(v.to_string());
         } else if let Some(v) = tok.strip_prefix("[P:").and_then(|s| s.strip_suffix(']')) {
             priority = CardPriority::parse(v);
-        } else if let Some(v) = tok.strip_prefix("[start:").and_then(|s| s.strip_suffix(']')) {
+        } else if let Some(v) = tok
+            .strip_prefix("[start:")
+            .and_then(|s| s.strip_suffix(']'))
+        {
             start_date = Some(v.to_string());
         } else if let Some(v) = tok.strip_prefix("[due:").and_then(|s| s.strip_suffix(']')) {
             due_date = Some(v.to_string());

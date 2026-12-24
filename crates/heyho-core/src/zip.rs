@@ -117,9 +117,11 @@ fn contains_ascii_ci(haystack: &[u8], needle_upper: &[u8]) -> bool {
     if needle_upper.is_empty() || needle_upper.len() > haystack.len() {
         return false;
     }
-    haystack
-        .windows(needle_upper.len())
-        .any(|w| w.iter().zip(needle_upper).all(|(a, b)| a.to_ascii_uppercase() == *b))
+    haystack.windows(needle_upper.len()).any(|w| {
+        w.iter()
+            .zip(needle_upper)
+            .all(|(a, b)| a.to_ascii_uppercase() == *b)
+    })
 }
 
 fn has_dtd_or_entity_ascii_ci(bytes: &[u8]) -> bool {
@@ -184,9 +186,8 @@ pub fn reject_xml_dtd_and_entities(bytes: &[u8], context: &str) -> Result<()> {
             "XXE/DTD construct (<!DOCTYPE / <!ENTITY) rejected in '{context}'"
         )));
     }
-    let maybe_wide = bytes.contains(&0)
-        || bytes.starts_with(&[0xFF, 0xFE])
-        || bytes.starts_with(&[0xFE, 0xFF]);
+    let maybe_wide =
+        bytes.contains(&0) || bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
     if maybe_wide {
         let stripped: Vec<u8> = bytes.iter().copied().filter(|&b| b != 0).collect();
         if has_dtd_or_entity_ascii_ci(&stripped)
@@ -287,8 +288,9 @@ impl ZipWriter {
             entry.local_header_offset = u32::try_from(out.len())
                 .map_err(|_| HeyHoError::InvalidFormat("ZIP archive exceeds 4 GiB".into()))?;
             let name_bytes = entry.name.as_bytes();
-            let comp_len = u32::try_from(entry.compressed.len())
-                .map_err(|_| HeyHoError::InvalidFormat("ZIP compressed entry exceeds 4 GiB".into()))?;
+            let comp_len = u32::try_from(entry.compressed.len()).map_err(|_| {
+                HeyHoError::InvalidFormat("ZIP compressed entry exceeds 4 GiB".into())
+            })?;
             let name_len = u16::try_from(name_bytes.len())
                 .map_err(|_| HeyHoError::InvalidFormat("ZIP filename too long".into()))?;
 
@@ -307,8 +309,9 @@ impl ZipWriter {
             out.extend_from_slice(&entry.compressed);
         }
 
-        let cd_offset = u32::try_from(out.len())
-            .map_err(|_| HeyHoError::InvalidFormat("ZIP central directory offset overflow".into()))?;
+        let cd_offset = u32::try_from(out.len()).map_err(|_| {
+            HeyHoError::InvalidFormat("ZIP central directory offset overflow".into())
+        })?;
 
         for entry in &self.entries {
             let name_bytes = entry.name.as_bytes();
@@ -337,9 +340,9 @@ impl ZipWriter {
 
         let cd_end = u32::try_from(out.len())
             .map_err(|_| HeyHoError::InvalidFormat("ZIP archive exceeds 4 GiB".into()))?;
-        let cd_size = cd_end
-            .checked_sub(cd_offset)
-            .ok_or_else(|| HeyHoError::InvalidFormat("ZIP central directory size underflow".into()))?;
+        let cd_size = cd_end.checked_sub(cd_offset).ok_or_else(|| {
+            HeyHoError::InvalidFormat("ZIP central directory size underflow".into())
+        })?;
         let count = u16::try_from(self.entries.len())
             .map_err(|_| HeyHoError::InvalidFormat("ZIP entry count exceeds 65535".into()))?;
 
@@ -391,10 +394,7 @@ impl ZipReader {
         for pos in (search_start..=bytes.len() - 22).rev() {
             if read_u32(bytes, pos)? == EOCD_SIG {
                 let comment_len = usize::from(read_u16(bytes, pos + 20)?);
-                if pos
-                    .checked_add(22)
-                    .and_then(|v| v.checked_add(comment_len))
-                    == Some(bytes.len())
+                if pos.checked_add(22).and_then(|v| v.checked_add(comment_len)) == Some(bytes.len())
                 {
                     eocd_pos = Some(pos);
                     break;
@@ -409,30 +409,29 @@ impl ZipReader {
         let mut cd_offset = read_u32(bytes, eocd + 16)? as usize;
 
         // Parse ZIP64 EOCD Locator + ZIP64 EOCD when sentinel values appear.
-        if entry_count == 0xffff || cd_size == 0xffff_ffff || cd_offset == 0xffff_ffff {
-            if eocd >= 20 && read_u32(bytes, eocd - 20)? == ZIP64_LOCATOR_SIG {
-                let z64_offset_u64 = read_u64(bytes, eocd - 12)?;
-                let z64_offset = usize::try_from(z64_offset_u64).map_err(|_| {
-                    HeyHoError::InvalidFormat("ZIP64 EOCD offset overflow".into())
-                })?;
-                if read_u32(bytes, z64_offset)? != ZIP64_EOCD_SIG {
-                    return Err(HeyHoError::InvalidFormat(
-                        "invalid ZIP64 EOCD signature".into(),
-                    ));
-                }
-                let z64_entries = read_u64(bytes, z64_offset + 32)?;
-                let z64_cd_size = read_u64(bytes, z64_offset + 40)?;
-                let z64_cd_offset = read_u64(bytes, z64_offset + 48)?;
-                entry_count = usize::try_from(z64_entries).map_err(|_| {
-                    HeyHoError::SecurityViolation("ZIP64 entry count overflow".into())
-                })?;
-                cd_size = usize::try_from(z64_cd_size).map_err(|_| {
-                    HeyHoError::InvalidFormat("ZIP64 central directory size overflow".into())
-                })?;
-                cd_offset = usize::try_from(z64_cd_offset).map_err(|_| {
-                    HeyHoError::InvalidFormat("ZIP64 central directory offset overflow".into())
-                })?;
+        if (entry_count == 0xffff || cd_size == 0xffff_ffff || cd_offset == 0xffff_ffff)
+            && eocd >= 20
+            && read_u32(bytes, eocd - 20)? == ZIP64_LOCATOR_SIG
+        {
+            let z64_offset_u64 = read_u64(bytes, eocd - 12)?;
+            let z64_offset = usize::try_from(z64_offset_u64)
+                .map_err(|_| HeyHoError::InvalidFormat("ZIP64 EOCD offset overflow".into()))?;
+            if read_u32(bytes, z64_offset)? != ZIP64_EOCD_SIG {
+                return Err(HeyHoError::InvalidFormat(
+                    "invalid ZIP64 EOCD signature".into(),
+                ));
             }
+            let z64_entries = read_u64(bytes, z64_offset + 32)?;
+            let z64_cd_size = read_u64(bytes, z64_offset + 40)?;
+            let z64_cd_offset = read_u64(bytes, z64_offset + 48)?;
+            entry_count = usize::try_from(z64_entries)
+                .map_err(|_| HeyHoError::SecurityViolation("ZIP64 entry count overflow".into()))?;
+            cd_size = usize::try_from(z64_cd_size).map_err(|_| {
+                HeyHoError::InvalidFormat("ZIP64 central directory size overflow".into())
+            })?;
+            cd_offset = usize::try_from(z64_cd_offset).map_err(|_| {
+                HeyHoError::InvalidFormat("ZIP64 central directory offset overflow".into())
+            })?;
         }
 
         if entry_count > limits.max_entries {
@@ -485,7 +484,9 @@ impl ZipReader {
                 .checked_add(comment_len)
                 .ok_or_else(|| HeyHoError::InvalidFormat("ZIP comment length overflow".into()))?;
             if next_cursor > bytes.len() {
-                return Err(HeyHoError::InvalidFormat("truncated ZIP central directory entry".into()));
+                return Err(HeyHoError::InvalidFormat(
+                    "truncated ZIP central directory entry".into(),
+                ));
             }
 
             let raw_name = decode_zip_filename(&bytes[name_start..name_end], flags)?;
@@ -764,7 +765,9 @@ fn decode_zip_filename(raw: &[u8], flags: u16) -> Result<String> {
     if (flags & 0x0800) != 0 {
         return std::str::from_utf8(raw)
             .map(ToString::to_string)
-            .map_err(|_| HeyHoError::InvalidFormat("non-UTF-8 ZIP entry name with UTF-8 flag".into()));
+            .map_err(|_| {
+                HeyHoError::InvalidFormat("non-UTF-8 ZIP entry name with UTF-8 flag".into())
+            });
     }
     if let Ok(utf8) = std::str::from_utf8(raw) {
         return Ok(utf8.to_string());
@@ -798,18 +801,22 @@ fn parse_zip64_extra(
             .checked_add(data_size)
             .ok_or_else(|| HeyHoError::InvalidFormat("ZIP64 extra field length overflow".into()))?;
         if end > extra.len() {
-            return Err(HeyHoError::InvalidFormat("truncated ZIP extra field".into()));
+            return Err(HeyHoError::InvalidFormat(
+                "truncated ZIP extra field".into(),
+            ));
         }
         if header_id == 0x0001 {
             let mut off = start;
             if need_uncomp {
-                *uncomp_size = usize::try_from(read_u64(extra, off)?)
-                    .map_err(|_| HeyHoError::SecurityViolation("ZIP64 uncompressed size overflow".into()))?;
+                *uncomp_size = usize::try_from(read_u64(extra, off)?).map_err(|_| {
+                    HeyHoError::SecurityViolation("ZIP64 uncompressed size overflow".into())
+                })?;
                 off += 8;
             }
             if need_comp {
-                *comp_size = usize::try_from(read_u64(extra, off)?)
-                    .map_err(|_| HeyHoError::InvalidFormat("ZIP64 compressed size overflow".into()))?;
+                *comp_size = usize::try_from(read_u64(extra, off)?).map_err(|_| {
+                    HeyHoError::InvalidFormat("ZIP64 compressed size overflow".into())
+                })?;
                 off += 8;
             }
             if need_offset {
@@ -889,7 +896,9 @@ fn read_u16(buf: &[u8], off: usize) -> Result<u16> {
         .checked_add(2)
         .ok_or_else(|| HeyHoError::InvalidFormat("offset overflow reading u16".into()))?;
     if end > buf.len() {
-        return Err(HeyHoError::InvalidFormat("unexpected EOF reading u16".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "unexpected EOF reading u16".into(),
+        ));
     }
     Ok(u16::from_le_bytes([buf[off], buf[off + 1]]))
 }
@@ -899,7 +908,9 @@ fn read_u32(buf: &[u8], off: usize) -> Result<u32> {
         .checked_add(4)
         .ok_or_else(|| HeyHoError::InvalidFormat("offset overflow reading u32".into()))?;
     if end > buf.len() {
-        return Err(HeyHoError::InvalidFormat("unexpected EOF reading u32".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "unexpected EOF reading u32".into(),
+        ));
     }
     Ok(u32::from_le_bytes([
         buf[off],
@@ -914,7 +925,9 @@ fn read_u64(buf: &[u8], off: usize) -> Result<u64> {
         .checked_add(8)
         .ok_or_else(|| HeyHoError::InvalidFormat("offset overflow reading u64".into()))?;
     if end > buf.len() {
-        return Err(HeyHoError::InvalidFormat("unexpected EOF reading u64".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "unexpected EOF reading u64".into(),
+        ));
     }
     Ok(u64::from_le_bytes([
         buf[off],
@@ -1100,7 +1113,10 @@ mod tests {
         }
         // Valid standard directory and dotfile entries must still pass
         assert_eq!(validate_zip_entry_name("word/").unwrap(), "word/");
-        assert_eq!(validate_zip_entry_name("_rels/.rels").unwrap(), "_rels/.rels");
+        assert_eq!(
+            validate_zip_entry_name("_rels/.rels").unwrap(),
+            "_rels/.rels"
+        );
 
         // Case-colliding duplicates rejected in ZipWriter
         let mut w = ZipWriter::new();
@@ -1172,7 +1188,8 @@ mod tests {
         ));
 
         // reject_xml_dtd_and_entities catches UTF-8, UTF-16LE, UTF-16BE, UTF-32LE, UTF-32BE
-        let xxe_str = r#"<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY x SYSTEM "file:///etc/passwd">]><r/>"#;
+        let xxe_str =
+            r#"<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY x SYSTEM "file:///etc/passwd">]><r/>"#;
         assert!(matches!(
             reject_xml_dtd_and_entities(xxe_str.as_bytes(), "utf8.xml"),
             Err(HeyHoError::SecurityViolation(_))

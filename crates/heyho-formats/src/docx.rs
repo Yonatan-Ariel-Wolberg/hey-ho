@@ -792,14 +792,10 @@ fn clean_svg_tag_attrs(tag: &str) -> String {
                     | "action"
                     | "formaction"
             );
-        let is_unsafe_background = !is_xmlns
-            && local_name == "background"
-            && is_unsafe_background_attr_value(val_raw);
-        let is_ref_attr = !is_xmlns
-            && matches!(
-                local_name,
-                "href" | "src" | "to" | "values" | "from" | "by"
-            );
+        let is_unsafe_background =
+            !is_xmlns && local_name == "background" && is_unsafe_background_attr_value(val_raw);
+        let is_ref_attr =
+            !is_xmlns && matches!(local_name, "href" | "src" | "to" | "values" | "from" | "by");
         let is_dangerous_payload =
             !is_xmlns && is_unsafe_svg_attr_value(val_raw, is_ref_attr || local_name == "style");
         let is_external_element_ref = !is_xmlns
@@ -957,8 +953,7 @@ fn decode_css_escapes(input: &str) -> String {
                 // CSS consumes a single optional trailing whitespace (or `\r\n`) after `\hex`.
                 if j < bytes.len() && bytes[j] == b'\r' && bytes.get(j + 1) == Some(&b'\n') {
                     j += 2;
-                } else if j < bytes.len()
-                    && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
+                } else if j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
                 {
                     j += 1;
                 }
@@ -1018,13 +1013,7 @@ fn contains_external_css_url(compact_lower: &str) -> bool {
 }
 
 fn contains_dangerous_css_func(compact_lower: &str) -> bool {
-    const FUNCS: &[&str] = &[
-        "image-set(",
-        "cross-fade(",
-        "image(",
-        "src(",
-        "element(",
-    ];
+    const FUNCS: &[&str] = &["image-set(", "cross-fade(", "image(", "src(", "element("];
     let bytes = compact_lower.as_bytes();
     for needle in FUNCS {
         let mut pos = 0usize;
@@ -1136,8 +1125,7 @@ fn resolve_media_asset(
     next_rid: &mut usize,
 ) -> MediaAsset {
     if let Some(raw_svg) = svg_data {
-        let valid_svg =
-            sanitize_and_validate_svg(raw_svg).unwrap_or_else(|| placeholder_svg(alt));
+        let valid_svg = sanitize_and_validate_svg(raw_svg).unwrap_or_else(|| placeholder_svg(alt));
         return make_svg_asset(idx, next_rid, valid_svg);
     }
 
@@ -1228,8 +1216,7 @@ fn try_load_jailed_local_asset(
                 cy_emu: cy,
             });
         }
-        if (cand_lower.ends_with(".jpg") || cand_lower.ends_with(".jpeg"))
-            && is_jpeg_bytes(&bytes)
+        if (cand_lower.ends_with(".jpg") || cand_lower.ends_with(".jpeg")) && is_jpeg_bytes(&bytes)
         {
             let (cx, cy) = jpeg_dimensions(&bytes)
                 .map(|(w, h)| fit_emu_box(w, h))
@@ -1321,7 +1308,7 @@ fn jpeg_dimensions(b: &[u8]) -> Option<(u32, u32)> {
         if seg_len < 2 || i + seg_len > b.len() {
             break;
         }
-        if matches!(marker, 0xC0 | 0xC1 | 0xC2) && seg_len >= 7 {
+        if matches!(marker, 0xC0..=0xC2) && seg_len >= 7 {
             let h = u32::from(u16::from_be_bytes([b[i + 3], b[i + 4]]));
             let w = u32::from(u16::from_be_bytes([b[i + 5], b[i + 6]]));
             if w > 0 && h > 0 {
@@ -1493,8 +1480,8 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
                     let eq_lines = crate::omml::latex_display_to_omml_lines(code, Some(eq_counter));
                     for eq in &eq_lines {
                         eq_counter += eq.auto_numbered_count;
-                        let has_number = eq.eq_number.is_some()
-                            || eq.row_numbers.iter().any(Option::is_some);
+                        let has_number =
+                            eq.eq_number.is_some() || eq.row_numbers.iter().any(Option::is_some);
                         if has_number {
                             write_numbered_equation_table(eq, tbl_width_dxa, &mut body_xml);
                         } else {
@@ -2016,9 +2003,7 @@ pub fn derive_short_caption(
     full_caption: Option<&str>,
     fallback: &str,
 ) -> String {
-    let normalize = |raw: &str| -> String {
-        raw.split_whitespace().collect::<Vec<_>>().join(" ")
-    };
+    let normalize = |raw: &str| -> String { raw.split_whitespace().collect::<Vec<_>>().join(" ") };
     if let Some(s) = short_caption {
         let clean = normalize(s);
         if !clean.is_empty() {
@@ -2041,9 +2026,7 @@ fn trim_to_concise_heading(text: &str, max_chars: usize) -> String {
     for (idx, ch) in text.char_indices() {
         if ch == '.' || ch == '?' || ch == '!' {
             let next_pos = idx + ch.len_utf8();
-            let followed_by_space = bytes
-                .get(next_pos)
-                .is_some_and(|b| b.is_ascii_whitespace());
+            let followed_by_space = bytes.get(next_pos).is_some_and(|b| b.is_ascii_whitespace());
             if !followed_by_space {
                 continue;
             }
@@ -2091,7 +2074,10 @@ fn trim_to_concise_heading(text: &str, max_chars: usize) -> String {
     } else {
         cut
     };
-    format!("{}…", first[..slice_end].trim_end_matches([',', ';', ':', '-', ' ']))
+    format!(
+        "{}…",
+        first[..slice_end].trim_end_matches([',', ';', ':', '-', ' '])
+    )
 }
 
 fn format_prefixed_caption(kind_label: &str, num: usize, short_heading: &str) -> String {
@@ -2387,9 +2373,7 @@ fn write_toc_field(kind: TocFieldKind, index: &DocIndex, tab_pos_dxa: u32, out: 
     for (idx, (style, indent, label, bookmark, page)) in rows.into_iter().enumerate() {
         let is_first = idx == 0;
         let is_last = idx + 1 == total;
-        out.push_str(&format!(
-            r#"<w:p><w:pPr><w:pStyle w:val="{style}"/>"#,
-        ));
+        out.push_str(&format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/>"#,));
         if indent > 0 {
             out.push_str(&format!(r#"<w:ind w:left="{indent}"/>"#));
         }
@@ -2446,7 +2430,11 @@ fn visual_row_width(cells: &[String], spans: &[TableCellSpan]) -> usize {
         .sum()
 }
 
-fn compute_proportional_col_widths(table: &Table, col_count: usize, total_width_dxa: u32) -> Vec<u32> {
+fn compute_proportional_col_widths(
+    table: &Table,
+    col_count: usize,
+    total_width_dxa: u32,
+) -> Vec<u32> {
     if col_count == 0 {
         return Vec::new();
     }
@@ -2722,12 +2710,7 @@ fn placeholder_svg(label: &str) -> String {
     )
 }
 
-fn build_content_types(
-    has_comments: bool,
-    has_png: bool,
-    has_jpg: bool,
-    has_svg: bool,
-) -> String {
+fn build_content_types(has_comments: bool, has_png: bool, has_jpg: bool, has_svg: bool) -> String {
     let mut xml = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -3189,8 +3172,8 @@ fn parse_ooxml_equation_table(tbl_xml: &str) -> Option<Block> {
         return None;
     }
     let is_explicit = tbl_xml.contains(r#"heyho-equation-layout"#);
-    let is_borderless = tbl_xml.contains(r#"<w:top w:val="none""#)
-        || !tbl_xml.contains("<w:tblBorders");
+    let is_borderless =
+        tbl_xml.contains(r#"<w:top w:val="none""#) || !tbl_xml.contains("<w:tblBorders");
     if !is_explicit && !is_borderless {
         return None;
     }
@@ -3305,9 +3288,7 @@ fn parse_ooxml_paragraph_blocks(
                     if let Ok(lvl) = lvl_str.trim().parse::<u8>() {
                         heading_level = Some(lvl);
                     }
-                } else if val.eq_ignore_ascii_case("Code")
-                    || val.eq_ignore_ascii_case("Verbatim")
-                {
+                } else if val.eq_ignore_ascii_case("Code") || val.eq_ignore_ascii_case("Verbatim") {
                     is_code_para = true;
                 } else if val.eq_ignore_ascii_case("Quote") {
                     is_quote_para = true;
@@ -3369,8 +3350,7 @@ fn parse_ooxml_paragraph_blocks(
         if Some(rel) == next_omath_para && is_element_start(&p_xml[abs..], "<m:oMathPara") {
             if let Some(gt_rel) = p_xml[abs..].find('>') {
                 let open_end = abs + gt_rel + 1;
-                if let Some((_, full_end)) =
-                    find_matching_xml_close(p_xml, "m:oMathPara", open_end)
+                if let Some((_, full_end)) = find_matching_xml_close(p_xml, "m:oMathPara", open_end)
                 {
                     let chunk = &p_xml[abs..full_end];
                     let tex = crate::omml::omml_to_latex(chunk);
@@ -3662,11 +3642,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let d = std::env::temp_dir().join(format!(
-            "heyho_docx_{tag}_{}_{}",
-            std::process::id(),
-            nanos
-        ));
+        let d =
+            std::env::temp_dir().join(format!("heyho_docx_{tag}_{}_{}", std::process::id(), nanos));
         fs::create_dir_all(&d).unwrap();
         d
     }
@@ -3738,9 +3715,8 @@ mod tests {
         assert!(doc_xml.contains(r#"<w:bookmarkStart w:id="1" w:name="sec_methods"/>"#));
         assert!(doc_xml.contains(r#"<w:hyperlink w:anchor="sec_methods" w:history="1">"#));
         assert!(doc_xml.contains(r#"<w:hyperlink r:id="rId10" w:history="1">"#));
-        assert!(rels_xml.contains(
-            r#"Target="https://example.org/docs?a=1&amp;b=2" TargetMode="External""#
-        ));
+        assert!(rels_xml
+            .contains(r#"Target="https://example.org/docs?a=1&amp;b=2" TargetMode="External""#));
         assert!(rels_xml.contains(r#"Target="https://rust-lang.org" TargetMode="External""#));
         assert!(rels_xml.contains(r#"Target="https://doi.org/10.1000/xyz" TargetMode="External""#));
         assert!(!doc_xml.contains("javascript:"));
@@ -4082,7 +4058,7 @@ mod tests {
         assert_eq!(xml1.matches("<m:oMathPara").count(), 7);
         assert_eq!(xml1.matches("<m:eqArr>").count(), 5);
         assert_eq!(xml1.matches("<m:aln/>").count(), 7); // 3 (align) + 2 (align*) + 2 (split)
-        // Right-aligned equation tags inside 3-column borderless layout tables
+                                                         // Right-aligned equation tags inside 3-column borderless layout tables
         assert!(xml1.contains(r#"<w:tblDescription w:val="heyho-equation-layout"/>"#));
         assert!(xml1.contains("(4.1)"));
         assert!(xml1.contains("(4.2)"));

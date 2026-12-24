@@ -428,7 +428,12 @@ impl KnowledgeGraph {
     /// Finds the shortest path of note IDs from `from_id` to `to_id` via deterministic BFS.
     /// Set `undirected = true` to traverse both outgoing links and backlinks.
     #[must_use]
-    pub fn shortest_path(&self, from_id: &str, to_id: &str, undirected: bool) -> Option<Vec<String>> {
+    pub fn shortest_path(
+        &self,
+        from_id: &str,
+        to_id: &str,
+        undirected: bool,
+    ) -> Option<Vec<String>> {
         if !self.notes.contains_key(from_id) || !self.notes.contains_key(to_id) {
             return None;
         }
@@ -444,7 +449,8 @@ impl KnowledgeGraph {
         queue.push_back(from_id.to_string());
 
         while let Some(curr) = queue.pop_front() {
-            let mut neighbors: BTreeSet<String> = self.outgoing_targets(&curr).into_iter().collect();
+            let mut neighbors: BTreeSet<String> =
+                self.outgoing_targets(&curr).into_iter().collect();
             if undirected {
                 for bl in self.backlinks(&curr) {
                     if bl != &curr {
@@ -584,7 +590,9 @@ impl KnowledgeGraph {
         svg.push_str("    </marker>\n");
         svg.push_str("  </defs>\n");
         svg.push_str("  <style>\n");
-        svg.push_str("    text { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }\n");
+        svg.push_str(
+            "    text { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }\n",
+        );
         svg.push_str("    .ng-title { font-size: 16px; font-weight: 700; fill: #0f172a; }\n");
         svg.push_str("    .ng-node { cursor: pointer; transition: opacity 0.15s ease; }\n");
         svg.push_str("    .ng-node.dimmed, .ng-edge.dimmed { opacity: 0.18; }\n");
@@ -672,16 +680,22 @@ impl KnowledgeGraph {
             svg.push_str("      function focusNode(id){\n");
             svg.push_str("        var linked = {}; linked[id] = true;\n");
             svg.push_str("        edges.forEach(function(e){\n");
-            svg.push_str("          var s = e.getAttribute('data-src'), d = e.getAttribute('data-dst');\n");
+            svg.push_str(
+                "          var s = e.getAttribute('data-src'), d = e.getAttribute('data-dst');\n",
+            );
             svg.push_str("          if(s === id || d === id){ linked[s]=true; linked[d]=true; e.classList.add('active'); e.classList.remove('dimmed'); }\n");
-            svg.push_str("          else { e.classList.remove('active'); e.classList.add('dimmed'); }\n");
+            svg.push_str(
+                "          else { e.classList.remove('active'); e.classList.add('dimmed'); }\n",
+            );
             svg.push_str("        });\n");
             svg.push_str("        nodes.forEach(function(nd){\n");
             svg.push_str("          if(linked[nd.getAttribute('data-id')]){ nd.classList.remove('dimmed'); } else { nd.classList.add('dimmed'); }\n");
             svg.push_str("        });\n");
             svg.push_str("      }\n");
             svg.push_str("      function clearFocus(){\n");
-            svg.push_str("        nodes.forEach(function(nd){ nd.classList.remove('dimmed'); });\n");
+            svg.push_str(
+                "        nodes.forEach(function(nd){ nd.classList.remove('dimmed'); });\n",
+            );
             svg.push_str("        edges.forEach(function(e){ e.classList.remove('dimmed'); e.classList.remove('active'); });\n");
             svg.push_str("      }\n");
             svg.push_str("      nodes.forEach(function(nd){\n");
@@ -978,8 +992,7 @@ pub fn extract_inline_tags(body: &str) -> Vec<String> {
                     let start = i + 1;
                     let mut end = start;
                     while end < chars.len()
-                        && (chars[end].is_alphanumeric()
-                            || matches!(chars[end], '/' | '-' | '_'))
+                        && (chars[end].is_alphanumeric() || matches!(chars[end], '/' | '-' | '_'))
                     {
                         end += 1;
                     }
@@ -1174,8 +1187,14 @@ mod tests {
         // Wikilink resolution with Heading + Alias
         let consensus = &graph.notes["methods/consensus"];
         assert_eq!(consensus.outgoing_links.len(), 2);
-        assert_eq!(consensus.outgoing_links[0].heading.as_deref(), Some("Bayes Factor"));
-        assert_eq!(consensus.outgoing_links[0].alias.as_deref(), Some("ExomeDepth BF"));
+        assert_eq!(
+            consensus.outgoing_links[0].heading.as_deref(),
+            Some("Bayes Factor")
+        );
+        assert_eq!(
+            consensus.outgoing_links[0].alias.as_deref(),
+            Some("ExomeDepth BF")
+        );
         assert_eq!(
             consensus.outgoing_links[0].resolved_id.as_deref(),
             Some("callers/exome_depth")
@@ -1183,15 +1202,24 @@ mod tests {
 
         // Backlinks map
         assert_eq!(graph.backlinks("ml/catboost"), &["methods/consensus"]);
-        assert_eq!(graph.backlinks("methods/consensus"), &["callers/exome_depth"]);
+        assert_eq!(
+            graph.backlinks("methods/consensus"),
+            &["callers/exome_depth"]
+        );
 
         // Nested tags hierarchical query
         let genomics_notes = graph.notes_with_tag("research/genomics");
         assert_eq!(
             genomics_notes,
-            vec!["callers/exome_depth".to_string(), "methods/consensus".to_string()]
+            vec![
+                "callers/exome_depth".to_string(),
+                "methods/consensus".to_string()
+            ]
         );
-        assert_eq!(graph.notes_with_tag("#pipeline/phase3"), vec!["methods/consensus"]);
+        assert_eq!(
+            graph.notes_with_tag("#pipeline/phase3"),
+            vec!["methods/consensus"]
+        );
 
         // Orphan detection (code span [[FakeCodeLink]] ignored!)
         assert_eq!(graph.orphan_notes(), vec!["scratch/orphan"]);
@@ -1241,7 +1269,10 @@ mod tests {
     #[test]
     fn zettelkasten_uid_and_scan_dir_work_deterministically() {
         // 2024-02-29 13:45:09 UTC = 1709214309
-        assert_eq!(generate_zettelkasten_uid_at(1_709_214_309), "20240229134509");
+        assert_eq!(
+            generate_zettelkasten_uid_at(1_709_214_309),
+            "20240229134509"
+        );
         let existing = BTreeSet::from(["20240229134509".to_string()]);
         assert_eq!(
             generate_unique_zettelkasten_uid(1_709_214_309, &existing),
@@ -1257,7 +1288,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("heyho_nexus_{nanos}"));
         fs::create_dir_all(dir.join("sub")).unwrap();
         atomic_write(&dir.join("index.md"), "# Index\nLinks to [[sub/alpha]].\n").unwrap();
-        atomic_write(&dir.join("sub/alpha.md"), "# Alpha\nBack to [[index]].\n#topic/core\n").unwrap();
+        atomic_write(
+            &dir.join("sub/alpha.md"),
+            "# Alpha\nBack to [[index]].\n#topic/core\n",
+        )
+        .unwrap();
 
         let scanned = KnowledgeGraph::scan_dir(&dir).unwrap();
         assert_eq!(scanned.notes.len(), 2);

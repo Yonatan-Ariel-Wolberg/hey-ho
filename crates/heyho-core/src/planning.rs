@@ -156,11 +156,8 @@ impl AeonChronology {
     #[must_use]
     pub fn detect_paradoxes(&self) -> Vec<ChronologyParadox> {
         let mut paradoxes = Vec::new();
-        let entity_map: BTreeMap<&str, &ChronoEntity> = self
-            .entities
-            .iter()
-            .map(|e| (e.id.as_str(), e))
-            .collect();
+        let entity_map: BTreeMap<&str, &ChronoEntity> =
+            self.entities.iter().map(|e| (e.id.as_str(), e)).collect();
 
         for ent in &self.entities {
             if let (Some(b), Some(d)) = (ent.birth_year, ent.death_year) {
@@ -169,10 +166,7 @@ impl AeonChronology {
                         kind: "LIFESPAN_INVERSION".into(),
                         event_id: None,
                         entity_id: Some(ent.id.clone()),
-                        message: format!(
-                            "Entity '{}' dies ({d}) before birth ({b})",
-                            ent.name
-                        ),
+                        message: format!("Entity '{}' dies ({d}) before birth ({b})", ent.name),
                     });
                 }
             }
@@ -484,10 +478,7 @@ impl PlanningWorkspace {
                             "plotline_id".into(),
                             JsonValue::String(c.plotline_id.clone()),
                         );
-                        m.insert(
-                            "chapter_id".into(),
-                            JsonValue::String(c.chapter_id.clone()),
-                        );
+                        m.insert("chapter_id".into(), JsonValue::String(c.chapter_id.clone()));
                         m.insert("order".into(), JsonValue::Number(c.order as f64));
                         m.insert("title".into(), JsonValue::String(c.title.clone()));
                         m.insert("summary".into(), JsonValue::String(c.summary.clone()));
@@ -655,8 +646,14 @@ impl PlanningWorkspace {
                     ws.chronology.entities.push(ChronoEntity {
                         id: get_str(e, "id"),
                         name: get_str(e, "name"),
-                        birth_year: e.get("birth_year").and_then(JsonValue::as_f64).and_then(f64_to_i32_checked),
-                        death_year: e.get("death_year").and_then(JsonValue::as_f64).and_then(f64_to_i32_checked),
+                        birth_year: e
+                            .get("birth_year")
+                            .and_then(JsonValue::as_f64)
+                            .and_then(f64_to_i32_checked),
+                        death_year: e
+                            .get("death_year")
+                            .and_then(JsonValue::as_f64)
+                            .and_then(f64_to_i32_checked),
                     });
                 }
             }
@@ -723,10 +720,8 @@ impl PlanningWorkspace {
                     synopsis: get_str(c, "synopsis"),
                     label_color: get_str(c, "label_color"),
                     status: get_str(c, "status"),
-                    word_count: c
-                        .get("word_count")
-                        .and_then(JsonValue::as_u64)
-                        .unwrap_or(0) as usize,
+                    word_count: c.get("word_count").and_then(JsonValue::as_u64).unwrap_or(0)
+                        as usize,
                     word_target: c
                         .get("word_target")
                         .and_then(JsonValue::as_u64)
@@ -827,8 +822,12 @@ mod tests {
 
         assert_eq!(ws.chronology.character_age_at("mokoena", 2025), Some(40));
         let paradoxes = ws.chronology.detect_paradoxes();
-        assert!(paradoxes.iter().any(|p| p.kind == "PRE_BIRTH_PARTICIPATION"));
-        assert!(paradoxes.iter().any(|p| p.kind == "POST_MORTEM_PARTICIPATION"));
+        assert!(paradoxes
+            .iter()
+            .any(|p| p.kind == "PRE_BIRTH_PARTICIPATION"));
+        assert!(paradoxes
+            .iter()
+            .any(|p| p.kind == "POST_MORTEM_PARTICIPATION"));
         assert!(paradoxes.iter().any(|p| p.kind == "EVENT_SPAN_INVERSION"));
 
         ws.world_bible.entities.push(BibleEntity {
@@ -912,7 +911,9 @@ mod tests {
         assert!(chrono.character_age_at_i64("ancient", 2026).is_some());
         let paradoxes = chrono.detect_paradoxes();
         assert!(paradoxes.iter().any(|p| p.kind == "IMPLAUSIBLE_AGE"));
-        assert!(paradoxes.iter().any(|p| p.kind == "POST_MORTEM_PARTICIPATION"));
+        assert!(paradoxes
+            .iter()
+            .any(|p| p.kind == "POST_MORTEM_PARTICIPATION"));
 
         // Corkboard with cyclic parents and orphaned parent must preserve ALL cards without infinite recursion
         let mut cb = Corkboard::default();

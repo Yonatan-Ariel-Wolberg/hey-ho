@@ -181,7 +181,11 @@ pub fn import_any_to_markdown(path: &Path) -> Result<ImportedDocument> {
                 let mut chunks = Vec::new();
                 for item in &items {
                     if !item.title.trim().is_empty() {
-                        chunks.push(format!("# {}\n\n{}", item.title.trim(), item.markdown.trim()));
+                        chunks.push(format!(
+                            "# {}\n\n{}",
+                            item.title.trim(),
+                            item.markdown.trim()
+                        ));
                     } else if !item.markdown.trim().is_empty() {
                         chunks.push(item.markdown.trim().to_string());
                     }
@@ -537,7 +541,11 @@ pub fn import_ipynb_to_markdown(raw_json: &str) -> Result<String> {
                 }
             }
             "code" => {
-                let fence = if source.contains("```") { "````" } else { "```" };
+                let fence = if source.contains("```") {
+                    "````"
+                } else {
+                    "```"
+                };
                 blocks.push(format!("{fence}{lang}\n{}\n{fence}", source.trim_end()));
                 // Include compact plain-text stream/result outputs if present
                 if let Some(outputs) = cell.get("outputs").and_then(JsonValue::as_array) {
@@ -587,7 +595,10 @@ pub fn parse_ris_entries(input: &str) -> Vec<BibEntry> {
     let mut authors: Vec<String> = Vec::new();
 
     for raw_line in clean.lines() {
-        let line = raw_line.strip_prefix('\u{FEFF}').unwrap_or(raw_line).trim_end();
+        let line = raw_line
+            .strip_prefix('\u{FEFF}')
+            .unwrap_or(raw_line)
+            .trim_end();
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -1065,10 +1076,10 @@ fn extract_text_from_pdf_content_stream(content: &[u8]) -> String {
                                     PdfToken::Str(raw) => {
                                         piece.push_str(&decode_pdf_string_bytes(raw));
                                     }
-                                    PdfToken::Num(adj) => {
-                                        if *adj < -120.0 && !piece.ends_with(' ') {
-                                            piece.push(' ');
-                                        }
+                                    PdfToken::Num(adj)
+                                        if *adj < -120.0 && !piece.ends_with(' ') =>
+                                    {
+                                        piece.push(' ');
                                     }
                                     _ => {}
                                 }
@@ -1086,10 +1097,8 @@ fn extract_text_from_pdf_content_stream(content: &[u8]) -> String {
                 }
             }
             other => {
-                if in_text {
-                    if operands.len() < 32 {
-                        operands.push(other);
-                    }
+                if in_text && operands.len() < 32 {
+                    operands.push(other);
                 }
             }
         }
@@ -1135,7 +1144,11 @@ fn tokenize_pdf_stream(bytes: &[u8]) -> Vec<PdfToken> {
             continue;
         }
         if b == b'>' {
-            i += if bytes.get(i + 1) == Some(&b'>') { 2 } else { 1 };
+            i += if bytes.get(i + 1) == Some(&b'>') {
+                2
+            } else {
+                1
+            };
             continue;
         }
         // Array `[ ... ]` (used for `TJ`)
@@ -1384,8 +1397,8 @@ fn find_pdf_keyword(haystack: &[u8], kw: &[u8]) -> Option<usize> {
         let rel = find_bytes(&haystack[pos..], kw)?;
         let abs = pos + rel;
         let left_ok = abs == 0 || is_pdf_delim_or_ws(haystack[abs - 1]);
-        let right_ok = abs + kw.len() == haystack.len()
-            || matches!(haystack[abs + kw.len()], b'\r' | b'\n');
+        let right_ok =
+            abs + kw.len() == haystack.len() || matches!(haystack[abs + kw.len()], b'\r' | b'\n');
         if left_ok && right_ok {
             return Some(abs);
         }
@@ -1412,11 +1425,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let d = std::env::temp_dir().join(format!(
-            "heyho_uimp_{tag}_{}_{}",
-            std::process::id(),
-            nanos
-        ));
+        let d =
+            std::env::temp_dir().join(format!("heyho_uimp_{tag}_{}_{}", std::process::id(), nanos));
         fs::create_dir_all(&d).unwrap();
         d
     }
@@ -1466,7 +1476,8 @@ mod tests {
         // 4. .docx AND legacy binary .dot (OLE2 UTF-16LE + binary noise)
         let docx_path = dir.join("sample.docx");
         let docx_bytes =
-            markdown_to_docx_bytes("# Word Title\n\nWord body.\n", &DocxOptions::default()).unwrap();
+            markdown_to_docx_bytes("# Word Title\n\nWord body.\n", &DocxOptions::default())
+                .unwrap();
         fs::write(&docx_path, &docx_bytes).unwrap();
         let r_docx = import_any_to_markdown(&docx_path).unwrap();
         assert_eq!(r_docx.format, InputFormat::Docx);
@@ -1532,11 +1543,17 @@ mod tests {
 
         let csv_path = dir.join("tbl.csv");
         fs::write(&csv_path, "\u{FEFF}A,B\n1,2\n").unwrap();
-        assert!(import_any_to_markdown(&csv_path).unwrap().markdown.contains("| A | B |"));
+        assert!(import_any_to_markdown(&csv_path)
+            .unwrap()
+            .markdown
+            .contains("| A | B |"));
 
         let tsv_path = dir.join("tbl.tsv");
         fs::write(&tsv_path, "X\tY\n3\t4\n").unwrap();
-        assert!(import_any_to_markdown(&tsv_path).unwrap().markdown.contains("| X | Y |"));
+        assert!(import_any_to_markdown(&tsv_path)
+            .unwrap()
+            .markdown
+            .contains("| X | Y |"));
 
         // 9. .epub
         let epub_path = dir.join("book.epub");
@@ -1637,8 +1654,12 @@ mod tests {
         fs::write(&doc_path, &doc_bytes).unwrap();
         let imported = import_any_to_markdown(&doc_path).unwrap();
         assert_eq!(imported.format, InputFormat::LegacyDocDot);
-        assert!(imported.markdown.contains("Real OLE2 Word Document \u{2014} CP1252 run."));
-        assert!(imported.markdown.contains("Second paragraph in UTF-16LE with Zan\u{00E9}."));
+        assert!(imported
+            .markdown
+            .contains("Real OLE2 Word Document \u{2014} CP1252 run."));
+        assert!(imported
+            .markdown
+            .contains("Second paragraph in UTF-16LE with Zan\u{00E9}."));
 
         // 2. Encrypted .doc MUST fail closed with SecurityViolation
         let enc_bytes = crate::ole2::test_helpers::build_synthetic_word_doc(
@@ -1713,12 +1734,15 @@ mod tests {
         // 3c. Encrypted PDF 1.5+ where /Encrypt lives inside a /FlateDecode /ObjStm stream -> fail closed
         let hidden_objstm = zlib_compress(b"<< /Root 1 0 R /Encrypt 9 0 R >>");
         let mut enc_objstm_pdf = Vec::new();
-        enc_objstm_pdf.extend_from_slice(b"%PDF-1.5\n1 0 obj\n<< /Type /ObjStm /Filter /FlateDecode /Length ");
+        enc_objstm_pdf.extend_from_slice(
+            b"%PDF-1.5\n1 0 obj\n<< /Type /ObjStm /Filter /FlateDecode /Length ",
+        );
         enc_objstm_pdf.extend_from_slice(hidden_objstm.len().to_string().as_bytes());
         enc_objstm_pdf.extend_from_slice(b" >>\nstream\n");
         enc_objstm_pdf.extend_from_slice(&hidden_objstm);
         enc_objstm_pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
-        let err3 = import_bytes_to_markdown(InputFormat::Pdf, &enc_objstm_pdf, "enc_stm").unwrap_err();
+        let err3 =
+            import_bytes_to_markdown(InputFormat::Pdf, &enc_objstm_pdf, "enc_stm").unwrap_err();
         assert!(
             matches!(err3, HeyHoError::SecurityViolation(ref m) if m.contains("password-encrypted PDF")),
             "expected SecurityViolation for compressed ObjStm /Encrypt PDF, got: {err3:?}"

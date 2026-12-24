@@ -645,7 +645,8 @@ mod tests {
             std::process::id(),
             nanos
         ));
-        let doc = parse_markdown("# Scrivener Chapter\n\nHello **bold**, *italic*, Zané, —, and 🧬.");
+        let doc =
+            parse_markdown("# Scrivener Chapter\n\nHello **bold**, *italic*, Zané, —, and 🧬.");
         export_document_to_scriv(&doc, &dir).unwrap();
 
         let imported = import_scriv(&dir).unwrap();
@@ -691,7 +692,9 @@ mod tests {
 
         // 2. UTF-16BE DOCTYPE/ENTITY in .scrivx
         let mut utf16be = vec![0xFE, 0xFF];
-        for u in r#"<?xml version="1.0"?><!DOCTYPE ScrivenerProject><ScrivenerProject/>"#.encode_utf16() {
+        for u in
+            r#"<?xml version="1.0"?><!DOCTYPE ScrivenerProject><ScrivenerProject/>"#.encode_utf16()
+        {
             utf16be.extend_from_slice(&u.to_be_bytes());
         }
         fs::write(dir.join("evil.scrivx"), &utf16be).unwrap();

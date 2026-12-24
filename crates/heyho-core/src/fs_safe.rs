@@ -37,7 +37,7 @@ extern "system" {
 
 /// Checks if a path segment matches a Windows reserved device name (case-insensitive stem).
 fn is_windows_reserved_name(segment: &str) -> bool {
-    let trimmed = segment.trim_end_matches(|c| c == '.' || c == ' ');
+    let trimmed = segment.trim_end_matches(['.', ' ']);
     let stem = trimmed.split('.').next().unwrap_or(trimmed);
     let upper = stem.to_ascii_uppercase();
     WINDOWS_RESERVED_NAMES.contains(&upper.as_str())
@@ -256,9 +256,7 @@ pub fn atomic_write_bytes(path: &Path, data: &[u8]) -> Result<()> {
         let rand_suffix = crate::vault::random_bytes::<6>()
             .map(|b| hex_encode(&b))
             .unwrap_or_else(|_| format!("{nanos:x}"));
-        let candidate = parent.join(format!(
-            ".{file_name}.heyho.tmp.{pid}.{seq}.{rand_suffix}"
-        ));
+        let candidate = parent.join(format!(".{file_name}.heyho.tmp.{pid}.{seq}.{rand_suffix}"));
         match OpenOptions::new()
             .write(true)
             .create_new(true)

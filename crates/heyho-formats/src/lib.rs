@@ -56,7 +56,10 @@ pub fn validate_xml_archive_bytes(bytes: &[u8]) -> Result<usize> {
         {
             // Reject invalid UTF-8 or unbalanced/malformed XML across every package XML-family entry.
             let text = std::str::from_utf8(&entry.data).map_err(|_| {
-                HeyHoError::InvalidFormat(format!("archive entry '{}' is not valid UTF-8", entry.name))
+                HeyHoError::InvalidFormat(format!(
+                    "archive entry '{}' is not valid UTF-8",
+                    entry.name
+                ))
             })?;
             validate_well_formed_xml(text).map_err(|e| {
                 HeyHoError::InvalidFormat(format!("malformed XML in '{}': {e}", entry.name))

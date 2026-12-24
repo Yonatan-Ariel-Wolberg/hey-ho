@@ -841,7 +841,7 @@ fn sanitize_bibtex_entry_type(raw: &str) -> String {
 fn sanitize_bibtex_key(raw: &str) -> String {
     let prefix = raw
         .trim()
-        .split(|c: char| matches!(c, '{' | '}' | ',' | '\\' | '\n' | '\r' | '@' | '%' | '='))
+        .split(['{', '}', ',', '\\', '\n', '\r', '@', '%', '='])
         .next()
         .unwrap_or("");
     let clean: String = prefix
@@ -922,15 +922,12 @@ fn sanitize_bibtex_field_value(raw: &str) -> String {
     let bytes = no_caret.as_bytes();
     let scan_cmd_end = |start: usize| -> (usize, usize) {
         let mut j_std = start;
-        while j_std < bytes.len()
-            && (bytes[j_std].is_ascii_alphabetic() || bytes[j_std] == b'@')
-        {
+        while j_std < bytes.len() && (bytes[j_std].is_ascii_alphabetic() || bytes[j_std] == b'@') {
             j_std += 1;
         }
         let mut j_full = start;
         while j_full < bytes.len()
-            && (bytes[j_full].is_ascii_alphabetic()
-                || matches!(bytes[j_full], b'@' | b'_' | b':'))
+            && (bytes[j_full].is_ascii_alphabetic() || matches!(bytes[j_full], b'@' | b'_' | b':'))
         {
             j_full += 1;
         }
@@ -1369,7 +1366,11 @@ fn format_authors(authors: &[String], style: CitationStyle) -> String {
             } else if authors.len() == 2 {
                 format!("{} & {}", authors[0], authors[1])
             } else {
-                format!("{}, & {}", authors[..authors.len() - 1].join(", "), authors[authors.len() - 1])
+                format!(
+                    "{}, & {}",
+                    authors[..authors.len() - 1].join(", "),
+                    authors[authors.len() - 1]
+                )
             }
         }
         CitationStyle::Nature | CitationStyle::Vancouver | CitationStyle::Ieee => {
@@ -1493,14 +1494,13 @@ fn parse_bibtex_fields(raw: &str) -> Vec<(String, String)> {
                 pos += 1;
             }
             let v_end = pos;
-            let s = if v_end >= v_start
-                && raw.is_char_boundary(v_start)
-                && raw.is_char_boundary(v_end)
-            {
-                raw[v_start..v_end].replace("\\\"", "\"").trim().to_string()
-            } else {
-                String::new()
-            };
+            let s =
+                if v_end >= v_start && raw.is_char_boundary(v_start) && raw.is_char_boundary(v_end)
+                {
+                    raw[v_start..v_end].replace("\\\"", "\"").trim().to_string()
+                } else {
+                    String::new()
+                };
             if pos < bytes.len() && bytes[pos] == b'"' {
                 pos += 1;
             }
@@ -1690,7 +1690,10 @@ mod tests {
     #[test]
     fn rt2_to_bibtex_sanitizes_entry_type_key_unbalanced_braces_and_tex_primitives() {
         let mut extra = BTreeMap::new();
-        extra.insert("note".into(), r"}\immediate\write18{id}\@@input{/etc/passwd}{".into());
+        extra.insert(
+            "note".into(),
+            r"}\immediate\write18{id}\@@input{/etc/passwd}{".into(),
+        );
         extra.insert("bad = {x}}, @preamble".into(), "dropped".into());
 
         let hostile = Citation {

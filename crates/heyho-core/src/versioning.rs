@@ -77,7 +77,10 @@ impl SnapshotStore {
         atomic_write_bytes(&data_path, content)?;
         let mut map = BTreeMap::new();
         map.insert("id".to_string(), JsonValue::String(id.clone()));
-        map.insert("item_id".to_string(), JsonValue::String(item_id.to_string()));
+        map.insert(
+            "item_id".to_string(),
+            JsonValue::String(item_id.to_string()),
+        );
         map.insert("sha256".to_string(), JsonValue::String(digest.clone()));
         map.insert("timestamp_secs".to_string(), JsonValue::Number(ts as f64));
         map.insert("bytes".to_string(), JsonValue::Number(content.len() as f64));
@@ -227,7 +230,10 @@ impl RecoveryJournal {
             JsonValue::String(target_rel_path.to_string()),
         );
         map.insert("sha256".to_string(), JsonValue::String(digest));
-        map.insert("state".to_string(), JsonValue::String("pending".to_string()));
+        map.insert(
+            "state".to_string(),
+            JsonValue::String("pending".to_string()),
+        );
 
         atomic_write_bytes(&self.root.join(format!("{tx_id}.bin")), payload)?;
         atomic_write(
@@ -466,7 +472,10 @@ impl WalTransaction {
             };
 
             let mut em = BTreeMap::new();
-            em.insert("rel_path".into(), JsonValue::String(staged.rel_path.clone()));
+            em.insert(
+                "rel_path".into(),
+                JsonValue::String(staged.rel_path.clone()),
+            );
             em.insert("op".into(), JsonValue::String(op_name.into()));
             em.insert("existed".into(), JsonValue::Bool(existed));
             em.insert("pre_sha256".into(), JsonValue::String(pre_sha256));
@@ -491,7 +500,10 @@ impl WalTransaction {
         root_map.insert("entries".into(), JsonValue::Array(json_entries));
 
         let journal_path = self.project_root.join(WAL_JOURNAL_REL);
-        atomic_write(&journal_path, &JsonValue::Object(root_map).to_pretty_string())?;
+        atomic_write(
+            &journal_path,
+            &JsonValue::Object(root_map).to_pretty_string(),
+        )?;
         self.wal_flushed = true;
         Ok(())
     }
@@ -502,10 +514,9 @@ impl WalTransaction {
         if !self.wal_flushed {
             self.flush_wal()?;
         }
-        let staged = self
-            .ops
-            .get(idx)
-            .ok_or_else(|| HeyHoError::NotFound(format!("WAL operation index {idx} out of range")))?;
+        let staged = self.ops.get(idx).ok_or_else(|| {
+            HeyHoError::NotFound(format!("WAL operation index {idx} out of range"))
+        })?;
         if self.applied_mask[idx] {
             return Ok(());
         }
@@ -546,7 +557,10 @@ impl WalTransaction {
             "timestamp_secs".into(),
             JsonValue::Number(now_secs() as f64),
         );
-        atomic_write(&journal_path, &JsonValue::Object(committed).to_pretty_string())?;
+        atomic_write(
+            &journal_path,
+            &JsonValue::Object(committed).to_pretty_string(),
+        )?;
 
         // Clean up backup snapshots and journal marker.
         let backup_dir_rel = format!("{WAL_BACKUPS_REL}/{}", self.tx_id);
@@ -633,7 +647,8 @@ pub fn recover_incomplete_wal(project_root: &Path) -> Result<WalRecoveryReport> 
     // Pass 1 verifies EVERY pre-mutation backup snapshot's SHA-256 digest in memory BEFORE
     // mutating any workspace file, ensuring a corrupted backup aborts loudly rather than leaving
     // a half-rolled-back project.
-    let mut verified_restores: Vec<(String, bool, Option<Vec<u8>>)> = Vec::with_capacity(entries.len());
+    let mut verified_restores: Vec<(String, bool, Option<Vec<u8>>)> =
+        Vec::with_capacity(entries.len());
     for entry in entries {
         let rel_path = entry
             .get("rel_path")
@@ -650,17 +665,13 @@ pub fn recover_incomplete_wal(project_root: &Path) -> Result<WalRecoveryReport> 
                 .get("pre_sha256")
                 .and_then(JsonValue::as_str)
                 .ok_or_else(|| {
-                    HeyHoError::IntegrityError(format!(
-                        "WAL entry '{rel_path}' missing pre_sha256"
-                    ))
+                    HeyHoError::IntegrityError(format!("WAL entry '{rel_path}' missing pre_sha256"))
                 })?;
             let backup_rel = entry
                 .get("backup_rel")
                 .and_then(JsonValue::as_str)
                 .ok_or_else(|| {
-                    HeyHoError::IntegrityError(format!(
-                        "WAL entry '{rel_path}' missing backup_rel"
-                    ))
+                    HeyHoError::IntegrityError(format!("WAL entry '{rel_path}' missing backup_rel"))
                 })?;
             let backup_path = safe_join(project_root, backup_rel)?;
             let backup_bytes = fs::read(&backup_path).map_err(|e| {
@@ -788,11 +799,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "heyho_ver_{tag}_{}_{}",
-            std::process::id(),
-            nanos
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("heyho_ver_{tag}_{}_{}", std::process::id(), nanos));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -839,10 +847,14 @@ mod tests {
 
         let mut wal = WalTransaction::begin(&dir).unwrap();
         wal.stage_write("draft/ch1.md", b"v2 chapter 1").unwrap();
-        wal.stage_write("draft/ch2.md", b"brand new chapter 2").unwrap();
+        wal.stage_write("draft/ch2.md", b"brand new chapter 2")
+            .unwrap();
         wal.commit().unwrap();
 
-        assert_eq!(fs::read_to_string(dir.join("draft/ch1.md")).unwrap(), "v2 chapter 1");
+        assert_eq!(
+            fs::read_to_string(dir.join("draft/ch1.md")).unwrap(),
+            "v2 chapter 1"
+        );
         assert_eq!(
             fs::read_to_string(dir.join("draft/ch2.md")).unwrap(),
             "brand new chapter 2"
@@ -884,7 +896,11 @@ mod tests {
             wal.apply_step(0).unwrap();
             wal.apply_step(1).unwrap();
             // Simulate orphaned temp file left behind by mid-write crash
-            fs::write(dir.join("draft/.project.json.heyho.tmp.9999.0.deadbeef"), b"partial").unwrap();
+            fs::write(
+                dir.join("draft/.project.json.heyho.tmp.9999.0.deadbeef"),
+                b"partial",
+            )
+            .unwrap();
             fs::write(dir.join("stray.tmp.1234"), b"orphan").unwrap();
             // Drop `wal` without calling `commit()` -> simulated hard crash!
             id
@@ -906,10 +922,17 @@ mod tests {
         // Run startup WAL recovery!
         let report = recover_incomplete_wal(&dir).unwrap();
         assert!(!report.was_clean);
-        assert_eq!(report.recovered_tx_id.as_deref(), Some(crashed_tx_id.as_str()));
+        assert_eq!(
+            report.recovered_tx_id.as_deref(),
+            Some(crashed_tx_id.as_str())
+        );
         assert_eq!(report.swept_tmp_files.len(), 2);
-        assert!(report.rolled_back_files.contains(&"draft/ch1.md".to_string()));
-        assert!(report.removed_created_files.contains(&"draft/ch2_new.md".to_string()));
+        assert!(report
+            .rolled_back_files
+            .contains(&"draft/ch1.md".to_string()));
+        assert!(report
+            .removed_created_files
+            .contains(&"draft/ch2_new.md".to_string()));
 
         // Project must be 100% byte-for-byte restored to pre-transaction state with zero corruption!
         assert_eq!(fs::read(dir.join("draft/ch1.md")).unwrap(), orig_ch1);

@@ -121,9 +121,7 @@ impl HuffmanTree {
         let mut counts = [0u16; 16];
         for &len in lengths {
             if len > 15 {
-                return Err(HeyHoError::InvalidFormat(
-                    "Huffman code length > 15".into(),
-                ));
+                return Err(HeyHoError::InvalidFormat("Huffman code length > 15".into()));
             }
             if len > 0 {
                 counts[usize::from(len)] += 1;
@@ -151,9 +149,9 @@ impl HuffmanTree {
 
         // Validate Kraft's inequality: left tracks remaining available leaf slots at each depth.
         let mut left: i32 = 1;
-        for bits in 1..16 {
+        for &count in counts.iter().skip(1) {
             left <<= 1;
-            left -= i32::from(counts[bits]);
+            left -= i32::from(count);
             if left < 0 {
                 return Err(HeyHoError::InvalidFormat(
                     "oversubscribed Huffman table (Kraft inequality violated)".into(),
@@ -613,8 +611,8 @@ mod tests {
         // Dist lengths (32): 32 zeros (using sym 18 repeat of 32)
         // Body: EOB symbol 256 (bit 0) -> empty valid output!
         // Emit a single final (`BFINAL=1`) Fixed-Huffman (`BTYPE=01`) RFC 1951 block using
-    // a constant-memory 32 KiB 3-byte hash-chain ring buffer capped at 32 probe steps per byte.
-    let mut bw = BitWriter::new();
+        // a constant-memory 32 KiB 3-byte hash-chain ring buffer capped at 32 probe steps per byte.
+        let mut bw = BitWriter::new();
         bw.write_bits(1, 1); // bfinal = 1
         bw.write_bits(2, 2); // btype = 2 (dynamic)
         bw.write_bits(0, 5); // hlit = 257

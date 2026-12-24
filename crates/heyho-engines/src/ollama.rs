@@ -199,7 +199,9 @@ pub fn validate_loopback_endpoint(endpoint: &str) -> Result<SocketAddr> {
 
     let host_port = stripped.split('/').next().unwrap_or("");
     if host_port.is_empty() {
-        return Err(HeyHoError::SecurityViolation("empty Ollama endpoint".into()));
+        return Err(HeyHoError::SecurityViolation(
+            "empty Ollama endpoint".into(),
+        ));
     }
 
     if let Some(rest) = host_port.strip_prefix("localhost") {
@@ -283,9 +285,7 @@ pub(crate) fn extract_max_model_params_billions(lower: &str) -> Option<f64> {
                 while m_start > 0 && bytes[m_start - 1].is_ascii_digit() {
                     m_start -= 1;
                 }
-                if m_start >= 2
-                    && bytes[m_start - 1] == b'.'
-                    && bytes[m_start - 2].is_ascii_digit()
+                if m_start >= 2 && bytes[m_start - 1] == b'.' && bytes[m_start - 2].is_ascii_digit()
                 {
                     m_start -= 1;
                     while m_start > 0 && bytes[m_start - 1].is_ascii_digit() {
@@ -314,9 +314,7 @@ pub(crate) fn extract_max_model_params_billions(lower: &str) -> Option<f64> {
                 while k_start > 0 && bytes[k_start - 1].is_ascii_digit() {
                     k_start -= 1;
                 }
-                if k_start >= 2
-                    && bytes[k_start - 1] == b'.'
-                    && bytes[k_start - 2].is_ascii_digit()
+                if k_start >= 2 && bytes[k_start - 1] == b'.' && bytes[k_start - 2].is_ascii_digit()
                 {
                     k_start -= 1;
                     while k_start > 0 && bytes[k_start - 1].is_ascii_digit() {
@@ -489,7 +487,9 @@ impl OllamaClient {
         val.get("response")
             .and_then(JsonValue::as_str)
             .map(ToString::to_string)
-            .ok_or_else(|| HeyHoError::InvalidFormat("Ollama response missing 'response' field".into()))
+            .ok_or_else(|| {
+                HeyHoError::InvalidFormat("Ollama response missing 'response' field".into())
+            })
     }
 
     fn http_request(&self, method: &str, path: &str, body: Option<&str>) -> Result<String> {
@@ -700,8 +700,7 @@ mod tests {
                     Ok(n) => {
                         req_buf.extend_from_slice(&buf[..n]);
                         if expected_total.is_none() {
-                            if let Some(hdr_end) =
-                                req_buf.windows(4).position(|w| w == b"\r\n\r\n")
+                            if let Some(hdr_end) = req_buf.windows(4).position(|w| w == b"\r\n\r\n")
                             {
                                 let hdrs = String::from_utf8_lossy(&req_buf[..hdr_end]);
                                 let cl = hdrs
@@ -783,8 +782,14 @@ mod tests {
 
     #[test]
     fn rt2_validate_safe_local_model_blocks_moe_suffix_and_max_cap_bypasses() {
-        assert_eq!(extract_max_model_params_billions("mistral:8x7b"), Some(56.0));
-        assert_eq!(extract_max_model_params_billions("mistral:8x22b"), Some(176.0));
+        assert_eq!(
+            extract_max_model_params_billions("mistral:8x7b"),
+            Some(56.0)
+        );
+        assert_eq!(
+            extract_max_model_params_billions("mistral:8x22b"),
+            Some(176.0)
+        );
         assert_eq!(
             extract_max_model_params_billions("llama3:1b-70b.q4.gguf"),
             Some(70.0)
@@ -838,10 +843,22 @@ mod tests {
 
     #[test]
     fn rt3_validate_safe_local_model_blocks_digit_suffixed_params_and_skips_sha_digests() {
-        assert_eq!(extract_max_model_params_billions("llama3:70b4bit"), Some(70.0));
-        assert_eq!(extract_max_model_params_billions("llama3:405b4"), Some(405.0));
-        assert_eq!(extract_max_model_params_billions("mistral:8x22b4"), Some(176.0));
-        assert_eq!(extract_max_model_params_billions("mistral:8x7b4bit"), Some(56.0));
+        assert_eq!(
+            extract_max_model_params_billions("llama3:70b4bit"),
+            Some(70.0)
+        );
+        assert_eq!(
+            extract_max_model_params_billions("llama3:405b4"),
+            Some(405.0)
+        );
+        assert_eq!(
+            extract_max_model_params_billions("mistral:8x22b4"),
+            Some(176.0)
+        );
+        assert_eq!(
+            extract_max_model_params_billions("mistral:8x7b4bit"),
+            Some(56.0)
+        );
         assert_eq!(extract_max_model_params_billions("gemma:27b8"), Some(27.0));
 
         for bypass in [
@@ -866,7 +883,9 @@ mod tests {
             extract_max_model_params_billions("llama3:8b@sha256:9999b1234567890abcdef01234567890"),
             Some(8.0)
         );
-        assert!(validate_safe_local_model("llama3:8b@sha256:9999b1234567890abcdef01234567890").is_ok());
+        assert!(
+            validate_safe_local_model("llama3:8b@sha256:9999b1234567890abcdef01234567890").is_ok()
+        );
         assert!(validate_safe_local_model("llama3:8b-abcdef0123456789").is_ok());
         assert!(validate_safe_local_model("phi4:14b4bit").is_ok());
     }

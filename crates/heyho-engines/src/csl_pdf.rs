@@ -47,7 +47,11 @@ fn author_surname(author: &str) -> &str {
 
 /// Formats an in-text citation according to CSL 1.0.2 rules across 6 built-in styles.
 #[must_use]
-pub fn format_in_text_citation(cit: &Citation, style: CitationStyle, index_1based: usize) -> String {
+pub fn format_in_text_citation(
+    cit: &Citation,
+    style: CitationStyle,
+    index_1based: usize,
+) -> String {
     let first_author = cit
         .authors
         .first()
@@ -250,10 +254,7 @@ fn extract_contents_from_text(text: &str, notes: &mut Vec<String>) {
 }
 
 fn decode_pdf_hex_string(raw: &str) -> Option<String> {
-    let mut digits: Vec<u8> = raw
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+    let mut digits: Vec<u8> = raw.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if digits.len() % 2 == 1 {
         digits.push(b'0');
     }
@@ -288,7 +289,11 @@ pub fn highlights_to_markdown(source_name: &str, highlights: &[String]) -> Strin
 /// Locates a local `tesseract` OCR binary without network calls.
 #[must_use]
 pub fn find_tesseract() -> Option<PathBuf> {
-    for cand in ["tesseract", "/usr/bin/tesseract", "/usr/local/bin/tesseract"] {
+    for cand in [
+        "tesseract",
+        "/usr/bin/tesseract",
+        "/usr/local/bin/tesseract",
+    ] {
         if Command::new(cand).arg("--version").output().is_ok() {
             return Some(PathBuf::from(cand));
         }
@@ -357,7 +362,9 @@ pub fn run_local_ocr(image_path: &Path, lang: &str) -> Result<String> {
                 let _ = child.wait();
                 let _ = out_h.join();
                 let _ = err_h.join();
-                return Err(HeyHoError::Other("tesseract OCR timed out after 60s".into()));
+                return Err(HeyHoError::Other(
+                    "tesseract OCR timed out after 60s".into(),
+                ));
             }
             None => thread::sleep(Duration::from_millis(20)),
         }
@@ -388,10 +395,7 @@ pub fn render_csl_bundle_json(bibtex_src: &str, style_name: &str) -> JsonValue {
                 "in_text".into(),
                 JsonValue::String(format_in_text_citation(c, style, i + 1)),
             );
-            m.insert(
-                "title".into(),
-                JsonValue::String(c.title.clone()),
-            );
+            m.insert("title".into(), JsonValue::String(c.title.clone()));
             JsonValue::Object(m)
         })
         .collect();
@@ -419,7 +423,10 @@ mod tests {
             format_in_text_citation(&cits[0], CitationStyle::Chicago, 1),
             "(Wolberg and Lombard 2026)"
         );
-        assert_eq!(format_in_text_citation(&cits[0], CitationStyle::Ieee, 1), "[1]");
+        assert_eq!(
+            format_in_text_citation(&cits[0], CitationStyle::Ieee, 1),
+            "[1]"
+        );
         assert!(builtin_csl_xml("apa7").contains("http://purl.org/net/xbiblio/csl"));
 
         let bib3 = "@article{w3,\n  author = {Wolberg, Y. and Lombard, Z. and Hazelhurst, S.},\n  year = {2026}\n}";

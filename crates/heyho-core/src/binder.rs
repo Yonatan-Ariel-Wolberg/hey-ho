@@ -15,7 +15,9 @@ use crate::error::{HeyHoError, Result};
 use crate::fs_safe::{atomic_write, atomic_write_bytes, safe_join};
 use crate::json::{parse_json, JsonValue};
 use crate::sha256::sha256_hex;
-use crate::versioning::{recover_incomplete_wal, RecoveryJournal, SnapshotStore, WalRecoveryReport};
+use crate::versioning::{
+    recover_incomplete_wal, RecoveryJournal, SnapshotStore, WalRecoveryReport,
+};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -488,11 +490,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "heyho_binder_{}_{}",
-            std::process::id(),
-            nanos
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("heyho_binder_{}_{}", std::process::id(), nanos));
         let mut proj = BinderProject::init(&dir, "Thesis Draft").unwrap();
         // Re-initializing an existing project directory must fail safely
         assert!(BinderProject::init(&dir, "Overwrite Attempt").is_err());
@@ -546,16 +545,34 @@ mod tests {
             .is_err());
 
         // Colliding slug IDs ("ch/1" and "ch_1") must get distinct files and never overwrite each other
-        proj.add_item("ch/1", "Slash", BinderSection::Draft, "slash body", vec![], None)
-            .unwrap();
-        proj.add_item("ch_1", "Underscore", BinderSection::Draft, "under body", vec![], None)
-            .unwrap();
+        proj.add_item(
+            "ch/1",
+            "Slash",
+            BinderSection::Draft,
+            "slash body",
+            vec![],
+            None,
+        )
+        .unwrap();
+        proj.add_item(
+            "ch_1",
+            "Underscore",
+            BinderSection::Draft,
+            "under body",
+            vec![],
+            None,
+        )
+        .unwrap();
         assert_eq!(proj.read_item("ch/1").unwrap(), "slash body");
         assert_eq!(proj.read_item("ch_1").unwrap(), "under body");
 
         // Write non-UTF-8 raw bytes into an item file, then move_to_trash — bytes must be preserved bit-for-bit!
         let bin_payload: Vec<u8> = vec![0xff, 0xfe, 0x00, 0x41, 0x80, 0xc3, 0x28];
-        let item_path = safe_join(&proj.root, &proj.items.iter().find(|i| i.id == "ch_1").unwrap().rel_path).unwrap();
+        let item_path = safe_join(
+            &proj.root,
+            &proj.items.iter().find(|i| i.id == "ch_1").unwrap().rel_path,
+        )
+        .unwrap();
         atomic_write_bytes(&item_path, &bin_payload).unwrap();
 
         // Pre-populate trash/ch_1.md to also test trash filename collision disambiguation

@@ -61,10 +61,9 @@ pub use collab::{
     create_review_bundle, merge_three_way, merge_three_way_labeled, open_review_bundle_encrypted,
     parse_and_validate_pairing_ip, read_review_bundle_file, seal_review_bundle_encrypted,
     validate_pairing_ip, verify_review_bundle, write_review_bundle_file, LanPairingResponse,
-    LanPairingSession, MergeConflict, OmniSyncPairing, PairedPeerGrant, ReviewBundle,
-    ReviewChange, ReviewComment, ThreeWayMergeResult, DEFAULT_PAIRING_TTL_SECS,
-    MAX_PAIRING_ATTEMPTS, MAX_PAIRING_TTL_SECS, REVIEW_BUNDLE_ENCRYPTED_MAGIC,
-    REVIEW_BUNDLE_SCHEMA,
+    LanPairingSession, MergeConflict, OmniSyncPairing, PairedPeerGrant, ReviewBundle, ReviewChange,
+    ReviewComment, ThreeWayMergeResult, DEFAULT_PAIRING_TTL_SECS, MAX_PAIRING_ATTEMPTS,
+    MAX_PAIRING_TTL_SECS, REVIEW_BUNDLE_ENCRYPTED_MAGIC, REVIEW_BUNDLE_SCHEMA,
 };
 pub use error::{HeyHoError, Result};
 pub use flashcards::{
@@ -104,11 +103,10 @@ pub use vault::{
     seal_path_to_vault_v2_aead, unseal_vault_to_dir_with_aad, validate_rootless_environment,
     GateVerifyOutcome, PhishingCategory, PhishingFinding, ProjectGateConfig, ProjectGateStatus,
     ProjectPasswordGate, VaultEnvelopeInfo, VaultV2AeadHeader, CIPHERGATE_V2_ENC_INFO,
-    CIPHERGATE_V2_MAC_INFO, HHVAULT2_AEAD_INFO_PREFIX, HKDF_MAX_OUTPUT_LEN,
-    MIN_GATE_PASSWORD_LEN, MIN_VAULT_V2_PBKDF2_ITERS, PROJECT_GATE_FILE, PROJECT_GATE_KDF,
-    PROJECT_GATE_VERSION, VAULT_V2_AEAD_TAG_SIZE, VAULT_V2_CIPHER_CHACHA20_POLY1305,
-    VAULT_V2_FORMAT_VERSION, VAULT_V2_HEADER_SIZE, VAULT_V2_KDF_PBKDF2_SHA256, VAULT_V2_MAGIC,
-    VAULT_VERSION_V2,
+    CIPHERGATE_V2_MAC_INFO, HHVAULT2_AEAD_INFO_PREFIX, HKDF_MAX_OUTPUT_LEN, MIN_GATE_PASSWORD_LEN,
+    MIN_VAULT_V2_PBKDF2_ITERS, PROJECT_GATE_FILE, PROJECT_GATE_KDF, PROJECT_GATE_VERSION,
+    VAULT_V2_AEAD_TAG_SIZE, VAULT_V2_CIPHER_CHACHA20_POLY1305, VAULT_V2_FORMAT_VERSION,
+    VAULT_V2_HEADER_SIZE, VAULT_V2_KDF_PBKDF2_SHA256, VAULT_V2_MAGIC, VAULT_VERSION_V2,
 };
 pub use versioning::{recover_incomplete_wal, WalRecoveryReport, WalTransaction};
 pub use ywriter::{

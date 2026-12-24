@@ -308,13 +308,14 @@ pub fn tokenize_words_preserving_whitespace(text: &str) -> Vec<String> {
             && i + 1 < chars.len()
             && chars[i - 1].is_ascii_digit()
             && chars[i + 1].is_ascii_digit();
-        let ch_kind = if ch.is_alphanumeric() || ch == '_' || ch == '\'' || ch == '-' || is_decimal_dot {
-            1u8
-        } else if ch.is_whitespace() {
-            2u8
-        } else {
-            3u8
-        };
+        let ch_kind =
+            if ch.is_alphanumeric() || ch == '_' || ch == '\'' || ch == '-' || is_decimal_dot {
+                1u8
+            } else if ch.is_whitespace() {
+                2u8
+            } else {
+                3u8
+            };
         if kind != 0 && (ch_kind != kind || ch_kind == 3) {
             tokens.push(std::mem::take(&mut current));
         }
@@ -380,14 +381,8 @@ pub fn format_unified_diff(
             .iter()
             .filter(|e| e.kind != LineDiffKind::Delete)
             .count();
-        let old_start = slice
-            .iter()
-            .find_map(|e| e.old_line)
-            .unwrap_or(0);
-        let new_start = slice
-            .iter()
-            .find_map(|e| e.new_line)
-            .unwrap_or(0);
+        let old_start = slice.iter().find_map(|e| e.old_line).unwrap_or(0);
+        let new_start = slice.iter().find_map(|e| e.new_line).unwrap_or(0);
 
         out.push_str(&format!(
             "@@ -{old_start},{old_count} +{new_start},{new_count} @@\n"
@@ -721,7 +716,8 @@ impl ChronoDiffRepo {
     #[must_use]
     pub fn build_hardened_args_for_root(root: &Path, sub_args: &[&str]) -> Vec<String> {
         let canon_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        let mut args: Vec<String> = Vec::with_capacity(HARDENED_GIT_FLAGS.len() + 2 + sub_args.len());
+        let mut args: Vec<String> =
+            Vec::with_capacity(HARDENED_GIT_FLAGS.len() + 2 + sub_args.len());
         args.push("-c".to_string());
         args.push(format!("core.worktree={}", canon_root.display()));
         args.extend(HARDENED_GIT_FLAGS.iter().map(|s| (*s).to_string()));
@@ -1085,6 +1081,7 @@ impl ChronoDiffRepo {
     /// under `diff.*`, `filter.*`, `alias.*`, `merge.*`, `pager.*`, `credential.*`, and dangerous
     /// `core.*` keys, neutralizing them via `-c key=val` (and `GIT_CONFIG_KEY_*` for subsection
     /// keys containing `=`). Fails closed if `git config --list` fails on malformed config.
+    #[allow(clippy::type_complexity)]
     fn collect_repo_driver_neutralizers(&self) -> Result<(Vec<String>, Vec<(String, String)>)> {
         let cfg_args = Self::build_hardened_args_for_root(
             &self.root,
@@ -1269,7 +1266,10 @@ pub fn validate_repo_rel_path(rel_path: &str) -> Result<()> {
         )));
     }
     for comp in p.components() {
-        if matches!(comp, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
+        if matches!(
+            comp,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        ) {
             return Err(HeyHoError::SecurityViolation(format!(
                 "ChronoDiff rejected escaping pathspec '{rel_path}'"
             )));
@@ -1409,7 +1409,11 @@ mod tests {
             .unwrap();
         assert!(!c1.hash.is_empty());
 
-        fs::write(&doc, "# Chapter 1\nRevised cohort draft with validated metrics.\n").unwrap();
+        fs::write(
+            &doc,
+            "# Chapter 1\nRevised cohort draft with validated metrics.\n",
+        )
+        .unwrap();
         let diff_wt = repo.diff(None, None, &["chapter1.md"]).unwrap();
         assert!(diff_wt.contains("-Initial cohort draft."));
         assert!(diff_wt.contains("+Revised cohort draft with validated metrics."));
@@ -1466,9 +1470,14 @@ mod tests {
         let diff_out = repo.diff(None, None, &["notes.txt"]).expect("safe diff");
         assert!(diff_out.contains("+line two"));
         assert!(!canary_tc.exists(), "textconv executed arbitrary command!");
-        assert!(!canary_cl.exists(), "clean/smudge filter executed arbitrary command!");
+        assert!(
+            !canary_cl.exists(),
+            "clean/smudge filter executed arbitrary command!"
+        );
 
-        let shown = repo.show_file_at_ref(&c1.hash, "notes.txt").expect("safe show");
+        let shown = repo
+            .show_file_at_ref(&c1.hash, "notes.txt")
+            .expect("safe show");
         assert_eq!(shown, "line one\n");
         let commits = repo.log(5).expect("safe log");
         assert_eq!(commits.len(), 1);
@@ -1649,7 +1658,11 @@ mod tests {
 
         // Included `core.worktree` must also fail closed.
         let inc_wt = dir.join("wt_inc.cfg");
-        fs::write(&inc_wt, format!("[core]\n\tworktree = {}\n", outside.display())).unwrap();
+        fs::write(
+            &inc_wt,
+            format!("[core]\n\tworktree = {}\n", outside.display()),
+        )
+        .unwrap();
         let mut inc_cfg = orig_cfg.clone();
         inc_cfg.push_str(&format!("\n[include]\n\tpath = {}\n", inc_wt.display()));
         fs::write(&cfg_path, &inc_cfg).unwrap();

@@ -266,8 +266,7 @@ fn scan_pdf_text(text: &str) -> (usize, usize, bool, bool) {
     let raw_pages = text.matches("/Type /Page").count() + text.matches("/Type/Page").count();
     let pages_nodes = text.matches("/Type /Pages").count() + text.matches("/Type/Pages").count();
     let pages = raw_pages.saturating_sub(pages_nodes);
-    let type3 =
-        text.matches("/Subtype /Type3").count() + text.matches("/Subtype/Type3").count();
+    let type3 = text.matches("/Subtype /Type3").count() + text.matches("/Subtype/Type3").count();
     let pdfa_part = text.contains("pdfaid:part");
     let pdfa_conf = text.contains("pdfaid:conformance");
     (pages, type3, pdfa_part, pdfa_conf)
@@ -360,7 +359,10 @@ pub fn convert_to_pdfa_2b(input_pdf: &Path, output_pdf: &Path) -> Result<PdfPref
     .arg("--")
     .arg(input_pdf);
 
-    let output = run_command_with_timeout(&mut cmd, Duration::from_secs(DEFAULT_SUBPROCESS_TIMEOUT_SECS))?;
+    let output = run_command_with_timeout(
+        &mut cmd,
+        Duration::from_secs(DEFAULT_SUBPROCESS_TIMEOUT_SECS),
+    )?;
     if !output.status.success() {
         return Err(HeyHoError::Other(format!(
             "Ghostscript PDF/A-2b conversion failed: {}",
@@ -440,7 +442,10 @@ pub fn render_via_libreoffice_pdf(input_doc: &Path, out_dir: &Path) -> Result<Pa
         .arg(out_dir)
         .arg(input_doc);
 
-    let res = run_command_with_timeout(&mut cmd, Duration::from_secs(DEFAULT_SUBPROCESS_TIMEOUT_SECS));
+    let res = run_command_with_timeout(
+        &mut cmd,
+        Duration::from_secs(DEFAULT_SUBPROCESS_TIMEOUT_SECS),
+    );
     let _ = fs::remove_dir_all(&profile_dir);
     let output = res?;
     if !output.status.success() {

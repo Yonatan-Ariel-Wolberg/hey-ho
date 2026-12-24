@@ -19,9 +19,10 @@ use std::collections::{BTreeMap, HashSet};
 pub const SUPPORTED_ENGLISH_LOCALES: [&str; 5] = ["en-GB", "en-US", "en-IN", "en-AU", "en-ZA"];
 
 /// Target regional English spelling & lexical locale (defaults to UK English `en-GB`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SpellingLocale {
     /// UK English (`en-GB`, Default) — Commonwealth `-ise`/`-our`/`-re`/`-ogue`/`-ll-`.
+    #[default]
     EnGb,
     /// American English (`en-US`) — `-ize`/`-or`/`-er`/`-og`/`-l-`.
     EnUs,
@@ -31,12 +32,6 @@ pub enum SpellingLocale {
     EnAu,
     /// South African English (`en-ZA`) — Commonwealth conventions + South African lexical awareness.
     EnZa,
-}
-
-impl Default for SpellingLocale {
-    fn default() -> Self {
-        Self::EnGb
-    }
 }
 
 impl SpellingLocale {
@@ -560,10 +555,7 @@ fn split_sentences(text: &str) -> Vec<String> {
     for (i, &ch) in chars.iter().enumerate() {
         cur.push(ch);
         let is_term = matches!(ch, '.' | '!' | '?');
-        let next_is_boundary = chars
-            .get(i + 1)
-            .map(|c| c.is_whitespace())
-            .unwrap_or(true);
+        let next_is_boundary = chars.get(i + 1).map(|c| c.is_whitespace()).unwrap_or(true);
         if is_term && next_is_boundary {
             let trimmed = cur.trim();
             let last_tok = trimmed.split_whitespace().last().unwrap_or("");
@@ -575,8 +567,20 @@ fn split_sentences(text: &str) -> Vec<String> {
             let abbrev = is_numbered_list
                 || matches!(
                     last_tok,
-                    "e.g." | "i.e." | "al." | "Dr." | "Prof." | "Mr." | "Mrs." | "Ms." | "vs."
-                        | "Eq." | "Tab." | "Fig." | "Ref." | "No."
+                    "e.g."
+                        | "i.e."
+                        | "al."
+                        | "Dr."
+                        | "Prof."
+                        | "Mr."
+                        | "Mrs."
+                        | "Ms."
+                        | "vs."
+                        | "Eq."
+                        | "Tab."
+                        | "Fig."
+                        | "Ref."
+                        | "No."
                 );
             if !abbrev && !trimmed.is_empty() {
                 out.push(trimmed.to_string());
@@ -681,8 +685,10 @@ mod tests {
         assert!(report.terminology_issue_count >= 1);
 
         // Word-boundary preferred term lock must not match substrings ("western" != "WES")
-        let mut cfg = LintConfig::default();
-        cfg.preferred_terms = vec![("WES".into(), "ES".into())];
+        let cfg = LintConfig {
+            preferred_terms: vec![("WES".into(), "ES".into())],
+            ..Default::default()
+        };
         let clean_rep = lint_text(
             "Prof. Zané Lombard evaluated western cohorts that are based on ES data.",
             &cfg,
@@ -704,7 +710,8 @@ mod tests {
         assert_eq!(SUPPORTED_ENGLISH_LOCALES.len(), 5);
 
         // Commonwealth variants (en-GB, en-IN, en-AU, en-ZA) enforce -ise/-our/-re
-        let us_prose = "We summarize and customize the color center to organize and visualize data.";
+        let us_prose =
+            "We summarize and customize the color center to organize and visualize data.";
         for loc in [
             SpellingLocale::EnGb,
             SpellingLocale::EnIn,
@@ -728,7 +735,8 @@ mod tests {
         }
 
         // en-US enforces -ize/-or/-er and flags Commonwealth prose cleanly
-        let uk_prose = "We summarise and customise the colour centre to organise and visualise data.";
+        let uk_prose =
+            "We summarise and customise the colour centre to organise and visualise data.";
         let rep_us = lint_text(
             uk_prose,
             &LintConfig {

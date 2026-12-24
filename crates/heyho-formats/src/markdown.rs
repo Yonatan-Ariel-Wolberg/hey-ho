@@ -164,11 +164,9 @@ pub fn parse_markdown(input: &str) -> Document {
 
         // Standalone image ![alt](src)
         if let Some((alt, src)) = parse_standalone_image(trimmed) {
-            let svg_data = if src.starts_with("data:image/svg+xml;utf8,") {
-                Some(src["data:image/svg+xml;utf8,".len()..].to_string())
-            } else {
-                None
-            };
+            let svg_data = src
+                .strip_prefix("data:image/svg+xml;utf8,")
+                .map(str::to_string);
             doc.blocks.push(Block::Image {
                 alt,
                 src,
@@ -308,7 +306,11 @@ fn is_valid_yaml_frontmatter(lines: &[&str]) -> bool {
 }
 
 fn parse_toc_comment(line: &str) -> Option<TocFieldKind> {
-    let inner = line.trim().strip_prefix("<!--")?.strip_suffix("-->")?.trim();
+    let inner = line
+        .trim()
+        .strip_prefix("<!--")?
+        .strip_suffix("-->")?
+        .trim();
     match inner.to_ascii_lowercase().as_str() {
         "toc" | "tableofcontents" | "table-of-contents" => Some(TocFieldKind::TableOfContents),
         "lof" | "listoffigures" | "list-of-figures" => Some(TocFieldKind::ListOfFigures),
@@ -527,7 +529,9 @@ pub fn render_markdown(doc: &Document) -> String {
     let mut out = Vec::new();
     if !doc.metadata.is_empty() {
         let mut fm = vec!["---".to_string()];
-        if !doc.title.is_empty() && doc.title != "Untitled Document" && doc.title != "Imported Document"
+        if !doc.title.is_empty()
+            && doc.title != "Untitled Document"
+            && doc.title != "Imported Document"
         {
             fm.push(format!("title: {}", doc.title));
         }
@@ -953,8 +957,7 @@ pub fn parse_inlines(input: &str) -> Vec<Inline> {
                     let tail = &after_ws[url_end..];
                     let tail_trimmed = tail.trim_start();
                     if !candidate.is_empty() && tail_trimmed.starts_with('>') {
-                        let close_ang =
-                            trimmed_start + url_end + (tail.len() - tail_trimmed.len());
+                        let close_ang = trimmed_start + url_end + (tail.len() - tail_trimmed.len());
                         flush(&mut plain, &mut out);
                         let display = if candidate.len() >= 7
                             && candidate.as_bytes()[..7].eq_ignore_ascii_case(b"mailto:")
@@ -1245,7 +1248,9 @@ mod tests {
         assert_eq!(doc3.blocks.len(), 2);
 
         // Escaped currency `\$100 and \$200`, balanced-paren URLs, and non-italic `2*3 + 4*5`
-        let inl = parse_inlines(r"Cost \$100 and \$200, 2*3 + 4*5, [Wiki](https://en.wikipedia.org/wiki/Rust_(language)).");
+        let inl = parse_inlines(
+            r"Cost \$100 and \$200, 2*3 + 4*5, [Wiki](https://en.wikipedia.org/wiki/Rust_(language)).",
+        );
         assert!(!inl.iter().any(|x| matches!(x, Inline::Math(_))));
         assert!(!inl.iter().any(|x| matches!(x, Inline::Italic(_))));
         assert!(inl.iter().any(|x| matches!(

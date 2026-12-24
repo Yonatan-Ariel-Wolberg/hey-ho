@@ -545,7 +545,10 @@ mod tests {
     fn roundtrip_complex_json() {
         let raw = r#"{"title":"Hey-Ho \u00e9","nums":[1,-2.5,3e2],"ok":true,"empty":null}"#;
         let parsed = parse_json(raw).unwrap();
-        assert_eq!(parsed.get("title").and_then(JsonValue::as_str), Some("Hey-Ho é"));
+        assert_eq!(
+            parsed.get("title").and_then(JsonValue::as_str),
+            Some("Hey-Ho é")
+        );
         assert_eq!(parsed.get("ok").and_then(JsonValue::as_bool), Some(true));
         let pretty = parsed.to_pretty_string();
         let reparsed = parse_json(&pretty).unwrap();

@@ -205,8 +205,8 @@ pub fn solve_lp_simplex(problem: &LpProblem) -> Result<LpSolution> {
     // maximize `-sum(artificials)`. Optimal objective != 0 proves primal infeasibility; any
     // remaining degenerate zero-valued artificials are pivoted out before Phase II starts.
     if n_art > 0 {
-        for j in n_non_art..total_vars {
-            tab[m][j] = 1.0; // z + sum(a_k) = 0 -> reduced cost +1 before canonicalization
+        for val in &mut tab[m][n_non_art..total_vars] {
+            *val = 1.0; // z + sum(a_k) = 0 -> reduced cost +1 before canonicalization
         }
         // Canonicalize: eliminate basic artificials from objective row.
         for i in 0..m {
@@ -239,11 +239,9 @@ pub fn solve_lp_simplex(problem: &LpProblem) -> Result<LpSolution> {
     }
 
     // Phase II: restore original objective over non-artificial columns.
-    for j in 0..=rhs_col {
-        tab[m][j] = 0.0;
-    }
-    for j in 0..n {
-        tab[m][j] = -c_max[j];
+    tab[m][..=rhs_col].fill(0.0);
+    for (slot, &c_val) in tab[m].iter_mut().zip(c_max.iter()).take(n) {
+        *slot = -c_val;
     }
     // Canonicalize Phase II objective row against current basis.
     for i in 0..m {
@@ -292,8 +290,8 @@ pub fn solve_lp_simplex(problem: &LpProblem) -> Result<LpSolution> {
 fn pivot(tab: &mut [Vec<f64>], piv_row: usize, piv_col: usize) {
     let ncols = tab[0].len();
     let pval = tab[piv_row][piv_col];
-    for j in 0..ncols {
-        tab[piv_row][j] /= pval;
+    for val in &mut tab[piv_row][..ncols] {
+        *val /= pval;
     }
     for r in 0..tab.len() {
         if r == piv_row {
@@ -322,13 +320,7 @@ fn run_simplex_pivots(
         // Bland's anti-cycling rule: choose the smallest variable index with negative reduced
         // cost to enter, and break minimum-ratio ties by smallest leaving basis index,
         // guaranteeing finite termination on degenerate vertices. `leave == None` => unbounded.
-        let mut enter = None;
-        for j in 0..active_cols {
-            if tab[m][j] < -eps {
-                enter = Some(j);
-                break;
-            }
-        }
+        let enter = tab[m][..active_cols].iter().position(|&v| v < -eps);
         let Some(piv_col) = enter else {
             return Ok((LpStatus::Optimal, iter));
         };
@@ -406,11 +398,7 @@ pub struct OptimizationResult {
 }
 
 /// Derivative-free Nelder-Mead simplex minimization over `R^n`.
-pub fn nelder_mead<F>(
-    mut f: F,
-    x0: &[f64],
-    config: &NelderMeadConfig,
-) -> Result<OptimizationResult>
+pub fn nelder_mead<F>(mut f: F, x0: &[f64], config: &NelderMeadConfig) -> Result<OptimizationResult>
 where
     F: FnMut(&[f64]) -> f64,
 {
@@ -531,11 +519,11 @@ where
             } else {
                 // Shrink toward best vertex.
                 let best = simplex[0].0.clone();
-                for idx in 1..=n {
+                for vertex in &mut simplex[1..=n] {
                     for j in 0..n {
-                        simplex[idx].0[j] = best[j] + config.sigma * (simplex[idx].0[j] - best[j]);
+                        vertex.0[j] = best[j] + config.sigma * (vertex.0[j] - best[j]);
                     }
-                    simplex[idx].1 = eval(&simplex[idx].0)?;
+                    vertex.1 = eval(&vertex.0)?;
                 }
             }
         }
@@ -720,10 +708,20 @@ where
     check_scalar(fa, "f(a)")?;
     check_scalar(fb, "f(b)")?;
     if fa == 0.0 {
-        return Ok(RootResult { root: a, f_val: 0.0, iterations: 0, converged: true });
+        return Ok(RootResult {
+            root: a,
+            f_val: 0.0,
+            iterations: 0,
+            converged: true,
+        });
     }
     if fb == 0.0 {
-        return Ok(RootResult { root: b, f_val: 0.0, iterations: 0, converged: true });
+        return Ok(RootResult {
+            root: b,
+            f_val: 0.0,
+            iterations: 0,
+            converged: true,
+        });
     }
     if fa.signum() == fb.signum() {
         return Err(HeyHoError::InvalidFormat(
@@ -848,9 +846,7 @@ impl DenseMatrix {
             ));
         }
         let expected = rows.checked_mul(cols).ok_or_else(|| {
-            HeyHoError::InvalidFormat(format!(
-                "DenseMatrix dimensions overflow: {rows} x {cols}"
-            ))
+            HeyHoError::InvalidFormat(format!("DenseMatrix dimensions overflow: {rows} x {cols}"))
         })?;
         if data.len() != expected {
             return Err(HeyHoError::InvalidFormat(format!(
@@ -891,7 +887,9 @@ impl DenseMatrix {
     /// Creates an `n x n` identity matrix.
     pub fn identity(n: usize) -> Result<Self> {
         if n == 0 {
-            return Err(HeyHoError::InvalidFormat("identity size must be >= 1".into()));
+            return Err(HeyHoError::InvalidFormat(
+                "identity size must be >= 1".into(),
+            ));
         }
         let total = n.checked_mul(n).ok_or_else(|| {
             HeyHoError::InvalidFormat(format!("DenseMatrix::identity size overflow: {n} x {n}"))
@@ -900,7 +898,11 @@ impl DenseMatrix {
         for i in 0..n {
             data[i * n + i] = 1.0;
         }
-        Ok(Self { rows: n, cols: n, data })
+        Ok(Self {
+            rows: n,
+            cols: n,
+            data,
+        })
     }
 
     #[must_use]
@@ -965,12 +967,12 @@ impl DenseMatrix {
         }
         check_finite(x, "x")?;
         let mut out = vec![0.0; self.rows];
-        for i in 0..self.rows {
+        for (i, slot) in out.iter_mut().enumerate().take(self.rows) {
             let mut s = 0.0;
-            for j in 0..self.cols {
-                s += self.get(i, j) * x[j];
+            for (j, &xv) in x.iter().enumerate().take(self.cols) {
+                s += self.get(i, j) * xv;
             }
-            out[i] = s;
+            *slot = s;
         }
         Ok(out)
     }
@@ -1213,8 +1215,8 @@ fn solve_from_lu(lu: &LuDecomposition, b: &[f64]) -> Result<Vec<f64>> {
     let mut y = vec![0.0; n];
     for i in 0..n {
         let mut s = b[lu.perm[i]];
-        for j in 0..i {
-            s -= lu.l.get(i, j) * y[j];
+        for (j, &yj) in y.iter().enumerate().take(i) {
+            s -= lu.l.get(i, j) * yj;
         }
         y[i] = s;
     }
@@ -1226,8 +1228,8 @@ fn solve_from_lu(lu: &LuDecomposition, b: &[f64]) -> Result<Vec<f64>> {
             return Err(HeyHoError::InvalidFormat("singular U matrix".into()));
         }
         let mut s = y[i];
-        for j in (i + 1)..n {
-            s -= lu.u.get(i, j) * x[j];
+        for (j, &xj) in x.iter().enumerate().skip(i + 1).take(n - i - 1) {
+            s -= lu.u.get(i, j) * xj;
         }
         x[i] = s / diag;
     }
@@ -1459,7 +1461,9 @@ where
     for step in 1..=steps {
         let k1 = deriv(t, &y);
         if k1.len() != dim {
-            return Err(HeyHoError::InvalidFormat("rk4_solve derivative dimension mismatch".into()));
+            return Err(HeyHoError::InvalidFormat(
+                "rk4_solve derivative dimension mismatch".into(),
+            ));
         }
         check_finite(&k1, "k1")?;
 
@@ -1468,7 +1472,9 @@ where
         }
         let k2 = deriv(t + 0.5 * h, &tmp);
         if k2.len() != dim {
-            return Err(HeyHoError::InvalidFormat("rk4_solve derivative dimension mismatch".into()));
+            return Err(HeyHoError::InvalidFormat(
+                "rk4_solve derivative dimension mismatch".into(),
+            ));
         }
         check_finite(&k2, "k2")?;
 
@@ -1477,7 +1483,9 @@ where
         }
         let k3 = deriv(t + 0.5 * h, &tmp);
         if k3.len() != dim {
-            return Err(HeyHoError::InvalidFormat("rk4_solve derivative dimension mismatch".into()));
+            return Err(HeyHoError::InvalidFormat(
+                "rk4_solve derivative dimension mismatch".into(),
+            ));
         }
         check_finite(&k3, "k3")?;
 
@@ -1486,7 +1494,9 @@ where
         }
         let k4 = deriv(t + h, &tmp);
         if k4.len() != dim {
-            return Err(HeyHoError::InvalidFormat("rk4_solve derivative dimension mismatch".into()));
+            return Err(HeyHoError::InvalidFormat(
+                "rk4_solve derivative dimension mismatch".into(),
+            ));
         }
         check_finite(&k4, "k4")?;
 
@@ -1515,8 +1525,16 @@ mod tests {
             sense: LpSense::Maximize,
             objective: vec![3.0, 2.0],
             constraints: vec![
-                LpConstraint { coeffs: vec![1.0, 1.0], sense: ConstraintSense::Le, rhs: 4.0 },
-                LpConstraint { coeffs: vec![2.0, 1.0], sense: ConstraintSense::Le, rhs: 5.0 },
+                LpConstraint {
+                    coeffs: vec![1.0, 1.0],
+                    sense: ConstraintSense::Le,
+                    rhs: 4.0,
+                },
+                LpConstraint {
+                    coeffs: vec![2.0, 1.0],
+                    sense: ConstraintSense::Le,
+                    rhs: 5.0,
+                },
             ],
         };
         let sol = solve_lp_simplex(&lp).expect("lp optimal");
@@ -1532,8 +1550,16 @@ mod tests {
             sense: LpSense::Minimize,
             objective: vec![4.0, 5.0],
             constraints: vec![
-                LpConstraint { coeffs: vec![1.0, 1.0], sense: ConstraintSense::Ge, rhs: 6.0 },
-                LpConstraint { coeffs: vec![1.0, 2.0], sense: ConstraintSense::Eq, rhs: 8.0 },
+                LpConstraint {
+                    coeffs: vec![1.0, 1.0],
+                    sense: ConstraintSense::Ge,
+                    rhs: 6.0,
+                },
+                LpConstraint {
+                    coeffs: vec![1.0, 2.0],
+                    sense: ConstraintSense::Eq,
+                    rhs: 8.0,
+                },
             ],
         };
         let sol_min = solve_lp_simplex(&lp_min).expect("lp minimize");
@@ -1547,8 +1573,16 @@ mod tests {
             sense: LpSense::Maximize,
             objective: vec![1.0],
             constraints: vec![
-                LpConstraint { coeffs: vec![1.0], sense: ConstraintSense::Le, rhs: 1.0 },
-                LpConstraint { coeffs: vec![1.0], sense: ConstraintSense::Ge, rhs: 3.0 },
+                LpConstraint {
+                    coeffs: vec![1.0],
+                    sense: ConstraintSense::Le,
+                    rhs: 1.0,
+                },
+                LpConstraint {
+                    coeffs: vec![1.0],
+                    sense: ConstraintSense::Ge,
+                    rhs: 3.0,
+                },
             ],
         };
         let sol_inf = solve_lp_simplex(&lp_inf).expect("lp infeasible");
@@ -1558,9 +1592,11 @@ mod tests {
         let lp_unb = LpProblem {
             sense: LpSense::Maximize,
             objective: vec![1.0, 0.0],
-            constraints: vec![
-                LpConstraint { coeffs: vec![1.0, -1.0], sense: ConstraintSense::Le, rhs: 1.0 },
-            ],
+            constraints: vec![LpConstraint {
+                coeffs: vec![1.0, -1.0],
+                sense: ConstraintSense::Le,
+                rhs: 1.0,
+            }],
         };
         let sol_unb = solve_lp_simplex(&lp_unb).expect("lp unbounded");
         assert_eq!(sol_unb.status, LpStatus::Unbounded);
@@ -1581,16 +1617,16 @@ mod tests {
         assert!(res.f_val < 1e-10);
 
         // Golden-section min of (x - 2.5)^2 + 1 on [0, 5] (sqrt(f64::EPSILON) floor ~1.5e-8).
-        let gs = golden_section_min(|x| (x - 2.5).powi(2) + 1.0, 0.0, 5.0, 1e-10, 200)
-            .expect("golden");
+        let gs =
+            golden_section_min(|x| (x - 2.5).powi(2) + 1.0, 0.0, 5.0, 1e-10, 200).expect("golden");
         assert!(gs.converged);
         assert!((gs.x - 2.5).abs() < 1e-7);
         assert!((gs.f_val - 1.0).abs() < 1e-12);
 
         // Newton-Raphson & Brent root for x^3 - 2 = 0 -> 2^(1/3).
         let target = 2.0_f64.cbrt();
-        let nr = newton_raphson(|x| x * x * x - 2.0, |x| 3.0 * x * x, 1.5, 1e-12, 100)
-            .expect("newton");
+        let nr =
+            newton_raphson(|x| x * x * x - 2.0, |x| 3.0 * x * x, 1.5, 1e-12, 100).expect("newton");
         assert!(nr.converged);
         assert!((nr.root - target).abs() < 1e-12);
 
@@ -1757,7 +1793,14 @@ mod tests {
 
         // Pathological high-frequency oscillation at max_depth=20 hits the 1_000_000 eval cap.
         let capped = adaptive_simpson(
-            |x| (x * 1.0e7).sin() + if ((x * 1.0e6) as i64) % 2 == 0 { 1.0 } else { -1.0 },
+            |x| {
+                (x * 1.0e7).sin()
+                    + if ((x * 1.0e6) as i64) % 2 == 0 {
+                        1.0
+                    } else {
+                        -1.0
+                    }
+            },
             0.0,
             1.0,
             1e-15,
