@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **LocalMuse** — 68-Skill Catalogue (Suites A–K), Always-On Auto-Skill Router, 4-Layer AI Forensics & C2PA v2.5 Provenance Engine, Map-Reduce Analyser & Custom Skill Loader.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; zero shell or subprocess execution; strictly text-in/text-out (plus bounded read-only C2PA header probing); optional local loopback LLM interoperability (`127.0.0.1:11434`) only; custom `<project>/ai_skills/*.md` skills double-jailed via `safe_join` refusing symlinks, non-regular files, and files `> 64 KiB`.
 //! - **Key Public APIs:** `MAX_CUSTOM_SKILL_BYTES`, `MAX_CUSTOM_SKILLS`, `SuiteDescriptor`, `AI_SKILL_SUITES`, `AiSkillSpec`, `OFFLINE_AI_SKILLS`, `get_skill`, `skills_by_suite`, `list_suites`, `CustomAiSkill`, `load_custom_skills`, `load_custom_skill_by_rel_path`, `parse_custom_skill_markdown`, `SkillRunResult`, `chunk_manuscript`, `run_offline_skill`, `run_custom_skill`, `run_skill_with_project`, `MAX_AUTO_ROUTE_PROMPT_TOKENS`, `RoutedSkillMatch`, `AutoRoutedSkillResult`, `route_relevant_skills`, `run_auto_routed_skill`, `AI_FORENSICS_BASELINE_DATE`, `AI_FORENSICS_TEMPORAL_NOTICE`, `SHORT_TEXT_ABSTENTION_MIN_WORDS`, `MAX_C2PA_PROBE_BYTES`, `C2paProbeReport`, `probe_c2pa_provenance`, `probe_c2pa_file`, `WatermarkFinding`, `AiSignatureFinding`, `AiSignatureWatermarkReport`, `scan_ai_signatures_and_watermarks`, `humanise_text_critic_markup`

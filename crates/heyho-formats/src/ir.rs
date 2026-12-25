@@ -1,7 +1,7 @@
 //! **Core Document IR** (shared across MarkWeave, Folio Canvas, Typeset Studio, SlideCraft, GridCalc, PressForge) — Format-independent AST for documents, sections, slides, and spreadsheets.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory value types with zero I/O, bounded Roman/alphabetic page formatters, and code/math-isolated prose extraction for leak auditing
 //! - **Key Public APIs:** `Document`, `Block`, `Inline`, `Table`, `TableCellSpan`, `VerticalMerge`, `SectionDirective`, `SectionOrientation`, `PageNumberFormat`, `TocFieldKind`, `Slide`, `Spreadsheet`, `Sheet`, `CellValue`, `to_roman`, `to_alpha`

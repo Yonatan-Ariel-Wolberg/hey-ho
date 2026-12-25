@@ -1,7 +1,7 @@
 //! **`RelaySync` LAN Peer Sync, i18n/RTL, Plugin Trust Gate & OS Associations**.
 //!
 //! - **Crate / Layer:** `heyho-core` (Zero-Cloud Sync, Localization & Extension Security Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Zero `unsafe` code; enforces strict loopback/RFC1918/ULA-only
 //!   peer addresses (blocking cloud metadata `169.254.169.254` SSRF and DNS resolution),

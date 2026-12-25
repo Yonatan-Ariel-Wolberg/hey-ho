@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **CiteVault** & **PageLens** — CSL 1.0.2 Formatter, PDF Highlight Extractor & Local OCR Adapter.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; bounded 4 MiB per-stream `inflate_raw` cap defeating PDF FlateDecode zip bombs; strict `xml_escape` on CSL XML; ASCII language-code allowlist, `./-` flag-injection guard, 60 s timeout, and 16 MiB cap on optional local `tesseract`.
 //! - **Key Public APIs:** `BUILTIN_CSL_STYLES`, `format_in_text_citation`, `builtin_csl_xml`, `extract_pdf_highlights`, `highlights_to_markdown`, `find_tesseract`, `run_local_ocr`, `render_csl_bundle_json`

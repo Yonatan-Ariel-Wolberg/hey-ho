@@ -1,7 +1,7 @@
 //! **PolyMorph** — Universal multi-format document importer (19 `InputFormat` variants across 15+ format families).
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strictly read-only ingestion; hardened ZIP Zip-Slip/Zip-Bomb validation; fail-closed `SecurityViolation` on encrypted `.doc`/`.dot` and `.pdf` (`/Encrypt` raw or inside `/XRef`/`/ObjStm`); bounded `/FlateDecode` inflation (`32 MiB` total / `8 MiB` per stream / `2_048` streams); UTF-8 BOM-safe char-boundary parsing
 //! - **Key Public APIs:** `InputFormat`, `ImportedDocument`, `detect_format`, `import_any_to_markdown`, `import_bytes_to_markdown`, `extract_legacy_ole2_text`, `import_ipynb_to_markdown`, `parse_ris_entries`, `import_pdf_to_markdown`

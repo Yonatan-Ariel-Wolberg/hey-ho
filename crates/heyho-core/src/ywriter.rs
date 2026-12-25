@@ -1,7 +1,7 @@
 //! **`CastBook`** — Story-Bible, Chapter & Scene Codec (`.yw7` XML Format Compatible).
 //!
 //! - **Crate / Layer:** `heyho-core` (Long-Form Narrative & Story-Bible Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Module-level `#![forbid(unsafe_code)]`; enforces XML 1.0
 //!   escaping, rejects XXE `<!ENTITY` declarations via `validate_well_formed_xml`, caps element

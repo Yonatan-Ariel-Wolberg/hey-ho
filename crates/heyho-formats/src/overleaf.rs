@@ -1,7 +1,7 @@
 //! **Typeset Studio** & **Folio Canvas** — Multi-file `.tex` / `.zip` LaTeX project dual-engine compiler.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strictly read-only on source projects via disposable temp staging (`-no-shell-escape`, symlink-escape filtering, wall-clock timeout); cycle-guarded `\input`/`\include` with depth/file/byte caps; anti-billion-laughs macro expansion caps (`MAX_MACRO_DEPTH = 16`, `MAX_MACRO_EXPANSIONS = 5_000`, `MAX_EXPANDED_BYTES = 8 MiB`)
 //! - **Key Public APIs:** `OverleafProject`, `OverleafPart`, `OverleafPartKind`, `BibEntry`, `SplitDocxOutput`, `PdfCompileReport`, `StagedOverleafWorkspace`, `stage_overleaf_readonly_with_overlays`, `compile_overleaf_to_docx`, `write_overleaf_docx`, `compile_overleaf_split_docx`, `write_overleaf_split_docx`, `compile_overleaf_to_pdf`, `compile_overleaf_to_pdf_with_overlays`, `compile_overleaf_to_native_pdf`, `expand_macros_bounded`, `normalize_latex_symbols`, `parse_bibtex_entries`

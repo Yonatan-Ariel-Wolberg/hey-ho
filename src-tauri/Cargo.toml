@@ -3,7 +3,8 @@ name = "heyho-desktop"
 version = "1.0.0"
 edition = "2021"
 rust-version = "1.75"
-license = "MIT OR Apache-2.0"
+license-file = "../LICENSE"
+publish = false
 authors = ["Yonatan Ariel Wolberg"]
 description = "Optional Tauri v2 native desktop shell for Hey-Ho Studio (macOS / Windows / Linux)."
 

@@ -1,7 +1,7 @@
 //! **MarkWeave** — Semantic HTML5 / XHTML5 renderer with strict XSS escaping and sanitized HTML-to-Markdown importer.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strict URL scheme allowlist blocking `javascript:`/`data:`/protocol-relative `//`/backslash URLs, full XML entity escaping, and upfront `<script>`/`<style>`/`<noscript>`/`<head>` stripping on import
 //! - **Key Public APIs:** `markdown_to_html`, `export_html`, `render_blocks_html`, `render_blocks_html_with_rewriter`, `html_to_markdown`

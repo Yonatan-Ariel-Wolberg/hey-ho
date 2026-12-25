@@ -1,7 +1,7 @@
 //! **`heyho-core` Foundation Crate** — Crash-Safe Storage, Cryptography, Archives & Domain Models.
 //!
 //! - **Crate / Layer:** `heyho-core` (Core Storage, Security, Collaboration & Narrative Foundation)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Strictly user-space rootless execution (`enforce_rootless_unprivileged`);
 //!   module-level `#![forbid(unsafe_code)]` on `bootstrap`, `chacha20_poly1305`, `collab`,

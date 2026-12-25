@@ -1,7 +1,7 @@
 //! **`ProofSeal`** — Tamper-Evident Cryptographic Build Provenance Hash-Chain Ledger.
 //!
 //! - **Crate / Layer:** `heyho-core` (Reproducibility & Integrity Verification Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Module-level `#![forbid(unsafe_code)]`; all verified workspace
 //!   paths are jailed via `safe_join`, persisted atomically via `atomic_write`, and length-prefixed

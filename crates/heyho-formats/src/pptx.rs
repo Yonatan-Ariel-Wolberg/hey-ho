@@ -1,7 +1,7 @@
 //! **SlideCraft** — Native OOXML `.pptx` / `.potx` slide deck exporter and importer.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; verify-before-overwrite atomic archive writes; guaranteed non-empty valid OOXML slide fallback; depth-aware `<p:sp>`/`<a:tbl>`/`<a:p>` XML import via hardened `ZipReader`
 //! - **Key Public APIs:** `markdown_to_slides`, `markdown_to_pptx_bytes`, `export_pptx_bytes`, `write_pptx_file`, `import_pptx_to_markdown`

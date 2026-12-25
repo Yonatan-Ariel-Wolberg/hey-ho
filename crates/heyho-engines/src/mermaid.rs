@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **FlowSketch** — Offline Mermaid-Syntax to Publication SVG Diagram Compiler.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; zero headless-browser or JS runtime required; strict `xml_escape` XSS sanitization on every node, edge, entity, and title; cycle-bounded Bellman-Ford topological layering.
 //! - **Key Public APIs:** `MermaidTheme`, `compile_mermaid`

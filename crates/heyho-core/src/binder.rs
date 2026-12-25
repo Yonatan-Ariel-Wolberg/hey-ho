@@ -1,7 +1,7 @@
 //! **`QuillBinder` & `Atlas Explorer`** — Multi-File Binder Project, Composite Compilation & Soft Trash.
 //!
 //! - **Crate / Layer:** `heyho-core` (Workspace Project Model Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Zero `unsafe` code; every item path is workspace-jailed via
 //!   `safe_join`, persisted atomically with `SafeLedger` recovery journals + rolling SHA-256 snapshots,

@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **`heyho-engines` Umbrella** — Offline Computation, Visualisation, Research & AI Engine Crate.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strictly air-gapped & loopback-only local AI adapters; read-only `?mode=ro&immutable=1` SQLite access; zero shell interpolation and `--` barriers on optional local subprocesses; finite-math input validation.
 //! - **Key Public APIs:** `ai_runtime`, `ai_skills`, `bibtex`, `budget_templates`, `calc_notebook`, `charts`, `csl_pdf`, `dashboard`, `data`, `etl`, `git_diff`, `grammar_spell`, `linter`, `math_prog`, `mermaid`, `ollama`, `smartart`, `stats`, `svg_annotator`, `table_exporter`, `typography`, `vector_scale`, `zotero_mendeley`

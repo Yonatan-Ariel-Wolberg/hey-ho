@@ -1,0 +1,37 @@
+Proprietary License — All Rights Reserved
+
+Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+
+This software, including its source code, compiled binaries, embedded web
+interfaces, documentation, scripts, and associated assets (collectively, the
+"Software"), is the exclusive proprietary intellectual property of Yonatan
+Ariel Wolberg.
+
+No license or right is granted to any person or entity, whether express,
+implied, or otherwise. Without the prior express written permission of the
+copyright holder, you may NOT:
+  1. Copy, reproduce, or mirror any part of the Software;
+  2. Modify, adapt, translate, reverse-engineer, or create derivative works
+     based on the Software;
+  3. Distribute, publish, sublicense, rent, lease, lend, or transfer the
+     Software to any third party; or
+  4. Use the Software for any commercial or non-commercial purpose outside
+     the scope of a written license agreement executed by Yonatan Ariel Wolberg.
+
+All copyright, trademark, and proprietary notices must remain intact on all
+authorized copies.
+
+THIRD-PARTY COMPONENTS:
+Any optional or bundled third-party open-source libraries, runtimes, fonts,
+or models remain subject to their respective open-source licenses as detailed
+in THIRD_PARTY_NOTICES.md and the accompanying licenses/ directory (where
+present). Nothing in this proprietary notice restricts rights granted under
+those separate third-party licenses.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF,
+OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

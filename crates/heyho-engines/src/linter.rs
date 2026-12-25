@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **LexiGuard** — Lightweight Offline Readability, Passive-Voice, Locale & Terminology Linter.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory text analysis with zero I/O, zero network, and word-boundary-safe terminology matching.
 //! - **Key Public APIs:** `SUPPORTED_ENGLISH_LOCALES`, `SpellingLocale`, `LintConfig`, `LintIssue`, `LintReport`, `lint_text`

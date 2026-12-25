@@ -1,7 +1,7 @@
 //! **`Atlas Explorer` / `QuillBinder` Search** — Offline Okapi BM25 Full-Text Indexer.
 //!
 //! - **Crate / Layer:** `heyho-core` (Workspace Indexing & Retrieval Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Zero `unsafe` code; 100% in-memory offline indexing,
 //!   skips soft-deleted `Trash` items, and maps Unicode case-folding offsets safely to UTF-8 char boundaries.

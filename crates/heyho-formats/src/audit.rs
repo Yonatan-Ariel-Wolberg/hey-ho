@@ -1,7 +1,7 @@
 //! **Folio Canvas** — Dual-engine parity and `.docx` OOXML structural auditor.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strictly read-only in-memory auditing through hardened `ZipReader` and `validate_well_formed_xml` with zero filesystem mutation
 //! - **Key Public APIs:** `AuditIssue`, `AuditReport`, `audit_docx`

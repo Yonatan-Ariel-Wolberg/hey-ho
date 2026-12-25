@@ -1,7 +1,7 @@
 //! **`SafeLedger` & `ChronoDiff` Versioning** — Rolling SHA-256 Snapshots & Multi-File WAL Crash Recovery.
 //!
 //! - **Crate / Layer:** `heyho-core` (Crash-Safety & Transaction Journal Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Zero `unsafe` code; all WAL targets and backup paths are
 //!   jailed via `safe_join`, every pre-mutation backup is SHA-256 verified before rollback, and

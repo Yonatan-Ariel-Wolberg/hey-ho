@@ -1,7 +1,7 @@
 //! **Typeset Studio** & **Folio Canvas** — Lossless Markdown <-> LaTeX `.tex` converter.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory conversion guarding against `\end{verbatim}`/`\write18` breakout, sanitizing `\includegraphics` paths and `\label`/`\cite` keys, and preserving escaped `\$` currency vs inline math
 //! - **Key Public APIs:** `markdown_to_latex`, `latex_to_markdown`, `latex_escape`

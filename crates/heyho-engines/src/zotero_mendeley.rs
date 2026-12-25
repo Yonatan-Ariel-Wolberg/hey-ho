@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **CiteVault** — Read-Only Snapshot Reference-DB Importer, Deterministic Deduplicator & 7-Style CSL Engine.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; verifies 16-byte SQLite magic header and clones external databases into an RAII temp snapshot so live DBs are never locked or mutated; queries strictly via `sqlite3 -readonly` + percent-encoded `file:...?mode=ro&immutable=1` URI, zero shell interpolation, 30 s timeout, and 32 MiB output cap.
 //! - **Key Public APIs:** `LibrarySourceKind`, `CiteVaultStyle`, `AuthorName`, `CiteVaultRecord`, `normalize_doi`, `normalize_pmid`, `extract_year`, `MergedDuplicate`, `DeduplicationReport`, `deduplicate_records`, `CiteVaultImporter`, `import_bibtex_str`, `import_ris_str`, `import_csl_json_str`, `export_records_bibtex`, `export_records_csl_json`, `format_in_text`, `format_reference`, `format_bibliography`

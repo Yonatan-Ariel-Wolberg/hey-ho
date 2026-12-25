@@ -1,7 +1,7 @@
 //! **`CipherGate` RFC 8439 ChaCha20-Poly1305 AEAD** — Pure-Rust Zero-Dependency Authenticated Encryption.
 //!
 //! - **Crate / Layer:** `heyho-core` (Security & Cryptography Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Module-wide `#![forbid(unsafe_code)]`; fail-closed
 //!   verify-before-decrypt using constant-time tag comparison (`ct_eq`), explicit 32-bit

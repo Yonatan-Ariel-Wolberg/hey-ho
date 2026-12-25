@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **VectorPlot** — Interactive SVG Figure Annotator & 7 MIT-Licensed Scientific Vector Stencils.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; rejects `<!DOCTYPE`/`<!ENTITY` XXE declarations; sanitizes imported base SVGs by stripping `<script>`, `<foreignObject>`, `<iframe>`, `on*` handlers, `javascript:`/`data:text/html` URIs, and external resource hrefs; XML-escapes all overlay text.
 //! - **Key Public APIs:** `ScientificStencil`, `AlignAxis`, `AnnotationItem`, `SvgCanvas`, `render_stencil_paths`

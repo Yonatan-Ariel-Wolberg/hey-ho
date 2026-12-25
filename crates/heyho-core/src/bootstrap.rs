@@ -1,7 +1,7 @@
 //! **`RigCheck` Rootless Runtime Detector & Opt-In Bootstrapper** — Offline Probe & Verified User-Space Setup Plans.
 //!
 //! - **Crate / Layer:** `heyho-core` (Rootless Operations & Toolchain Bootstrap Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Module-wide `#![forbid(unsafe_code)]`; strictly
 //!   user-space target paths (`~/.local/share/hey-ho/{tex,ai}` on Unix,

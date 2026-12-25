@@ -1,7 +1,7 @@
 //! **QuillBinder** — `.scriv` compatible binder package and hardened RTF codec.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; `safe_join` jailed package I/O and atomic writes; binary-safe CP1252/UTF-16 surrogate RTF decoding; non-clobbering nested `skip_group_depth`; bounded `<BinderItem>` `<Title>` extraction
 //! - **Key Public APIs:** `ScrivDocument`, `markdown_to_rtf`, `rtf_to_markdown`, `rtf_bytes_to_markdown`, `export_document_to_scriv`, `export_binder_to_scriv`, `export_items_to_scriv`, `import_scriv`

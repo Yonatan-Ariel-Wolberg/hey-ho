@@ -1,7 +1,7 @@
 //! **`CipherGate` / `ProofSeal` SHA-256** — FIPS 180-4 Cryptographic Digest Engine.
 //!
 //! - **Crate / Layer:** `heyho-core` (Cryptographic Primitives)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Scoped `unsafe` restricted exclusively to `ptr::write_volatile`
 //!   zeroization inside `Drop` (paired with `Ordering::SeqCst` compiler fence) to scrub sensitive

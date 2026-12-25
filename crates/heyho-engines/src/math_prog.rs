@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **StatLens** — Mathematical Programming, Optimization, Dense Linear Algebra, Quadrature & ODE Solvers.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory numerical solvers with zero I/O or subprocesses; validates finite scalars/vectors, matrix dimensions, symmetry, singularity thresholds, and bounded iteration caps.
 //! - **Key Public APIs:** `LpSense`, `ConstraintSense`, `LpConstraint`, `LpProblem`, `LpStatus`, `LpSolution`, `solve_lp_simplex`, `NelderMeadConfig`, `OptimizationResult`, `nelder_mead`, `ScalarOptResult`, `golden_section_min`, `RootResult`, `newton_raphson`, `brent_root`, `DenseMatrix`, `LuDecomposition`, `EigenDecomposition`, `simpson_integrate`, `IntegrationResult`, `adaptive_simpson`, `OdeTrajectory`, `rk4_solve`

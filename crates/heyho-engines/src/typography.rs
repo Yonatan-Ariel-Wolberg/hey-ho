@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **Folio Canvas** / **Typeset Studio** / **MarkWeave** — 28 SIL OFL Fonts, 8–72 pt Scale, 40-Language Highlighter & 508-Symbol Catalog.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; zero web-font CDNs or system font installation required; strict `xml_escape` XSS protection on all highlighted `<span>` and OOXML `<w:r>` outputs; full 10-metacharacter TeX escaping on `\rashi{...}` formatting.
 //! - **Key Public APIs:** `CODE_BLOCK_FONT_SIZE_PT`, `CODE_BLOCK_LINE_HEIGHT`, `FONT_SIZES_PT`, `validate_font_size_pt`, `FontEntry`, `FONT_CATALOG`, `BundledHebrewFont`, `BUNDLED_HEBREW_SCRIPT_FONTS`, `CODE_LANGUAGES`, `highlight_code_html`, `SymbolEntry`, `SYMBOL_CATEGORIES`, `format_hebrew_script_html_span`, `format_hebrew_script_docx_run_xml`, `format_rashi_latex`, `format_rashi_html`, `format_rashi_ooxml_run`, `symbol_catalog`, `search_symbols`, `typography_catalog_to_json`

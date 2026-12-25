@@ -1,7 +1,7 @@
 //! **Folio Canvas** — Native OOXML `.docx` exporter and depth-aware round-trip importer.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; zero filesystem reads unless jailed `base_dir` is opted in via `safe_join` + symlink containment; SVG XXE/XSS element & URI sanitizer; URL scheme allowlist; verify-before-overwrite archive writes
 //! - **Key Public APIs:** `DocxOptions`, `markdown_to_docx_bytes`, `export_docx_bytes`, `write_docx_file`, `import_docx_bytes`, `import_docx_to_markdown`, `sanitize_and_validate_svg`, `derive_short_caption`

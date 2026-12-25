@@ -1,7 +1,7 @@
 //! **Typeset Studio** & **Folio Canvas** — Bidirectional LaTeX <-> OOXML Math (`<m:oMath>` / `<m:eqArr>`) codec.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory parser hardened against stack overflows (`MAX_MATH_DEPTH = 64`), UTF-8 char-boundary panics, malformed-script infinite loops, and nested-environment split corruption
 //! - **Key Public APIs:** `MAX_MATH_DEPTH`, `OmmlEquationLine`, `latex_to_omml`, `latex_display_to_omml_lines`, `omml_to_latex`

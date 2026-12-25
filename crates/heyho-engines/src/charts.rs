@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **VectorPlot** — Colorblind-Safe Okabe-Ito Publication SVG Chart & Multi-Panel Compositor.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory SVG emission; strict `xml_escape` XSS sanitization on all labels; rejects non-finite/non-numeric CSV cells and out-of-range `[0, 1]` ROC/PR coordinates instead of fabricating data.
 //! - **Key Public APIs:** `OKABE_ITO_PALETTE`, `Series`, `BoxSummary`, `ForestRow`, `VolcanoPoint`, `GanttTask`, `ChartKind`, `ChartSpec`, `ChartInputSpec`, `render_chart`, `render_multipanel`, `render_chart_input_spec`, `parse_chart_spec_json`, `parse_chart_spec_value`, `chart_from_csv`

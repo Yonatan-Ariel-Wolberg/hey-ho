@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **QueryForge** — RFC 4180 CSV/TSV Table Engine & Strict Read-Only (`?mode=ro`) Local SQLite Adapter.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; enforces single-statement `SELECT`/`WITH`/`EXPLAIN` allowlist blocking DDL/DML and SQLite file-I/O extensions; verifies 16-byte SQLite magic header; percent-encodes `file:...?mode=ro&immutable=1` URI + `-readonly` CLI; bounded 30 s timeout and 32 MiB stdout cap.
 //! - **Key Public APIs:** `CsvTable`, `ColumnStats`, `validate_readonly_sql`, `encode_sqlite_ro_uri`, `verify_sqlite_header`, `query_sqlite_readonly`

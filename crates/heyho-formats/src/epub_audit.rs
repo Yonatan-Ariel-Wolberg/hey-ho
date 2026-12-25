@@ -1,7 +1,7 @@
 //! **PressForge** — EPUB 3.0 / 3.3 standards validator and full-wrap print cover calculator.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strictly read-only in-memory OCF/OPF/XHTML validation via hardened `ZipReader`, root-bounded relative href normalization, finite-dimension geometry guards, and XML-validated SVG output
 //! - **Key Public APIs:** `DEFAULT_BLEED_MM`, `DEFAULT_SAFETY_MARGIN_MM`, `HARDCOVER_WRAP_MM`, `HARDCOVER_BOARD_OVERHANG_MM`, `HARDCOVER_SPINE_ALLOWANCE_MM`, `EpubAuditSeverity`, `EpubAuditIssue`, `EpubAuditReport`, `audit_epub_bytes`, `BindingType`, `CoverPaperStock`, `PrintCoverSpec`, `BarcodeSafeZone`, `PrintCoverDimensions`, `calculate_print_cover`, `render_cover_template_svg`

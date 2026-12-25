@@ -1,7 +1,7 @@
 //! **`SafeLedger` / `PolyMorph` Hardened ZIP Archive Engine** — Writer, Reader & Tamper-Evident Backups.
 //!
 //! - **Crate / Layer:** `heyho-core` (Archive & Backup Storage Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Zero `unsafe` code; enforces Zip-Slip path rejection,
 //!   per-entry & aggregate Zip-Bomb caps (`ZipLimits`), duplicate-entry rejection (closing parser

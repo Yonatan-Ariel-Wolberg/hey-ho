@@ -1,7 +1,7 @@
 //! **PolyMorph** — Hardened MS-CFB OLE2 `.doc` / `.dot` container and `[MS-DOC]` text reader.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strict MS-CFB v3 (512 B) / v4 (4096 B) header & sector-offset validation; `HashSet<u32>` cycle guards on DIFAT, FAT, and MiniFAT chains; hard `32 MiB` memory ceiling (`MAX_OLE2_MEMORY_BYTES`); fail-closed `SecurityViolation` on encrypted containers (`fEncrypted`, `fObfuscated`, `EncryptedPackage`, `EncryptionInfo`)
 //! - **Key Public APIs:** `OLE2_MAGIC`, `MAX_OLE2_MEMORY_BYTES`, `MAXREGSECT`, `DIFSECT`, `FATSECT`, `ENDOFCHAIN`, `FREESECT`, `OBJ_UNKNOWN`, `OBJ_STORAGE`, `OBJ_STREAM`, `OBJ_ROOT`, `CfbHeader`, `DirectoryEntry`, `WordFibInfo`, `Ole2CompoundFile`, `parse_word_fib`, `extract_ole2_word_text`, `decode_cp1252`, `cp1252_byte_to_char`

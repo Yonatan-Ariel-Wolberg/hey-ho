@@ -1,7 +1,7 @@
 //! **PressForge** & **Typeset Studio** — Zero-TeX native multi-page `%PDF-1.4` writer.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; zero external binary dependency (`pdflatex` not required), atomic file output via `atomic_write_bytes`, strict 20-byte `xref` offset table, and Standard Type-1 base fonts (0 Type-3 bitmap fonts)
 //! - **Key Public APIs:** `document_to_native_pdf_bytes`, `markdown_to_native_pdf_bytes`, `write_native_pdf`, `svg_to_vector_pdf_bytes`, `svg_to_png_bytes`

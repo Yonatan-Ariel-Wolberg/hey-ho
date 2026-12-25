@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **DataLoom** — 12-Step Declarative Columnar ETL Pipeline, Safe Expression Evaluator & SHA-256 Lineage.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory columnar engine with zero shell or code-eval execution; `Mutate` uses a depth-capped (`MAX_DEPTH = 64`) recursive-descent math parser with strictly allowlisted functions; rejects duplicate/unequal columns and non-finite literals.
 //! - **Key Public APIs:** `ColumnType`, `CellValue`, `Column`, `DataTable`, `FilterOp`, `FillStrategy`, `SortKey`, `AggOp`, `AggSpec`, `JoinKind`, `EtlStep`, `StepAuditRecord`, `EtlExecutionReport`, `EtlPipeline`

@@ -1,7 +1,7 @@
 //! **SceneScript** & **SlideCraft** — `.fountain` screenplay engine and `.qmd` / Markdown slide deck compiler.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; 100% offline zero-CDN HTML5 output; SVG XSS sanitization via `sanitize_and_validate_svg`; strict URL scheme allowlist; `\end{lstlisting}` breakout neutralization in Beamer `.tex` export
 //! - **Key Public APIs:** `FountainScript`, `FountainElement`, `DialogueBlock`, `DialogueItem`, `parse_fountain`, `export_fountain_html`, `export_fountain_markdown`, `export_fountain_latex`, `fountain_to_document`, `export_fountain_docx_bytes`, `SlideDeck`, `CraftSlide`, `SlideBlock`, `SlidePacing`, `DeckPacingReport`, `parse_slide_deck`, `export_beamer_tex`, `export_reveal_html`, `export_slides_pptx`

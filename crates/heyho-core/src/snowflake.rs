@@ -1,7 +1,7 @@
 //! **`FractalPlan`, `ArcBoard` & `ProsePulse`** — Narrative Design, Multi-Track Plotting & Readability Telemetry.
 //!
 //! - **Crate / Layer:** `heyho-core` (Narrative Architecture & Quantitative Stylometrics Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Module-level `#![forbid(unsafe_code)]`; guards all
 //!   readability/pacing formulas against `0/0` `NaN`/`Inf` collapses on empty prose, escapes and

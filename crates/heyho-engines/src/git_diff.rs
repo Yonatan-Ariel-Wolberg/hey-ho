@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **ChronoDiff** — Myers `O(ND)` Line/Word Diff, CriticMarkup & Hardened Local Git Wrapper.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; Myers edit frontier capped at `4,096` to bound memory; every `git` call uses explicit `Command::arg(...)` arrays (zero shell), mandatory `HARDENED_GIT_FLAGS` (`core.fsmonitor=false`, `diff.external=`, `core.hooksPath=/dev/null`, `credential.helper=`, `protocol.file.allow=never`), `GIT_TERMINAL_PROMPT=0`, `GIT_CONFIG_NOSYSTEM=1`, `--` pathspec barriers, and 30 s / 32 MiB bounds.
 //! - **Key Public APIs:** `HARDENED_GIT_FLAGS`, `DiffOp`, `myers_diff`, `LineDiffKind`, `LineDiffEntry`, `diff_lines`, `tokenize_words_preserving_whitespace`, `diff_words`, `format_unified_diff`, `CriticMarkupSummary`, `to_critic_markup_words`, `critic_markup_word_summary`, `to_critic_markup_lines`, `accept_critic_markup`, `reject_critic_markup`, `GitStatusEntry`, `GitCommitInfo`, `SnapshotCommitResult`, `ChronoDiffRepo`, `validate_repo_rel_path`, `validate_git_ref`

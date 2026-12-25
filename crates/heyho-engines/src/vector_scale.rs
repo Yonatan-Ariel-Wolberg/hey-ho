@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **VectorPlot** & **PressForge** — 7-Medium Physical Scaling (`Business Card` -> `ISO A0`) & Optical/DPI Preflight.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; rejects `<!DOCTYPE`/`<!ENTITY` XXE declarations in SVG input; enforces XML well-formedness; bounds-checked binary header parsing with zero panics on truncated or malformed raster payloads.
 //! - **Key Public APIs:** `MM_PER_INCH`, `PT_PER_INCH`, `PX_PER_INCH`, `PT_PER_MM`, `MM_PER_PT`, `PX_PER_MM`, `PhysicalMedium`, `MediumSpec`, `PHYSICAL_MEDIUM_SPECS`, `AuditStatus`, `OpticalFindingKind`, `OpticalFinding`, `OpticalAuditReport`, `EffectiveDpiReport`, `scale_svg_for_medium`, `scale_svg_with_bleed`, `audit_svg_optical_legibility`, `inspect_raster_dimensions`, `check_effective_raster_dpi`

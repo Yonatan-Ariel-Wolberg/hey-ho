@@ -1,7 +1,7 @@
 //! **Typeset Studio (`Typst`)** — Pure-Rust Markdown -> Typst (`.typ`) Compiler.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory
 //!   conversion with deterministic Typst markup escaping, dynamic code-fence length guarding

@@ -1,7 +1,7 @@
 //! **PressForge** — Native EPUB 3.0 exporter and EPUB 2/3 importer.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; uncompressed entry-0 `mimetype` (`ZIP_STORED`), deterministic SHA-256 UUIDv5 identifier, verify-before-overwrite atomic archive writes, and XSS-sanitized XHTML import via hardened `ZipReader`
 //! - **Key Public APIs:** `markdown_to_epub_bytes`, `export_epub_bytes`, `write_epub_file`, `import_epub_to_markdown`

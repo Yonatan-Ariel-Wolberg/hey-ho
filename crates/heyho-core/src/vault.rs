@@ -1,7 +1,7 @@
 //! **`CipherGate` & `ShieldScan`** — Authenticated `.hhvault` Encryption, Project Gate, Rootless Guard & Privacy/Phishing Scanners.
 //!
 //! - **Crate / Layer:** `heyho-core` (Security, Cryptography, Rootless Policy & Pre-Export Hygiene Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Enforces strict unprivileged user-space execution via
 //!   `enforce_rootless_unprivileged` (zero-`unsafe` Linux `/proc/self/status` `Uid` parser, Unix

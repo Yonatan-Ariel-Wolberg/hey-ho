@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **VectorPlot**, **FlowSketch** & **MetricBoard** — Multi-Panel Plots, Native Diagrams & Zero-CDN Offline Dashboards.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; zero external CDN URLs or network fetches; strict `xml_escape` XSS sanitization across all SVG/HTML labels and attributes; finite-value and strictly-positive `log10` axis validation.
 //! - **Key Public APIs:** `VectorPlot`, `PlotSeries`, `PanelChartKind`, `PlotPanel`, `MultiPanelFigure`, `FlowSketch`, `DiagramKind`, `SmartDiagram`, `MetricBoard`, `KpiTrend`, `KpiCard`, `DashboardPlot`, `DashboardDiagram`, `DashboardTable`, `ReactiveDashboard`

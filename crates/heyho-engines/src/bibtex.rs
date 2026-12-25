@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **CiteVault** — Pure-Rust BibTeX/RIS/CSL-JSON Codec, Export Cleaner, Deduplicator & 6-Style Formatter.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory parsing with zero network or subprocess calls; UTF-8 char-boundary guards prevent panics on truncated entries, BOMs, or multi-byte RIS/BibTeX inputs.
 //! - **Key Public APIs:** `CitationStyle`, `Citation`, `MendeleyCleanupStats`, `DuplicateGroup`, `parse_bibtex`, `parse_ris`, `parse_csl_json`, `to_bibtex`, `to_csl_json`, `clean_mendeley_bibtex`, `find_duplicates`, `format_citation`, `format_bibliography`

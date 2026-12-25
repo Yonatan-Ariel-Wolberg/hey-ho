@@ -1,7 +1,7 @@
 //! **`PolyMorph` / `SafeLedger` RFC 1951 DEFLATE Codec** — Streaming LZ77 Encoder & Bounded INFLATE Decoder.
 //!
 //! - **Crate / Layer:** `heyho-core` (Compression & Archive Primitives)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Zero `unsafe` code; strict `max_output_bytes` bomb cap,
 //!   Kraft-inequality Huffman validation, and `MAX_CONSECUTIVE_EMPTY_BLOCKS` anti-CPU-DoS guard.

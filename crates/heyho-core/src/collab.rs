@@ -1,7 +1,7 @@
 //! **`RelaySync` & `ChronoDiff` Collaboration** — Structural 3-Way Merge, Signed `.hhreview` Bundles & 6-Digit PIN LAN Pairing.
 //!
 //! - **Crate / Layer:** `heyho-core` (Zero-Cloud Multi-Author Collaboration Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Module-level `#![forbid(unsafe_code)]`; enforces strict
 //!   loopback/RFC1918/ULA-only pairing IP allowlisting (blocking public IPs & `169.254.169.254` SSRF),

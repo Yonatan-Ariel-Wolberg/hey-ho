@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **LocalMuse** — Loopback-Only (`127.0.0.1`) Local LLM HTTP/1.1 Adapter & 16 GB RAM `q8_0` Turbo-Eco Profile.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strict loopback-only (`127.0.0.1` / `[::1]` / `localhost`) SSRF & air-gap guard rejecting `0.0.0.0`, external IPs, and `https://`; open-weight `<= 14B` model allowlist; 16 MiB bounded HTTP reads; per-process rootless env vars only.
 //! - **Key Public APIs:** `TURBO_ECO_KEEP_ALIVE`, `TURBO_ECO_KV_CACHE_TYPE`, `TaskContextScope`, `TurboEcoProfile`, `safe_physical_thread_count`, `ModelTier`, `SAFE_LOCAL_TIERS`, `validate_loopback_endpoint`, `validate_safe_local_model`, `OllamaClient`

@@ -1,7 +1,7 @@
 //! **Folio Canvas** — Native OASIS ODF 1.2 `.odt` / `.ott` exporter and importer.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; uncompressed entry-0 `mimetype` (`ZIP_STORED`), strict URL scheme allowlist blocking `javascript:`/`file:`/`data:` and backslashes on `<text:a xlink:href>`, verify-before-overwrite writes, and depth-aware XML import
 //! - **Key Public APIs:** `markdown_to_odt_bytes`, `export_odt_bytes`, `write_odt_file`, `import_odt_to_markdown`

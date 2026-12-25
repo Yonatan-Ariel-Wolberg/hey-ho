@@ -1,7 +1,7 @@
 //! **`RigCheck` Error Diagnostics** — Unified Error Types, Diagnostic Codes & Remediation Hints.
 //!
 //! - **Crate / Layer:** `heyho-core` (Core Error & Diagnostic Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Zero `unsafe` code; pure deterministic error classification with
 //!   explicit security, lock, air-gap, and rootless policy violation separation (`HH-E005`..`HH-E008`).

@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **LexiGuard** — Offline UK/US Spellchecker, Damerau-Levenshtein & Academic Prose Auditor.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; 100% offline in-memory dictionary and deterministic prose rules with zero network requests, zero subprocesses, and Unicode-safe tokenization.
 //! - **Key Public APIs:** `SUPPORTED_ENGLISH_LOCALES`, `SpellingMode`, `StyleGuardConfig`, `SpellingSuggestion`, `SpellingFinding`, `ProseSeverity`, `ProseFinding`, `StyleGuardReport`, `damerau_levenshtein`, `UK_US_SPELLING_PAIRS`, `StyleGuardEngine`, `count_syllables`

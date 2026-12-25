@@ -1,7 +1,7 @@
 //! **`ArcBoard`, `CastBook` & `QuillBinder` Planning Models** — Timelines, Chronology, Entity Bible & Corkboard.
 //!
 //! - **Crate / Layer:** `heyho-core` (Narrative & Structural Planning Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Zero `unsafe` code; persisted atomically via `atomic_write`,
 //!   uses overflow-safe `i64` arithmetic for historical/speculative chronology spans, and guards

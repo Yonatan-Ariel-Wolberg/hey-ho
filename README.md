@@ -1,6 +1,6 @@
 # Hey-Ho (`hey-ho`)
 
-**Hey-Ho** is a 100% commercially-safe, permissive open-source (**`MIT OR Apache-2.0`**), offline-first, strictly rootless multi-format writing, publishing, computation, diagramming, and auditing suite written in pure Rust.
+**Hey-Ho** is a proprietary (**Copyright © 2026 Yonatan Ariel Wolberg — All Rights Reserved**), offline-first, strictly rootless multi-format writing, publishing, computation, diagramming, and auditing suite written in pure Rust.
 
 All four core workspace crates (**`heyho-core`**, **`heyho-formats`**, **`heyho-engines`**, **`heyho-cli`**) compile **100% offline with zero external `crates.io` dependencies** — built exclusively on the Rust Standard Library (`std`).
 
@@ -10,7 +10,7 @@ All four core workspace crates (**`heyho-core`**, **`heyho-formats`**, **`heyho-
 
 | Metric | Live Verified Value |
 | --- | --- |
-| **Version & License** | `v0.1.0` · Dual-licensed **`MIT OR Apache-2.0`** (`deny.toml` enforces zero copyleft) |
+| **Version & License** | `v1.0.2` · **Proprietary — All Rights Reserved** (`Copyright © 2026 Yonatan Ariel Wolberg`; `deny.toml` enforces zero copyleft deps) |
 | **Core External Crates** | **`0`** external `crates.io` dependencies across all 4 core crates (`std`-only) |
 | **Release Binary Size** | **`5.31 MiB`** (`5,572,176` bytes, stripped LTO single-binary CLI + embedded Studio server) |
 | **Offline Test Suite** | **`246 / 246 PASS`**, **`0`** compiler warnings (`80` core · `67` formats · `86` engines · `13` cli) |
@@ -28,7 +28,7 @@ All four core workspace crates (**`heyho-core`**, **`heyho-formats`**, **`heyho-
 
 ```text
 hey-ho/
-├── Cargo.toml                           # 4-crate pure-Rust std-only workspace (MIT OR Apache-2.0)
+├── Cargo.toml                           # 4-crate pure-Rust std-only workspace (Proprietary — All Rights Reserved)
 ├── crates/
 │   ├── heyho-core/     (23 files · 80 tests)  # SafeLedger atomic I/O & WAL, .heyho.lock, CipherGate
 │   │                                          # (600k PBKDF2 + RFC 5869 HKDF-SHA256 v2), ProofSeal,
@@ -174,9 +174,6 @@ See also [`SECURITY.md`](SECURITY.md) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY
 
 ## License
 
-Dual-licensed under either of:
+**Proprietary — All Rights Reserved.**
 
-- **Apache License, Version 2.0** ([`LICENSE-APACHE`](LICENSE-APACHE))
-- **MIT License** ([`LICENSE-MIT`](LICENSE-MIT))
-
-at your option.
+Copyright © 2026 Yonatan Ariel Wolberg. All rights reserved. See [`LICENSE`](LICENSE) for full terms and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for optional third-party notices.

@@ -1,15 +1,15 @@
 # Third-Party Notices & License Compliance
 
-`hey-ho` is dual-licensed under the **MIT License** (`LICENSE-MIT`) or the **Apache License, Version 2.0** (`LICENSE-APACHE`), at your option.
+`hey-ho` is proprietary software (**Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.** — see [`LICENSE`](LICENSE)).
 
 ## Core Workspace Crates (Zero External Dependencies)
 
 All four core crates in this Cargo workspace are implemented in **100% pure Rust using only the Rust Standard Library (`std`)** with **zero external crates.io dependencies**:
 
-- `crates/heyho-core` (`MIT OR Apache-2.0`) — 0 external crate dependencies
-- `crates/heyho-formats` (`MIT OR Apache-2.0`) — depends only on `heyho-core`
-- `crates/heyho-engines` (`MIT OR Apache-2.0`) — depends only on `heyho-core`
-- `crates/heyho-cli` (`MIT OR Apache-2.0`) — depends only on `heyho-core`, `heyho-formats`, `heyho-engines`
+- `crates/heyho-core` (`Proprietary — All Rights Reserved`) — 0 external crate dependencies
+- `crates/heyho-formats` (`Proprietary — All Rights Reserved`) — depends only on `heyho-core`
+- `crates/heyho-engines` (`Proprietary — All Rights Reserved`) — depends only on `heyho-core`
+- `crates/heyho-cli` (`Proprietary — All Rights Reserved`) — depends only on `heyho-core`, `heyho-formats`, `heyho-engines`
 
 The embedded Studio web interface (`crates/heyho-cli/assets/studio.html`) is self-contained vanilla HTML5, CSS3, and ECMAScript with zero third-party JavaScript bundles, zero external web fonts, and zero CDN requests.
 

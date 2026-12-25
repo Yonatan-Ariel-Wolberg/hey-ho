@@ -1,7 +1,7 @@
 //! **GridCalc** — Native OOXML `.xlsx` spreadsheet exporter and importer.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; CSV/spreadsheet formula-injection neutralization on text cells (`=`, `+`, `-`, `@`); DDE/network/execution formula blocklist; bounded cached-formula evaluation (`MAX_FORMULA_EVAL_CELLS = 250_000`); OOXML `A`..`XFD` / `1..=1_048_576` bounds and verify-before-overwrite archive writes
 //! - **Key Public APIs:** `spreadsheet_from_markdown_or_csv`, `parse_csv_records`, `neutralize_formula_text`, `parse_cell`, `parse_cell_with_policy`, `export_xlsx_bytes`, `write_xlsx_file`, `import_xlsx_bytes`, `import_xlsx_to_markdown`, `parse_a1`, `col_index_to_letters`

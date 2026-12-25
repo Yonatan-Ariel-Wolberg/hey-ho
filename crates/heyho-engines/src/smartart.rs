@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **FlowSketch** — 9-Layout Geometric SmartArt Visual Gallery & Bullet-Outline Compiler.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory SVG synthesis; strict `xml_escape` XSS protection on all text/metadata; UTF-8 char-safe `<tspan>` wrapping; LaTeX metacharacter escaping on generated figure snippets.
 //! - **Key Public APIs:** `SmartArtLayout`, `SmartArtPalette`, `SmartArtNode`, `SmartArtMetadata`, `SmartArtSpec`, `SmartArtOutput`, `parse_smartart_outline`, `wrap_text`, `render_smartart`

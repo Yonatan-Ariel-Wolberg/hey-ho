@@ -1,7 +1,7 @@
 //! **`heyho-core` RFC 8259 JSON Codec** — Strict Linear-Time Parser, AST & Deterministic Serializer.
 //!
 //! - **Crate / Layer:** `heyho-core` (Serialization Primitives)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Zero `unsafe` code; `MAX_DEPTH = 128` parser & writer recursion
 //!   caps against stack-exhaustion DoS, strict `O(N)` string scanning, UTF-8 BOM tolerance, and

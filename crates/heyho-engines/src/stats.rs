@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **StatLens** — Inferential Statistics, Special Functions, Regression, Survival & Calibration Suite.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory numerical computation with zero I/O or subprocesses; strictly rejects `NaN`/`Inf` and degenerate variance/denominator inputs rather than fabricating `p = 0.0`.
 //! - **Key Public APIs:** `ln_gamma`, `regularized_incomplete_beta`, `regularized_gamma_p`, `regularized_gamma_q`, `normal_cdf`, `normal_quantile`, `student_t_two_tailed_p`, `beta_quantile`, `descriptive_stats`, `welch_t_test`, `student_t_test`, `paired_t_test`, `mann_whitney_u`, `wilcoxon_signed_rank`, `kruskal_wallis`, `one_way_anova`, `chi_square_contingency`, `fisher_exact_2x2`, `pearson_correlation`, `spearman_correlation`, `ols_simple`, `ols_multiple`, `logistic_regression_irls`, `clopper_pearson_ci`, `wilson_score_ci`, `cluster_bootstrap_ci`, `benjamini_hochberg`, `holm_bonferroni`, `kaplan_meier`, `log_rank_test`, `roc_auc`, `pr_auc`, `brier_score`, `expected_calibration_error`

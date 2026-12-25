@@ -1,7 +1,7 @@
 //! **`SafeLedger` / `PolyMorph` XML Primitives** — Hardened Escaping, Validation & Attribute Parser.
 //!
 //! - **Crate / Layer:** `heyho-core` (Markup & Serialization Primitives)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Zero `unsafe` code; rejects `<!ENTITY` declarations (XXE
 //!   and billion-laughs defense), strips XML 1.0 illegal C0/C1 control characters and non-characters

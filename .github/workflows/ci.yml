@@ -28,14 +28,15 @@ jobs:
         with:
           components: clippy, rustfmt
 
-      - name: Permissive License & Zero-Copyleft Gate
+      - name: Proprietary Ownership & Zero-Copyleft Gate
         run: |
           set -euo pipefail
-          # Verify root and every crate manifest declares MIT OR Apache-2.0
-          grep -q 'license = "MIT OR Apache-2.0"' Cargo.toml
+          # Verify root and every crate manifest declares proprietary LICENSE and publish = false
+          grep -q 'license-file = "LICENSE"' Cargo.toml
+          grep -q 'publish = false' Cargo.toml
           for f in crates/*/Cargo.toml src-tauri/Cargo.toml; do
-            if ! grep -Eq 'license(\.workspace = true| = "MIT OR Apache-2\.0")' "$f"; then
-              echo "ERROR: Missing permissive license in $f"
+            if ! grep -Eq 'license-file(\.workspace = true| = "\.\./LICENSE")' "$f"; then
+              echo "ERROR: Missing proprietary license-file in $f"
               exit 1
             fi
           done
@@ -47,11 +48,12 @@ jobs:
             fi
           done
           # Verify required license and notice files exist
-          test -f LICENSE-MIT
-          test -f LICENSE-APACHE
+          test -f LICENSE
+          grep -q 'Copyright (c) 2026 Yonatan Ariel Wolberg' LICENSE
+          grep -qi 'All rights reserved' LICENSE
           test -f THIRD_PARTY_NOTICES.md
           test -f deny.toml
-          echo "Permissive license gate PASSED."
+          echo "Proprietary ownership & zero-copyleft gate PASSED."
 
       - name: Format check
         run: cargo fmt --all -- --check

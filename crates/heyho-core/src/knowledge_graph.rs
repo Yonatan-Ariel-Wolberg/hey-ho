@@ -1,7 +1,7 @@
 //! **`NexusGraph`** — Bidirectional Personal Knowledge Management (PKM) & SVG Knowledge Graph Engine.
 //!
 //! - **Crate / Layer:** `heyho-core` (Exclusive `hey-ho` Knowledge-Graph Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Module-level `#![forbid(unsafe_code)]`; recursive directory
 //!   scanning skips `.git`/`target`/`node_modules`/`.heyho` and jails paths via `safe_join`

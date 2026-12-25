@@ -1,7 +1,7 @@
 //! **`hey-ho` CLI & `RigCheck` Orchestrator** — Zero-Dependency Offline Publishing CLI Entry Point.
 //!
 //! - **Crate / Layer:** `heyho-cli` (CLI & Local Operations Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core`, `heyho-formats`, `heyho-engines`, and Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; calls
 //!   `enforce_rootless_unprivileged()` at startup (for all subcommands beyond `--help`/`--version`),
@@ -278,7 +278,7 @@ fn run(args: &[String]) -> Result<()> {
     }
     if matches!(args[0].as_str(), "-V" | "--version") {
         println!(
-            "hey-ho {} (MIT OR Apache-2.0, pure Rust std, zero external deps)",
+            "hey-ho {} (Proprietary — All Rights Reserved, Copyright (c) 2026 Yonatan Ariel Wolberg; pure Rust std, zero external deps)",
             env!("CARGO_PKG_VERSION")
         );
         return Ok(());
@@ -6639,7 +6639,7 @@ fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 
 fn format_usage_summary() -> String {
     format!(
-        "hey-ho {} — 100% Pure-Rust Offline Publishing Suite (MIT OR Apache-2.0)
+        "hey-ho {} — 100% Pure-Rust Offline Publishing Suite (Proprietary · All Rights Reserved)
 
 CORE DAILY COMMANDS (6 Essential Workflows):
   hey-ho thesis <input-dir|zip|tex|docx> --out-dir <dir> [--pdf] [--docx] [--split] [--figures-dir <d>] [--tables-dir <d>] [--texmf-dir <d>]
@@ -6675,7 +6675,7 @@ fn print_usage_summary() {
 
 fn format_usage_all() -> String {
     format!(
-        "hey-ho {} — 100% Pure-Rust Offline Publishing Suite (MIT OR Apache-2.0)
+        "hey-ho {} — 100% Pure-Rust Offline Publishing Suite (Proprietary · All Rights Reserved)
 Complete Reference — All 56 Subcommands Across 37 Unique Modules
 
 MODULES & USAGE:

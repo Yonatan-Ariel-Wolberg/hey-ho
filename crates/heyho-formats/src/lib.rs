@@ -1,7 +1,7 @@
 //! **`heyho-formats` Umbrella** (Folio Canvas, Typeset Studio, MarkWeave, QuillBinder, SlideCraft, PressForge, SceneScript, FormCast, GridCalc, PageLens, PolyMorph) — Pure-Rust document interchange, multi-format publishing, and structural parity auditing.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; verify-before-overwrite atomic archive writes; hardened ZIP/XML validation blocking Zip-Slip, Zip-Bomb, XXE, and malformed parts before any output is persisted
 //! - **Key Public APIs:** `audit`, `docx`, `epub`, `epub_audit`, `fountain_quarto`, `html`, `ir`, `latex`, `markdown`, `odt`, `ole2`, `omml`, `overleaf`, `pdf_native`, `pdf_toolkit`, `pptx`, `preflight`, `scrivener`, `templates`, `typst`, `universal_import`, `xlsx`, `validate_xml_archive_bytes`, `write_verified_archive_file`

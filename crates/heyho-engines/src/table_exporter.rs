@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **TabulaPress** — Publication LaTeX Booktabs, OOXML, Markdown, HTML5 & CSV Table Exporters.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strict TeX command allowlist neutralizing dangerous primitives (`\write18`, `\input`, `\catcode`, `\directlua`); validated `\label`/`col_spec` syntax; strict `xml_escape` XSS protection in OOXML and HTML5 outputs.
 //! - **Key Public APIs:** `TableEnv`, `TableSection`, `ColSpanSpec`, `RowSpanSpec`, `TableFormatSpec`, `PublicationTable`, `escape_latex_cell`, `parse_latex_table_source`, `to_latex_booktabs`, `to_ooxml_table_xml`, `to_markdown`, `to_html`, `to_csv`

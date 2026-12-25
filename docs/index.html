@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Hey-Ho — 100% pure Rust (MIT OR Apache-2.0), zero-dependency, offline-first academic, literary, data, and office publishing studio.">
+<meta name="description" content="Hey-Ho — 100% pure Rust (Proprietary — All Rights Reserved, Copyright © 2026 Yonatan Ariel Wolberg), zero-dependency, offline-first academic, literary, data, and office publishing studio.">
 <meta name="theme-color" content="#C2410C">
 <title>Hey-Ho — Pure Rust Offline Writing &amp; Publishing Studio</title>
 <link rel="manifest" href="./manifest.json">
@@ -1525,7 +1525,7 @@
       <p class="hero-desc" data-i18n="hero_desc">Write in Markdown, LaTeX, or Word (<code>.docx</code>), build publication tables and vector figures, and verify PDF↔Word parity — all inside a single zero-dependency native binary with zero cloud and zero telemetry.</p>
       <div class="hero-specs">
         <span class="pill-badge accent">Pure Rust · 0 External Deps</span>
-        <span class="pill-badge cobalt">MIT OR Apache-2.0</span>
+        <span class="pill-badge cobalt">All Rights Reserved</span>
         <span class="pill-badge ok">100% Offline &amp; Rootless</span>
       </div>
       <div class="hero-ctas">
@@ -1561,7 +1561,7 @@
           <button type="button" class="hh-dl-pill" data-dl-target="linux-x64">Linux x64</button>
         </div>
         <div class="hh-dl-sub">
-          <span id="hh-dl-target-meta">Native binary · 0 external deps · MIT OR Apache-2.0</span>
+          <span id="hh-dl-target-meta">Native binary · 0 external deps · Proprietary</span>
           <span>· <a id="hh-dl-sha-link" href="https://github.com/Yonatan-Ariel-Wolberg/hey-ho/releases/latest/download/hey-ho-x86_64-unknown-linux-gnu.tar.gz.sha256" target="_blank" rel="noopener">.sha256</a> · <a href="https://github.com/Yonatan-Ariel-Wolberg/hey-ho/releases/latest/download/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a> · <a href="https://github.com/Yonatan-Ariel-Wolberg/hey-ho/releases" target="_blank" rel="noopener">All Releases</a></span>
         </div>
       </div>
@@ -3256,7 +3256,7 @@ hey-ho doctor --guide &amp;&amp; hey-ho serve --port 8080                       
 </section>
 
 <div class="site-footer">
-  <strong>hey-ho</strong> · Dual-Licensed <code>MIT OR Apache-2.0</code> · 0 External Crates · 0 Telemetry · 0 CDN Fetches ·
+  <strong>hey-ho</strong> · Copyright © 2026 Yonatan Ariel Wolberg (<strong>All Rights Reserved</strong>) · 0 External Crates · 0 Telemetry · 0 CDN Fetches ·
   <a href="https://github.com/Yonatan-Ariel-Wolberg/hey-ho" target="_blank" rel="noopener noreferrer">Project Repository</a> ·
   <a href="https://yonatan-ariel-wolberg.github.io/Multi-Writer/" target="_blank" rel="noopener noreferrer">Multi-Writer (Python/Qt Suite)</a>
 </div>
@@ -3851,7 +3851,7 @@ hey-ho pdf scrub stamped.pdf -o anonymous.pdf                    # Strip /Info m
 /* ============================================================================
  * Hey-Ho Studio — Block 1: Catalogs (SIL OFL Fonts, 32 Languages, 400+ Symbols,
  * 6-Locale i18n/RTL, Focus Presets, and Starter Workspace Data)
- * License: MIT OR Apache-2.0 · Zero External Dependencies · Zero eval/Function
+ * License: Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg) · Zero External Dependencies · Zero eval/Function
  * ============================================================================ */
 'use strict';
 
@@ -3910,9 +3910,9 @@ window.HeyHoData = (function () {
     { id: 'markdown', name: 'Markdown', ext: '.md', sample: '<!-- section:page-number arabic start=1 -->\n# Chapter 1: Introduction\n\nOffline writing with **Hey-Ho**.' },
     { id: 'html', name: 'HTML5', ext: '.html', sample: '<article class="paper" data-theme="light">\n  <h1>Offline Publication</h1>\n</article>' },
     { id: 'css', name: 'CSS3', ext: '.css', sample: 'pre.code-10pt {\n  font-size: 10pt;\n  white-space: pre;\n  tab-size: 4;\n}' },
-    { id: 'json', name: 'JSON', ext: '.json', sample: '{\n  "tool": "hey-ho",\n  "license": "MIT OR Apache-2.0",\n  "offline": true\n}' },
+    { id: 'json', name: 'JSON', ext: '.json', sample: '{\n  "tool": "hey-ho",\n  "license": "Proprietary (All Rights Reserved)",\n  "offline": true\n}' },
     { id: 'yaml', name: 'YAML', ext: '.yml', sample: 'workflow:\n  name: cnv-consensus\n  offline: true\n  callers:\n    - CANOES\n    - ExomeDepth' },
-    { id: 'toml', name: 'TOML', ext: '.toml', sample: '[package]\nname = "hey-ho"\nversion = "0.1.0"\nlicense = "MIT OR Apache-2.0"' },
+    { id: 'toml', name: 'TOML', ext: '.toml', sample: '[package]\nname = "hey-ho"\nversion = "1.0.2"\nlicense-file = "LICENSE"' },
     { id: 'xml', name: 'XML / OOXML', ext: '.xml', sample: '<w:sectPr>\n  <w:pgSz w:w="11906" w:h="16838"/>\n  <w:pgNumType w:fmt="lowerRoman" w:start="1"/>\n</w:sectPr>' },
     { id: 'dockerfile', name: 'Dockerfile', ext: 'Dockerfile', sample: 'FROM rust:1.83-alpine AS builder\nWORKDIR /src\nCOPY . .\nRUN cargo build --release --bin hey-ho' },
     { id: 'makefile', name: 'Makefile', ext: 'Makefile', sample: 'release:\n\tcargo build --release --bin hey-ho\n\t./target/release/hey-ho --version' },
@@ -3956,7 +3956,7 @@ window.HeyHoData = (function () {
   function makeCommonwealthLocaleBundle(localeName) {
     return {
       dir: 'ltr', locale_name: localeName,
-      badge_license: 'MIT OR Apache-2.0', badge_offline: '100% Offline',
+      badge_license: 'All Rights Reserved', badge_offline: '100% Offline',
       cmd_palette: 'Command', theme_light: 'Light', theme_dark: 'Dark', theme_sepia: 'Sepia',
       btn_install_wizard: 'Install Wizard', btn_uninstall_wizard: 'Uninstall Wizard',
       btn_ciphergate: 'CipherGate', btn_shieldscan: 'ShieldScan', btn_doctor: 'RigCheck Doctor',
@@ -4057,7 +4057,7 @@ window.HeyHoData = (function () {
   const STARTER_MARKDOWN = `<!-- section:page-number roman start=1 -->
 # Abstract
 
-**Hey-Ho** is a 100% pure-Rust (\`MIT OR Apache-2.0\`, zero external crates.io dependencies) offline publishing suite. This live document demonstrates bidirectional **Markdown ↔ LaTeX** sync, {++dynamic Roman-to-Arabic section pagination++}{--manual page renumbering--}, {>>Verify Short Headings render cleanly in the dot-leader LOF/LOT index<<} and reproducible 10 pt code listings [@wolberg2026].
+**Hey-Ho** is a 100% pure-Rust (zero external crates.io dependencies, Copyright © 2026 Yonatan Ariel Wolberg) offline publishing suite. This live document demonstrates bidirectional **Markdown ↔ LaTeX** sync, {++dynamic Roman-to-Arabic section pagination++}{--manual page renumbering--}, {>>Verify Short Headings render cleanly in the dot-leader LOF/LOT index<<} and reproducible 10 pt code listings [@wolberg2026].
 
 <!-- section:page-number arabic start=1 -->
 # Chapter 1: Multi-Caller Exome CNV Architecture
@@ -4486,7 +4486,7 @@ FADE OUT.`;
 <script>
 /* ============================================================================
  * Hey-Ho Studio — Block 2: Pure-JS Offline Engines & Binary Exporters
- * License: MIT OR Apache-2.0 · Zero External Dependencies · Zero eval/Function
+ * License: Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg) · Zero External Dependencies · Zero eval/Function
  * ============================================================================ */
 'use strict';
 
@@ -5660,7 +5660,7 @@ window.HH_ENGINES = (function () {
     const safeFont = String(fontFamily || 'Carlito').replace(/[\r\n%\\{}[\]^]/g, ' ').replace(/\s+/g, ' ').trim() || 'Carlito';
     let out = [];
     out.push('\\documentclass[' + Math.round(sz) + 'pt,a4paper]{report}');
-    out.push('% Generated offline by Hey-Ho Pure-Rust Studio (MIT OR Apache-2.0)');
+    out.push('% Generated offline by Hey-Ho Pure-Rust Studio (Copyright © 2026 Yonatan Ariel Wolberg)');
     out.push('% Font: ' + safeFont + ' (' + sz + ' pt) | Code blocks: 10 pt monospace');
     if (safeFont === 'Noto Rashi Hebrew' || safeFont === 'Gveret Levin' || safeFont === 'Solitreo') {
       out.push('% XeLaTeX/LuaLaTeX Hebrew script font: ' + safeFont + ' (bundled SIL OFL 1.1)');
@@ -8511,7 +8511,7 @@ window.HH_ENGINES = (function () {
         ok: true,
         filename: built.filename,
         mime: 'text/plain;charset=utf-8',
-        content: '# Hey-Ho RigCheck Pre-Configured Wizard Launcher (MIT OR Apache-2.0)\r\n' +
+        content: '# Hey-Ho RigCheck Pre-Configured Wizard Launcher (All Rights Reserved)\r\n' +
           '# Zero UAC / Admin elevation required. User manuscripts are NEVER touched.\r\n' +
           '$ErrorActionPreference = "Stop"\r\n' +
           built.command + '\r\n'
@@ -8522,7 +8522,7 @@ window.HH_ENGINES = (function () {
       filename: built.filename,
       mime: 'text/x-shellscript;charset=utf-8',
       content: '#!/usr/bin/env bash\n' +
-        '# Hey-Ho RigCheck Pre-Configured Wizard Launcher (MIT OR Apache-2.0)\n' +
+        '# Hey-Ho RigCheck Pre-Configured Wizard Launcher (All Rights Reserved)\n' +
         '# Zero sudo required. User manuscripts are NEVER touched.\n' +
         'set -euo pipefail\n' +
         built.command + '\n'
@@ -12391,7 +12391,7 @@ window.HH_ENGINES = (function () {
 /* ============================================================================
  * Hey-Ho Studio — Block 3: Interactive Controller, Full Live 10-Locale i18n/RTL,
  * IndexedDB Persistence, Command Palette & Built-In Self-Diagnostics
- * License: MIT OR Apache-2.0 · Zero External Dependencies · Zero eval/Function
+ * License: Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg) · Zero External Dependencies · Zero eval/Function
  * ============================================================================ */
 'use strict';
 
@@ -16372,35 +16372,35 @@ window.HH_APP = (function () {
         label: 'Download for Windows x64 (.zip)',
         heroLabel: 'Download for Windows x64',
         file: 'hey-ho-x86_64-pc-windows-msvc.zip',
-        meta: 'Windows 10/11 64-bit (AMD & Intel) · Native x86_64 · Zero UAC · MIT OR Apache-2.0',
+        meta: 'Windows 10/11 64-bit (AMD & Intel) · Native x86_64 · Zero UAC · All Rights Reserved',
         qsKey: 'win'
       },
       'win-arm64': {
         label: 'Download for Windows ARM64 (.zip)',
         heroLabel: 'Download for Windows ARM64',
         file: 'hey-ho-aarch64-pc-windows-msvc.zip',
-        meta: 'Windows 11 ARM64 (Snapdragon / Surface) · Native ARM64 · Zero UAC · MIT OR Apache-2.0',
+        meta: 'Windows 11 ARM64 (Snapdragon / Surface) · Native ARM64 · Zero UAC · All Rights Reserved',
         qsKey: 'win'
       },
       'macos-arm64': {
         label: 'Download for macOS Apple Silicon (.tar.gz)',
         heroLabel: 'Download for macOS (Apple Silicon)',
         file: 'hey-ho-aarch64-apple-darwin.tar.gz',
-        meta: 'macOS 12+ Apple Silicon (M1–M5+) · Native arm64 · Zero sudo · MIT OR Apache-2.0',
+        meta: 'macOS 12+ Apple Silicon (M1–M5+) · Native arm64 · Zero sudo · All Rights Reserved',
         qsKey: 'unix'
       },
       'macos-x64': {
         label: 'Download for macOS Intel (.tar.gz)',
         heroLabel: 'Download for macOS (Intel)',
         file: 'hey-ho-x86_64-apple-darwin.tar.gz',
-        meta: 'macOS 12+ Intel Mac · Native x86_64 · Zero sudo · MIT OR Apache-2.0',
+        meta: 'macOS 12+ Intel Mac · Native x86_64 · Zero sudo · All Rights Reserved',
         qsKey: 'unix'
       },
       'linux-x64': {
         label: 'Download for Linux x64 (.tar.gz)',
         heroLabel: 'Download for Linux x64',
         file: 'hey-ho-x86_64-unknown-linux-gnu.tar.gz',
-        meta: 'Ubuntu, Fedora, Debian, Arch (64-bit) · Native x86_64 · Zero sudo · MIT OR Apache-2.0',
+        meta: 'Ubuntu, Fedora, Debian, Arch (64-bit) · Native x86_64 · Zero sudo · All Rights Reserved',
         qsKey: 'unix'
       }
     };

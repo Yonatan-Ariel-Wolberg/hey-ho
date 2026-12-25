@@ -1,7 +1,7 @@
 //! **`TrackBoard`** — Offline Kanban Board, WIP-Limit Monitor, Milestone Gantt SVG & Deadline Calculator.
 //!
 //! - **Crate / Layer:** `heyho-core` (Exclusive `hey-ho` Project & Milestone Tracking Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Module-level `#![forbid(unsafe_code)]`; persists Markdown
 //!   and JSON boards atomically via `atomic_write`, validates ISO `YYYY-MM-DD` dates with exact

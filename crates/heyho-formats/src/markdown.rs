@@ -1,7 +1,7 @@
 //! **MarkWeave** — Pure-Rust Markdown parser, canonical renderer, CriticMarkup resolver, and section directive handler.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; pure in-memory UTF-8 BOM-safe parsing with strict YAML frontmatter validation, CommonMark fence/escape guards, and balanced-parenthesis URL scanning
 //! - **Key Public APIs:** `parse_markdown`, `render_markdown`, `parse_inlines`, `render_inlines`, `parse_section_comment`, `format_section_comment`, `accept_critic_markup`, `reject_critic_markup`

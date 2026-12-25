@@ -1,7 +1,7 @@
 //! **`Hey-Ho Studio` Embedded Loopback Server** — Zero-Cloud `127.0.0.1` HTTP/1.1 API & UI Host.
 //!
 //! - **Crate / Layer:** `heyho-cli` (Embedded Local Studio HTTP/1.1 Server Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core`, `heyho-formats`, `heyho-engines`, and Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; calls
 //!   `enforce_rootless_unprivileged()` on startup, binds strictly to `127.0.0.1:<port>`, and enforces:
@@ -552,7 +552,10 @@ fn dispatch(
             m.insert("offline".into(), JsonValue::Bool(true));
             m.insert(
                 "license".into(),
-                JsonValue::String("MIT OR Apache-2.0".into()),
+                JsonValue::String(
+                    "Proprietary (All Rights Reserved — Copyright (c) 2026 Yonatan Ariel Wolberg)"
+                        .into(),
+                ),
             );
             m.insert("root_name".into(), JsonValue::String(root_name));
             m.insert("gate_enabled".into(), JsonValue::Bool(gate_enabled));

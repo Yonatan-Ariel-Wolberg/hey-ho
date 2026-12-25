@@ -1,7 +1,7 @@
 //! **`MemoDeck`** — Inline Flashcard Extractor, SM-2 Spaced-Repetition Scheduler & `.tsv`/`.apkg` Exporter.
 //!
 //! - **Crate / Layer:** `heyho-core` (Exclusive `hey-ho` Spaced-Repetition Learning Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Module-level `#![forbid(unsafe_code)]`; persists decks
 //!   atomically via `atomic_write`/`atomic_write_bytes`, clamps SM-2 ease factors (`>= 1.3`) and

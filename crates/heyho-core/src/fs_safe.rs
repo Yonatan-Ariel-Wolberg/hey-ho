@@ -1,7 +1,7 @@
 //! **`SafeLedger` / `Atlas Explorer` Safe Filesystem I/O** — Atomic Writes & Workspace Path Jail.
 //!
 //! - **Crate / Layer:** `heyho-core` (Crash-Safe Storage & Containment Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (pure Rust `std` only)
 //! - **Rootless & Safety Invariants:** Scoped `unsafe` restricted exclusively to Win32 `MoveFileExW`
 //!   on Windows targets (0 `unsafe` on Linux/macOS); blocks `..` traversal, NUL/backslash/drive

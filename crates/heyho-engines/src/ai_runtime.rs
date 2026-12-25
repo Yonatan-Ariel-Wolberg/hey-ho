@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **LocalMuse** & **LabBench** — Offline AI Runtime, 16 GB RAM Guard, Loopback Backends, Grounding Auditor & Notebook Copilot.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; strict loopback-only (`127.0.0.1` / `localhost` / `[::1]`) SSRF & redirect guard; 16 GB RAM budget guard; zero shell execution in **LocalMuse**; `safe_join` project-jailed reads/edits with mandatory pre-edit undo snapshots; policy-gated optional Python/R kernels in **LabBench**.
 //! - **Key Public APIs:** `DEFAULT_OFFLINE_MODEL`, `DEFAULT_MISTRALRS_ENDPOINT`, `DEFAULT_OLLAMA_ENDPOINT`, `DEFAULT_RAM_BUDGET_GB`, `LocalMuseSkill`, `LocalMuseCapabilities`, `all_builtin_skills`, `load_project_custom_skills`, `SkillRegistry`, `validate_localmuse_endpoint`, `estimate_model_ram_gb`, `enforce_ram_budget`, `FactLedger`, `audit_numeric_grounding`, `audit_citation_coverage`, `audit_manuscript_offline`, `OpenAiCompatLoopbackClient`, `detect_local_backend`, `LocalMuseRuntime`, `LabRuntime`, `LabBenchPolicy`, `LabBenchSession`, `build_full_project_context`, `ManuscriptInteraction`

@@ -1,7 +1,7 @@
 //! **PageLens** — Pure-Rust `%PDF-1.4` toolkit, page manipulator, annotator, stamper, and blind-review scrubber.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; fail-closed `SecurityViolation` on `/Encrypt` PDFs and inputs `> 100 MiB` (`MAX_PDF_INPUT_BYTES`); cycle- and depth-guarded (`MAX_PARSE_DEPTH = 64`) object/page-tree/xref traversal; raw-byte `/FlateDecode` pass-through; graphics-state-isolated stamp overlays
 //! - **Key Public APIs:** `MAX_PDF_INPUT_BYTES`, `PdfObject`, `PdfPageInfo`, `PageTransform`, `PdfAnnotationKind`, `PdfAnnotationSpec`, `PdfStampOptions`, `PdfMetadata`, `PdfDocument`, `pdf_page_count`, `inspect_pdf_pages`, `read_pdf_metadata`, `parse_page_spec`, `merge_pdfs`, `split_pdf`, `reorder_delete_rotate_pages`, `add_pdf_annotations`, `extract_pdf_annotations`, `stamp_pdf`, `edit_pdf_metadata`, `scrub_pdf_metadata`

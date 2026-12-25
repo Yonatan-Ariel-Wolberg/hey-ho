@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **GridCalc** & **TabulaPress** — Grant, Institutional TCO, Research Invoice & Sample-Cost Templates.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; zero live FX network lookups (deterministic user-supplied rates only); rejects `NaN`/`Inf` and negative costs; neutralizes spreadsheet formula injection in CSV exports via `neutralize_formula_cell`.
 //! - **Key Public APIs:** `Currency`, `ExchangeRates`, `BudgetExport`, `GrantBudgetLine`, `AcademicGrantBudget`, `InstitutionalTcoComparator`, `InvoiceStatus`, `ResearchInvoice`, `ResearchInvoiceTracker`, `SampleCostLedger`

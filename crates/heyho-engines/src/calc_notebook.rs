@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! **GridCalc** & **LabBench** — Sparse Formula Engine, Pivot Builder, `.ipynb` v4.5 Codec & Local Runtime Bridges.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; `MAX_RANGE_CELLS = 50_000` OOM guard and `MAX_EVAL_DEPTH = 64` + `#CIRC!` cycle detection; CSV formula-injection neutralization; zero shell interpolation, `--` barriers, hard timeouts, and 16 MiB output caps on optional local runtimes.
 //! - **Key Public APIs:** `MAX_RANGE_CELLS`, `MAX_EVAL_DEPTH`, `neutralize_formula_cell`, `CalcValue`, `CalcSheet`, `PivotAgg`, `build_pivot_table`, `NotebookOutput`, `NotebookCell`, `Notebook`, `SubprocessOutcome`, `detect_python`, `detect_rscript`, `run_python_plot`, `run_r_plot`, `execute_notebook_python`, `detect_whisper_cli`, `build_whisper_args`, `transcribe_audio_offline`, `detect_os_tts`, `build_tts_args`, `speak_text_offline`

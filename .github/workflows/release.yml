@@ -127,7 +127,7 @@ jobs:
             cp "${f}" "${STAGE}/${f}"
             chmod 0755 "${STAGE}/${f}"
           done
-          for f in LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md README.md SECURITY.md; do
+          for f in LICENSE THIRD_PARTY_NOTICES.md README.md SECURITY.md; do
             cp "${f}" "${STAGE}/${f}"
           done
 
@@ -159,7 +159,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "dist\out" | Out-Null
 
           Copy-Item "target\$Target\release\hey-ho.exe" "$Stage\hey-ho.exe"
-          foreach ($f in @("install.ps1", "install-wizard.ps1", "uninstall.ps1", "uninstall-wizard.ps1", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md", "README.md", "SECURITY.md")) {
+          foreach ($f in @("install.ps1", "install-wizard.ps1", "uninstall.ps1", "uninstall-wizard.ps1", "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "SECURITY.md")) {
             Copy-Item $f "$Stage\$f"
           }
 

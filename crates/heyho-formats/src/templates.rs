@@ -1,7 +1,7 @@
 //! **FormCast** — 50 built-in commercially-safe templates across 6 categories and context-aware batch Mail Merge engine.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; bounded `{{#if}}` recursion (`MAX_IF_NESTING = 32`); context-aware HTML/XML/LaTeX/Markdown substitution escaping; sanitized batch filename stems blocking path traversal; zero private cohort identifiers
 //! - **Key Public APIs:** `TemplateCategory`, `DocumentTemplate`, `list_templates`, `get_template`, `list_templates_by_category`, `templates_catalog_json`, `MailMergeFormat`, `MailMergeEscapeContext`, `MailMergeDataFormat`, `MailMergeOptions`, `MailMergeRecordOutput`, `MailMergeReport`, `escape_merge_value`, `parse_merge_records`, `render_merge_template`, `run_mail_merge`

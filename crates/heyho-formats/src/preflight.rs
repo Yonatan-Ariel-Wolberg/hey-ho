@@ -1,7 +1,7 @@
 //! **PressForge** — PDF/A-2b pre-flight, Type-3 bitmap font inspector, spine calculator, and local print bridges.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
-//! - **License:** `MIT OR Apache-2.0`
+//! - **License:** Proprietary — All Rights Reserved (Copyright (c) 2026 Yonatan Ariel Wolberg)
 //! - **Dependencies:** `0 external crates.io deps` (`heyho-core` + Rust `std` only)
 //! - **Rootless & Safety Invariants:** Crate-wide `#![forbid(unsafe_code)]`; bounded `/FlateDecode` decompression (256 streams / 8 MiB total / 1 MiB per stream) blocking Zip-Bomb DoS; Ghostscript `-dSAFER` + `--` argument isolation; per-invocation isolated `soffice` temp profile with RFC 8089 `file:///` URI encoding and strict wall-clock timeouts
 //! - **Key Public APIs:** `PaperStock`, `SpineCoverSpec`, `calculate_kdp_spine`, `PdfPreflightReport`, `inspect_pdf_bytes`, `find_ghostscript`, `convert_to_pdfa_2b`, `find_libreoffice`, `render_via_libreoffice_pdf`
