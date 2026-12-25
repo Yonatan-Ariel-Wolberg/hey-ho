@@ -136,14 +136,14 @@ pub const OFFLINE_AI_SKILLS: [AiSkillSpec; 68] = [
         name: "Workspace Onboarding & Studio Router",
         suite: "Suite A",
         category: "Onboarding",
-        system_prompt: "Guide the author through hey-ho studio modules (InkFlow, Folio Canvas, Typeset Studio, QuillBinder, SceneScript, GridCalc, LabBench, QueryForge, DataLoom, StatLens, VectorPlot, FlowSketch, TabulaPress, MetricBoard, CiteVault, PressForge, LocalMuse) matched to their draft.",
+        system_prompt: "Guide the author through hey-ho studio modules (MarkWeave, Folio Canvas, Typeset Studio, QuillBinder, SceneScript, GridCalc, LabBench, QueryForge, DataLoom, StatLens, VectorPlot, FlowSketch, TabulaPress, MetricBoard, CiteVault, PressForge, LocalMuse) matched to their draft.",
     },
     AiSkillSpec {
         id: "cross_editor_sync_troubleshooter",
-        name: "Cross-Editor Sync & OmniSync Troubleshooter",
+        name: "Cross-Editor Sync & RelaySync Troubleshooter",
         suite: "Suite A",
         category: "Troubleshooting",
-        system_prompt: "Diagnose round-trip sync conflicts across InkFlow, Folio Canvas, Typeset Studio, OmniSync, and ChronoDiff without losing citations, tables, or equations.",
+        system_prompt: "Diagnose round-trip sync conflicts across MarkWeave, Folio Canvas, Typeset Studio, RelaySync, and ChronoDiff without losing citations, tables, or equations.",
     },
     AiSkillSpec {
         id: "import_migration_repair_advisor",
@@ -164,7 +164,7 @@ pub const OFFLINE_AI_SKILLS: [AiSkillSpec; 68] = [
         name: "Template, FormCast & Style Selector",
         suite: "Suite A",
         category: "Onboarding",
-        system_prompt: "Recommend the optimal FormCast layout, PressForge publication preset, SlideCraft deck style, PageLens typography profile, and StyleGuard dialect rules for the manuscript.",
+        system_prompt: "Recommend the optimal FormCast layout, PressForge publication preset, SlideCraft deck style, PageLens typography profile, and LexiGuard dialect rules for the manuscript.",
     },
     AiSkillSpec {
         id: "offline_runtime_and_ram_tuner",
@@ -209,7 +209,7 @@ pub const OFFLINE_AI_SKILLS: [AiSkillSpec; 68] = [
         name: "Acronym & Nomenclature Lifecycle Auditor",
         suite: "Suite B",
         category: "Coherence",
-        system_prompt: "Verify first-use acronym expansion, zero undefined or re-expanded acronyms, and strict preferred-term consistency with StyleGuard.",
+        system_prompt: "Verify first-use acronym expansion, zero undefined or re-expanded acronyms, and strict preferred-term consistency with LexiGuard.",
     },
     AiSkillSpec {
         id: "executive_synthesis",
@@ -261,7 +261,7 @@ pub const OFFLINE_AI_SKILLS: [AiSkillSpec; 68] = [
         name: "British/SA vs US Grammar Audit",
         suite: "Suite C",
         category: "Style",
-        system_prompt: "Audit spelling consistency (en-GB/ZA vs en-US), subject-verb agreement, punctuation hygiene, and concise academic syntax with StyleGuard.",
+        system_prompt: "Audit spelling consistency (en-GB/ZA vs en-US), subject-verb agreement, punctuation hygiene, and concise academic syntax with LexiGuard.",
     },
     AiSkillSpec {
         id: "readability_and_cognitive_load_coach",
@@ -482,7 +482,7 @@ pub const OFFLINE_AI_SKILLS: [AiSkillSpec; 68] = [
         name: "POPIA / PHI De-Identification Review",
         suite: "Suite I",
         category: "Privacy",
-        system_prompt: "Flag direct and indirect patient re-identification cues, institutional filesystem paths, personal IDs, and secret tokens with CareKit and ShieldScan redaction.",
+        system_prompt: "Flag direct and indirect patient re-identification cues, institutional filesystem paths, personal IDs, and secret tokens with RigCheck and ShieldScan redaction.",
     },
     AiSkillSpec {
         id: "ethics_consent_and_ai_governance_auditor",
@@ -496,7 +496,7 @@ pub const OFFLINE_AI_SKILLS: [AiSkillSpec; 68] = [
         name: "Three-Way Merge & ChronoDiff Review Mediator",
         suite: "Suite I",
         category: "Collaboration",
-        system_prompt: "Analyze OmniSync and ChronoDiff 3-way merge conflict hunks and track-change review notes, highlighting numeric or citation divergences safely.",
+        system_prompt: "Analyze RelaySync and ChronoDiff 3-way merge conflict hunks and track-change review notes, highlighting numeric or citation divergences safely.",
     },
     // =========================================================================
     // Suite J — Fiction, Screenplay & Narrative Craft (14)
@@ -607,7 +607,7 @@ pub const OFFLINE_AI_SKILLS: [AiSkillSpec; 68] = [
         name: "Technical Docs, SOP & RFC Auditor",
         suite: "Suite K",
         category: "Technical",
-        system_prompt: "Audit engineering RFCs, ADRs, API specifications, and ISO-aligned Standard Operating Procedures (SOPs) in InkFlow and FormCast for RFC 2119 normative clarity (MUST/SHOULD/MAY), document-control metadata, rollback and deviation handling, security threat models, and verifiable acceptance criteria.",
+        system_prompt: "Audit engineering RFCs, ADRs, API specifications, and ISO-aligned Standard Operating Procedures (SOPs) in MarkWeave and FormCast for RFC 2119 normative clarity (MUST/SHOULD/MAY), document-control metadata, rollback and deviation handling, security threat models, and verifiable acceptance criteria.",
     },
     AiSkillSpec {
         id: "grant_proposal_and_specific_aims_coach",
@@ -621,7 +621,7 @@ pub const OFFLINE_AI_SKILLS: [AiSkillSpec; 68] = [
         name: "Non-Fiction Book, Memoir & Policy Brief Coach",
         suite: "Suite K",
         category: "Non-Fiction",
-        system_prompt: "Coach trade and academic non-fiction books, memoirs, biographies, empirical case studies, and evidence-based policy briefs in InkFlow, QuillBinder, and FormCast for inverted-pyramid takeaways, comparative options matrices, archival grounding, and accessible executive clarity.",
+        system_prompt: "Coach trade and academic non-fiction books, memoirs, biographies, empirical case studies, and evidence-based policy briefs in MarkWeave, QuillBinder, and FormCast for inverted-pyramid takeaways, comparative options matrices, archival grounding, and accessible executive clarity.",
     },
     AiSkillSpec {
         id: "career_cv_and_executive_comms_coach",
@@ -635,7 +635,7 @@ pub const OFFLINE_AI_SKILLS: [AiSkillSpec; 68] = [
         name: "Stageplay, Poetry & Prose Rhythm Coach",
         suite: "Suite K",
         category: "Creative",
-        system_prompt: "Coach theatrical stageplays, poetry anthologies, and lyrical prose rhythm in SceneScript, InkFlow, and ProsePulse by auditing act/scene architecture, stage directions, speakability, stanza and syllable-meter cadence, sonic devices, and sentence burstiness.",
+        system_prompt: "Coach theatrical stageplays, poetry anthologies, and lyrical prose rhythm in SceneScript, MarkWeave, and ProsePulse by auditing act/scene architecture, stage directions, speakability, stanza and syllable-meter cadence, sonic devices, and sentence burstiness.",
     },
 ];
 
@@ -3411,7 +3411,7 @@ fn analyze_onboarding(text: &str) -> Vec<String> {
         modules.push("TabulaPress & DataLoom");
     }
     if modules.is_empty() {
-        modules.push("InkFlow + QuillBinder + Folio Canvas");
+        modules.push("MarkWeave + QuillBinder + Folio Canvas");
     }
     out.push(format!(
         "- [onboarding] Recommended hey-ho studio chain: {} -> PressForge / PageLens.",
@@ -3430,7 +3430,7 @@ fn analyze_cross_editor_sync(text: &str) -> Vec<String> {
     let total_lf = text.matches('\n').count();
     if crlf > 0 && crlf < total_lf {
         out.push(format!(
-            "- [omnisync] Mixed line endings detected ({crlf} CRLF vs {} LF-only lines); normalize before OmniSync.",
+            "- [omnisync] Mixed line endings detected ({crlf} CRLF vs {} LF-only lines); normalize before RelaySync.",
             total_lf.saturating_sub(crlf)
         ));
     }
@@ -3460,7 +3460,7 @@ fn analyze_cross_editor_sync(text: &str) -> Vec<String> {
         out.push("- [omnisync] UTF-8 BOM detected; strip BOM to prevent LaTeX/Typeset Studio parser errors.".into());
     }
     if out.is_empty() {
-        out.push("- [omnisync] Clean line endings, balanced fences, and zero sync conflict markers across InkFlow/Folio Canvas/Typeset Studio.".into());
+        out.push("- [omnisync] Clean line endings, balanced fences, and zero sync conflict markers across MarkWeave/Folio Canvas/Typeset Studio.".into());
     }
     out
 }
@@ -3551,13 +3551,13 @@ fn analyze_template_selector(text: &str) -> Vec<String> {
     if has_slug {
         out.push("- [formcast] Detected screenplay format -> select SceneScript Fountain preset (Courier Prime 12pt, 1-page/min pagination).".into());
     } else if has_chapters && has_imrad >= 2 {
-        out.push("- [formcast] Detected doctoral/monograph thesis -> select Typeset Studio Divided-Block Thesis + Folio Canvas OOXML parity + StyleGuard en-GB.".into());
+        out.push("- [formcast] Detected doctoral/monograph thesis -> select Typeset Studio Divided-Block Thesis + Folio Canvas OOXML parity + LexiGuard en-GB.".into());
     } else if has_imrad >= 3 {
         out.push("- [formcast] Detected IMRaD research manuscript -> select PressForge Journal preset + TabulaPress booktabs + CiteVault CSL.".into());
     } else if quote_count >= 6 {
         out.push("- [formcast] Detected narrative fiction manuscript -> select QuillBinder Novel + ProsePulse + PressForge EPUB/Print 6x9 preset.".into());
     } else {
-        out.push("- [formcast] General technical/editorial document -> select InkFlow + FormCast Clean Report + PageLens preflight.".into());
+        out.push("- [formcast] General technical/editorial document -> select MarkWeave + FormCast Clean Report + PageLens preflight.".into());
     }
     out
 }
@@ -6780,7 +6780,7 @@ fn analyze_grammar_gb_us(text: &str) -> Vec<String> {
     )];
     if gb_rep.spelling_issue_count > 0 && us_rep.spelling_issue_count > 0 {
         out.push(
-            "- [locale] MIXED Commonwealth (en-GB/IN/AU/ZA) and en-US spellings detected in the same manuscript; lock one dialect in StyleGuard."
+            "- [locale] MIXED Commonwealth (en-GB/IN/AU/ZA) and en-US spellings detected in the same manuscript; lock one dialect in LexiGuard."
                 .into(),
         );
     }
@@ -11102,9 +11102,9 @@ mod tests {
         assert!(matches_c[0].score >= 20);
 
         // (d) App / security / sync help prompt
-        let app_doc = "<<<<<<< ours\nSafeLedger CipherGate sync check with CareKit\n=======\nOmniSync\n>>>>>>> theirs";
+        let app_doc = "<<<<<<< ours\nSafeLedger CipherGate sync check with RigCheck\n=======\nOmniSync\n>>>>>>> theirs";
         let r_d = run_auto_routed_skill(
-            "Help with CipherGate vault security, CareKit health, and OmniSync merge conflict",
+            "Help with CipherGate vault security, RigCheck health, and RelaySync merge conflict",
             app_doc,
             "smollm2:1.7b",
             None,

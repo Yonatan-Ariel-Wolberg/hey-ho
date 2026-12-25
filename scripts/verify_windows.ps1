@@ -6,7 +6,7 @@
       1. Static AST/syntax & safety verification of install/uninstall PowerShell scripts
          (balanced braces/quotes via PowerShell Parser + zero unquoted legacy cmd-shell invocations).
       2. `hey-ho.exe --version` output verification.
-      3. `CareKit` `hey-ho.exe doctor --root <tmp> --json` workspace health verification.
+      3. `RigCheck` `hey-ho.exe doctor --root <tmp> --json` workspace health verification.
       4. `CipherGate` encrypted `.hhvault` round-trip (`vault seal` -> `vault unseal` +
          byte-for-byte SHA-256 parity + wrong-passphrase rejection).
       5. Graceful per-user installer & uninstaller `-DryRun` verification (`install.ps1`,
@@ -123,7 +123,7 @@ $workDir = Join-Path $tempBase ("heyho-win-verify-" + [System.Guid]::NewGuid().T
 New-Item -ItemType Directory -Force -Path $workDir | Out-Null
 
 try {
-    # 2a. Binary checks (--version, CareKit doctor, CipherGate vault round-trip)
+    # 2a. Binary checks (--version, RigCheck doctor, CipherGate vault round-trip)
     if ([string]::IsNullOrWhiteSpace($BinaryPath) -or -not (Test-Path -LiteralPath $BinaryPath)) {
         if ($DryRun) {
             Write-Check "[dry-run] hey-ho.exe binary not yet built; skipping live binary execution checks."
@@ -144,7 +144,7 @@ try {
         }
         Write-Pass "hey-ho.exe --version -> $verText"
 
-        # Initialize isolated workspace and run CareKit doctor
+        # Initialize isolated workspace and run RigCheck doctor
         $projDir = Join-Path $workDir "workspace"
         & $BinaryPath init $projDir --title "Windows Verify Project" | Out-Null
         if ($LASTEXITCODE -ne 0) {
@@ -157,9 +157,9 @@ try {
         }
         $docObj = $docJsonRaw | ConvertFrom-Json
         if (-not $docObj.healthy) {
-            Fail-Check "CareKit doctor reported unhealthy workspace: $docJsonRaw"
+            Fail-Check "RigCheck doctor reported unhealthy workspace: $docJsonRaw"
         }
-        Write-Pass "CareKit doctor --json healthy ($(@($docObj.checks).Count) checks)"
+        Write-Pass "RigCheck doctor --json healthy ($(@($docObj.checks).Count) checks)"
 
         # CipherGate vault round-trip + wrong-passphrase rejection
         $secretSrc = Join-Path $workDir "ciphergate_input.md"

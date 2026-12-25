@@ -1,4 +1,4 @@
-//! **Core Document IR** (shared across InkFlow, Folio Canvas, Typeset Studio, SlideCraft, GridCalc, PressForge) — Format-independent AST for documents, sections, slides, and spreadsheets.
+//! **Core Document IR** (shared across MarkWeave, Folio Canvas, Typeset Studio, SlideCraft, GridCalc, PressForge) — Format-independent AST for documents, sections, slides, and spreadsheets.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
 //! - **License:** `MIT OR Apache-2.0`

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **StyleGuard** — Lightweight Offline Readability, Passive-Voice, Locale & Terminology Linter.
+//! **LexiGuard** — Lightweight Offline Readability, Passive-Voice, Locale & Terminology Linter.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
 //! - **License:** `MIT OR Apache-2.0`

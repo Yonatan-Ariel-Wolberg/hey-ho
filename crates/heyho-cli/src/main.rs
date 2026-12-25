@@ -1,4 +1,4 @@
-//! **`hey-ho` CLI & `CareKit` Orchestrator** — Zero-Dependency Offline Publishing CLI Entry Point.
+//! **`hey-ho` CLI & `RigCheck` Orchestrator** — Zero-Dependency Offline Publishing CLI Entry Point.
 //!
 //! - **Crate / Layer:** `heyho-cli` (CLI & Local Operations Layer)
 //! - **License:** `MIT OR Apache-2.0`
@@ -11,11 +11,11 @@
 //!   `collect_doctor_install_guide`, `parse_physical_medium`.
 //!
 //! Dispatches 56 offline subcommands covering all 37 locked proprietary modules: `QuillBinder`,
-//! `InkFlow`, `Folio Canvas`, `Typeset Studio`, `SlideCraft`, `PressForge`, `SceneScript`,
+//! `MarkWeave`, `Folio Canvas`, `Typeset Studio`, `SlideCraft`, `PressForge`, `SceneScript`,
 //! `FormCast`, `ArcBoard`, `FractalPlan`, `CastBook`, `ProsePulse`, `GridCalc`, `LabBench`,
 //! `QueryForge`, `DataLoom`, `StatLens`, `VectorPlot`, `FlowSketch`, `TabulaPress`,
-//! `MetricBoard`, `CiteVault`, `PageLens`, `StyleGuard`, `LocalMuse`, `Atlas Explorer`,
-//! `OmniSync`, `ChronoDiff`, `CipherGate`, `SafeLedger`, `ShieldScan`, `CareKit`, `NexusGraph`,
+//! `MetricBoard`, `CiteVault`, `PageLens`, `LexiGuard`, `LocalMuse`, `Atlas Explorer`,
+//! `RelaySync`, `ChronoDiff`, `CipherGate`, `SafeLedger`, `ShieldScan`, `RigCheck`, `NexusGraph`,
 //! `MemoDeck`, `PolyMorph`, `ProofSeal`, `TrackBoard`, and the embedded loopback Studio server.
 
 #![forbid(unsafe_code)]
@@ -261,7 +261,19 @@ pub const CLI_SUBCOMMANDS: [&str; 56] = [
 
 fn run(args: &[String]) -> Result<()> {
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
-        print_usage();
+        let show_all = args
+            .get(1)
+            .map(|a| matches!(a.as_str(), "--all" | "all"))
+            .unwrap_or(false);
+        if show_all {
+            print_usage_all();
+        } else {
+            print_usage_summary();
+        }
+        return Ok(());
+    }
+    if matches!(args[0].as_str(), "--help-all" | "help-all") {
+        print_usage_all();
         return Ok(());
     }
     if matches!(args[0].as_str(), "-V" | "--version") {
@@ -946,7 +958,7 @@ fn run_thesis_build(
 }
 
 // ---------------------------------------------------------------------------
-// CareKit Offline Doctor (`hey-ho doctor`)
+// RigCheck Offline Doctor (`hey-ho doctor`)
 // ---------------------------------------------------------------------------
 
 fn optional_flag_value<'a>(args: &'a [String], flag: &str) -> Option<Option<&'a str>> {
@@ -981,7 +993,7 @@ fn cmd_doctor(args: &[String]) -> Result<()> {
             println!("{}", res.to_json().to_pretty_string());
         } else {
             println!(
-                "[CareKit Rootless TeX Bootstrap] target={} | executed={} | rootless={}",
+                "[RigCheck Rootless TeX Bootstrap] target={} | executed={} | rootless={}",
                 res.plan.target_name, res.executed, res.plan.rootless
             );
             println!("  Target dir: {}", res.plan.target_dir.display());
@@ -1010,7 +1022,7 @@ fn cmd_doctor(args: &[String]) -> Result<()> {
             println!("{}", res.to_json().to_pretty_string());
         } else {
             println!(
-                "[CareKit Rootless Local AI Bootstrap] backend={} | executed={} | rootless={}",
+                "[RigCheck Rootless Local AI Bootstrap] backend={} | executed={} | rootless={}",
                 res.plan.target_name, res.executed, res.plan.rootless
             );
             if let Some(te) = &res.plan.turbo_eco {
@@ -1042,7 +1054,7 @@ fn cmd_doctor(args: &[String]) -> Result<()> {
             println!("{}", guide.to_pretty_string());
         } else {
             println!(
-                "[CareKit Zero-Sudo User-Space Install Guide] hey-ho {} (ZERO root/sudo/Admin required)",
+                "[RigCheck Zero-Sudo User-Space Install Guide] hey-ho {} (ZERO root/sudo/Admin required)",
                 env!("CARGO_PKG_VERSION")
             );
             println!("  Note: Every core hey-ho capability runs 100% pure Rust without these optional tools.");
@@ -1092,7 +1104,7 @@ fn cmd_doctor(args: &[String]) -> Result<()> {
             .and_then(JsonValue::as_bool)
             .unwrap_or(false);
         println!(
-            "[CareKit Doctor] hey-ho {} — Status: {}",
+            "[RigCheck Doctor] hey-ho {} — Status: {}",
             env!("CARGO_PKG_VERSION"),
             if healthy {
                 "HEALTHY"
@@ -1128,7 +1140,7 @@ fn cmd_doctor(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Runs CareKit offline diagnostics on `root`. When `apply_fix` is `true`, safely recovers
+/// Runs RigCheck offline diagnostics on `root`. When `apply_fix` is `true`, safely recovers
 /// any incomplete SafeLedger WAL transaction and cleans stale `.heyho.lock` files.
 pub fn collect_doctor_report(root: &Path, apply_fix: bool) -> JsonValue {
     let mut checks: Vec<JsonValue> = Vec::new();
@@ -1416,7 +1428,7 @@ pub fn collect_doctor_report(root: &Path, apply_fix: bool) -> JsonValue {
     JsonValue::Object(out)
 }
 
-/// Builds the **CareKit** zero-sudo user-space installation guide for optional external tools
+/// Builds the **RigCheck** zero-sudo user-space installation guide for optional external tools
 /// (`pdflatex`, `biber`, `python3`, `Rscript`, `mistral.rs`, `ollama`).
 pub fn collect_doctor_install_guide() -> JsonValue {
     let mistral_bin = find_on_path("mistralrs-server").or_else(|| find_on_path("mistralrs-cli"));
@@ -1514,7 +1526,7 @@ pub fn collect_doctor_install_guide() -> JsonValue {
         .collect();
 
     let mut root = BTreeMap::new();
-    root.insert("module".into(), JsonValue::String("CareKit".into()));
+    root.insert("module".into(), JsonValue::String("RigCheck".into()));
     root.insert(
         "version".into(),
         JsonValue::String(env!("CARGO_PKG_VERSION").into()),
@@ -2004,7 +2016,7 @@ fn cmd_gate(args: &[String]) -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------
-// CareKit Guided Setup / Uninstall Wizard (`hey-ho wizard`)
+// RigCheck Guided Setup / Uninstall Wizard (`hey-ho wizard`)
 // ---------------------------------------------------------------------------
 
 fn cmd_wizard(args: &[String]) -> Result<()> {
@@ -2016,7 +2028,7 @@ fn cmd_wizard(args: &[String]) -> Result<()> {
         .unwrap_or_else(default_install_prefix);
 
     if is_uninstall {
-        println!("[CareKit Wizard] Guided User-Space Uninstall");
+        println!("[RigCheck Wizard] Guided User-Space Uninstall");
         println!("  Target prefix: {}", prefix.display());
         println!("  User documents & manuscripts: NEVER touched.");
         let mut forward = vec!["--prefix".to_string(), prefix.display().to_string()];
@@ -2056,7 +2068,7 @@ fn cmd_wizard(args: &[String]) -> Result<()> {
     let current_exe = env::current_exe().ok();
 
     println!(
-        "[CareKit Wizard] Guided User-Space Setup — hey-ho {}",
+        "[RigCheck Wizard] Guided User-Space Setup — hey-ho {}",
         env!("CARGO_PKG_VERSION")
     );
     println!("  1. Install prefix: {}", prefix.display());
@@ -2072,7 +2084,7 @@ fn cmd_wizard(args: &[String]) -> Result<()> {
 
     if dry_run || !assume_yes {
         println!(
-            "[CareKit Wizard] {} — zero files modified. Pass `--yes` to install into {}.",
+            "[RigCheck Wizard] {} — zero files modified. Pass `--yes` to install into {}.",
             if dry_run {
                 "Dry-run complete"
             } else {
@@ -2115,7 +2127,7 @@ fn cmd_wizard(args: &[String]) -> Result<()> {
         &JsonValue::Object(manifest).to_pretty_string(),
     )?;
     println!(
-        "[CareKit Wizard] Installed hey-ho to {}. Add {} to PATH if needed.",
+        "[RigCheck Wizard] Installed hey-ho to {}. Add {} to PATH if needed.",
         target_bin.display(),
         prefix.join("bin").display()
     );
@@ -2334,7 +2346,7 @@ fn cmd_lint(args: &[String]) -> Result<()> {
         println!("{}", report.to_json().to_pretty_string());
     } else {
         println!(
-            "[StyleGuard] words={}, sentences={}, Flesch={:.1}, FK-Grade={:.1}, passive={}, walls={}, spelling={}, terminology={}",
+            "[LexiGuard] words={}, sentences={}, Flesch={:.1}, FK-Grade={:.1}, passive={}, walls={}, spelling={}, terminology={}",
             report.word_count,
             report.sentence_count,
             report.flesch_reading_ease,
@@ -2825,7 +2837,7 @@ fn cmd_ai_skills(args: &[String]) -> Result<()> {
 
 // ---------------------------------------------------------------------------
 // Wave Q Subcommands: FlowSketch SmartArt, Multi-Scale Vector, PageLens PDF,
-// FormCast Templates, OmniSync Collab, SlideCraft, SceneScript, PressForge,
+// FormCast Templates, RelaySync Collab, SlideCraft, SceneScript, PressForge,
 // StatLens, DataLoom, GridCalc Budgets, NexusGraph, MemoDeck, TrackBoard, ProofSeal
 // ---------------------------------------------------------------------------
 
@@ -3584,7 +3596,7 @@ fn cmd_collab(args: &[String]) -> Result<()> {
                 println!("{}", bundle.to_json().to_pretty_string());
             } else {
                 println!(
-                    "[OmniSync] Wrote .hhreview bundle -> {out} (encrypted={})",
+                    "[RelaySync] Wrote .hhreview bundle -> {out} (encrypted={})",
                     pass.is_some()
                 );
             }
@@ -3607,7 +3619,7 @@ fn cmd_collab(args: &[String]) -> Result<()> {
                 println!("{}", bundle.to_json().to_pretty_string());
             } else {
                 println!(
-                    "[OmniSync] VERIFIED .hhreview '{}' by '{}' ({} comment(s))",
+                    "[RelaySync] VERIFIED .hhreview '{}' by '{}' ({} comment(s))",
                     bundle.bundle_id,
                     bundle.reviewer,
                     bundle.comments.len()
@@ -3623,7 +3635,7 @@ fn cmd_collab(args: &[String]) -> Result<()> {
                 .unwrap_or(DEFAULT_PAIRING_TTL_SECS);
             let sess = LanPairingSession::initiate(peer, ip, ttl)?;
             let mut m = BTreeMap::new();
-            m.insert("module".into(), JsonValue::String("OmniSync".into()));
+            m.insert("module".into(), JsonValue::String("RelaySync".into()));
             m.insert(
                 "session_id".into(),
                 JsonValue::String(sess.session_id().into()),
@@ -3649,7 +3661,7 @@ fn cmd_collab(args: &[String]) -> Result<()> {
                 println!("{}", JsonValue::Object(m).to_pretty_string());
             } else {
                 println!(
-                    "[OmniSync LAN Pairing] Session {} on {} — 6-digit PIN: {} (TTL {}s)",
+                    "[RelaySync LAN Pairing] Session {} on {} — 6-digit PIN: {} (TTL {}s)",
                     sess.session_id(),
                     sess.host_ip(),
                     sess.pin(),
@@ -4262,7 +4274,7 @@ fn cmd_i18n(args: &[String]) -> Result<()> {
     let cat = I18nCatalog::builtin();
     if args.iter().any(|a| a == "--list" || a == "list") {
         let mut m = BTreeMap::new();
-        m.insert("module".into(), JsonValue::String("OmniSync".into()));
+        m.insert("module".into(), JsonValue::String("RelaySync".into()));
         m.insert(
             "default_locale".into(),
             JsonValue::String(DEFAULT_LOCALE.into()),
@@ -4289,7 +4301,7 @@ fn cmd_i18n(args: &[String]) -> Result<()> {
             println!("{}", JsonValue::Object(m).to_pretty_string());
         } else {
             println!(
-                "[OmniSync i18n] Default: {} | 5 English variants: {} | All {}: {}",
+                "[RelaySync i18n] Default: {} | 5 English variants: {} | All {}: {}",
                 DEFAULT_LOCALE,
                 SUPPORTED_ENGLISH_LOCALES.join(", "),
                 SUPPORTED_LOCALES.len(),
@@ -5526,7 +5538,7 @@ fn cmd_c2pa_probe(args: &[String]) -> Result<()> {
         };
         root.insert(
             "module".into(),
-            JsonValue::String("StyleGuard · C2PA v2.5 Provenance Probe".into()),
+            JsonValue::String("LexiGuard · C2PA v2.5 Provenance Probe".into()),
         );
         println!("{}", JsonValue::Object(root).to_pretty_string());
     } else {
@@ -5625,9 +5637,9 @@ fn cmd_watermark(args: &[String], humanise_mode: bool) -> Result<()> {
         root.insert(
             "module".into(),
             JsonValue::String(if humanise_mode {
-                "LocalMuse · StyleGuard Humaniser".into()
+                "LocalMuse · LexiGuard Humaniser".into()
             } else {
-                "StyleGuard · 4-Layer AI Forensics & Watermark Auditor".into()
+                "LexiGuard · 4-Layer AI Forensics & Watermark Auditor".into()
             }),
         );
         root.insert(
@@ -5882,7 +5894,7 @@ pub struct ParityModuleEntry {
 pub const PARITY_MODULES_37: [ParityModuleEntry; 37] = [
     ParityModuleEntry {
         index: 1,
-        module: "InkFlow",
+        module: "MarkWeave",
         category: "Core Writing & Publishing",
         app_routes: &["/", "/api/file", "/api/save", "/api/export"],
         cli_commands: &["build", "convert", "serve"],
@@ -6071,7 +6083,7 @@ pub const PARITY_MODULES_37: [ParityModuleEntry; 37] = [
     },
     ParityModuleEntry {
         index: 24,
-        module: "StyleGuard",
+        module: "LexiGuard",
         category: "Research, Language & AI",
         app_routes: &[
             "/api/lint",
@@ -6114,7 +6126,7 @@ pub const PARITY_MODULES_37: [ParityModuleEntry; 37] = [
     },
     ParityModuleEntry {
         index: 27,
-        module: "OmniSync",
+        module: "RelaySync",
         category: "Ops, Sync & Security",
         app_routes: &["/api/collab/merge", "/api/i18n"],
         cli_commands: &["collab", "i18n"],
@@ -6154,7 +6166,7 @@ pub const PARITY_MODULES_37: [ParityModuleEntry; 37] = [
     },
     ParityModuleEntry {
         index: 32,
-        module: "CareKit",
+        module: "RigCheck",
         category: "Ops, Sync & Security",
         app_routes: &["/api/doctor", "/api/doctor/guide"],
         cli_commands: &[
@@ -6295,7 +6307,7 @@ fn cmd_parity(args: &[String]) -> Result<()> {
         println!("{}", matrix.to_pretty_string());
     } else {
         println!(
-            "[CareKit App <-> CLI Parity Matrix] {}/{} Modules (100% Parity) | {} CLI Subcommands | {} AI Skills | Default Locale: {}",
+            "[RigCheck App <-> CLI Parity Matrix] {}/{} Modules (100% Parity) | {} CLI Subcommands | {} AI Skills | Default Locale: {}",
             PARITY_MODULES_37.len(),
             PARITY_MODULES_37.len(),
             CLI_SUBCOMMANDS.len(),
@@ -6319,7 +6331,7 @@ fn cmd_file_assoc(args: &[String]) -> Result<()> {
     let bin = flag_value(args, "--bin").unwrap_or("/usr/local/bin/hey-ho");
     let bundle = generate_file_associations(bin);
     println!(
-        "[CareKit] Generated 3-OS file associations: linux_desktop={} B, linux_mime={} B, macos_plist={} B, windows_reg={} B",
+        "[RigCheck] Generated 3-OS file associations: linux_desktop={} B, linux_mime={} B, macos_plist={} B, windows_reg={} B",
         bundle.linux_desktop.len(),
         bundle.linux_mime_xml.len(),
         bundle.macos_info_plist.len(),
@@ -6459,7 +6471,7 @@ fn cmd_install_status(args: &[String]) -> Result<()> {
         println!("{}", JsonValue::Object(m).to_pretty_string());
     } else {
         println!(
-            "[CareKit] hey-ho {} — User-Space Install Status",
+            "[RigCheck] hey-ho {} — User-Space Install Status",
             env!("CARGO_PKG_VERSION")
         );
         println!("  Prefix:      {}", prefix.display());
@@ -6603,18 +6615,18 @@ fn cmd_uninstall(args: &[String]) -> Result<()> {
     let actions = uninstall_prefix(&prefix, dry_run, purge_config, &rc_files)?;
     if actions.is_empty() {
         println!(
-            "[CareKit] Nothing to remove under {} (already clean).",
+            "[RigCheck] Nothing to remove under {} (already clean).",
             prefix.display()
         );
     } else {
         for act in &actions {
-            println!("[CareKit] {act}");
+            println!("[RigCheck] {act}");
         }
     }
     if dry_run {
-        println!("[CareKit] Dry-run complete: zero files were removed.");
+        println!("[RigCheck] Dry-run complete: zero files were removed.");
     } else {
-        println!("[CareKit] Graceful uninstall complete. Your user documents were untouched.");
+        println!("[RigCheck] Graceful uninstall complete. Your user documents were untouched.");
     }
     Ok(())
 }
@@ -6625,12 +6637,49 @@ fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
         .map(|w| w[1].as_str())
 }
 
-fn print_usage() {
-    println!(
+fn format_usage_summary() -> String {
+    format!(
         "hey-ho {} — 100% Pure-Rust Offline Publishing Suite (MIT OR Apache-2.0)
 
+CORE DAILY COMMANDS (6 Essential Workflows):
+  hey-ho thesis <input-dir|zip|tex|docx> --out-dir <dir> [--pdf] [--docx] [--split] [--figures-dir <d>] [--tables-dir <d>] [--texmf-dir <d>]
+      Compile LaTeX, Overleaf .zip, or .docx into PDF + Word DOCX + split chapters (Typeset Studio)
+
+  hey-ho build <input> --fmt <docx|odt|pptx|xlsx|tex|typst|epub|scriv|html|md> -o <out>
+      Convert any manuscript or data file across 19 input and 10 output formats (PolyMorph)
+
+  hey-ho table (--input <csv|tsv|json> | --db <sqlite> --query \"<SQL>\" | --from-tex <file.tex>) --out-stem <dir/stem>
+      Export publication Booktabs .tex, .csv, .md, .html, and OOXML tables (TabulaPress)
+
+  hey-ho chart (--spec <json> | --csv <path> --kind <kind> | --db <sqlite> --query \"<SQL>\") --out <out.svg> [--pdf <out.pdf>] [--png <out.png>]
+      Render publication Okabe-Ito SVG, 0-Type-3 PDF, and 600-DPI PNG figures (VectorPlot)
+
+  hey-ho audit <file.docx> [--ref <source.md>] [--json]
+      Verify OpenXML layout, heading hierarchy, tables, equations, and parity (Folio Canvas)
+
+  hey-ho serve [--port 0] [--root <dir>]
+      Launch the calm 4-tab Academic Focus Studio locally on 127.0.0.1 (MarkWeave · CipherGate)
+
+  hey-ho doctor [--root <dir>] [--fix] [--guide]
+      Inspect environment, repair WAL journals, and bootstrap optional TeX/AI runtimes (RigCheck)
+
+Tip: Run `hey-ho --help-all` to list all 56 subcommands across all 37 unique modules.
+     Run `hey-ho --version` for version and licence information.",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+fn print_usage_summary() {
+    println!("{}", format_usage_summary());
+}
+
+fn format_usage_all() -> String {
+    format!(
+        "hey-ho {} — 100% Pure-Rust Offline Publishing Suite (MIT OR Apache-2.0)
+Complete Reference — All 56 Subcommands Across 37 Unique Modules
+
 MODULES & USAGE:
-  [Studio Server — InkFlow · Folio Canvas · Atlas Explorer · CipherGate]
+  [Studio Server — MarkWeave · Folio Canvas · Atlas Explorer · CipherGate]
     hey-ho serve [--port 0] [--root <dir>]
 
   [PolyMorph — Universal Multi-Format Build & Convert (.md/.docx/.odt/.tex/.typ/.zip/.pptx/.xlsx/.epub/.scriv/.rtf/.ipynb)]
@@ -6638,10 +6687,10 @@ MODULES & USAGE:
     hey-ho convert <input> -o <output> [--to|--fmt <fmt>] [--critic accept|reject|track]
 
   [Typeset Studio — Strictly Read-Only 3-Source Thesis Compiler & Pure-Rust Typst Emitter]
-    hey-ho thesis <input-dir-or-zip-or-tex-or-docx> --out-dir <dir> [--pdf] [--native-pdf] [--docx] [--split|--split-docx] [--figures-dir <dir>] [--tables-dir <dir>] [--json]
+    hey-ho thesis <input-dir-or-zip-or-tex-or-docx> --out-dir <dir> [--pdf] [--native-pdf] [--docx] [--split|--split-docx] [--figures-dir <dir>] [--tables-dir <dir>] [--texmf-dir <dir>] [--json]
     hey-ho typst <input.md> --out <out.typ> [--bib <refs.bib>] [--style <csl>] [--paper <a4|us-letter>] [--no-standalone] [--json]
 
-  [Wave O / 100% Headless CLI Parity — QueryForge · VectorPlot · TabulaPress · ChronoDiff · Narrative · Watermark/Humanise · GridCalc · MetricBoard]
+  [Headless Data, Charts, Tables & Forensics — QueryForge · VectorPlot · TabulaPress · ChronoDiff · ProsePulse · LexiGuard · GridCalc · MetricBoard]
     hey-ho sql --db <path.sqlite> (--query \"<SQL>\" | --schema) [--format csv|tsv|md|json|tex] [--out <file>] [--json]
     hey-ho chart (--spec <json> | --csv <path> --kind <kind> | --db <sqlite> --query \"<SQL>\" --kind <kind> | --copy-verified <src>) [--title ...] [--medium journal_double|thesis_full|a0_poster|...] --out <out.svg> [--pdf <out.pdf>] [--png <out.png> --dpi 600] [--json]
     hey-ho table (--input <csv|tsv|json> | --db <sqlite> --query \"<SQL>\" | --from-tex <path.tex>) [--caption \"...\"] [--label \"...\"] [--formats tex,csv,md,html,all] [--out-stem <dir/stem>] [--json]
@@ -6662,14 +6711,14 @@ MODULES & USAGE:
     hey-ho phishing-scan <path> [--json]
     hey-ho privacy <file_or_dir> [--json]
 
-  [CareKit & SafeLedger — Offline Diagnostics, Rootless TeX/AI Bootstrapper, WAL Recovery & Guided Wizards]
+  [RigCheck & SafeLedger — Offline Diagnostics, Rootless TeX/AI Bootstrapper, WAL Recovery & Guided Wizards]
     hey-ho doctor [--root <dir>] [--json] [--fix] [--guide] [--install-tex [tectonic|tinytex|typst]] [--setup-ai [mistralrs|ollama]] [--model <name>] [--confirm-download] [--sha256 <64-hex>]
     hey-ho wizard [--uninstall] [--dry-run] [--prefix <dir>] [--yes]
     hey-ho install-status [--prefix <dir>] [--json]
     hey-ho uninstall [--prefix <dir>] [--dry-run] [--purge-config] [--yes]
     hey-ho file-assoc [--bin /usr/local/bin/hey-ho]
 
-  [Wave Q — FlowSketch SmartArt · PageLens PDF · Multi-Scale Vector · FormCast · LocalMuse 68 · OmniSync]
+  [Specialist Modules — FlowSketch · PageLens · VectorPlot · FormCast · LocalMuse · RelaySync · SlideCraft · SceneScript · PressForge · StatLens · DataLoom · NexusGraph · MemoDeck · TrackBoard · ProofSeal]
     hey-ho smartart <layout|list> <outline.md> -o <out.svg> [--palette okabe_ito] [--medium a4_thesis] [--bleed]
     hey-ho vector-scale <in.svg> -o <out.svg> --medium <business_card|journal_single|journal_double|a4_thesis|slide_16x9|a1_poster|a0_poster> [--bleed]
     hey-ho dpi-check <img_file> <w_mm> <h_mm> <medium> [--json]
@@ -6689,7 +6738,7 @@ MODULES & USAGE:
     hey-ho kanban <inspect|gantt> <board.md|json> [-o <out.svg>]
     hey-ho provenance <seal|verify> <ledger.json> ...
 
-  [QuillBinder · FlowSketch · Folio Canvas · StyleGuard · CiteVault · PressForge · LocalMuse]
+  [QuillBinder · FlowSketch · Folio Canvas · LexiGuard · CiteVault · PressForge · LocalMuse]
     hey-ho init <dir> [--title TITLE]
     hey-ho search <project_dir> <query> [--limit N]
     hey-ho mermaid <in.mmd> -o <out.svg> [--theme light|dark|sepia]
@@ -6704,7 +6753,11 @@ MODULES & USAGE:
     hey-ho typography
     hey-ho i18n [en-GB|en-US|en-IN|en-AU|en-ZA|es|fr|de|ar|he|list] [--json]",
         env!("CARGO_PKG_VERSION")
-    );
+    )
+}
+
+fn print_usage_all() {
+    println!("{}", format_usage_all());
 }
 
 #[cfg(test)]
@@ -7046,7 +7099,7 @@ mod tests {
         .is_ok());
         assert!(out_docx.is_file());
 
-        // CareKit `hey-ho wizard --dry-run` and `--uninstall --dry-run`
+        // RigCheck `hey-ho wizard --dry-run` and `--uninstall --dry-run`
         let fake_prefix = dir.join("wiz_prefix");
         assert!(run(&[
             "wizard".into(),
@@ -7072,7 +7125,7 @@ mod tests {
         let dir = temp_dir("wave_q_cli");
         assert_eq!(input_format_name(InputFormat::Pdf), "pdf");
 
-        // 1. CareKit --guide
+        // 1. RigCheck --guide
         assert!(run(&["doctor".into(), "--guide".into(), "--json".into()]).is_ok());
 
         // 2. FlowSketch SmartArt + Multi-Scale Vector + DPI Check
@@ -7281,7 +7334,7 @@ mod tests {
         ])
         .is_ok());
 
-        // 6. OmniSync / ChronoDiff Collab
+        // 6. RelaySync / ChronoDiff Collab
         let f_base = dir.join("base.txt");
         let f_ours = dir.join("ours.txt");
         let f_theirs = dir.join("theirs.txt");
@@ -8131,5 +8184,47 @@ mod tests {
         assert!(!idx1_tex.contains(r"\label{tab:one}"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn calm_cli_help_summary_and_full_help_all_plus_academic_focus_studio() {
+        let summary = format_usage_summary();
+        assert!(summary.contains("CORE DAILY COMMANDS"));
+        assert!(summary.contains("hey-ho thesis"));
+        assert!(summary.contains("hey-ho build"));
+        assert!(summary.contains("hey-ho table"));
+        assert!(summary.contains("hey-ho chart"));
+        assert!(summary.contains("hey-ho audit"));
+        assert!(summary.contains("hey-ho serve"));
+        assert!(summary.contains("--help-all"));
+        assert!(
+            summary.lines().count() <= 36,
+            "default --help should stay concise and calm (got {} lines)",
+            summary.lines().count()
+        );
+
+        let full = format_usage_all();
+        assert!(full.contains("All 56 Subcommands Across 37 Unique Modules"));
+        for brand in ["MarkWeave", "LexiGuard", "RelaySync", "RigCheck"] {
+            assert!(full.contains(brand), "missing unique brand {brand}");
+        }
+        for legacy in ["InkFlow", "StyleGuard", "OmniSync", "CareKit"] {
+            assert!(!full.contains(legacy), "unexpected legacy brand {legacy}");
+        }
+        assert!(run(&["--help".into()]).is_ok());
+        assert!(run(&["--help-all".into()]).is_ok());
+        assert!(run(&["help".into(), "--all".into()]).is_ok());
+
+        let studio = include_str!("../assets/studio.html");
+        assert!(studio.contains(r#"id="btnToolsDrawer""#));
+        assert!(studio.contains(r#"id="toolsDrawerPopover""#));
+        assert!(studio.contains(r#"data-preset="academic""#));
+        assert!(studio.contains(r#"data-preset="zen""#));
+        // Exactly 4 visible default tabs (7 specialist tabs start with hidden-tab)
+        let hidden_tabs = studio.matches(r#"class="tab hidden-tab""#).count();
+        assert_eq!(
+            hidden_tabs, 7,
+            "Academic Focus default must hide 7 specialist tabs leaving 4 calm core tabs"
+        );
     }
 }

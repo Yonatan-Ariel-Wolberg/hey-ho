@@ -24,7 +24,7 @@ For formal cryptographic proofs, envelope layouts, and NIST/RFC test vectors, se
                 │  PageLens · PressForge   │     │  DataLoom · GridCalc     │
                 │  SlideCraft · SceneScript│     │  LabBench · QueryForge   │
                 │  FormCast (50 templates) │     │  TabulaPress · MetricBoard│
-                │  #![forbid(unsafe_code)] │     │  CiteVault · StyleGuard  │
+                │  #![forbid(unsafe_code)] │     │  CiteVault · LexiGuard  │
                 └──────────────┬───────────┘     │  ChronoDiff · Typography │
                                │                 │  #![forbid(unsafe_code)] │
                                │                 └─────────┬────────────────┘
@@ -34,7 +34,7 @@ For formal cryptographic proofs, envelope layouts, and NIST/RFC test vectors, se
                        │                  heyho-core                   │
                        │  SafeLedger (fs_safe, lock, versioning/WAL)   │
                        │  CipherGate (vault, sha256) · ProofSeal       │
-                       │  ShieldScan · OmniSync (collab, lan_i18n)     │
+                       │  ShieldScan · RelaySync (collab, lan_i18n)     │
                        │  QuillBinder · BM25 · ZIP/DEFLATE/CRC32/JSON  │
                        │  CastBook · FractalPlan · ArcBoard · ProsePulse│
                        │  NexusGraph · MemoDeck · TrackBoard           │
@@ -76,7 +76,7 @@ Root `[profile.release]` compiles with `opt-level = 3`, `lto = "thin"`, `codegen
   - `enforce_rootless_unprivileged()`: runtime refusal of UID 0, `SUDO_*`/`DOAS_*`/`PKEXEC_*`, and Windows Administrator/SYSTEM contexts.
   - `ShieldScan`: `scan_phishing_and_scam_links` + `PrivacyPreflightScanner` (100% redaction of matched tokens).
   - `ProofSeal`: length-prefixed canonical SHA-256 hash-chained build receipts starting from the 64-zero genesis digest.
-  - `OmniSync`: 3-way labeled merge, signed/encrypted `.hhreview` bundles, and 6-digit unbiased CSPRNG LAN pairing strictly limited to loopback / RFC 1918 / IPv6 ULA (`169.254.0.0/16` metadata SSRF blocked).
+  - `RelaySync`: 3-way labeled merge, signed/encrypted `.hhreview` bundles, and 6-digit unbiased CSPRNG LAN pairing strictly limited to loopback / RFC 1918 / IPv6 ULA (`169.254.0.0/16` metadata SSRF blocked).
 - **Project, Narrative & PKM Models (`binder.rs`, `search.rs`, `ywriter.rs`, `snowflake.rs`, `planning.rs`, `knowledge_graph.rs`, `flashcards.rs`, `kanban.rs`):**
   - `QuillBinder` (`.heyho` multi-file Draft/Research/Trash tree + Scrivenings composite + Okapi BM25 search), `CastBook` (`.yw7` XML), `FractalPlan` (10-step snowflake), `ArcBoard` (multi-track timeline + paradox detector + SVG), `ProsePulse` (readability/pacing/streaks), `NexusGraph` (`[[wikilinks]]`, Zettelkasten UIDs, backlinks, SVG graph), `MemoDeck` (SM-2 flashcards + `.tsv`/`.apkg`), and `TrackBoard` (Kanban + WIP + Gantt SVG).
 
@@ -153,7 +153,7 @@ Every format flows through the canonical AST in `crates/heyho-formats/src/ir.rs`
         ▼                     ▼                     ▼
   1. mistral.rs         2. Ollama Loopback    3. Deterministic Zero-LLM
   http://127.0.0.1:1234 http://127.0.0.1:11434 100% pure-Rust analyzers
-  (--isq q8_0)          (q8_0, keep_alive=3m) (StyleGuard/ShieldScan/etc.)
+  (--isq q8_0)          (q8_0, keep_alive=3m) (LexiGuard/ShieldScan/etc.)
 ```
 
 - **Turbo-Eco 16 GB RAM Runtime (`TurboEcoProfile`):**

@@ -1,4 +1,4 @@
-//! **InkFlow** — Pure-Rust Markdown parser, canonical renderer, CriticMarkup resolver, and section directive handler.
+//! **MarkWeave** — Pure-Rust Markdown parser, canonical renderer, CriticMarkup resolver, and section directive handler.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
 //! - **License:** `MIT OR Apache-2.0`

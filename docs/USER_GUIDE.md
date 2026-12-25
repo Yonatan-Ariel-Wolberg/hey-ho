@@ -12,7 +12,7 @@ Hey-Ho installs strictly in **user-space** and **never requests `sudo` or Window
 
 ### 1.1 Linux & macOS
 
-#### Interactive Guided Wizard (`CareKit` — Recommended)
+#### Interactive Guided Wizard (`RigCheck` — Recommended)
 ```bash
 # Preview every pre-flight check, install path, and marked PATH block (writes zero files)
 ./install-wizard.sh --local . --dry-run
@@ -40,7 +40,7 @@ cargo build --release --offline --bin hey-ho
 ### 1.2 Windows 10 / 11 (PowerShell — Per-User `HKCU`, Zero UAC)
 
 ```powershell
-# Interactive guided CareKit Setup Wizard (zero UAC elevation)
+# Interactive guided RigCheck Setup Wizard (zero UAC elevation)
 .\install-wizard.ps1 -LocalRepo . -DryRun
 .\install-wizard.ps1 -LocalRepo .
 
@@ -49,7 +49,7 @@ cargo build --release --offline --bin hey-ho
 .\install.ps1 -LocalRepo . -StartMenuShortcut
 ```
 
-### 1.3 Post-Install Health Check & Optional Companion Tools (`CareKit`)
+### 1.3 Post-Install Health Check & Optional Companion Tools (`RigCheck`)
 
 ```bash
 # Verify install prefix, manifest, and offline uninstaller path
@@ -79,6 +79,12 @@ hey-ho serve --port 8765 --root ./my-project
 
 Open the printed `http://127.0.0.1:<port>/` URL in any browser. The interface (`studio.html`) is 100% embedded inside the binary with **zero external CDN links**, **zero remote fonts**, and an automatic per-session CSPRNG CSRF token (`X-HeyHo-Token`). All file operations via **Atlas Explorer** are jailed strictly inside `--root`.
 
+### 2.1 Calm Academic Focus Mode, `+ Tools` Drawer & Grouped CLI Help
+- **4-Tab Academic Focus Default:** Both `hey-ho serve` and the offline Web Studio PWA open cleanly to just **4 core workspaces** (*Write · MarkWeave*, *Compile & Parity · Typeset Studio*, *Data & Figures · GridCalc & VectorPlot*, *References · CiteVault*) so the workspace never feels overwhelming.
+- **Opt-In `+ Tools ▾` Modules Drawer & `Ctrl+K` Command Palette:** Click **`+ Tools ▾`** beside the tabs (or press `Ctrl+K`) to open any specialist module (*TabulaPress*, *FlowSketch*, *SlideCraft*, *QuillBinder*, *ArcBoard*, *LocalMuse*, *LexiGuard*, *ShieldScan*, *NexusGraph*, *MemoDeck*, *ProofSeal*, *RelaySync*) on demand without switching to Full Suite.
+- **4 Workspace Presets:** Switch in one click between **Academic Focus** *(Default · 4 tabs)*, **Zen Writer** *(1 distraction-free tab)*, **Fiction & Script**, and **Full Suite** *(all 37 unique modules)*.
+- **Uncluttered CLI Help:** `hey-ho --help` lists the **6 core daily commands** (`thesis`, `build`, `table`, `chart`, `audit`, `serve`) plus `doctor`. Run `hey-ho --help-all` whenever you want the complete catalog of all 56 subcommands across all 37 unique modules.
+
 ---
 
 ## 3. Core Writing, Multi-Format Publishing & Multi-File LaTeX
@@ -96,7 +102,7 @@ hey-ho backup ./thesis-project -o thesis_2026.hhbackup.zip
 hey-ho verify-backup thesis_2026.hhbackup.zip
 ```
 
-### 3.2 `PolyMorph`, `InkFlow` & `Folio Canvas` Universal Conversion
+### 3.2 `PolyMorph`, `MarkWeave` & `Folio Canvas` Universal Conversion
 `PolyMorph` auto-detects **19 input formats** (`.md`, `.txt`, `.tex`, `.zip`, `.docx`, legacy binary `.doc`/`.dot`, `.odt`, `.scriv`, `.pptx`, `.xlsx`, `.csv`, `.tsv`, `.epub`, `.html`, `.rtf`, `.ipynb`, `.bib`, `.ris`, `.pdf`) and exports to **10 output targets** (`docx`, `odt`, `pptx`, `xlsx`, `tex`, `epub`, `scriv`, `html`, `pdf`, `md`):
 
 ```bash
@@ -243,7 +249,7 @@ hey-ho typography
 hey-ho i18n he
 ```
 
-In the Studio UI (**InkFlow**, **Folio Canvas**, **Typeset Studio**), open the Typography & Symbol Picker to insert any of the 535 Unicode/LaTeX symbols, select `Noto Rashi Hebrew` / `Noto Serif Hebrew` / `Frank Ruhl Libre` for RTL Hebrew & Rashi script typesetting, or pick any of the 40 code-block languages (standardized at `10.0 pt` monospace, `1.15` line height).
+In the Studio UI (**MarkWeave**, **Folio Canvas**, **Typeset Studio**), open the Typography & Symbol Picker to insert any of the 535 Unicode/LaTeX symbols, select `Noto Rashi Hebrew` / `Noto Serif Hebrew` / `Frank Ruhl Libre` for RTL Hebrew & Rashi script typesetting, or pick any of the 40 code-block languages (standardized at `10.0 pt` monospace, `1.15` line height).
 
 ---
 
@@ -279,7 +285,7 @@ Even when granted `project_jailed_interactive()` access inside the Studio UI, `L
 ## 9. Research Data, Statistics, Citations, Narrative & PKM Workflows
 
 ```bash
-# StyleGuard: readability, passive voice, sentence walls, UK/US spelling lock
+# LexiGuard: readability, passive voice, sentence walls, UK/US spelling lock
 hey-ho lint manuscript.md --locale gb --max-words 40 --json
 
 # CiteVault: clean BibTeX/RIS exports, find duplicates, format in 7 CSL styles
@@ -319,7 +325,7 @@ hey-ho provenance verify proofseal.json
 
 ---
 
-## 10. Zero-Cloud Collaboration (`OmniSync` / `ChronoDiff`) & Security (`CipherGate` / `ShieldScan`)
+## 10. Zero-Cloud Collaboration (`RelaySync` / `ChronoDiff`) & Security (`CipherGate` / `ShieldScan`)
 
 ```bash
 # Three-way labeled merge

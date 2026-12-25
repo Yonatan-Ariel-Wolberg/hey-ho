@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Hey-Ho CareKit — Guided Graceful Uninstall Wizard for Windows 10/11 (MIT OR Apache-2.0)
+    Hey-Ho RigCheck — Guided Graceful Uninstall Wizard for Windows 10/11 (MIT OR Apache-2.0)
 .DESCRIPTION
     Previews every Hey-Ho binary, Start Menu shortcut, HKCU registry entry, and HKCU User
     PATH entry before removal; asks whether to keep or purge user config while NEVER
@@ -70,7 +70,7 @@ $uninstallReg = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\HeyHo
 
 Write-Host ""
 Write-Host "==================================================================" -ForegroundColor DarkYellow
-Write-Host "  Hey-Ho CareKit — Guided Graceful Uninstall Wizard" -ForegroundColor White
+Write-Host "  Hey-Ho RigCheck — Guided Graceful Uninstall Wizard" -ForegroundColor White
 Write-Host "  Guarantee: Your manuscripts, theses & projects are NEVER touched" -ForegroundColor Green
 Write-Host "==================================================================" -ForegroundColor DarkYellow
 Write-Host ""

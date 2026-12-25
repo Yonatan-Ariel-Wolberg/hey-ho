@@ -9,8 +9,8 @@
 //!
 //! Re-exports all 23 pure-Rust offline engines powering **LocalMuse**, **LabBench**, **StatLens**,
 //! **DataLoom**, **GridCalc**, **QueryForge**, **VectorPlot**, **FlowSketch**, **TabulaPress**,
-//! **MetricBoard**, **CiteVault**, **PageLens**, **StyleGuard**, **ChronoDiff**, **PressForge**,
-//! and **Folio Canvas** / **Typeset Studio** / **InkFlow**.
+//! **MetricBoard**, **CiteVault**, **PageLens**, **LexiGuard**, **ChronoDiff**, **PressForge**,
+//! and **Folio Canvas** / **Typeset Studio** / **MarkWeave**.
 
 #![forbid(unsafe_code)]
 

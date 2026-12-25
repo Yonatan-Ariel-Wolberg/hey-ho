@@ -32,7 +32,7 @@ hey-ho/
 ├── crates/
 │   ├── heyho-core/     (23 files · 80 tests)  # SafeLedger atomic I/O & WAL, .heyho.lock, CipherGate
 │   │                                          # (600k PBKDF2 + RFC 5869 HKDF-SHA256 v2), ProofSeal,
-│   │                                          # ShieldScan, OmniSync, QuillBinder, BM25, CastBook,
+│   │                                          # ShieldScan, RelaySync, QuillBinder, BM25, CastBook,
 │   │                                          # FractalPlan, ArcBoard, ProsePulse, NexusGraph, MemoDeck, TrackBoard
 │   ├── heyho-formats/  (22 files · 67 tests)  # PolyMorph 19-in/10-out interchange, Folio Canvas (.docx/.odt/.rtf/.doc),
 │   │                                          # Typeset Studio (read-only multi-file .tex/.zip), bidirectional
@@ -41,10 +41,10 @@ hey-ho/
 │   ├── heyho-engines/  (24 files · 86 tests)  # LocalMuse (66 skills / 11 suites / 16 GB Turbo-Eco q8_0),
 │   │                                          # VectorPlot (Business Card -> ISO A0), FlowSketch (9 SmartArt + Mermaid),
 │   │                                          # StatLens, DataLoom, GridCalc, LabBench, QueryForge, TabulaPress,
-│   │                                          # MetricBoard, CiteVault, StyleGuard, ChronoDiff, 535-symbol Typography
+│   │                                          # MetricBoard, CiteVault, LexiGuard, ChronoDiff, 535-symbol Typography
 │   └── heyho-cli/      ( 2 files · 13 tests)  # `hey-ho` binary (44 subcommands) + hardened 127.0.0.1 Studio server
 ├── src-tauri/          (optional desktop)     # Optional MIT/Apache-2.0 Tauri v2 shell (excluded from offline workspace)
-├── install*.sh / .ps1 & uninstall*.sh / .ps1  # 8 strictly rootless user-space installers, uninstallers & CareKit wizards
+├── install*.sh / .ps1 & uninstall*.sh / .ps1  # 8 strictly rootless user-space installers, uninstallers & RigCheck wizards
 └── docs/                                      # Exhaustive documentation suite + Cryptographic Security Spec
 ```
 
@@ -57,7 +57,7 @@ Hey-Ho installs **100% in user-space**. It **never requests root privileges or W
 ### Linux & macOS (User-Space `~/.local`)
 
 ```bash
-# Option A — Guided interactive CareKit Setup Wizard (checks disk/arch/toolchain, previews every step)
+# Option A — Guided interactive RigCheck Setup Wizard (checks disk/arch/toolchain, previews every step)
 ./install-wizard.sh --local . --dry-run    # preview first without writing
 ./install-wizard.sh --local .              # air-gapped offline wizard install
 
@@ -70,7 +70,7 @@ hey-ho install-status
 hey-ho doctor --guide
 
 # Clean, graceful uninstall (strips ONLY Hey-Ho's marked PATH block & binary; preserves all documents)
-./uninstall-wizard.sh --dry-run            # interactive CareKit uninstall preview
+./uninstall-wizard.sh --dry-run            # interactive RigCheck uninstall preview
 ./uninstall-wizard.sh                      # guided removal (optional --purge-config)
 # Or non-interactively via bundled offline uninstaller / binary:
 hey-ho-uninstall --dry-run
@@ -80,7 +80,7 @@ hey-ho uninstall --yes
 ### Windows 10 / 11 (Per-User `%LOCALAPPDATA%\Programs\hey-ho`, Zero UAC)
 
 ```powershell
-# Option A — Guided interactive CareKit Setup Wizard (per-user HKCU only)
+# Option A — Guided interactive RigCheck Setup Wizard (per-user HKCU only)
 .\install-wizard.ps1 -LocalRepo . -DryRun
 .\install-wizard.ps1 -LocalRepo .
 
@@ -89,7 +89,7 @@ hey-ho uninstall --yes
 .\install.ps1 -LocalRepo . -StartMenuShortcut
 
 # Clean, graceful uninstall (Option A: Windows Settings -> Installed Apps -> Hey-Ho -> Uninstall)
-# Clean, graceful uninstall (Option B: CareKit Uninstall Wizard or bundled script)
+# Clean, graceful uninstall (Option B: RigCheck Uninstall Wizard or bundled script)
 .\uninstall-wizard.ps1 -DryRun
 .\uninstall-wizard.ps1 -Yes
 & "$env:LOCALAPPDATA\Programs\hey-ho\uninstall.ps1" -Yes -PurgeConfig
@@ -132,7 +132,7 @@ hey-ho templates mail-merge letter.md --data recipients.csv --out-dir ./letters 
 hey-ho ai-skills list
 hey-ho ai-skills auto "audit readability and citations" --file manuscript.md --backend auto
 
-# 8. CipherGate, ProofSeal, ShieldScan & CareKit
+# 8. CipherGate, ProofSeal, ShieldScan & RigCheck
 hey-ho gate enable --root ./my-book --password-stdin --hint "passphrase hint"
 hey-ho provenance seal proofseal.json --input manuscript.md --output manuscript.docx
 hey-ho privacy ./my-book --json
@@ -148,11 +148,11 @@ hey-ho serve --port 0 --root ./my-book
 
 | Category | Locked Proprietary Modules |
 | --- | --- |
-| **Core Writing & Publishing (8)** | **InkFlow** (`.md`/`.txt`/CriticMarkup) · **Folio Canvas** (`.docx`/`.odt`/`.rtf`/`.doc` + `<m:eqArr>` OMML) · **Typeset Studio** (multi-file `.tex`/`.zip`) · **QuillBinder** (`.heyho`/`.scriv` binder & BM25) · **SlideCraft** (`.pptx`/Beamer/HTML/pacing) · **PressForge** (EPUB 3 audit, Zero-TeX PDF, print cover SVG) · **SceneScript** (`.fountain` screenplays) · **FormCast** (50 templates + Mail Merge) |
+| **Core Writing & Publishing (8)** | **MarkWeave** (`.md`/`.txt`/CriticMarkup) · **Folio Canvas** (`.docx`/`.odt`/`.rtf`/`.doc` + `<m:eqArr>` OMML) · **Typeset Studio** (multi-file `.tex`/`.zip`) · **QuillBinder** (`.heyho`/`.scriv` binder & BM25) · **SlideCraft** (`.pptx`/Beamer/HTML/pacing) · **PressForge** (EPUB 3 audit, Zero-TeX PDF, print cover SVG) · **SceneScript** (`.fountain` screenplays) · **FormCast** (50 templates + Mail Merge) |
 | **Long-Form Narrative & Fiction (4)** | **ArcBoard** (multi-track timeline & continuity) · **FractalPlan** (10-step iterative narrative design) · **CastBook** (`.yw7` story bible & scenes) · **ProsePulse** (readability, pacing & streaks) |
 | **Data, Computation & Visuals (9)** | **GridCalc** (`.xlsx`/`.csv` formulas, pivots & budgets) · **LabBench** (NativeRust + gated Python/R `.ipynb`) · **QueryForge** (read-only `.sqlite`) · **DataLoom** (12-step SHA-256 ETL) · **StatLens** (statistics + Simplex/ODE/LA math) · **VectorPlot** (multi-panel SVG + 7 physical media) · **FlowSketch** (7 diagrams + Mermaid + 9 SmartArt) · **TabulaPress** (Booktabs/OOXML tables) · **MetricBoard** (offline KPI dashboards) |
-| **Research, Language & AI (4)** | **CiteVault** (`.bib`/`.ris`/CSL-JSON/SQLite + 7 styles) · **PageLens** (`%PDF-1.4` toolkit, annotations & native PDF) · **StyleGuard** (UK/US spell/grammar/readability) · **LocalMuse** (66 skills / 11 suites / 16 GB Turbo-Eco `q8_0` / Zero-LLM) |
-| **Ops, Sync & Security (7)** | **Atlas Explorer** (jailed workspace tree) · **OmniSync** (3-way merge, `.hhreview`, LAN PIN pairing) · **ChronoDiff** (Myers diff, snapshots & local Git) · **CipherGate** (600k PBKDF2 + HKDF-SHA256 v2 vault & lock) · **SafeLedger** (WAL crash recovery & atomic writes) · **ShieldScan** (phishing & redacted privacy scan) · **CareKit** (`doctor`, `--guide` & setup/uninstall wizards) |
+| **Research, Language & AI (4)** | **CiteVault** (`.bib`/`.ris`/CSL-JSON/SQLite + 7 styles) · **PageLens** (`%PDF-1.4` toolkit, annotations & native PDF) · **LexiGuard** (UK/US spell/grammar/readability) · **LocalMuse** (66 skills / 11 suites / 16 GB Turbo-Eco `q8_0` / Zero-LLM) |
+| **Ops, Sync & Security (7)** | **Atlas Explorer** (jailed workspace tree) · **RelaySync** (3-way merge, `.hhreview`, LAN PIN pairing) · **ChronoDiff** (Myers diff, snapshots & local Git) · **CipherGate** (600k PBKDF2 + HKDF-SHA256 v2 vault & lock) · **SafeLedger** (WAL crash recovery & atomic writes) · **ShieldScan** (phishing & redacted privacy scan) · **RigCheck** (`doctor`, `--guide` & setup/uninstall wizards) |
 | **`hey-ho` Exclusives (5)** | **NexusGraph** (`[[wikilinks]]` & SVG graph) · **MemoDeck** (SM-2 flashcards `.tsv`/`.apkg`) · **PolyMorph** (19-in → 10-out universal converter) · **ProofSeal** (hash-chained SHA-256 build receipts) · **TrackBoard** (Kanban, WIP & Gantt SVG) |
 
 ---
@@ -166,7 +166,7 @@ hey-ho serve --port 0 --root ./my-book
 | [**`docs/MODULES_REFERENCE.md`**](docs/MODULES_REFERENCE.md) | Complete encyclopedia of all **37 locked proprietary modules** plus verbatim reference catalogs: all 11 `LocalMuse` suites (66 skills), all 50 `FormCast` templates, all 15 symbol categories (535 symbols) & 26 fonts, all 9 `FlowSketch` SmartArt layouts, and all 7 `VectorPlot` physical media. |
 | [**`docs/CLI_AND_API_REFERENCE.md`**](docs/CLI_AND_API_REFERENCE.md) | Exact syntax, flags, and examples for all **44 CLI subcommands**, all **53 HTTP `/api/*` route groups** (with security headers, status codes & JSON schemas), and all **20 optional Tauri v2 IPC commands**. |
 | [**`docs/SECURITY_ROOTLESS_AND_TROUBLESHOOTING.md`**](docs/SECURITY_ROOTLESS_AND_TROUBLESHOOTING.md) | Rootless enforcement (`enforce_rootless_unprivileged()`), all 8 installer/uninstaller scripts, air-gap boundaries, `SafeLedger` WAL recovery, complete **`HH-E001`–`HH-E012`** diagnostic code table, and operational troubleshooting playbooks. |
-| [**`docs/CRYPTO_SECURITY_SPEC.md`**](docs/CRYPTO_SECURITY_SPEC.md) | Formal cryptographic specification for `CipherGate` (PBKDF2 600k + RFC 5869 HKDF-SHA256 v2 Encrypt-then-MAC), `ProofSeal`, `OmniSync` LAN PIN pairing, published NIST/RFC test vectors, and threat-model boundaries. |
+| [**`docs/CRYPTO_SECURITY_SPEC.md`**](docs/CRYPTO_SECURITY_SPEC.md) | Formal cryptographic specification for `CipherGate` (PBKDF2 600k + RFC 5869 HKDF-SHA256 v2 Encrypt-then-MAC), `ProofSeal`, `RelaySync` LAN PIN pairing, published NIST/RFC test vectors, and threat-model boundaries. |
 
 See also [`SECURITY.md`](SECURITY.md) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 

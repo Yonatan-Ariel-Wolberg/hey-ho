@@ -1,4 +1,4 @@
-//! **InkFlow** — Semantic HTML5 / XHTML5 renderer with strict XSS escaping and sanitized HTML-to-Markdown importer.
+//! **MarkWeave** — Semantic HTML5 / XHTML5 renderer with strict XSS escaping and sanitized HTML-to-Markdown importer.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
 //! - **License:** `MIT OR Apache-2.0`

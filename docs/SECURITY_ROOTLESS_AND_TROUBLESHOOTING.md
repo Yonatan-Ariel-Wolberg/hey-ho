@@ -1,8 +1,8 @@
 # Hey-Ho Security, Rootless Execution & Troubleshooting Guide
 
-This guide covers `hey-ho`'s **strictly rootless security model**, all **8 user-space install/uninstall scripts & CareKit wizards**, zero-cloud air-gap guarantees, `SafeLedger` crash recovery, the complete **`HH-E001`–`HH-E012`** diagnostic error code catalog, and actionable troubleshooting playbooks.
+This guide covers `hey-ho`'s **strictly rootless security model**, all **8 user-space install/uninstall scripts & RigCheck wizards**, zero-cloud air-gap guarantees, `SafeLedger` crash recovery, the complete **`HH-E001`–`HH-E012`** diagnostic error code catalog, and actionable troubleshooting playbooks.
 
-For cryptographic envelope byte layouts, key schedules (`CipherGate` v1/v2), `ProofSeal` hash chaining, `OmniSync` LAN pairing handshakes, and published NIST/RFC test vectors, see [`CRYPTO_SECURITY_SPEC.md`](CRYPTO_SECURITY_SPEC.md).
+For cryptographic envelope byte layouts, key schedules (`CipherGate` v1/v2), `ProofSeal` hash chaining, `RelaySync` LAN pairing handshakes, and published NIST/RFC test vectors, see [`CRYPTO_SECURITY_SPEC.md`](CRYPTO_SECURITY_SPEC.md).
 
 ---
 
@@ -20,18 +20,18 @@ When triggered, `hey-ho` refuses to start and emits a structured security error 
 
 ---
 
-## 2. All 8 Rootless Installers, Uninstallers & CareKit Wizards
+## 2. All 8 Rootless Installers, Uninstallers & RigCheck Wizards
 
 Every distribution script validates prefixes against control characters (`0x00–0x1F`, `0x7F`), newlines, double quotes, and unsafe root/system paths; previews all operations under `--dry-run` / `-DryRun`; and **strictly preserves all user manuscripts, projects, and vaults** on uninstall.
 
 | Script | Platform | Default Prefix | Key Flags & Safety Controls |
 | --- | --- | --- | --- |
 | `install.sh` | Linux / macOS | `~/.local` | `--prefix`, `--local <dir>` (air-gapped), `--source`, `--no-path`, `--desktop-entry`, `--dry-run`, `-y`/`--yes`. Writes `install-manifest.json`, bundled `~/.local/bin/hey-ho-uninstall`, and reversible `# >>> hey-ho initialize >>>` RC block. |
-| `install-wizard.sh` | Linux / macOS | `~/.local` | Interactive 6-step CareKit wizard: checks OS/arch, disk space & Rust toolchain; optional `--password-gate` / `--no-password-gate`, `--no-desktop`, `--no-path`, `--local <dir>`, `--dry-run`, `--non-interactive`. |
+| `install-wizard.sh` | Linux / macOS | `~/.local` | Interactive 6-step RigCheck wizard: checks OS/arch, disk space & Rust toolchain; optional `--password-gate` / `--no-password-gate`, `--no-desktop`, `--no-path`, `--local <dir>`, `--dry-run`, `--non-interactive`. |
 | `uninstall.sh` | Linux / macOS | `~/.local` | `--prefix`, `--purge-config` (optional `~/.config/hey-ho` & `~/.cache/hey-ho`), `--dry-run`, `-y`/`--yes`. Strips **only** the marked Hey-Ho RC block; rejects `/` or unsafe prefixes. |
-| `uninstall-wizard.sh` | Linux / macOS | `~/.local` | Interactive CareKit uninstall wizard: previews every binary, manifest, launcher & RC block before removal; defaults to `--keep-config`; `--dry-run`, `--purge-config`, `--non-interactive`. |
+| `uninstall-wizard.sh` | Linux / macOS | `~/.local` | Interactive RigCheck uninstall wizard: previews every binary, manifest, launcher & RC block before removal; defaults to `--keep-config`; `--dry-run`, `--purge-config`, `--non-interactive`. |
 | `install.ps1` | Windows 10/11 | `%LOCALAPPDATA%\Programs\hey-ho` | `-Prefix`, `-LocalRepo`, `-FromSource`, `-NoPath`, `-StartMenuShortcut`, `-DryRun`. Updates **HKCU** User PATH only, broadcasts `WM_SETTINGCHANGE`, and registers `HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\HeyHo` (Windows Settings → Installed Apps) with zero UAC. |
-| `install-wizard.ps1` | Windows 10/11 | `%LOCALAPPDATA%\Programs\hey-ho` | Interactive 6-step Windows CareKit wizard (`-LocalRepo`, `-NoPath`, `-NoDesktop`, `-PasswordGateDefaults`, `-DryRun`, `-NonInteractive`). |
+| `install-wizard.ps1` | Windows 10/11 | `%LOCALAPPDATA%\Programs\hey-ho` | Interactive 6-step Windows RigCheck wizard (`-LocalRepo`, `-NoPath`, `-NoDesktop`, `-PasswordGateDefaults`, `-DryRun`, `-NonInteractive`). |
 | `uninstall.ps1` | Windows 10/11 | `%LOCALAPPDATA%\Programs\hey-ho` | `-Prefix`, `-PurgeConfig`, `-DryRun`, `-Yes`. Removes HKCU registry & PATH entry only; uses **injection-proof UTF-8 Base64 `-EncodedCommand`** deferred PowerShell cleanup (zero `cmd.exe /c`). |
 | `uninstall-wizard.ps1` | Windows 10/11 | `%LOCALAPPDATA%\Programs\hey-ho` | Interactive 4-step Windows uninstall preview (`-DryRun`, `-PurgeConfig`, `-Yes`). Explicitly blocks removing `%USERPROFILE%`, `%LOCALAPPDATA%`, `%APPDATA%`, or `%SystemRoot%`. |
 
@@ -41,7 +41,7 @@ Every distribution script validates prefixes against control characters (`0x00�
 
 1. **Zero External Dependencies & Zero External CDNs:** All 4 core crates compile from Rust `std` only (`0` external crates). `crates/heyho-cli/assets/studio.html` is self-contained HTML5/CSS3/JS with zero CDN links and zero remote fonts.
 2. **Loopback-Only HTTP Server (`hey-ho serve`):** Binds exclusively to `127.0.0.1` with CB-01 (`Host` + `Origin` + 192-bit CSPRNG `X-HeyHo-Token` verified via `ct_eq`) and CB-10 (`32` concurrent connection cap, `5s` timeout, `16 MiB` body cap, `64 KiB` header cap).
-3. **`OmniSync` Air-Gap IP Allowlist:** Permits *only* loopback (`127.0.0.0/8`, `::1`), RFC 1918 private LAN (`10/8`, `172.16/12`, `192.168/16`), and IPv6 ULA (`fc00::/7`). Rejects all public IPs, DNS hostnames, and `169.254.0.0/16` link-local cloud metadata SSRF targets (`HH-E006`).
+3. **`RelaySync` Air-Gap IP Allowlist:** Permits *only* loopback (`127.0.0.0/8`, `::1`), RFC 1918 private LAN (`10/8`, `172.16/12`, `192.168/16`), and IPv6 ULA (`fc00::/7`). Rejects all public IPs, DNS hostnames, and `169.254.0.0/16` link-local cloud metadata SSRF targets (`HH-E006`).
 4. **`LocalMuse` Offline AI Sandbox:** Enforces loopback-only endpoints (`127.0.0.1` / `[::1]` / `localhost`), refuses HTTPS/cloud endpoints and models exceeding `14B` parameters, caps system prompts at `<= 450` tokens, jails custom skills to `<project>/ai_skills/*.md` (`<= 64 KiB`, `<= 128` files, zero symlinks), and disables shell execution, external network access, and outside-project filesystem access in every mode.
 5. **`CipherGate` & `ProofSeal`:** Protects workspaces at rest via 600,000-iteration PBKDF2-HMAC-SHA256 `.heyho-gate.json` (exponential lockout: `0/0/0/5/15/60/300s`) and Encrypt-then-MAC `.hhvault` v2 (RFC 5869 HKDF-SHA256 subkeys). Remember: `CipherGate` complements—and does not replace—OS Full-Disk Encryption (LUKS, BitLocker, FileVault). See [`CRYPTO_SECURITY_SPEC.md`](CRYPTO_SECURITY_SPEC.md).
 6. **`ShieldScan` & `PageLens` Privacy Hygiene:** `hey-ho privacy <path>` scans prose, tables, and OOXML archives read-only for sensitive genomic archive accessions, cohort participant IDs, national ID numbers, personal filesystem paths, and API credentials while **100% redacting every matched value** in reports. `hey-ho pdf scrub` strips `/Info`, XMP `/Metadata`, `/PieceInfo`, and `/ID` before external or blind peer-review submission.

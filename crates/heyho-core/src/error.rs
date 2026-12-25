@@ -1,4 +1,4 @@
-//! **`CareKit` Error Diagnostics** — Unified Error Types, Diagnostic Codes & Remediation Hints.
+//! **`RigCheck` Error Diagnostics** — Unified Error Types, Diagnostic Codes & Remediation Hints.
 //!
 //! - **Crate / Layer:** `heyho-core` (Core Error & Diagnostic Layer)
 //! - **License:** `MIT OR Apache-2.0`
@@ -48,7 +48,7 @@ impl HeyHoError {
                 _ => "HH-E004",
             },
             Self::SecurityViolation(msg) => {
-                // Classify security violations into fine-grained CareKit codes:
+                // Classify security violations into fine-grained RigCheck codes:
                 // HH-E006 = network/air-gap/SSRF/replay, HH-E007 = crypto/CSPRNG/privacy/phishing,
                 // HH-E005 = filesystem traversal, symlink escape, archive bomb, or rootless policy violation.
                 let lower = msg.to_ascii_lowercase();

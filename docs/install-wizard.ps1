@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Hey-Ho CareKit — Interactive Step-by-Step Setup Wizard for Windows 10/11 (MIT OR Apache-2.0)
+    Hey-Ho RigCheck — Interactive Step-by-Step Setup Wizard for Windows 10/11 (MIT OR Apache-2.0)
 .DESCRIPTION
     Guided per-user installation wizard for Hey-Ho (zero UAC / Admin elevation required).
     Checks Windows architecture, free disk space, and Rust/Cargo toolchain; lets the user
@@ -77,7 +77,7 @@ if ($Repo -notmatch '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$') {
 
 Write-Host ""
 Write-Host "==================================================================" -ForegroundColor DarkCyan
-Write-Host "  Hey-Ho CareKit — Guided Interactive Setup Wizard" -ForegroundColor White
+Write-Host "  Hey-Ho RigCheck — Guided Interactive Setup Wizard" -ForegroundColor White
 Write-Host "  License: MIT OR Apache-2.0 | Per-User Only | Zero UAC / Admin" -ForegroundColor Gray
 Write-Host "==================================================================" -ForegroundColor DarkCyan
 Write-Host ""
@@ -162,7 +162,7 @@ if (-not $NonInteractive) {
 }
 
 # STEP 6: Locate and Invoke install.ps1 Cleanly + Post-Install Verification
-Write-Host "Step 6/6 — Executing Per-User Installer & CareKit Verification" -ForegroundColor Yellow
+Write-Host "Step 6/6 — Executing Per-User Installer & RigCheck Verification" -ForegroundColor Yellow
 $installerScript = ""
 $tempDir = ""
 
@@ -218,13 +218,13 @@ try {
     $installedExe = Join-Path $Prefix "bin\hey-ho.exe"
     if ($DryRun) {
         Write-Log "[dry-run] Would verify installation via: & `"$installedExe`" install-status --prefix `"$Prefix`""
-        Write-Log "[dry-run] Would run CareKit doctor via: & `"$installedExe`" doctor"
-        Write-Log "CareKit setup wizard dry-run complete — zero files or registry keys were modified."
+        Write-Log "[dry-run] Would run RigCheck doctor via: & `"$installedExe`" doctor"
+        Write-Log "RigCheck setup wizard dry-run complete — zero files or registry keys were modified."
     } else {
         if (Test-Path -LiteralPath $installedExe) {
             Write-Log "Running verification: hey-ho install-status --prefix $Prefix"
             & $installedExe install-status --prefix $Prefix
-            Write-Log "Running CareKit verification: hey-ho doctor"
+            Write-Log "Running RigCheck verification: hey-ho doctor"
             try {
                 & $installedExe doctor
             } catch {
@@ -235,7 +235,7 @@ try {
         Write-Host ""
         Write-Log "Hey-Ho setup complete!"
         Write-Log "  Start local Studio : hey-ho serve --port 0"
-        Write-Log "  CareKit doctor     : hey-ho doctor"
+        Write-Log "  RigCheck doctor     : hey-ho doctor"
         Write-Log "  Graceful uninstall : Windows Settings -> Installed Apps -> Hey-Ho"
     }
 } finally {

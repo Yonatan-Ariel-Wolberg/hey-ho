@@ -6,7 +6,7 @@
 - `crates/heyho-core/src/chacha20_poly1305.rs` (`#![forbid(unsafe_code)]`, pure-Rust IETF RFC 8439 ChaCha20-Poly1305 AEAD, constant-time radix-$2^{26}$ Poly1305, zeroize-on-drop `SecretKey`)
 - `crates/heyho-core/src/vault.rs` (`HHVAULT2` AEAD + 100% backward-compatible `HHVAULT1` reader/writer, PBKDF2-HMAC-SHA256, RFC 5869 HKDF-SHA256, OS CSPRNG, volatile `zeroize_bytes`, constant-time `ct_eq`, `ProjectPasswordGate`, `enforce_rootless_unprivileged`)
 - `crates/heyho-core/src/sha256.rs` (Pure-Rust NIST FIPS 180-4 SHA-256 with volatile state zeroization)
-- `crates/heyho-core/src/collab.rs` (`OmniSync` encrypted `.hhreview` bundles delegating to CipherGate)
+- `crates/heyho-core/src/collab.rs` (`RelaySync` encrypted `.hhreview` bundles delegating to CipherGate)
 
 **License:** `MIT OR Apache-2.0` (Commercial-Safe, 100% Rootless Open Source)
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hey-Ho CareKit — Guided Graceful Uninstall Wizard (Linux & macOS)
+# Hey-Ho RigCheck — Guided Graceful Uninstall Wizard (Linux & macOS)
 # Dual-licensed under MIT OR Apache-2.0
 # Previews every binary, launcher, and marked PATH block before removal while
 # strictly guaranteeing that user manuscripts and projects are NEVER touched.
@@ -15,7 +15,7 @@ MARKER_BEGIN="# >>> hey-ho initialize >>>"
 
 usage() {
   cat <<'EOF'
-Hey-Ho CareKit — Guided Graceful Uninstall Wizard (Linux / macOS · Zero sudo)
+Hey-Ho RigCheck — Guided Graceful Uninstall Wizard (Linux / macOS · Zero sudo)
 
 Usage:
   uninstall-wizard.sh [options]
@@ -115,7 +115,7 @@ cache_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/hey-ho"
 
 printf '\n'
 printf '==================================================================\n'
-printf '  Hey-Ho CareKit — Guided Graceful Uninstall Wizard\n'
+printf '  Hey-Ho RigCheck — Guided Graceful Uninstall Wizard\n'
 printf '  Guarantee: Your manuscripts, theses & projects are NEVER touched\n'
 printf '==================================================================\n\n'
 

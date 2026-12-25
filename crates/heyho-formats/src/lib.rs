@@ -1,4 +1,4 @@
-//! **`heyho-formats` Umbrella** (Folio Canvas, Typeset Studio, InkFlow, QuillBinder, SlideCraft, PressForge, SceneScript, FormCast, GridCalc, PageLens, PolyMorph) — Pure-Rust document interchange, multi-format publishing, and structural parity auditing.
+//! **`heyho-formats` Umbrella** (Folio Canvas, Typeset Studio, MarkWeave, QuillBinder, SlideCraft, PressForge, SceneScript, FormCast, GridCalc, PageLens, PolyMorph) — Pure-Rust document interchange, multi-format publishing, and structural parity auditing.
 //!
 //! - **Crate / Layer:** `heyho-formats` (Document Interchange & Publishing Layer)
 //! - **License:** `MIT OR Apache-2.0`

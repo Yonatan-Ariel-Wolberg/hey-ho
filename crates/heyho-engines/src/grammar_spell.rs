@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **StyleGuard** — Offline UK/US Spellchecker, Damerau-Levenshtein & Academic Prose Auditor.
+//! **LexiGuard** — Offline UK/US Spellchecker, Damerau-Levenshtein & Academic Prose Auditor.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
 //! - **License:** `MIT OR Apache-2.0`
@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 /// Supported regional English variants (`en-GB` UK English default, plus US, IN, AU, ZA).
 pub const SUPPORTED_ENGLISH_LOCALES: [&str; 5] = ["en-GB", "en-US", "en-IN", "en-AU", "en-ZA"];
 
-/// Target regional English dialect for **StyleGuard** spelling & lexical verification.
+/// Target regional English dialect for **LexiGuard** spelling & lexical verification.
 /// Defaults to UK English (`SpellingMode::Uk` / `en-GB`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SpellingMode {
@@ -133,7 +133,7 @@ pub struct ProseFinding {
     pub suggestion: Option<String>,
 }
 
-/// Complete **StyleGuard** spelling, prose, and readability audit report.
+/// Complete **LexiGuard** spelling, prose, and readability audit report.
 #[derive(Clone, Debug)]
 pub struct StyleGuardReport {
     pub mode: SpellingMode,
@@ -162,7 +162,7 @@ impl StyleGuardReport {
     #[must_use]
     pub fn to_json(&self) -> JsonValue {
         let mut root = BTreeMap::new();
-        root.insert("engine".into(), JsonValue::String("StyleGuard".into()));
+        root.insert("engine".into(), JsonValue::String("LexiGuard".into()));
         root.insert("mode".into(), JsonValue::String(self.mode.as_str().into()));
         root.insert(
             "word_count".into(),
@@ -288,7 +288,7 @@ impl StyleGuardReport {
     #[must_use]
     pub fn to_markdown(&self) -> String {
         let mut out = format!(
-            "## StyleGuard Academic Prose & Spelling Audit ({})\n\n\
+            "## LexiGuard Academic Prose & Spelling Audit ({})\n\n\
              - **Words**: {} | **Sentences**: {} | **Avg Sentence Length**: {:.1} words\n\
              - **Flesch Reading Ease**: {:.1} | **Flesch-Kincaid Grade**: {:.1} | **Gunning Fog**: {:.1}\n\
              - **Spelling Flags**: {} | **UK/US Mismatches**: {} | **Repeated Words**: {}\n\
@@ -831,7 +831,7 @@ const IRREGULAR_PARTICIPLES: &[&str] = &[
     "written",
 ];
 
-/// Pure-Rust **StyleGuard** spellchecker & academic prose engine.
+/// Pure-Rust **LexiGuard** spellchecker & academic prose engine.
 #[derive(Clone, Debug)]
 pub struct StyleGuardEngine {
     config: StyleGuardConfig,
@@ -842,7 +842,7 @@ pub struct StyleGuardEngine {
 }
 
 impl StyleGuardEngine {
-    /// Builds a new **StyleGuard** engine with the embedded English + scientific lexicon
+    /// Builds a new **LexiGuard** engine with the embedded English + scientific lexicon
     /// plus any custom words in `config.custom_dictionary`.
     #[must_use]
     pub fn new(config: StyleGuardConfig) -> Self {
@@ -1109,7 +1109,7 @@ impl StyleGuardEngine {
             .collect()
     }
 
-    /// Runs a full **StyleGuard** spellcheck, prose-quality, and readability audit on `text`.
+    /// Runs a full **LexiGuard** spellcheck, prose-quality, and readability audit on `text`.
     #[must_use]
     pub fn audit(&self, text: &str) -> StyleGuardReport {
         let clean_text = strip_latex_and_code_markup(text);
@@ -1777,7 +1777,7 @@ mod tests {
         let text = "\
 The genomic cohort was analysed carefully. The variant calls were validated independently. \
 It is worth noting that we delve into the the utilisation of groundbreaking pipelines that are very accurate. \
-Furthermore, this deliberately constructed academic sentence wall continues across numerous dependent clauses and secondary empirical qualifications so that the cumulative word count exceeds forty words and demonstrates that StyleGuard deterministically detects dense paragraphs that impede rapid scientific comprehension by busy journal referees. \
+Furthermore, this deliberately constructed academic sentence wall continues across numerous dependent clauses and secondary empirical qualifications so that the cumulative word count exceeds forty words and demonstrates that LexiGuard deterministically detects dense paragraphs that impede rapid scientific comprehension by busy journal referees. \
 We analyzed the pediatric samples while optimising the colour palette.";
 
         let engine = StyleGuardEngine::new(StyleGuardConfig {
@@ -1805,10 +1805,10 @@ We analyzed the pediatric samples while optimising the colour palette.";
         assert!(report.flesch_reading_ease.is_finite());
 
         let md = report.to_markdown();
-        assert!(md.contains("StyleGuard Academic Prose & Spelling Audit"));
+        assert!(md.contains("LexiGuard Academic Prose & Spelling Audit"));
         assert_eq!(
             report.to_json().get("engine").and_then(JsonValue::as_str),
-            Some("StyleGuard")
+            Some("LexiGuard")
         );
     }
 

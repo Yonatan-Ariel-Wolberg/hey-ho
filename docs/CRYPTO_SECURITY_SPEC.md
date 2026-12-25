@@ -1,8 +1,8 @@
-# `hey-ho` Cryptographic & Security Specification (`CipherGate` / `ProofSeal` / `OmniSync`)
+# `hey-ho` Cryptographic & Security Specification (`CipherGate` / `ProofSeal` / `RelaySync`)
 
 **Status:** Production Baseline (Pure Rust `std`, Zero External Dependencies)  
 **License:** `MIT OR Apache-2.0`  
-**Core Modules:** `CipherGate` (`crates/heyho-core/src/vault.rs`, `sha256.rs`), `ProofSeal` (`provenance.rs`), `OmniSync` & `ChronoDiff` (`collab.rs`, `lan_i18n.rs`), `SafeLedger` (`versioning.rs`, `fs_safe.rs`, `lock.rs`), `ShieldScan` (`vault.rs`), `CareKit` (`heyho-cli/src/main.rs`).
+**Core Modules:** `CipherGate` (`crates/heyho-core/src/vault.rs`, `sha256.rs`), `ProofSeal` (`provenance.rs`), `RelaySync` & `ChronoDiff` (`collab.rs`, `lan_i18n.rs`), `SafeLedger` (`versioning.rs`, `fs_safe.rs`, `lock.rs`), `ShieldScan` (`vault.rs`), `RigCheck` (`heyho-cli/src/main.rs`).
 
 ---
 
@@ -90,7 +90,7 @@ Every `.hhvault` file has a 54-byte authenticated big-endian header, variable-le
 
 ---
 
-## 3. Tamper-Evident Provenance (`ProofSeal`) & Zero-Cloud Collaboration (`OmniSync`)
+## 3. Tamper-Evident Provenance (`ProofSeal`) & Zero-Cloud Collaboration (`RelaySync`)
 
 ### 3.1 `ProofSeal` Build Ledger (`crates/heyho-core/src/provenance.rs`)
 - Every build receipt hashes all fields using unambiguous **length-prefixed canonical SHA-256** (`be64(len) || bytes`), chaining `prev_receipt_sha256 -> receipt_sha256` from the 64-zero genesis digest.
@@ -101,7 +101,7 @@ Every `.hhvault` file has a 54-byte authenticated big-endian header, variable-le
 - Supports optional HMAC-SHA256 review signing (`HHREVIEW-SIG-V1:<proofseal_sha256>`) verified via `ct_eq`.
 - Supports optional `CipherGate` v2 encryption (`HHREVENC` magic + CipherGate v2 envelope wrapping a hardened ZIP containing `review.json` + `proofseal.sha256`).
 
-### 3.3 `OmniSync` Local-LAN 6-Digit PIN Pairing Handshake (`crates/heyho-core/src/collab.rs`)
+### 3.3 `RelaySync` Local-LAN 6-Digit PIN Pairing Handshake (`crates/heyho-core/src/collab.rs`)
 - **Unbiased CSPRNG PIN:** 6-digit PIN (`000000`–`999999`) sampled from OS CSPRNG via rejection sampling (`val < 4_294_000_000`) to eliminate modulo bias; zeroized on `Drop`.
 - **Never Transmits Raw PIN:** Joining peers derive a challenge MAC key via `HKDF-SHA256(salt = session_id:challenge_nonce, IKM = pin, info = "heyho-omnisync-pin-challenge-v1")` and transmit an HMAC-SHA256 response bound to `session_id`, `challenge_nonce`, `peer_id`, canonical `peer_ip`, fresh 128-bit `peer_nonce`, and `timestamp_epoch`.
 - **Strict Air-Gap IP Allowlist:** Permits *only* loopback (`127.0.0.0/8`, `::1`), RFC 1918 private LAN (`10/8`, `172.16/12`, `192.168/16`), and IPv6 ULA (`fc00::/7`). Explicitly blocks all public/cloud IPs, DNS hostnames, and IPv4 link-local (`169.254.0.0/16` cloud instance metadata SSRF).
@@ -143,7 +143,7 @@ All cryptographic primitives are verified continuously in `cargo test -p heyho-c
 1. **Offline Confidentiality Breach:** Protects `.hhvault` and encrypted `.hhreview` archives stored on removable media, shared drives, or backups via 600,000-iteration PBKDF2-HMAC-SHA256, HKDF domain separation, and unique 128-bit salts and nonces.
 2. **Active Ciphertext / Header Tampering & Downgrade:** Encrypt-then-MAC over full header + ciphertext with constant-time tag verification rejects every 1-bit flip, truncation, trailing byte, and v2-to-v1 version downgrade before any decryption.
 3. **Interactive Passphrase Brute-Force:** `ProjectPasswordGate` enforces exponential lockout (`0/0/0/5/15/60/300s`) and `LanPairingSession` hard-locks after 5 failed attempts.
-4. **Cloud Exfiltration & Metadata SSRF:** `OmniSync` LAN pairing and sync strictly reject public IPs, DNS hostnames, and `169.254.0.0/16` link-local metadata endpoints.
+4. **Cloud Exfiltration & Metadata SSRF:** `RelaySync` LAN pairing and sync strictly reject public IPs, DNS hostnames, and `169.254.0.0/16` link-local metadata endpoints.
 5. **Archive & Path-Traversal Attacks:** `SafeLedger` `safe_join` and hardened `ZipReader` block Zip-Slip (`..`, absolute paths, Windows prefixes, symlinks) and Zip-Bombs (ratio and uncompressed-size ceilings).
 6. **Accidental Secret / Identifier Leakage:** `ShieldScan` (`PrivacyPreflightScanner`) scans text and OOXML archives read-only with 100% redaction of matched tokens.
 
@@ -152,7 +152,7 @@ All cryptographic primitives are verified continuously in `cargo test -p heyho-c
 - **Compromised Host OS / Active Root Attacker:** If an attacker already holds kernel or active user-session memory access while a vault is unlocked, application-layer cryptography cannot protect live plaintext in RAM.
 - **Swap / Hibernation / Temp-File Persistence Outside FDE:** Users handling regulated clinical or confidential material should enable OS FDE (LUKS, BitLocker, FileVault) with encrypted swap.
 - **Weak User Passphrases:** 600,000 PBKDF2 iterations raise offline guessing cost substantially but cannot protect dictionary words; passphrases of >= 4 random words / >= 16 characters are strongly recommended.
-- **Asymmetric PKI & Forward-Secret Group Messaging:** `CipherGate` and `OmniSync` use symmetric authenticated primitives + local out-of-band PIN pairing; they do not implement X.509 certificate authorities or post-quantum asymmetric key encapsulation.
+- **Asymmetric PKI & Forward-Secret Group Messaging:** `CipherGate` and `RelaySync` use symmetric authenticated primitives + local out-of-band PIN pairing; they do not implement X.509 certificate authorities or post-quantum asymmetric key encapsulation.
 - **Isolated `unsafe` Audit Footprint:** All higher-level modules (`collab.rs`, `provenance.rs`, `heyho-cli`, etc.) carry `#![forbid(unsafe_code)]`. Exactly three narrow `unsafe` operations exist in `heyho-core`: volatile byte/word zeroization (`std::ptr::write_volatile` in `sha256.rs` and `vault.rs`) and Windows CNG OS CSPRNG FFI (`BCryptGenRandom` in `vault.rs`). Every other line of `hey-ho` is safe Rust.
 
 ---

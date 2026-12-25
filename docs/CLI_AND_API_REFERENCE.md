@@ -51,7 +51,7 @@ Global flags: `-h` / `--help` / `help` (prints usage and exits `0`), `-V` / `--v
 | `dpi-check` | `hey-ho dpi-check <img_file> <w_mm> <h_mm> <medium> [--json]` | **VectorPlot**: parses PNG/JPEG/BMP/GIF headers in pure Rust and validates Effective DPI against target medium floors (`>= 300` print, `>= 150` slide/poster). |
 | `templates` | `hey-ho templates list [--category <cat>] [--json]`<br>`hey-ho templates render <template_id> [-o <out>] [--var key=val] [--json]`<br>`hey-ho templates mail-merge <tpl> --data <file.csv\|tsv\|json> --out-dir <dir> [--fmt md\|html\|latex\|xml\|docx] [--pattern <pat>] [--strict] [--json]` | **FormCast**: browses and renders all 50 templates across 6 categories and executes context-aware batch Mail Merge. |
 | `omml` | `hey-ho omml <latex_or_xml> [--display \| --reverse]` | **Folio Canvas / Typeset Studio**: forward LaTeX → `<m:oMath>` / `<m:oMathPara>` (incl. multiline `<m:eqArr>`) or `--reverse` OMML XML → LaTeX. |
-| `typography` | `hey-ho typography` | **StyleGuard**: emits full JSON catalog (26 fonts incl. `Noto Rashi Hebrew`, 19 sizes, 40 syntax languages, 535 symbols across 15 categories incl. Hebrew 32 / Niqqud 76 / Rashi 27). |
+| `typography` | `hey-ho typography` | **LexiGuard**: emits full JSON catalog (26 fonts incl. `Noto Rashi Hebrew`, 19 sizes, 40 syntax languages, 535 symbols across 15 categories incl. Hebrew 32 / Niqqud 76 / Rashi 27). |
 | `audit` | `hey-ho audit <file.docx> [--ref <source.md>] [--json]` | **Folio Canvas**: verifies OOXML well-formedness, Booktabs structure, zero LaTeX leaks, and text parity against `--ref`. |
 
 ### 1.4 `LocalMuse` Offline AI, Research, Citations, Data & Exclusive Modules
@@ -59,7 +59,7 @@ Global flags: `-h` / `--help` / `help` (prints usage and exits `0`), `-V` / `--v
 | Subcommand | Exact Syntax & Flags | Module & Behaviour |
 | --- | --- | --- |
 | `ai-skills` | `hey-ho ai-skills list [--suite <S>] [--root <dir>] [--json]`<br>`hey-ho ai-skills auto <prompt> [--file <doc.md>] [--model smollm2:1.7b-q8_0] [--pin <skill_id>] [--root <project_dir>] [--backend auto\|mistralrs\|ollama\|offline] [--offline] [--json]`<br>`hey-ho ai-skills run <skill_id> <file> [--model smollm2:1.7b-q8_0] [--root <dir>] [--backend ...]` | **LocalMuse**: lists all 66 skills across 11 suites (+ jailed `<project>/ai_skills/*.md`), runs the `<= 450`-token Always-On Auto-Skill Router, or invokes a pinned skill across `mistral.rs` / Ollama loopback / Deterministic Zero-LLM. |
-| `lint` | `hey-ho lint <file> [--locale gb\|us] [--max-words 40] [--json]` | **StyleGuard**: Flesch Reading Ease, Flesch-Kincaid Grade, passive voice, sentence walls, UK/US spelling lock, terminology audit. |
+| `lint` | `hey-ho lint <file> [--locale gb\|us] [--max-words 40] [--json]` | **LexiGuard**: Flesch Reading Ease, Flesch-Kincaid Grade, passive voice, sentence walls, UK/US spelling lock, terminology audit. |
 | `bibtex` | `hey-ho bibtex <file.bib\|ris> [--style apa7\|nature\|vancouver\|ieee\|chicago\|harvard] [--clean] [--dups]` | **CiteVault**: parses `.bib`/`.ris`, cleans BibTeX exports (`--clean`), detects duplicates (`--dups`), formats bibliography. |
 | `csl` | `hey-ho csl <file.bib> [--style apa7]`<br>`hey-ho csl highlights <file.pdf>` | **CiteVault / PageLens**: renders CSL 1.0.2 JSON bundle or extracts PDF highlights & annotations to Markdown. |
 | `stats` | `hey-ho stats descriptive <v1,v2,...>`<br>`hey-ho stats ttest <x1,...> <y1,...>`<br>`hey-ho stats mann-whitney <x1,...> <y1,...>`<br>`hey-ho stats fisher <a> <b> <c> <d>`<br>`hey-ho stats clopper-pearson <k> <n> [--confidence 0.95]`<br>`hey-ho stats bh <p1,p2,...>` | **StatLens**: offline exact statistics (strict finite input validation). |
@@ -74,17 +74,17 @@ Global flags: `-h` / `--help` / `help` (prints usage and exits `0`), `-V` / `--v
 
 | Subcommand | Exact Syntax & Flags | Module & Behaviour |
 | --- | --- | --- |
-| `collab` | `hey-ho collab merge <base> <ours> <theirs> [-o <out>] [--ours-label L1] [--theirs-label L2] [--json]`<br>`hey-ho collab review-create <base_doc> -o <out.hhreview> --reviewer <name> [--project P] [--comment C] [--pass PW] [--iterations N]`<br>`hey-ho collab review-verify <in.hhreview> [--base <doc>] [--pass PW] [--json]`<br>`hey-ho collab lan-pin [--peer-id ID] [--ip IP] [--ttl 120] [--json]` | **OmniSync / ChronoDiff**: 3-way merge, signed/encrypted `.hhreview` packs, and unbiased 6-digit CSPRNG LAN pairing (loopback / RFC 1918 only). |
+| `collab` | `hey-ho collab merge <base> <ours> <theirs> [-o <out>] [--ours-label L1] [--theirs-label L2] [--json]`<br>`hey-ho collab review-create <base_doc> -o <out.hhreview> --reviewer <name> [--project P] [--comment C] [--pass PW] [--iterations N]`<br>`hey-ho collab review-verify <in.hhreview> [--base <doc>] [--pass PW] [--json]`<br>`hey-ho collab lan-pin [--peer-id ID] [--ip IP] [--ttl 120] [--json]` | **RelaySync / ChronoDiff**: 3-way merge, signed/encrypted `.hhreview` packs, and unbiased 6-digit CSPRNG LAN pairing (loopback / RFC 1918 only). |
 | `gate` | `hey-ho gate <status\|enable\|unlock\|passwd\|disable\|seal\|unseal> --root <dir> [--password <pw> \| --password-stdin] [--new-password <pw>] [--hint <h>] [--encrypt-at-rest] [--iterations N] [--out <vault>] [--json]` | **CipherGate**: manages `.heyho-gate.json` 600k PBKDF2 project lock and `.hhvault` sealing/unsealing. |
 | `vault` | `hey-ho vault <seal\|unseal> <path> -o <out> --pass <passphrase>` | **CipherGate**: direct `.hhvault` v2 (HKDF-SHA256 Encrypt-then-MAC) archive sealing and unsealing. |
 | `phishing-scan` | `hey-ho phishing-scan <path> [--json]` | **ShieldScan**: detects deceptive links, homographs, and `javascript:` URIs (exits non-zero if findings exist). |
 | `privacy` | `hey-ho privacy <file_or_dir> [--json]` | **ShieldScan**: read-only pre-export scan for sensitive identifiers, national IDs, secrets & local paths with 100% redaction. |
-| `doctor` | `hey-ho doctor [--root <dir>] [--json] [--fix] [--guide]` | **CareKit / SafeLedger**: inspects rootless policy, WAL journal, orphaned `.heyho.tmp.*`, `.heyho.lock`, and tools; `--fix` rolls back incomplete WAL & clears stale locks; `--guide` prints zero-sudo companion tool recipes. |
-| `wizard` | `hey-ho wizard [--uninstall] [--dry-run] [--prefix <dir>] [--purge-config] [--yes\|-y]` | **CareKit**: interactive CLI setup/uninstall wizard inside the binary. |
-| `install-status` | `hey-ho install-status [--prefix <dir>] [--json]` | **CareKit**: inspects user-space prefix, `install-manifest.json`, and bundled uninstaller. |
-| `uninstall` | `hey-ho uninstall [--prefix <dir>] [--dry-run] [--purge-config] [--yes\|-y]` | **CareKit**: gracefully removes binary, marked RC PATH block, and manifest while preserving all user documents. |
-| `i18n` | `hey-ho i18n [en\|es\|fr\|de\|ar\|he]` | **OmniSync**: prints localized UI strings and RTL direction metadata for all 6 locales. |
-| `file-assoc` | `hey-ho file-assoc [--bin <path>]` | **CareKit**: prints OS file-association manifests (`.desktop` MIME / macOS / Windows registry template). |
+| `doctor` | `hey-ho doctor [--root <dir>] [--json] [--fix] [--guide]` | **RigCheck / SafeLedger**: inspects rootless policy, WAL journal, orphaned `.heyho.tmp.*`, `.heyho.lock`, and tools; `--fix` rolls back incomplete WAL & clears stale locks; `--guide` prints zero-sudo companion tool recipes. |
+| `wizard` | `hey-ho wizard [--uninstall] [--dry-run] [--prefix <dir>] [--purge-config] [--yes\|-y]` | **RigCheck**: interactive CLI setup/uninstall wizard inside the binary. |
+| `install-status` | `hey-ho install-status [--prefix <dir>] [--json]` | **RigCheck**: inspects user-space prefix, `install-manifest.json`, and bundled uninstaller. |
+| `uninstall` | `hey-ho uninstall [--prefix <dir>] [--dry-run] [--purge-config] [--yes\|-y]` | **RigCheck**: gracefully removes binary, marked RC PATH block, and manifest while preserving all user documents. |
+| `i18n` | `hey-ho i18n [en\|es\|fr\|de\|ar\|he]` | **RelaySync**: prints localized UI strings and RTL direction metadata for all 6 locales. |
+| `file-assoc` | `hey-ho file-assoc [--bin <path>]` | **RigCheck**: prints OS file-association manifests (`.desktop` MIME / macOS / Windows registry template). |
 
 ---
 
@@ -144,7 +144,7 @@ Global flags: `-h` / `--help` / `help` (prints usage and exits `0`), `-V` / `--v
 | `POST /api/export/html` | `markdown` | XSS-escaped standalone HTML5. |
 | `POST /api/thesis` | `path`, `mode`, optional `out_dir` | Strictly read-only `Typeset Studio` build → `root_name`, `title`, `author`, `parts`, `markdown_preview`, optional `pdf_used_biber`. |
 
-#### Data, Visuals, Citations, Linting, Security & CareKit
+#### Data, Visuals, Citations, Linting, Security & RigCheck
 
 | Method & Path | Request Parameters / JSON Fields | Key Response Fields |
 | --- | --- | --- |
@@ -156,14 +156,14 @@ Global flags: `-h` / `--help` / `help` (prints usage and exits `0`), `-V` / `--v
 | `POST /api/smartart` | `layout`, `outline`/`markdown`/`bullets`/`nodes`, optional `title`, `subtitle`, `palette`, `medium`, `bleed` | **FlowSketch** SmartArt → `svg`, optional `medium_spec`, `optical_audit`, `include_bleed`. |
 | `POST /api/vector/scale` | `svg`, `medium`, optional `bleed` | **VectorPlot** multi-scale physical SVG → `module`, `medium`, `include_bleed`, `spec`, `svg`, `optical_audit`. |
 | `POST /api/bib` · `/api/bibtex` · `/api/csl` | `source` (or `bibtex`), optional `style`, `items` | **CiteVault** → `style`, `count`, `items`, `cleaned_bibtex`, `in_text_sample`. |
-| `POST /api/lint` | `text`, optional `locale` (`gb`/`us`) | **StyleGuard** readability & prose audit JSON. |
+| `POST /api/lint` | `text`, optional `locale` (`gb`/`us`) | **LexiGuard** readability & prose audit JSON. |
 | `POST /api/phishing` | `text` or `path` | **ShieldScan** → `passed`, findings list. |
 | `POST /api/privacy` | `text` or `path` | **ShieldScan** 100%-redacted privacy pre-flight report. |
-| `GET /api/doctor` | — | **CareKit** read-only diagnostics JSON (`healthy`, `checks`). |
-| `GET /api/doctor/guide` | — | **CareKit** zero-sudo companion tool guide JSON (`tools`). |
+| `GET /api/doctor` | — | **RigCheck** read-only diagnostics JSON (`healthy`, `checks`). |
+| `GET /api/doctor/guide` | — | **RigCheck** zero-sudo companion tool guide JSON (`tools`). |
 | `GET /api/templates` | Optional query `?id=<template_id>` | **FormCast** 50-template catalog JSON or single rendered template JSON. |
 | `POST /api/pdf/info` | `path` OR `content_base64` OR `markdown` (+ optional `title`) | **PageLens** → `module`, `page_count`, `bytes`, `metadata` (`title`, `author`, `subject`, `keywords`, `creator`, `producer`), per-page `width_pt`, `height_pt`, `rotate`, `annotations_count`. |
-| `POST /api/collab/merge` | `base`, `ours`, `theirs`, optional `ours_label`, `theirs_label` | **OmniSync / ChronoDiff** 3-way merge result & conflicts. |
+| `POST /api/collab/merge` | `base`, `ours`, `theirs`, optional `ours_label`, `theirs_label` | **RelaySync / ChronoDiff** 3-way merge result & conflicts. |
 | `POST /api/audit` | `markdown` | **Folio Canvas** round-trip `.docx` OpenXML parity audit JSON. |
 | `POST /api/omml` | `latex`, optional `display` | Bidirectional `<m:oMath>` / `<m:eqArr>` → `omml`, `roundtrip_latex`. |
 | `POST /api/spine` · `/api/preflight/kdp` | `pages`, `stock`/`paper`, optional `trim`, `trim_width_in`, `trim_height_in`, `vendor` | **PressForge** spine width, trim & cover geometry JSON. |

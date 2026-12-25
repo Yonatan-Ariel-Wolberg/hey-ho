@@ -1,4 +1,4 @@
-//! **`OmniSync` & `ChronoDiff` Collaboration** — Structural 3-Way Merge, Signed `.hhreview` Bundles & 6-Digit PIN LAN Pairing.
+//! **`RelaySync` & `ChronoDiff` Collaboration** — Structural 3-Way Merge, Signed `.hhreview` Bundles & 6-Digit PIN LAN Pairing.
 //!
 //! - **Crate / Layer:** `heyho-core` (Zero-Cloud Multi-Author Collaboration Layer)
 //! - **License:** `MIT OR Apache-2.0`
@@ -52,7 +52,7 @@ const PAIRING_SESSION_KEY_INFO: &[u8] = b"heyho-omnisync-lan-session-v1";
 pub type OmniSyncPairing = LanPairingSession;
 
 // ===========================================================================
-// 1. Structural 3-Way Paragraph Merge (`ChronoDiff` / `OmniSync`)
+// 1. Structural 3-Way Paragraph Merge (`ChronoDiff` / `RelaySync`)
 // ===========================================================================
 
 /// One overlapping paragraph conflict produced by [`merge_three_way`].
@@ -1327,7 +1327,7 @@ pub fn read_review_bundle_file(path: &Path, passphrase: Option<&str>) -> Result<
 }
 
 // ===========================================================================
-// 3. Local-LAN 6-Digit PIN Pairing Handshake (`OmniSync`)
+// 3. Local-LAN 6-Digit PIN Pairing Handshake (`RelaySync`)
 // ===========================================================================
 
 /// Validates that an IP address is strictly loopback (`127.0.0.0/8`, `::1`),

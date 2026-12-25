@@ -357,6 +357,33 @@
     background: var(--accent-2-soft); color: var(--accent-2); border-color: var(--accent-2);
   }
   .studio-tab.hidden-by-preset { display: none; }
+  .tools-drawer-wrap { position: relative; display: inline-flex; align-items: center; flex-shrink: 0; }
+  .tools-drawer-btn {
+    border: 1px dashed var(--accent-2); background: var(--surface-2); color: var(--accent-2);
+    padding: 5px 10px; border-radius: 7px; font-size: 12px; font-weight: 700;
+    cursor: pointer; white-space: nowrap; transition: all 0.14s ease;
+  }
+  .tools-drawer-btn:hover { background: var(--accent-2); color: #fff; border-style: solid; }
+  .tools-drawer-popover {
+    display: none; position: absolute; top: calc(100% + 6px); inset-inline-end: 0;
+    z-index: 980; width: 320px; max-width: 90vw; padding: 10px;
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px;
+    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.2);
+  }
+  .tools-drawer-popover.open { display: block; }
+  .tools-drawer-group { margin-bottom: 8px; }
+  .tools-drawer-group:last-child { margin-bottom: 0; }
+  .tools-drawer-heading {
+    font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em;
+    color: var(--muted); margin-bottom: 4px;
+  }
+  .tools-drawer-item {
+    display: flex; align-items: center; justify-content: space-between; width: 100%;
+    text-align: start; padding: 6px 8px; margin-bottom: 3px; border-radius: 6px;
+    font-size: 12px; font-weight: 600; background: var(--surface-2); color: var(--text);
+    border: 1px solid transparent; cursor: pointer;
+  }
+  .tools-drawer-item:hover { border-color: var(--accent-2); color: var(--accent-2); }
 
   /* 2-Zone Shared + Dynamic Contextual Module Taskbar */
   .ribbon, #module-taskbar {
@@ -1410,12 +1437,12 @@
       <option value="he">HE · עברית (RTL)</option>
     </select>
 
-    <button class="btn btn-sm" id="btn-install-wizard" title="CareKit Guided Install Wizard (Linux, macOS, Windows)">
+    <button class="btn btn-sm" id="btn-install-wizard" title="RigCheck Guided Install Wizard (Linux, macOS, Windows)">
       <svg class="ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
       <span data-i18n="btn_install_wizard">Install Wizard</span>
     </button>
 
-    <button class="btn btn-sm" id="btn-uninstall-wizard" title="CareKit Guided Graceful Uninstall Wizard">
+    <button class="btn btn-sm" id="btn-uninstall-wizard" title="RigCheck Guided Graceful Uninstall Wizard">
       <svg class="ic" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
       <span data-i18n="btn_uninstall_wizard">Uninstall Wizard</span>
     </button>
@@ -1430,9 +1457,9 @@
       <span data-i18n="btn_shieldscan">ShieldScan</span>
     </button>
 
-    <button class="btn btn-sm" id="btn-doctor" title="CareKit Offline Self-Troubleshooting Doctor (HH-E001..HH-E012)">
+    <button class="btn btn-sm" id="btn-doctor" title="RigCheck Offline Self-Troubleshooting Doctor (HH-E001..HH-E012)">
       <svg class="ic" viewBox="0 0 24 24"><path d="M4.8 2.3A.3.3 0 1 0 5 2H4a2 2 0 0 0-2 2v5a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6V4a2 2 0 0 0-2-2h-1a.2.2 0 1 0 .3.3"/><path d="M8 15v1a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6v-4"/><circle cx="20" cy="10" r="2"/></svg>
-      <span data-i18n="btn_doctor">CareKit Doctor</span>
+      <span data-i18n="btn_doctor">RigCheck Doctor</span>
     </button>
 
     <button class="btn btn-sm" id="btn-diagnostics" title="Run Built-In Self-Diagnostics">
@@ -1456,7 +1483,7 @@
         <button class="dropdown-item" data-export="pptx"><span>SlideCraft Deck (<code>.pptx</code>)</span><span class="kbd">16:9</span></button>
         <button class="dropdown-item" data-export="xlsx"><span>GridCalc Workbook (<code>.xlsx</code>)</span><span class="kbd">Formulas</span></button>
         <button class="dropdown-item" data-export="tex"><span>Typeset LaTeX (<code>.tex</code>)</span><span class="kbd">Booktabs</span></button>
-        <button class="dropdown-item" data-export="md"><span>InkFlow Markdown (<code>.md</code>)</span><span class="kbd">UTF-8</span></button>
+        <button class="dropdown-item" data-export="md"><span>MarkWeave Markdown (<code>.md</code>)</span><span class="kbd">UTF-8</span></button>
         <button class="dropdown-item" data-export="html"><span>Standalone HTML5 (<code>.html</code>)</span><span class="kbd">Offline</span></button>
       </div>
     </div>
@@ -1473,7 +1500,7 @@
   <div class="hero-grid">
     <div>
       <h1 class="hero-title" data-i18n="hero_title">One calm, <em>pure-Rust</em> studio for academic papers, books, data &amp; office publishing.</h1>
-      <p class="hero-desc" data-i18n="hero_desc">Write once across OmniSync InkFlow, Typeset Studio, paginated A4/Letter Folio Canvas, or QuillBinder; crunch GridCalc formulas, VectorPlot SVG charts, FlowSketch diagrams, and CiteVault references; guard manuscripts with ShieldScan &amp; CipherGate and export native .docx, .odt, .pptx, .xlsx, and .tex — 100% offline.</p>
+      <p class="hero-desc" data-i18n="hero_desc">Write once across RelaySync MarkWeave, Typeset Studio, paginated A4/Letter Folio Canvas, or QuillBinder; crunch GridCalc formulas, VectorPlot SVG charts, FlowSketch diagrams, and CiteVault references; guard manuscripts with ShieldScan &amp; CipherGate and export native .docx, .odt, .pptx, .xlsx, and .tex — 100% offline.</p>
       <div class="hero-specs">
         <span class="pill-badge accent">100% Pure Rust (std-only)</span>
         <span class="pill-badge cobalt">MIT OR Apache-2.0 · 0 GPL/LGPL</span>
@@ -1544,7 +1571,7 @@
       </div>
       <div class="qs-cmd"><code id="qs-cmd-text">curl -fsSL https://yonatan-ariel-wolberg.github.io/hey-ho/install-wizard.sh | bash</code></div>
       <div class="qs-meta">
-        <span>CareKit · Zero sudo/Admin · Loopback <code>127.0.0.1</code> · Preserves manuscripts</span>
+        <span>RigCheck · Zero sudo/Admin · Loopback <code>127.0.0.1</code> · Preserves manuscripts</span>
         <span><a href="./install-wizard.sh">install-wizard.sh</a> · <a href="./uninstall-wizard.sh">uninstall-wizard.sh</a> · <a href="./install-wizard.ps1">install-wizard.ps1</a> · <a href="./uninstall-wizard.ps1">uninstall-wizard.ps1</a> · <a href="./install.sh">install.sh</a> · <a href="./uninstall.sh">uninstall.sh</a></span>
       </div>
     </div>
@@ -1554,77 +1581,95 @@
 <!-- WORKSPACE FOCUS PRESETS & CONTEXTUAL STUDIO TABS -->
 <nav class="studio-nav" id="studio" aria-label="Workspace Focus Presets and Views">
   <div class="preset-bar" role="tablist" aria-label="Workspace Focus Presets">
-    <button class="preset-pill active" data-preset="academic">
+    <button class="preset-pill active" data-preset="academic" title="Calm 4-tab academic workspace (Write, Compile, Data &amp; Figures, References)">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
-      <span data-i18n="preset_academic">Academic &amp; Typeset</span>
+      <span data-i18n="preset_academic">Academic Focus</span>
     </button>
-    <button class="preset-pill" data-preset="novel">
+    <button class="preset-pill" data-preset="zen" title="Distraction-free single-tab writing mode">
+      <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+      <span>Zen Writer</span>
+    </button>
+    <button class="preset-pill" data-preset="novel" title="Fiction, QuillBinder, ArcBoard &amp; SceneScript">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-      <span data-i18n="preset_novel">Novel &amp; QuillBinder</span>
+      <span data-i18n="preset_novel">Fiction &amp; Script</span>
     </button>
-    <button class="preset-pill" data-preset="data">
-      <svg class="ic ic-sm" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-      <span data-i18n="preset_data">GridCalc &amp; VectorPlot</span>
-    </button>
-    <button class="preset-pill" data-preset="office">
-      <svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
-      <span data-i18n="preset_office">Folio &amp; SlideCraft</span>
-    </button>
-    <button class="preset-pill" data-preset="full">
+    <button class="preset-pill" data-preset="full" title="Reveal all 12 studio tabs across all 37 modules">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-      <span data-i18n="preset_full">Full Studio</span>
+      <span data-i18n="preset_full">Full Suite</span>
     </button>
   </div>
 
   <div class="tab-bar studio-tabs" role="tablist" aria-label="Studio Editors and Tools">
-    <button class="studio-tab active" data-tab="markdown" data-presets="academic,novel,full" title="InkFlow (.md / .txt)">
+    <button class="studio-tab active" data-tab="markdown" data-presets="academic,zen,novel,full" title="MarkWeave (.md / .txt)">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-      <span data-i18n="tab_markdown">InkFlow</span>
+      <span data-i18n="tab_markdown">Write · MarkWeave</span>
     </button>
-    <button class="studio-tab" data-tab="latex" data-presets="academic,full" title="Typeset Studio (.tex / .zip)">
+    <button class="studio-tab" data-tab="latex" data-presets="academic,full" title="Typeset Studio (.tex / .zip / Dual Parity)">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>
-      <span data-i18n="tab_latex">Typeset Studio</span>
+      <span data-i18n="tab_latex">Compile · Typeset Studio</span>
     </button>
-    <button class="studio-tab" data-tab="word" data-presets="academic,novel,office,full" title="Folio Canvas (.docx / .odt)">
+    <button class="studio-tab hidden-by-preset" data-tab="word" data-presets="novel,office,full" title="Folio Canvas (.docx / .odt)">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="10" x2="16" y2="10"/><line x1="8" y1="14" x2="13" y2="14"/></svg>
       <span data-i18n="tab_word">Folio Canvas</span>
     </button>
-    <button class="studio-tab" data-tab="binder" data-presets="novel,full" title="Narrative Studio: QuillBinder (.scriv), ArcBoard, SceneScript, FractalPlan, CastBook &amp; ProsePulse">
+    <button class="studio-tab hidden-by-preset" data-tab="binder" data-presets="novel,full" title="Narrative Studio: QuillBinder (.scriv), ArcBoard, SceneScript, FractalPlan, CastBook &amp; ProsePulse">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
       <span data-i18n="tab_binder">QuillBinder</span>
     </button>
-    <button class="studio-tab" data-tab="preview" data-presets="academic,novel,data,office,full">
+    <button class="studio-tab hidden-by-preset" data-tab="preview" data-presets="office,full">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
       <span data-i18n="tab_preview">Live Preview</span>
     </button>
-    <button class="studio-tab" data-tab="data" data-presets="academic,data,office,full" title="Data &amp; Science Studio: GridCalc, DataLoom, VectorPlot, TabulaPress, QueryForge SQL, StatLens, MetricBoard &amp; LabBench">
+    <button class="studio-tab" data-tab="data" data-presets="academic,data,office,full" title="Data &amp; Figures: GridCalc, DataLoom, VectorPlot, TabulaPress, QueryForge SQL, StatLens, MetricBoard &amp; LabBench">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
-      <span data-i18n="tab_data">GridCalc &amp; Visuals</span>
+      <span data-i18n="tab_data">Data &amp; Figures</span>
     </button>
-    <button class="studio-tab" data-tab="mermaid" data-presets="academic,data,full" title="FlowSketch 6-Family Offline SVG Diagrams">
+    <button class="studio-tab hidden-by-preset" data-tab="mermaid" data-presets="data,full" title="FlowSketch 6-Family Offline SVG Diagrams">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
       <span data-i18n="tab_mermaid">FlowSketch SVG</span>
     </button>
-    <button class="studio-tab" data-tab="slides" data-presets="office,full" title="SlideCraft Presentation Decks (.pptx / Beamer)">
+    <button class="studio-tab hidden-by-preset" data-tab="slides" data-presets="office,full" title="SlideCraft Presentation Decks (.pptx / Beamer)">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
       <span data-i18n="tab_slides">SlideCraft</span>
     </button>
     <button class="studio-tab" data-tab="bib" data-presets="academic,full" title="CiteVault Bibliography (.bib / .ris / CSL 1.0.2)">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="9" y1="7" x2="16" y2="7"/><line x1="9" y1="11" x2="14" y2="11"/></svg>
-      <span data-i18n="tab_bib">CiteVault</span>
+      <span data-i18n="tab_bib">References · CiteVault</span>
     </button>
-    <button class="studio-tab" data-tab="audit" data-presets="academic,novel,office,full" title="StyleGuard Readability &amp; ShieldScan Phishing/Privacy Gate">
+    <button class="studio-tab hidden-by-preset" data-tab="audit" data-presets="novel,office,full" title="LexiGuard Readability &amp; ShieldScan Phishing/Privacy Gate">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-      <span data-i18n="tab_audit">StyleGuard &amp; ShieldScan</span>
+      <span data-i18n="tab_audit">LexiGuard &amp; ShieldScan</span>
     </button>
-    <button class="studio-tab" data-tab="ops" data-presets="academic,novel,data,office,full" title="Knowledge &amp; Ops: NexusGraph, MemoDeck, TrackBoard, ProofSeal, ChronoDiff, OmniSync &amp; PressForge">
+    <button class="studio-tab hidden-by-preset" data-tab="ops" data-presets="data,office,full" title="Knowledge &amp; Ops: NexusGraph, MemoDeck, TrackBoard, ProofSeal, ChronoDiff, RelaySync &amp; PressForge">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
       <span data-i18n="tab_ops">Knowledge &amp; Ops</span>
     </button>
-    <button class="studio-tab" data-tab="ai" data-presets="academic,novel,data,office,full" title="LocalMuse AI (68-Skill Always-On Auto-Router · Zero-LLM / mistral.rs / Ollama · Turbo-Eco q8_0)">
+    <button class="studio-tab hidden-by-preset" data-tab="ai" data-presets="novel,data,office,full" title="LocalMuse AI (68-Skill Always-On Auto-Router · Zero-LLM / mistral.rs / Ollama · Turbo-Eco q8_0)">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
       <span data-i18n="tab_ai">LocalMuse AI (68)</span>
     </button>
+  </div>
+  <div class="tools-drawer-wrap">
+    <button type="button" id="btn-hh-tools-drawer" class="tools-drawer-btn" aria-expanded="false" aria-controls="hh-tools-drawer-popover" title="Reveal specialist modules on demand (or press Ctrl+K)">+ Tools ▾</button>
+    <div id="hh-tools-drawer-popover" class="tools-drawer-popover" role="menu" aria-label="Specialist Modules">
+      <div class="tools-drawer-group">
+        <div class="tools-drawer-heading">Publishing, Word &amp; Slides</div>
+        <button type="button" class="tools-drawer-item" data-drawer-tab="word"><span>Folio Canvas (.docx / .odt)</span><span>Word</span></button>
+        <button type="button" class="tools-drawer-item" data-drawer-tab="preview"><span>Live Paginated Preview</span><span>View</span></button>
+        <button type="button" class="tools-drawer-item" data-drawer-tab="mermaid"><span>FlowSketch SVG &amp; SmartArt</span><span>Diagrams</span></button>
+        <button type="button" class="tools-drawer-item" data-drawer-tab="slides"><span>SlideCraft (.pptx / Beamer)</span><span>Decks</span></button>
+      </div>
+      <div class="tools-drawer-group">
+        <div class="tools-drawer-heading">Fiction &amp; Screenplay</div>
+        <button type="button" class="tools-drawer-item" data-drawer-tab="binder"><span>QuillBinder · ArcBoard · CastBook · SceneScript</span><span>.scriv</span></button>
+      </div>
+      <div class="tools-drawer-group">
+        <div class="tools-drawer-heading">AI, Quality &amp; Knowledge Ops</div>
+        <button type="button" class="tools-drawer-item" data-drawer-tab="ai"><span>LocalMuse (68 Offline AI Skills)</span><span>AI</span></button>
+        <button type="button" class="tools-drawer-item" data-drawer-tab="audit"><span>LexiGuard &amp; ShieldScan Privacy Gate</span><span>QA</span></button>
+        <button type="button" class="tools-drawer-item" data-drawer-tab="ops"><span>NexusGraph · MemoDeck · ProofSeal · RelaySync</span><span>Ops</span></button>
+      </div>
+    </div>
   </div>
 </nav>
 
@@ -1643,7 +1688,7 @@
 
   <!-- ZONE 2: DYNAMIC CONTEXTUAL MODULE CONTROLS -->
   <div class="tb-module-zone" id="taskbar-module" role="group" aria-label="Active Module Controls">
-    <span class="tb-mod-badge" id="tb-active-module-badge">InkFlow</span>
+    <span class="tb-mod-badge" id="tb-active-module-badge">MarkWeave</span>
 
     <!-- WRITING CONTROLS (Preserving all existing DOM IDs intact) -->
     <div class="tb-writing-wrap" id="taskbar-writing-controls">
@@ -1684,7 +1729,7 @@
           <span data-i18n="btn_code_block">Code Block</span>
         </button>
         <button type="button" class="btn btn-sm" data-tb-action="insert-equation" title="Insert Display Equation (OMML / LaTeX)">Equation</button>
-        <button type="button" class="btn btn-sm" id="btn-insert-image" title="Insert Image / Picture (.png, .jpg, .jpeg, .svg, .webp) across InkFlow, Folio Canvas &amp; Typeset Studio">
+        <button type="button" class="btn btn-sm" id="btn-insert-image" title="Insert Image / Picture (.png, .jpg, .jpeg, .svg, .webp) across MarkWeave, Folio Canvas &amp; Typeset Studio">
           <svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
           <span data-i18n="btn_insert_image">Insert Image</span>
         </button>
@@ -1708,7 +1753,7 @@
         <button type="button" class="btn btn-sm" id="btn-pagelens-pdf" title="PageLens Pure-Rust PDF Toolkit &amp; Zero-TeX Native PDF 1.4"><span>PageLens PDF</span></button>
       </div>
 
-      <!-- CONTEXT-SPECIFIC WRITING ACTIONS (swaps between InkFlow / Typeset / Folio / Preview) -->
+      <!-- CONTEXT-SPECIFIC WRITING ACTIONS (swaps between MarkWeave / Typeset / Folio / Preview) -->
       <div class="tb-writing-ctx" id="taskbar-writing-ctx"></div>
     </div>
 
@@ -1744,20 +1789,20 @@
     <div class="split-2">
       <div class="pane">
         <div class="pane-head">
-          <span>InkFlow Canonical Source (OmniSync)</span>
+          <span>MarkWeave Canonical Source (RelaySync)</span>
           <div style="display:flex;gap:6px;align-items:center;">
             <span class="pill-badge" id="md-word-pill">0 words</span>
             <button class="btn btn-sm btn-ghost" id="btn-reset-demo" title="Load Rich Demo Manuscript">Load Demo</button>
           </div>
         </div>
         <div class="pane-body flush">
-          <textarea id="ed-markdown" class="code-editor" spellcheck="true" aria-label="InkFlow Markdown Source Editor"></textarea>
+          <textarea id="ed-markdown" class="code-editor" spellcheck="true" aria-label="MarkWeave Markdown Source Editor"></textarea>
         </div>
       </div>
       <div class="pane">
         <div class="pane-head">
           <span>Synchronised Instant Preview &amp; TOC / LOF / LOT</span>
-          <span class="pill-badge cobalt" id="sync-status-pill">OmniSync &harr; Typeset / Folio</span>
+          <span class="pill-badge cobalt" id="sync-status-pill">RelaySync &harr; Typeset / Folio</span>
         </div>
         <div class="pane-body">
           <div id="md-live-preview" class="doc-render"></div>
@@ -1773,11 +1818,11 @@
         <div class="pane-head">
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
             <span>Typeset Studio Source (Bidirectional Sync)</span>
-            <span class="pill-badge ok" id="latex-sync-badge">Synced with InkFlow</span>
+            <span class="pill-badge ok" id="latex-sync-badge">Synced with MarkWeave</span>
           </div>
           <div style="display:flex;gap:6px;">
-            <button class="btn btn-sm" id="btn-md-to-tex">Refresh from InkFlow</button>
-            <button class="btn btn-sm btn-primary" id="btn-tex-to-md">Apply Typeset &rarr; InkFlow</button>
+            <button class="btn btn-sm" id="btn-md-to-tex">Refresh from MarkWeave</button>
+            <button class="btn btn-sm btn-primary" id="btn-tex-to-md">Apply Typeset &rarr; MarkWeave</button>
           </div>
         </div>
         <div class="pane-body flush">
@@ -2004,7 +2049,7 @@
             <span>SceneScript — Fountain Screenplay Source (<code>.fountain</code>)</span>
             <div style="display:flex;gap:5px;flex-wrap:wrap;">
               <button type="button" class="btn btn-sm" id="btn-fountain-download">Download .fountain</button>
-              <button type="button" class="btn btn-sm btn-primary" id="btn-fountain-insert">Insert into InkFlow</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-fountain-insert">Insert into MarkWeave</button>
             </div>
           </div>
           <div class="pane-body flush">
@@ -2090,7 +2135,7 @@
           <div class="pane">
             <div class="pane-head">
               <span>ProsePulse — Live Pacing &amp; Tension Curve</span>
-              <span class="pill-badge ok">Dynamic SVG from InkFlow</span>
+              <span class="pill-badge ok">Dynamic SVG from MarkWeave</span>
             </div>
             <div class="pane-body" style="display:flex;align-items:center;justify-content:center;">
               <div id="prosepulse-pacing-svg" style="width:100%;"></div>
@@ -2367,7 +2412,7 @@ LIMIT 10</textarea>
             <span>QueryForge Result Grid</span>
             <div style="display:flex;gap:5px;align-items:center;">
               <span class="pill-badge ok" id="sql-status-pill">Ready</span>
-              <button type="button" class="btn btn-sm btn-cobalt" id="btn-sql-insert">Insert Result into InkFlow</button>
+              <button type="button" class="btn btn-sm btn-cobalt" id="btn-sql-insert">Insert Result into MarkWeave</button>
             </div>
           </div>
           <div class="pane-body">
@@ -2383,7 +2428,7 @@ LIMIT 10</textarea>
         <div class="pane" style="flex:0 0 auto;">
           <div class="pane-head">
             <span>StatLens — Parametric Inference, Welch t-Test, OLS Regression &amp; One-Way ANOVA</span>
-            <button type="button" class="btn btn-sm btn-primary" id="btn-statlens-insert">Insert Stats Table into InkFlow</button>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-statlens-insert">Insert Stats Table into MarkWeave</button>
           </div>
           <div class="pane-body" style="display:flex;gap:12px;flex-wrap:wrap;align-items:end;">
             <label style="display:flex;flex-direction:column;gap:3px;font-size:11.5px;font-weight:700;">Variable X (Column 1)
@@ -2412,7 +2457,7 @@ LIMIT 10</textarea>
               <label style="font-size:11.5px;font-weight:700;display:flex;align-items:center;gap:5px;">Word Goal:
                 <input type="number" id="metric-word-goal" class="inp" min="100" max="200000" step="100" value="1000" style="width:88px;">
               </label>
-              <button type="button" class="btn btn-sm btn-primary" id="btn-metric-insert">Insert Scorecard into InkFlow</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-metric-insert">Insert Scorecard into MarkWeave</button>
             </div>
           </div>
           <div class="pane-body">
@@ -2554,7 +2599,7 @@ LIMIT 10</textarea>
     <div class="split-2">
       <div class="pane">
         <div class="pane-head">
-          <span>StyleGuard — Readability &amp; Spelling Auditor</span>
+          <span>LexiGuard — Readability &amp; Spelling Auditor</span>
           <select id="select-spelling-locale" aria-label="Regional English spelling variant">
             <option value="en-GB" selected>British English (en-GB — Default)</option>
             <option value="en-US">American English (en-US)</option>
@@ -2644,13 +2689,13 @@ LIMIT 10</textarea>
       <button class="studio-tab" data-subtab="ops-trackboard">TrackBoard Kanban</button>
       <button class="studio-tab" data-subtab="ops-proofseal">ProofSeal SHA-256</button>
       <button class="studio-tab" data-subtab="ops-chronodiff">ChronoDiff Snapshots</button>
-      <button class="studio-tab" data-subtab="ops-omnisync">OmniSync 3-Way Merge</button>
+      <button class="studio-tab" data-subtab="ops-omnisync">RelaySync 3-Way Merge</button>
       <button class="studio-tab" data-subtab="ops-pressforge">PressForge Print/EPUB</button>
     </div>
 
     <div class="hh-native-banner" id="ops-native-transparency-badge">
       <span><strong>Browser Preview (37/37 Parity) vs Native Rust Binary:</strong> 3 OS-level capabilities execute natively only in the installed <code>hey-ho</code> binary: <code>SafeLedger</code> disk-WAL atomic crash recovery, <code>LabBench</code> local Python/R + <code>pdflatex</code>/<code>biber</code> execution, and OS-level rootless process guards (<code>SUDO_UID</code>/<code>EUID=0</code>).</span>
-      <button type="button" class="btn btn-sm" id="btn-ops-install-wizard">CareKit Install Wizard</button>
+      <button type="button" class="btn btn-sm" id="btn-ops-install-wizard">RigCheck Install Wizard</button>
     </div>
 
     <!-- 11a. NexusGraph: [[wikilinks]], #tags, headings -> Live Interactive SVG + Backlinks -->
@@ -2660,7 +2705,7 @@ LIMIT 10</textarea>
           <div class="pane-head">
             <span>NexusGraph — Live Knowledge Graph (<code>[[wikilinks]]</code>, <code>#tags</code> &amp; Headings)</span>
             <div style="display:flex;gap:5px;">
-              <button type="button" class="btn btn-sm" id="btn-ng-insert-sample" title="Append sample [[wikilinks]] and #tags to InkFlow">+ Sample Links</button>
+              <button type="button" class="btn btn-sm" id="btn-ng-insert-sample" title="Append sample [[wikilinks]] and #tags to MarkWeave">+ Sample Links</button>
               <button type="button" class="btn btn-sm btn-primary" id="btn-ng-refresh">Refresh Graph</button>
             </div>
           </div>
@@ -2688,7 +2733,7 @@ LIMIT 10</textarea>
           <div class="pane-head">
             <span>MemoDeck — SM-2 Active-Recall Study Stage</span>
             <div style="display:flex;gap:5px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-sm" id="btn-memo-extract">Extract Q:/A: from InkFlow</button>
+              <button type="button" class="btn btn-sm" id="btn-memo-extract">Extract Q:/A: from MarkWeave</button>
               <span class="pill-badge ok" id="memo-deck-pill">0 cards</span>
             </div>
           </div>
@@ -2819,16 +2864,16 @@ LIMIT 10</textarea>
       </div>
     </div>
 
-    <!-- 11f. OmniSync: 3-Way Paragraph Merge Conflict Resolver + .hhreview JSON -->
+    <!-- 11f. RelaySync: 3-Way Paragraph Merge Conflict Resolver + .hhreview JSON -->
     <div class="subpanel" id="sub-ops-omnisync">
       <div style="padding:12px 16px;flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:10px;">
         <div class="pane" style="flex:0 0 auto;">
           <div class="pane-head">
-            <span>OmniSync — 3-Way Paragraph Merge &amp; <code>.hhreview</code> Exchange</span>
+            <span>RelaySync — 3-Way Paragraph Merge &amp; <code>.hhreview</code> Exchange</span>
             <div style="display:flex;gap:5px;flex-wrap:wrap;">
               <button type="button" class="btn btn-sm" id="btn-os-load-current">Load Current into Local</button>
               <button type="button" class="btn btn-sm btn-primary" id="btn-os-merge">Run 3-Way Merge</button>
-              <button type="button" class="btn btn-sm btn-cobalt" id="btn-os-apply">Apply Merged &rarr; InkFlow</button>
+              <button type="button" class="btn btn-sm btn-cobalt" id="btn-os-apply">Apply Merged &rarr; MarkWeave</button>
               <button type="button" class="btn btn-sm" id="btn-os-export-rev">Export .hhreview</button>
               <button type="button" class="btn btn-sm" id="btn-os-import-rev">Import .hhreview</button>
               <input type="file" id="input-hhreview-file" accept=".hhreview,.json,application/json" style="display:none;">
@@ -2920,7 +2965,7 @@ LIMIT 10</textarea>
         <div class="lm-backend-row">
           <span class="pill-badge ok" id="lm-active-backend-pill">Zero-LLM Instant</span>
           <span class="pill-badge" id="lm-loopback-status">Offline Ready (0 Network)</span>
-          <button type="button" class="btn btn-sm" id="btn-lm-open-watermark" title="Open Zero-LLM 4-Layer AI Forensics, C2PA v2.5 Probe &amp; UK-English Humaniser panel in StyleGuard">4-Layer Forensics &amp; C2PA</button>
+          <button type="button" class="btn btn-sm" id="btn-lm-open-watermark" title="Open Zero-LLM 4-Layer AI Forensics, C2PA v2.5 Probe &amp; UK-English Humaniser panel in LexiGuard">4-Layer Forensics &amp; C2PA</button>
           <button type="button" class="btn btn-sm" id="btn-lm-test-loopback" title="Probe strictly local loopback endpoint (127.0.0.1 only)">Test Loopback</button>
           <button type="button" class="btn btn-sm" id="btn-lm-skills-drawer" title="Browse &amp; pin any of the 68 LocalMuse skills (Suites A-K)">68 Skills Drawer</button>
         </div>
@@ -2967,7 +3012,7 @@ LIMIT 10</textarea>
               <button type="button" class="btn btn-sm btn-ghost" id="btn-lm-close-ctx">&times;</button>
             </div>
             <div class="lm-ctx-grid" id="lm-ctx-toggles">
-              <label class="lm-ctx-item"><input type="checkbox" id="lm-ctx-inkflow" checked><span>InkFlow</span><span class="lm-ctx-meta" id="lm-cnt-inkflow">0w</span></label>
+              <label class="lm-ctx-item"><input type="checkbox" id="lm-ctx-inkflow" checked><span>MarkWeave</span><span class="lm-ctx-meta" id="lm-cnt-inkflow">0w</span></label>
               <label class="lm-ctx-item"><input type="checkbox" id="lm-ctx-typeset" checked><span>Typeset Studio</span><span class="lm-ctx-meta" id="lm-cnt-typeset">0L</span></label>
               <label class="lm-ctx-item"><input type="checkbox" id="lm-ctx-gridcalc" checked><span>GridCalc</span><span class="lm-ctx-meta" id="lm-cnt-gridcalc">0r</span></label>
               <label class="lm-ctx-item"><input type="checkbox" id="lm-ctx-citevault" checked><span>CiteVault</span><span class="lm-ctx-meta" id="lm-cnt-citevault">0</span></label>
@@ -3062,8 +3107,8 @@ LIMIT 10</textarea>
 
   <div class="showcase-grid">
     <div class="sc-card">
-      <h3>OmniSync · InkFlow · Folio Canvas <span class="pill-badge cobalt">.md ↔ .tex ↔ .docx</span></h3>
-      <p>Edit once across InkFlow, bidirectional Typeset Studio, or Paginated A4/Letter Folio Canvas with live dot-leader TOC, Short-Heading LOF/LOT, direct image insertion, Track Changes, Margin Comments, and clickable OOXML hyperlinks.</p>
+      <h3>RelaySync · MarkWeave · Folio Canvas <span class="pill-badge cobalt">.md ↔ .tex ↔ .docx</span></h3>
+      <p>Edit once across MarkWeave, bidirectional Typeset Studio, or Paginated A4/Letter Folio Canvas with live dot-leader TOC, Short-Heading LOF/LOT, direct image insertion, Track Changes, Margin Comments, and clickable OOXML hyperlinks.</p>
       <button type="button" class="btn btn-sm" data-jump-tab="word">Open Folio Canvas &uarr;</button>
     </div>
     <div class="sc-card">
@@ -3106,7 +3151,7 @@ LIMIT 10</textarea>
     </div>
     <div class="sc-card">
       <h3>Knowledge &amp; Ops · 37/37 Full Module Parity <span class="pill-badge ok">All 37 Live</span></h3>
-      <p><strong>NexusGraph</strong> (<code>[[wikilinks]]</code> &amp; SVG backlinks), <strong>MemoDeck</strong> (SM-2 flashcards), <strong>TrackBoard</strong> (Kanban &amp; sprints), <strong>ProofSeal</strong> (SHA-256 receipts), <strong>ChronoDiff</strong>, <strong>OmniSync</strong> (3-way merge), and <strong>PressForge</strong> (spine calculator &amp; EPUB 3 audit).</p>
+      <p><strong>NexusGraph</strong> (<code>[[wikilinks]]</code> &amp; SVG backlinks), <strong>MemoDeck</strong> (SM-2 flashcards), <strong>TrackBoard</strong> (Kanban &amp; sprints), <strong>ProofSeal</strong> (SHA-256 receipts), <strong>ChronoDiff</strong>, <strong>RelaySync</strong> (3-way merge), and <strong>PressForge</strong> (spine calculator &amp; EPUB 3 audit).</p>
       <button type="button" class="btn btn-sm" data-jump-tab="ops">Open Knowledge &amp; Ops &uarr;</button>
     </div>
     <div class="sc-card">
@@ -3115,9 +3160,9 @@ LIMIT 10</textarea>
       <button type="button" class="btn btn-sm" data-jump-tab="bib">Open CiteVault &uarr;</button>
     </div>
     <div class="sc-card">
-      <h3>ShieldScan · CipherGate · CareKit Rootless <span class="pill-badge ok">Strict Zero-Sudo</span></h3>
-      <p>Refuses root/sudo/Admin execution; ShieldScan blocks phishing/homographs &amp; POPIA/PHI tokens; CipherGate enforces 600k PBKDF2-SHA256 + HKDF v2; OmniSync/ChronoDiff delivers 3-way merge &amp; 6-digit PIN LAN; CareKit provides zero-sudo tool guides.</p>
-      <button type="button" class="btn btn-sm" data-jump-tab="audit">Open StyleGuard &amp; ShieldScan &uarr;</button>
+      <h3>ShieldScan · CipherGate · RigCheck Rootless <span class="pill-badge ok">Strict Zero-Sudo</span></h3>
+      <p>Refuses root/sudo/Admin execution; ShieldScan blocks phishing/homographs &amp; POPIA/PHI tokens; CipherGate enforces 600k PBKDF2-SHA256 + HKDF v2; RelaySync/ChronoDiff delivers 3-way merge &amp; 6-digit PIN LAN; RigCheck provides zero-sudo tool guides.</p>
+      <button type="button" class="btn btn-sm" data-jump-tab="audit">Open LexiGuard &amp; ShieldScan &uarr;</button>
     </div>
   </div>
 
@@ -3160,12 +3205,12 @@ hey-ho watermark thesis.md --locale en-GB --clean-out clean.md --rewrite-out hum
 hey-ho humanise thesis.md --locale en-GB --json &amp;&amp; hey-ho lint thesis.md --locale en-ZA --json
 hey-ho i18n --locale en-GB --json &amp;&amp; hey-ho parity --json                  # 10 locales + 37/37 App &lt;-&gt; 55 CLI subcommands
 
-# OmniSync Collab, ChronoDiff, Narrative, CareKit Doctor &amp; hey-ho Exclusives
+# RelaySync Collab, ChronoDiff, Narrative, RigCheck Doctor &amp; hey-ho Exclusives
 hey-ho diff draft_v1.md draft_v2.md --format critic &amp;&amp; hey-ho narrative ./project --stats --json
 hey-ho collab merge base.md ours.md theirs.md -o merged.md &amp;&amp; hey-ho collab lan-pin
 hey-ho graph ./notes --svg-out map.svg &amp;&amp; hey-ho flashcards export-apkg notes.md -o deck.apkg
 hey-ho kanban gantt board.md -o roadmap.svg &amp;&amp; hey-ho provenance seal ledger.json --input thesis.md --output thesis.pdf
-hey-ho doctor --guide &amp;&amp; hey-ho serve --port 8080                          # CareKit zero-sudo guide + Loopback Studio</code></pre>
+hey-ho doctor --guide &amp;&amp; hey-ho serve --port 8080                          # RigCheck zero-sudo guide + Loopback Studio</code></pre>
   </div>
 </section>
 
@@ -3238,7 +3283,7 @@ hey-ho doctor --guide &amp;&amp; hey-ho serve --port 8080                       
       <div class="sym-grid" id="sym-grid"></div>
     </div>
     <div class="modal-foot">
-      <span id="sym-mode-hint" style="font-size:11.5px;color:var(--muted);">Auto mode inserts LaTeX in Typeset Studio and Unicode in InkFlow / Folio Canvas / QuillBinder.</span>
+      <span id="sym-mode-hint" style="font-size:11.5px;color:var(--muted);">Auto mode inserts LaTeX in Typeset Studio and Unicode in MarkWeave / Folio Canvas / QuillBinder.</span>
       <button class="btn btn-sm" data-close-modal="modal-symbols">Close</button>
     </div>
   </div>
@@ -3277,7 +3322,7 @@ hey-ho doctor --guide &amp;&amp; hey-ho serve --port 8080                       
       <div id="diag-results"></div>
     </div>
     <div class="modal-foot">
-      <span style="font-size:11.5px;color:var(--muted);">Verifies InkFlow, Typeset Studio, Folio i&rarr;1 Pagination, 32-Lang 10pt Code, 508 Symbols, 28 SIL OFL Fonts, GridCalc AA+, FlowSketch, CiteVault, ShieldScan, CipherGate, Insert Image, CareKit Wizard &amp; Binary Exports live.</span>
+      <span style="font-size:11.5px;color:var(--muted);">Verifies MarkWeave, Typeset Studio, Folio i&rarr;1 Pagination, 32-Lang 10pt Code, 508 Symbols, 28 SIL OFL Fonts, GridCalc AA+, FlowSketch, CiteVault, ShieldScan, CipherGate, Insert Image, RigCheck Wizard &amp; Binary Exports live.</span>
       <button class="btn btn-sm" data-close-modal="hh-diagnostics">Close</button>
     </div>
   </div>
@@ -3435,7 +3480,7 @@ hey-ho doctor --guide &amp;&amp; hey-ho serve --port 8080                       
         <input type="text" id="img-short-heading" class="inp" style="width:100%;margin-top:4px;" placeholder="e.g. Cohort coverage profile">
       </label>
       <label style="font-size:12px;font-weight:700;">Caption / Alt Text
-        <input type="text" id="img-caption-input" class="inp" style="width:100%;margin-top:4px;" placeholder="Descriptive figure caption for InkFlow, Folio Canvas &amp; Typeset Studio">
+        <input type="text" id="img-caption-input" class="inp" style="width:100%;margin-top:4px;" placeholder="Descriptive figure caption for MarkWeave, Folio Canvas &amp; Typeset Studio">
       </label>
       <label style="font-size:12px;font-weight:700;">LaTeX Width (% of \linewidth)
         <input type="number" id="img-width-pct" class="inp" min="20" max="100" value="85" style="width:90px;margin-top:4px;">
@@ -3452,7 +3497,7 @@ hey-ho doctor --guide &amp;&amp; hey-ho serve --port 8080                       
 <div class="modal-backdrop" id="modal-wizard" role="dialog" aria-modal="true" aria-labelledby="title-wizard">
   <div class="modal wide">
     <div class="modal-head">
-      <h3 id="title-wizard">CareKit — Guided Install &amp; Graceful Uninstall Wizard</h3>
+      <h3 id="title-wizard">RigCheck — Guided Install &amp; Graceful Uninstall Wizard</h3>
       <button class="btn btn-sm btn-ghost" data-close-modal="modal-wizard">&times;</button>
     </div>
     <div class="modal-body">
@@ -3560,7 +3605,7 @@ hey-ho doctor --guide &amp;&amp; hey-ho serve --port 8080                       
 <div class="modal-backdrop" id="modal-doctor" role="dialog" aria-modal="true" aria-labelledby="title-doctor">
   <div class="modal wide">
     <div class="modal-head">
-      <h3 id="title-doctor">CareKit — Offline Self-Troubleshooting Doctor (<code>HH-E001</code>–<code>HH-E012</code>)</h3>
+      <h3 id="title-doctor">RigCheck — Offline Self-Troubleshooting Doctor (<code>HH-E001</code>–<code>HH-E012</code>)</h3>
       <div style="display:flex;gap:6px;align-items:center;">
         <button type="button" class="btn btn-sm btn-primary" id="btn-rerun-doctor">Run Doctor Checks</button>
         <button class="btn btn-sm btn-ghost" data-close-modal="modal-doctor">&times;</button>
@@ -3873,14 +3918,14 @@ window.HeyHoData = (function () {
       badge_license: 'MIT OR Apache-2.0', badge_offline: '100% Offline',
       cmd_palette: 'Command', theme_light: 'Light', theme_dark: 'Dark', theme_sepia: 'Sepia',
       btn_install_wizard: 'Install Wizard', btn_uninstall_wizard: 'Uninstall Wizard',
-      btn_ciphergate: 'CipherGate', btn_shieldscan: 'ShieldScan', btn_doctor: 'CareKit Doctor',
+      btn_ciphergate: 'CipherGate', btn_shieldscan: 'ShieldScan', btn_doctor: 'RigCheck Doctor',
       btn_diag: 'Diagnostics', btn_help: '? Help', btn_export: 'Export', btn_fullscreen: 'Full-Screen Studio', btn_exit_full: 'Show Overview',
       hero_title: 'One calm, pure-Rust studio for academic papers, books, data & office publishing.',
-      hero_desc: 'Write once across OmniSync InkFlow, Typeset Studio, paginated A4/Letter Folio Canvas, or QuillBinder; crunch GridCalc formulas, VectorPlot SVG charts, FlowSketch diagrams, and CiteVault references; guard manuscripts with ShieldScan & CipherGate and export native .docx, .odt, .pptx, .xlsx, and .tex — 100% offline.',
+      hero_desc: 'Write once across RelaySync MarkWeave, Typeset Studio, paginated A4/Letter Folio Canvas, or QuillBinder; crunch GridCalc formulas, VectorPlot SVG charts, FlowSketch diagrams, and CiteVault references; guard manuscripts with ShieldScan & CipherGate and export native .docx, .odt, .pptx, .xlsx, and .tex — 100% offline.',
       cta_try_studio: 'Try Live Studio (Full Screen)', cta_run_diag: 'Run Self-Diagnostics',
       preset_academic: 'Academic & Typeset', preset_novel: 'Novel & QuillBinder', preset_data: 'GridCalc & VectorPlot', preset_office: 'Folio & SlideCraft', preset_full: 'Full Studio',
-      tab_markdown: 'InkFlow', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'Live Preview',
-      tab_data: 'GridCalc & Visuals', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'StyleGuard & ShieldScan', tab_ops: 'Knowledge & Ops', tab_ai: 'LocalMuse AI (68)',
+      tab_markdown: 'MarkWeave', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'Live Preview',
+      tab_data: 'GridCalc & Visuals', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'LexiGuard & ShieldScan', tab_ops: 'Knowledge & Ops', tab_ai: 'LocalMuse AI (68)',
       btn_inline_code: 'Inline Code', btn_code_block: 'Code Block', btn_insert_image: 'Insert Image', btn_symbols: 'Symbols (508)', btn_files: 'Atlas Explorer', fe_title: 'Atlas Explorer',
       colour: 'Colour', centre: 'Centre', analyse: 'Analyse', summarise: 'Summarise', optimise: 'Optimise', customise: 'Customise', visualise: 'Visualise', organise: 'Organise', humaniser: 'De-AI / Anti-Slop Humaniser'
     };
@@ -3900,28 +3945,28 @@ window.HeyHoData = (function () {
       dir: 'ltr', badge_license: 'MIT O Apache-2.0', badge_offline: '100% Sin Conexión',
       cmd_palette: 'Comandos', theme_light: 'Claro', theme_dark: 'Oscuro', theme_sepia: 'Sepia',
       btn_install_wizard: 'Asistente Instalar', btn_uninstall_wizard: 'Asistente Desinstalar',
-      btn_ciphergate: 'CipherGate', btn_shieldscan: 'ShieldScan', btn_doctor: 'Doctor CareKit',
+      btn_ciphergate: 'CipherGate', btn_shieldscan: 'ShieldScan', btn_doctor: 'Doctor RigCheck',
       btn_diag: 'Diagnóstico', btn_help: '? Ayuda', btn_export: 'Exportar', btn_fullscreen: 'Estudio Pantalla Completa', btn_exit_full: 'Ver Resumen',
       hero_title: 'Un estudio sereno en Rust puro para tesis, libros, datos y publicación ofimática.',
-      hero_desc: 'Escribe una vez en InkFlow, Typeset Studio, Folio Canvas paginado o QuillBinder; calcula fórmulas en GridCalc, gráficos VectorPlot, diagramas FlowSketch y CiteVault; protege con ShieldScan y CipherGate y exporta .docx, .odt, .pptx, .xlsx y .tex sin conexión.',
+      hero_desc: 'Escribe una vez en MarkWeave, Typeset Studio, Folio Canvas paginado o QuillBinder; calcula fórmulas en GridCalc, gráficos VectorPlot, diagramas FlowSketch y CiteVault; protege con ShieldScan y CipherGate y exporta .docx, .odt, .pptx, .xlsx y .tex sin conexión.',
       cta_try_studio: 'Abrir Estudio Completo', cta_run_diag: 'Ejecutar Diagnóstico',
       preset_academic: 'Académico y Typeset', preset_novel: 'Novela y QuillBinder', preset_data: 'GridCalc y VectorPlot', preset_office: 'Folio y SlideCraft', preset_full: 'Estudio Completo',
-      tab_markdown: 'InkFlow', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'Vista Previa',
-      tab_data: 'GridCalc y Gráficos', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'StyleGuard y ShieldScan', tab_ops: 'Conocimiento y Ops', tab_ai: 'LocalMuse AI (68)',
+      tab_markdown: 'MarkWeave', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'Vista Previa',
+      tab_data: 'GridCalc y Gráficos', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'LexiGuard y ShieldScan', tab_ops: 'Conocimiento y Ops', tab_ai: 'LocalMuse AI (68)',
       btn_inline_code: 'Código en Línea', btn_code_block: 'Bloque de Código', btn_insert_image: 'Insertar Imagen', btn_symbols: 'Símbolos (508)', btn_files: 'Atlas Explorer', fe_title: 'Atlas Explorer'
     },
     fr: {
       dir: 'ltr', badge_license: 'MIT OU Apache-2.0', badge_offline: '100% Hors Ligne',
       cmd_palette: 'Palette', theme_light: 'Clair', theme_dark: 'Sombre', theme_sepia: 'Sépia',
       btn_install_wizard: 'Assistant Installer', btn_uninstall_wizard: 'Assistant Désinstaller',
-      btn_ciphergate: 'CipherGate', btn_shieldscan: 'ShieldScan', btn_doctor: 'Docteur CareKit',
+      btn_ciphergate: 'CipherGate', btn_shieldscan: 'ShieldScan', btn_doctor: 'Docteur RigCheck',
       btn_diag: 'Diagnostics', btn_help: '? Aide', btn_export: 'Exporter', btn_fullscreen: 'Studio Plein Écran', btn_exit_full: 'Afficher l’Aperçu',
       hero_title: 'Un studio Rust pur, sobre et hors ligne pour articles, livres, données et bureautique.',
-      hero_desc: 'Rédigez via InkFlow, Typeset Studio, Folio Canvas paginé ou QuillBinder synchronisés ; exécutez GridCalc, VectorPlot SVG, FlowSketch et CiteVault ; protégez avec ShieldScan & CipherGate et exportez .docx, .odt, .pptx, .xlsx et .tex.',
+      hero_desc: 'Rédigez via MarkWeave, Typeset Studio, Folio Canvas paginé ou QuillBinder synchronisés ; exécutez GridCalc, VectorPlot SVG, FlowSketch et CiteVault ; protégez avec ShieldScan & CipherGate et exportez .docx, .odt, .pptx, .xlsx et .tex.',
       cta_try_studio: 'Ouvrir le Studio', cta_run_diag: 'Lancer Diagnostics',
       preset_academic: 'Académique & Typeset', preset_novel: 'Roman & QuillBinder', preset_data: 'GridCalc & VectorPlot', preset_office: 'Folio & SlideCraft', preset_full: 'Studio Complet',
-      tab_markdown: 'InkFlow', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'Aperçu Direct',
-      tab_data: 'GridCalc & Visuels', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'StyleGuard & ShieldScan', tab_ops: 'Savoir & Ops', tab_ai: 'LocalMuse AI (68)',
+      tab_markdown: 'MarkWeave', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'Aperçu Direct',
+      tab_data: 'GridCalc & Visuels', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'LexiGuard & ShieldScan', tab_ops: 'Savoir & Ops', tab_ai: 'LocalMuse AI (68)',
       btn_inline_code: 'Code en Ligne', btn_code_block: 'Bloc de Code', btn_insert_image: 'Insérer Image', btn_symbols: 'Symboles (508)', btn_files: 'Atlas Explorer', fe_title: 'Atlas Explorer'
     },
     de: {
@@ -3931,39 +3976,39 @@ window.HeyHoData = (function () {
       btn_ciphergate: 'CipherGate', btn_shieldscan: 'ShieldScan', btn_doctor: 'CareKit-Doktor',
       btn_diag: 'Diagnose', btn_help: '? Hilfe', btn_export: 'Exportieren', btn_fullscreen: 'Vollbild-Studio', btn_exit_full: 'Übersicht zeigen',
       hero_title: 'Ein ruhiges Pure-Rust-Studio für Forschung, Bücher, Daten und Office-Publikationen.',
-      hero_desc: 'Synchronisiertes Schreiben in InkFlow, Typeset Studio, paginiertem Folio Canvas oder QuillBinder; GridCalc-Formeln, VectorPlot-Diagramme, FlowSketch, CiteVault, ShieldScan & CipherGate sowie nativer Export nach .docx, .odt, .pptx, .xlsx und .tex.',
+      hero_desc: 'Synchronisiertes Schreiben in MarkWeave, Typeset Studio, paginiertem Folio Canvas oder QuillBinder; GridCalc-Formeln, VectorPlot-Diagramme, FlowSketch, CiteVault, ShieldScan & CipherGate sowie nativer Export nach .docx, .odt, .pptx, .xlsx und .tex.',
       cta_try_studio: 'Live-Studio Vollbild', cta_run_diag: 'Selbstdiagnose starten',
       preset_academic: 'Akademisch & Typeset', preset_novel: 'Roman & QuillBinder', preset_data: 'GridCalc & VectorPlot', preset_office: 'Folio & SlideCraft', preset_full: 'Vollstudio',
-      tab_markdown: 'InkFlow', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'Live-Vorschau',
-      tab_data: 'GridCalc & Grafik', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'StyleGuard & ShieldScan', tab_ops: 'Wissen & Ops', tab_ai: 'LocalMuse AI (68)',
+      tab_markdown: 'MarkWeave', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'Live-Vorschau',
+      tab_data: 'GridCalc & Grafik', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'LexiGuard & ShieldScan', tab_ops: 'Wissen & Ops', tab_ai: 'LocalMuse AI (68)',
       btn_inline_code: 'Inline-Code', btn_code_block: 'Codeblock', btn_insert_image: 'Bild einfügen', btn_symbols: 'Symbole (508)', btn_files: 'Atlas Explorer', fe_title: 'Atlas Explorer'
     },
     ar: {
       dir: 'rtl', badge_license: 'MIT أو Apache-2.0', badge_offline: '100% دون اتصال',
       cmd_palette: 'الأوامر', theme_light: 'فاتح', theme_dark: 'داكن', theme_sepia: 'سيبيا',
       btn_install_wizard: 'معالج التثبيت', btn_uninstall_wizard: 'معالج الإزالة',
-      btn_ciphergate: 'بوابة CipherGate', btn_shieldscan: 'فحص ShieldScan', btn_doctor: 'طبيب CareKit',
+      btn_ciphergate: 'بوابة CipherGate', btn_shieldscan: 'فحص ShieldScan', btn_doctor: 'طبيب RigCheck',
       btn_diag: 'التشخيص', btn_help: '? مساعدة', btn_export: 'تصدير', btn_fullscreen: 'وضع ملء الشاشة', btn_exit_full: 'عرض المقدمة',
       hero_title: 'استوديو هادئ بلغة Rust الخالصة للأبحاث الأكاديمية والكتب والبيانات والنشر المكتبي.',
-      hero_desc: 'اكتب مرة واحدة عبر InkFlow وTypeset Studio وFolio Canvas المُرقّم وQuillBinder؛ وشغّل GridCalc وVectorPlot وFlowSketch وCiteVault وفحص ShieldScan وCipherGate وتصدير .docx و.odt و.pptx و.xlsx و.tex دون اتصال.',
+      hero_desc: 'اكتب مرة واحدة عبر MarkWeave وTypeset Studio وFolio Canvas المُرقّم وQuillBinder؛ وشغّل GridCalc وVectorPlot وFlowSketch وCiteVault وفحص ShieldScan وCipherGate وتصدير .docx و.odt و.pptx و.xlsx و.tex دون اتصال.',
       cta_try_studio: 'فتح الاستوديو الكامل', cta_run_diag: 'تشغيل التشخيص الذاتي',
       preset_academic: 'أكاديمي وTypeset', preset_novel: 'رواية وQuillBinder', preset_data: 'GridCalc وVectorPlot', preset_office: 'Folio وSlideCraft', preset_full: 'الاستوديو الكامل',
-      tab_markdown: 'InkFlow', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'معاينة فورية',
-      tab_data: 'GridCalc والرسوم', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'StyleGuard وShieldScan', tab_ops: 'المعرفة والعمليات', tab_ai: 'LocalMuse AI (68)',
+      tab_markdown: 'MarkWeave', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'معاينة فورية',
+      tab_data: 'GridCalc والرسوم', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'LexiGuard وShieldScan', tab_ops: 'المعرفة والعمليات', tab_ai: 'LocalMuse AI (68)',
       btn_inline_code: 'شيفرة مضمّنة', btn_code_block: 'كتلة شيفرة', btn_insert_image: 'إدراج صورة', btn_symbols: 'الرموز (508)', btn_files: 'مستكشف Atlas', fe_title: 'مستكشف Atlas'
     },
     he: {
       dir: 'rtl', badge_license: 'MIT או Apache-2.0', badge_offline: '100% לא מקוון',
       cmd_palette: 'פקודות', theme_light: 'בהיר', theme_dark: 'כהה', theme_sepia: 'ספיה',
       btn_install_wizard: 'אשף התקנה', btn_uninstall_wizard: 'אשף הסרה',
-      btn_ciphergate: 'שער CipherGate', btn_shieldscan: 'סריקת ShieldScan', btn_doctor: 'רופא CareKit',
+      btn_ciphergate: 'שער CipherGate', btn_shieldscan: 'סריקת ShieldScan', btn_doctor: 'רופא RigCheck',
       btn_diag: 'אבחון', btn_help: '? עזרה', btn_export: 'ייצוא', btn_fullscreen: 'סטודיו מסך מלא', btn_exit_full: 'הצג סקירה',
       hero_title: 'סטודיו Rust נקי ושקט למחקר אקדמי, ספרים, נתונים והוצאה לאור משרדית.',
       hero_desc: 'כתבו פעם אחת ב-InkFlow, Typeset Studio, Folio Canvas ממוספר או QuillBinder מסונכרנים; הריצו GridCalc, VectorPlot, FlowSketch, CiteVault וסריקת ShieldScan ו-CipherGate — 100% ללא רשת.',
       cta_try_studio: 'פתיחת סטודיו מלא', cta_run_diag: 'הרץ אבחון עצמי',
       preset_academic: 'אקדמי ו-Typeset', preset_novel: 'ספרות ו-QuillBinder', preset_data: 'GridCalc ו-VectorPlot', preset_office: 'Folio ו-SlideCraft', preset_full: 'סטודיו מלא',
-      tab_markdown: 'InkFlow', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'תצוגה מקדימה',
-      tab_data: 'GridCalc וגרפים', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'StyleGuard ו-ShieldScan', tab_ops: 'ידע ותפעול', tab_ai: 'LocalMuse AI (68)',
+      tab_markdown: 'MarkWeave', tab_latex: 'Typeset Studio', tab_word: 'Folio Canvas', tab_binder: 'QuillBinder', tab_preview: 'תצוגה מקדימה',
+      tab_data: 'GridCalc וגרפים', tab_mermaid: 'FlowSketch SVG', tab_slides: 'SlideCraft', tab_bib: 'CiteVault', tab_audit: 'LexiGuard ו-ShieldScan', tab_ops: 'ידע ותפעול', tab_ai: 'LocalMuse AI (68)',
       btn_inline_code: 'קוד מוטבע', btn_code_block: 'בלוק קוד', btn_insert_image: 'הוסף תמונה', btn_symbols: 'סמלים (508)', btn_files: 'סייר Atlas', fe_title: 'סייר Atlas'
     }
   };
@@ -4106,12 +4151,12 @@ Top_Lookup,CHECK,=XLOOKUP("Consensus",A2:A7,E2:E7,0),=INDEX(F2:F7,MATCH("ExomeDe
 
   const STARTER_BINDER = [
     { id: 'front-abstract', folder: 'Front Matter', title: 'Abstract & Declarations', status: 'Final', target: 300, numbering: 'roman', synopsis: 'Roman-numbered abstract and offline integrity statement.', content: '# Abstract\n\n**Hey-Ho** unifies Typeset Studio, paginated Folio Canvas, QuillBinder drafting, GridCalc spreadsheets, and ShieldScan auditing in a single pure-Rust tool.' },
-    { id: 'ch-1', folder: 'Draft', title: 'Chapter 1: Introduction', status: 'Revised', target: 1200, numbering: 'arabic', synopsis: 'Problem statement, pure-Rust zero-dependency philosophy, and multi-format parity.', content: '# Chapter 1: Introduction\n\nModern researchers routinely fracture manuscripts across incompatible tools. Hey-Ho keeps one canonical source synchronized via OmniSync across InkFlow, Typeset Studio, and paginated Folio Canvas.' },
+    { id: 'ch-1', folder: 'Draft', title: 'Chapter 1: Introduction', status: 'Revised', target: 1200, numbering: 'arabic', synopsis: 'Problem statement, pure-Rust zero-dependency philosophy, and multi-format parity.', content: '# Chapter 1: Introduction\n\nModern researchers routinely fracture manuscripts across incompatible tools. Hey-Ho keeps one canonical source synchronized via RelaySync across MarkWeave, Typeset Studio, and paginated Folio Canvas.' },
     { id: 'ch-2', folder: 'Draft', title: 'Chapter 2: Empirical Methods', status: 'First Draft', target: 1500, numbering: 'arabic', synopsis: 'Wide benchmark tables in landscape orientation and verified code listings.', content: '<!-- section:orientation landscape -->\n# Chapter 2: Empirical Methods\n\nLandscape sections expand wide genomic tables cleanly without clipping headers.\n<!-- section:orientation portrait -->' },
     { id: 'res-notes', folder: 'Research Notes', title: 'Privacy & Ethics Checklist', status: 'To Do', target: 400, numbering: 'none', synopsis: 'Pre-submission de-identification reminders (excluded on compile if marked Research).', content: 'Verify zero patient/participant IDs (PAT/SUBJ/MRN), zero SA Luhn IDs, zero personal /home/ paths, and zero API secrets before submission.' }
   ];
 
-  const LOCALMUSE_SKILLS = [{"id": "workspace_onboarding_coach", "name": "Workspace Onboarding & Studio Router", "suite": "Suite A", "category": "Onboarding"}, {"id": "cross_editor_sync_troubleshooter", "name": "Cross-Editor Sync & OmniSync Troubleshooter", "suite": "Suite A", "category": "Troubleshooting"}, {"id": "import_migration_repair_advisor", "name": "Import & Migration Repair Advisor", "suite": "Suite A", "category": "Troubleshooting"}, {"id": "project_health_safety_advisor", "name": "Project Health, Vault & Safety Advisor", "suite": "Suite A", "category": "Safety"}, {"id": "template_and_style_selector", "name": "Template, FormCast & Style Selector", "suite": "Suite A", "category": "Onboarding"}, {"id": "offline_runtime_and_ram_tuner", "name": "Offline Runtime & 16 GB RAM Tuner", "suite": "Suite A", "category": "Runtime"}, {"id": "research_question_hypothesis_spine", "name": "Research Question & Hypothesis Spine Auditor", "suite": "Suite B", "category": "Architecture"}, {"id": "chapter_outline_architect", "name": "Chapter Outline & FractalPlan Architect", "suite": "Suite B", "category": "Architecture"}, {"id": "cross_chapter_continuity_auditor", "name": "Cross-Chapter Continuity & Reference Auditor", "suite": "Suite B", "category": "Coherence"}, {"id": "section_altitude_and_redundancy_guard", "name": "Section Altitude & Non-Redundancy Guard", "suite": "Suite B", "category": "Coherence"}, {"id": "acronym_and_nomenclature_auditor", "name": "Acronym & Nomenclature Lifecycle Auditor", "suite": "Suite B", "category": "Coherence"}, {"id": "executive_synthesis", "name": "Whole-Manuscript Map-Reduce Synthesis", "suite": "Suite B", "category": "Synthesis"}, {"id": "plain_english", "name": "Plain-English Academic Rewrite", "suite": "Suite C", "category": "Clarity"}, {"id": "de_ai_humanize", "name": "De-AI / Anti-Slop Humaniser", "suite": "Suite C", "category": "Clarity", "knowledgeBaselineDate": "2026-12-24"}, {"id": "ai_signature_watermark_auditor", "name": "AI Signature & Watermark Auditor", "suite": "Suite C", "category": "Clarity", "knowledgeBaselineDate": "2026-12-24"}, {"id": "ai_provenance_c2pa_and_forensics_playbook", "name": "AI Provenance (C2PA v2.5) & 4-Layer Forensics Playbook", "suite": "Suite C", "category": "Forensics", "knowledgeBaselineDate": "2026-12-24"}, {"id": "conciseness_and_bloat_trimmer", "name": "Conciseness & Bloat Trimmer", "suite": "Suite C", "category": "Clarity"}, {"id": "grammar_gb_us", "name": "British/SA vs US Grammar Audit", "suite": "Suite C", "category": "Style"}, {"id": "readability_and_cognitive_load_coach", "name": "Readability & Cognitive Load Coach", "suite": "Suite C", "category": "Clarity"}, {"id": "tone_and_audience_calibrator", "name": "Tone & Audience Register Calibrator", "suite": "Suite C", "category": "Style"}, {"id": "zero_fabrication_gate", "name": "Zero-Fabrication Numeric Guard", "suite": "Suite D", "category": "Integrity"}, {"id": "results_table_narrator", "name": "Empirical Results & TabulaPress Narrator", "suite": "Suite D", "category": "Empirical"}, {"id": "statistical_rigour_and_fallacy_hunter", "name": "Statistical Rigour & Fallacy Hunter", "suite": "Suite D", "category": "Statistics"}, {"id": "equation_notation_and_symbol_auditor", "name": "Equation Notation & Symbol Collision Auditor", "suite": "Suite D", "category": "Mathematics"}, {"id": "methods_reproducibility_auditor", "name": "Methods & Reproducibility Completeness Auditor", "suite": "Suite D", "category": "Reproducibility"}, {"id": "table_caption_split", "name": "Short LOF/LOT Heading Splitter", "suite": "Suite D", "category": "Structure"}, {"id": "queryforge_sql_copilot", "name": "QueryForge SQL & Read-Only Query Copilot", "suite": "Suite E", "category": "Data"}, {"id": "gridcalc_formula_and_budget_copilot", "name": "GridCalc Formula & Budget Sheet Copilot", "suite": "Suite E", "category": "Spreadsheets"}, {"id": "labbench_notebook_and_code_copilot", "name": "LabBench Notebook & Reproducible Code Copilot", "suite": "Suite E", "category": "Notebooks"}, {"id": "dataloom_etl_recipe_advisor", "name": "DataLoom ETL & Tabular Hygiene Advisor", "suite": "Suite E", "category": "ETL"}, {"id": "vectorplot_and_flowsketch_designer", "name": "VectorPlot & FlowSketch Visualisation Designer", "suite": "Suite E", "category": "Visualisation"}, {"id": "citevault_bib_hygiene_auditor", "name": "CiteVault BibTeX & RIS Hygiene Auditor", "suite": "Suite F", "category": "Citations"}, {"id": "citation_entailment", "name": "Citation-to-Claim Auditor", "suite": "Suite F", "category": "Integrity"}, {"id": "literature_gap_and_synthesis_mapper", "name": "Literature Gap & Synthesis Mapper", "suite": "Suite F", "category": "Literature"}, {"id": "nexusgraph_knowledge_linker", "name": "NexusGraph Knowledge & Backlink Mapper", "suite": "Suite F", "category": "Knowledge"}, {"id": "memodeck_study_card_generator", "name": "MemoDeck Active-Recall Study Card Generator", "suite": "Suite F", "category": "Learning"}, {"id": "latex_troubleshoot", "name": "LaTeX Log & Macro Troubleshooter", "suite": "Suite G", "category": "LaTeX"}, {"id": "docx_layout_audit", "name": "DOCX / Print Layout Troubleshooter", "suite": "Suite G", "category": "Publishing"}, {"id": "booktabs_and_table_clarity_refiner", "name": "Booktabs & TabulaPress Table Clarity Refiner", "suite": "Suite G", "category": "Typesetting"}, {"id": "pressforge_epub_and_print_preflight", "name": "PressForge EPUB & Print Preflight Auditor", "suite": "Suite G", "category": "Publishing"}, {"id": "reviewer2_critique", "name": "Hostile Reviewer #2 Simulator", "suite": "Suite H", "category": "Review"}, {"id": "viva_interrogator", "name": "Viva Voce Oral Defence Coach", "suite": "Suite H", "category": "Review"}, {"id": "reviewer_rebuttal_drafter", "name": "Peer-Review Rebuttal & TrackBoard Matrix Coach", "suite": "Suite H", "category": "Review"}, {"id": "journal_submission_and_reporting_gate", "name": "Journal Submission & Reporting-Guideline Gate", "suite": "Suite H", "category": "Publishing"}, {"id": "abstract_distiller", "name": "Structured Abstract Distiller", "suite": "Suite H", "category": "Structure"}, {"id": "cover_letter_builder", "name": "Journal Cover Letter & Highlights", "suite": "Suite H", "category": "Publishing"}, {"id": "popia_phi_review", "name": "POPIA / PHI De-Identification Review", "suite": "Suite I", "category": "Privacy"}, {"id": "ethics_consent_and_ai_governance_auditor", "name": "Ethics, Consent & AI Governance Auditor", "suite": "Suite I", "category": "Governance"}, {"id": "three_way_merge_and_review_mediator", "name": "Three-Way Merge & ChronoDiff Review Mediator", "suite": "Suite I", "category": "Collaboration"}, {"id": "fiction_continuity", "name": "Narrative & Character Continuity Check", "suite": "Suite J", "category": "Fiction"}, {"id": "creative_scene_craft_coach", "name": "Creative Scene Craft & ProsePulse Coach", "suite": "Suite J", "category": "Fiction"}, {"id": "scenescript_screenplay_formatter_coach", "name": "SceneScript Screenplay & Fountain Craft Coach", "suite": "Suite J", "category": "Screenplay"}, {"id": "world_bible_and_character_consistency_guard", "name": "World Bible & CastBook Consistency Guard", "suite": "Suite J", "category": "Fiction"}, {"id": "dialogue_subtext_and_voice_distinctor", "name": "Dialogue Subtext & Voice Distinctor", "suite": "Suite J", "category": "Fiction"}, {"id": "show_dont_tell_and_sensory_immersion", "name": "Show-Don't-Tell & Sensory Immersion Coach", "suite": "Suite J", "category": "Fiction"}, {"id": "pov_and_psychic_distance_guard", "name": "POV, Head-Hopping & Psychic Distance Guard", "suite": "Suite J", "category": "Fiction"}, {"id": "plot_hole_and_chekhov_tracker", "name": "Plot-Hole & Chekhov's Gun Tracker", "suite": "Suite J", "category": "Fiction"}, {"id": "character_arc_and_motivation_auditor", "name": "Character Arc & Motivation Auditor", "suite": "Suite J", "category": "Fiction"}, {"id": "opening_hook_and_chapter_cliffhanger_coach", "name": "Opening Hook & Chapter Cliffhanger Coach", "suite": "Suite J", "category": "Fiction"}, {"id": "emotional_beat_and_tension_curve_mapper", "name": "Emotional Beat & Tension Curve Mapper", "suite": "Suite J", "category": "Fiction"}, {"id": "info_dump_and_exposition_integrator", "name": "Info-Dump & Exposition Integrator", "suite": "Suite J", "category": "Fiction"}, {"id": "genre_tropes_and_reader_promise_auditor", "name": "Genre Tropes & Reader Promise Auditor", "suite": "Suite J", "category": "Fiction"}, {"id": "blurb_query_and_synopsis_pitcher", "name": "Blurb, Query Letter & Synopsis Pitcher", "suite": "Suite J", "category": "Publishing"}, {"id": "technical_docs_sop_and_rfc_auditor", "name": "Technical Docs, SOP & RFC Auditor", "suite": "Suite K", "category": "Technical"}, {"id": "grant_proposal_and_specific_aims_coach", "name": "Grant Proposal & Specific Aims Coach", "suite": "Suite K", "category": "Grants"}, {"id": "nonfiction_book_and_policy_brief_coach", "name": "Non-Fiction Book, Memoir & Policy Brief Coach", "suite": "Suite K", "category": "Non-Fiction"}, {"id": "career_cv_and_executive_comms_coach", "name": "Career CV, Résumé & Executive Comms Coach", "suite": "Suite K", "category": "Career"}, {"id": "stageplay_poetry_and_prose_rhythm_coach", "name": "Stageplay, Poetry & Prose Rhythm Coach", "suite": "Suite K", "category": "Creative"}];
+  const LOCALMUSE_SKILLS = [{"id": "workspace_onboarding_coach", "name": "Workspace Onboarding & Studio Router", "suite": "Suite A", "category": "Onboarding"}, {"id": "cross_editor_sync_troubleshooter", "name": "Cross-Editor Sync & RelaySync Troubleshooter", "suite": "Suite A", "category": "Troubleshooting"}, {"id": "import_migration_repair_advisor", "name": "Import & Migration Repair Advisor", "suite": "Suite A", "category": "Troubleshooting"}, {"id": "project_health_safety_advisor", "name": "Project Health, Vault & Safety Advisor", "suite": "Suite A", "category": "Safety"}, {"id": "template_and_style_selector", "name": "Template, FormCast & Style Selector", "suite": "Suite A", "category": "Onboarding"}, {"id": "offline_runtime_and_ram_tuner", "name": "Offline Runtime & 16 GB RAM Tuner", "suite": "Suite A", "category": "Runtime"}, {"id": "research_question_hypothesis_spine", "name": "Research Question & Hypothesis Spine Auditor", "suite": "Suite B", "category": "Architecture"}, {"id": "chapter_outline_architect", "name": "Chapter Outline & FractalPlan Architect", "suite": "Suite B", "category": "Architecture"}, {"id": "cross_chapter_continuity_auditor", "name": "Cross-Chapter Continuity & Reference Auditor", "suite": "Suite B", "category": "Coherence"}, {"id": "section_altitude_and_redundancy_guard", "name": "Section Altitude & Non-Redundancy Guard", "suite": "Suite B", "category": "Coherence"}, {"id": "acronym_and_nomenclature_auditor", "name": "Acronym & Nomenclature Lifecycle Auditor", "suite": "Suite B", "category": "Coherence"}, {"id": "executive_synthesis", "name": "Whole-Manuscript Map-Reduce Synthesis", "suite": "Suite B", "category": "Synthesis"}, {"id": "plain_english", "name": "Plain-English Academic Rewrite", "suite": "Suite C", "category": "Clarity"}, {"id": "de_ai_humanize", "name": "De-AI / Anti-Slop Humaniser", "suite": "Suite C", "category": "Clarity", "knowledgeBaselineDate": "2026-12-24"}, {"id": "ai_signature_watermark_auditor", "name": "AI Signature & Watermark Auditor", "suite": "Suite C", "category": "Clarity", "knowledgeBaselineDate": "2026-12-24"}, {"id": "ai_provenance_c2pa_and_forensics_playbook", "name": "AI Provenance (C2PA v2.5) & 4-Layer Forensics Playbook", "suite": "Suite C", "category": "Forensics", "knowledgeBaselineDate": "2026-12-24"}, {"id": "conciseness_and_bloat_trimmer", "name": "Conciseness & Bloat Trimmer", "suite": "Suite C", "category": "Clarity"}, {"id": "grammar_gb_us", "name": "British/SA vs US Grammar Audit", "suite": "Suite C", "category": "Style"}, {"id": "readability_and_cognitive_load_coach", "name": "Readability & Cognitive Load Coach", "suite": "Suite C", "category": "Clarity"}, {"id": "tone_and_audience_calibrator", "name": "Tone & Audience Register Calibrator", "suite": "Suite C", "category": "Style"}, {"id": "zero_fabrication_gate", "name": "Zero-Fabrication Numeric Guard", "suite": "Suite D", "category": "Integrity"}, {"id": "results_table_narrator", "name": "Empirical Results & TabulaPress Narrator", "suite": "Suite D", "category": "Empirical"}, {"id": "statistical_rigour_and_fallacy_hunter", "name": "Statistical Rigour & Fallacy Hunter", "suite": "Suite D", "category": "Statistics"}, {"id": "equation_notation_and_symbol_auditor", "name": "Equation Notation & Symbol Collision Auditor", "suite": "Suite D", "category": "Mathematics"}, {"id": "methods_reproducibility_auditor", "name": "Methods & Reproducibility Completeness Auditor", "suite": "Suite D", "category": "Reproducibility"}, {"id": "table_caption_split", "name": "Short LOF/LOT Heading Splitter", "suite": "Suite D", "category": "Structure"}, {"id": "queryforge_sql_copilot", "name": "QueryForge SQL & Read-Only Query Copilot", "suite": "Suite E", "category": "Data"}, {"id": "gridcalc_formula_and_budget_copilot", "name": "GridCalc Formula & Budget Sheet Copilot", "suite": "Suite E", "category": "Spreadsheets"}, {"id": "labbench_notebook_and_code_copilot", "name": "LabBench Notebook & Reproducible Code Copilot", "suite": "Suite E", "category": "Notebooks"}, {"id": "dataloom_etl_recipe_advisor", "name": "DataLoom ETL & Tabular Hygiene Advisor", "suite": "Suite E", "category": "ETL"}, {"id": "vectorplot_and_flowsketch_designer", "name": "VectorPlot & FlowSketch Visualisation Designer", "suite": "Suite E", "category": "Visualisation"}, {"id": "citevault_bib_hygiene_auditor", "name": "CiteVault BibTeX & RIS Hygiene Auditor", "suite": "Suite F", "category": "Citations"}, {"id": "citation_entailment", "name": "Citation-to-Claim Auditor", "suite": "Suite F", "category": "Integrity"}, {"id": "literature_gap_and_synthesis_mapper", "name": "Literature Gap & Synthesis Mapper", "suite": "Suite F", "category": "Literature"}, {"id": "nexusgraph_knowledge_linker", "name": "NexusGraph Knowledge & Backlink Mapper", "suite": "Suite F", "category": "Knowledge"}, {"id": "memodeck_study_card_generator", "name": "MemoDeck Active-Recall Study Card Generator", "suite": "Suite F", "category": "Learning"}, {"id": "latex_troubleshoot", "name": "LaTeX Log & Macro Troubleshooter", "suite": "Suite G", "category": "LaTeX"}, {"id": "docx_layout_audit", "name": "DOCX / Print Layout Troubleshooter", "suite": "Suite G", "category": "Publishing"}, {"id": "booktabs_and_table_clarity_refiner", "name": "Booktabs & TabulaPress Table Clarity Refiner", "suite": "Suite G", "category": "Typesetting"}, {"id": "pressforge_epub_and_print_preflight", "name": "PressForge EPUB & Print Preflight Auditor", "suite": "Suite G", "category": "Publishing"}, {"id": "reviewer2_critique", "name": "Hostile Reviewer #2 Simulator", "suite": "Suite H", "category": "Review"}, {"id": "viva_interrogator", "name": "Viva Voce Oral Defence Coach", "suite": "Suite H", "category": "Review"}, {"id": "reviewer_rebuttal_drafter", "name": "Peer-Review Rebuttal & TrackBoard Matrix Coach", "suite": "Suite H", "category": "Review"}, {"id": "journal_submission_and_reporting_gate", "name": "Journal Submission & Reporting-Guideline Gate", "suite": "Suite H", "category": "Publishing"}, {"id": "abstract_distiller", "name": "Structured Abstract Distiller", "suite": "Suite H", "category": "Structure"}, {"id": "cover_letter_builder", "name": "Journal Cover Letter & Highlights", "suite": "Suite H", "category": "Publishing"}, {"id": "popia_phi_review", "name": "POPIA / PHI De-Identification Review", "suite": "Suite I", "category": "Privacy"}, {"id": "ethics_consent_and_ai_governance_auditor", "name": "Ethics, Consent & AI Governance Auditor", "suite": "Suite I", "category": "Governance"}, {"id": "three_way_merge_and_review_mediator", "name": "Three-Way Merge & ChronoDiff Review Mediator", "suite": "Suite I", "category": "Collaboration"}, {"id": "fiction_continuity", "name": "Narrative & Character Continuity Check", "suite": "Suite J", "category": "Fiction"}, {"id": "creative_scene_craft_coach", "name": "Creative Scene Craft & ProsePulse Coach", "suite": "Suite J", "category": "Fiction"}, {"id": "scenescript_screenplay_formatter_coach", "name": "SceneScript Screenplay & Fountain Craft Coach", "suite": "Suite J", "category": "Screenplay"}, {"id": "world_bible_and_character_consistency_guard", "name": "World Bible & CastBook Consistency Guard", "suite": "Suite J", "category": "Fiction"}, {"id": "dialogue_subtext_and_voice_distinctor", "name": "Dialogue Subtext & Voice Distinctor", "suite": "Suite J", "category": "Fiction"}, {"id": "show_dont_tell_and_sensory_immersion", "name": "Show-Don't-Tell & Sensory Immersion Coach", "suite": "Suite J", "category": "Fiction"}, {"id": "pov_and_psychic_distance_guard", "name": "POV, Head-Hopping & Psychic Distance Guard", "suite": "Suite J", "category": "Fiction"}, {"id": "plot_hole_and_chekhov_tracker", "name": "Plot-Hole & Chekhov's Gun Tracker", "suite": "Suite J", "category": "Fiction"}, {"id": "character_arc_and_motivation_auditor", "name": "Character Arc & Motivation Auditor", "suite": "Suite J", "category": "Fiction"}, {"id": "opening_hook_and_chapter_cliffhanger_coach", "name": "Opening Hook & Chapter Cliffhanger Coach", "suite": "Suite J", "category": "Fiction"}, {"id": "emotional_beat_and_tension_curve_mapper", "name": "Emotional Beat & Tension Curve Mapper", "suite": "Suite J", "category": "Fiction"}, {"id": "info_dump_and_exposition_integrator", "name": "Info-Dump & Exposition Integrator", "suite": "Suite J", "category": "Fiction"}, {"id": "genre_tropes_and_reader_promise_auditor", "name": "Genre Tropes & Reader Promise Auditor", "suite": "Suite J", "category": "Fiction"}, {"id": "blurb_query_and_synopsis_pitcher", "name": "Blurb, Query Letter & Synopsis Pitcher", "suite": "Suite J", "category": "Publishing"}, {"id": "technical_docs_sop_and_rfc_auditor", "name": "Technical Docs, SOP & RFC Auditor", "suite": "Suite K", "category": "Technical"}, {"id": "grant_proposal_and_specific_aims_coach", "name": "Grant Proposal & Specific Aims Coach", "suite": "Suite K", "category": "Grants"}, {"id": "nonfiction_book_and_policy_brief_coach", "name": "Non-Fiction Book, Memoir & Policy Brief Coach", "suite": "Suite K", "category": "Non-Fiction"}, {"id": "career_cv_and_executive_comms_coach", "name": "Career CV, Résumé & Executive Comms Coach", "suite": "Suite K", "category": "Career"}, {"id": "stageplay_poetry_and_prose_rhythm_coach", "name": "Stageplay, Poetry & Prose Rhythm Coach", "suite": "Suite K", "category": "Creative"}];
   const FORMCAST_TEMPLATES = [{"id": "phd-dissertation", "name": "PhD Dissertation", "category": "Academic & Thesis", "description": "Multi-chapter doctoral dissertation scaffold with Roman frontmatter, Arabic main chapters, Booktabs summary tables, and references.", "format": "markdown"}, {"id": "journal-article-imrad", "name": "Journal Article (IMRaD)", "category": "Academic & Thesis", "description": "Peer-reviewed manuscript template structured into Abstract, Introduction, Methods, Results, and Discussion.", "format": "markdown"}, {"id": "literature-review", "name": "Literature Review", "category": "Academic & Thesis", "description": "Systematic or scoping literature review matrix with PRISMA-style screening summary and thematic synthesis.", "format": "markdown"}, {"id": "grant-proposal", "name": "Grant Proposal", "category": "Academic & Thesis", "description": "Competitive research grant application covering Specific Aims, Innovation, Approach, Milestones, and Impact.", "format": "markdown"}, {"id": "peer-review-rebuttal", "name": "Peer-Review Rebuttal", "category": "Academic & Thesis", "description": "Point-by-point response letter to journal editors and reviewers with structured change tracking.", "format": "markdown"}, {"id": "conference-poster", "name": "Conference Poster", "category": "Academic & Thesis", "description": "High-impact A0/48x36 conference poster copy outline optimized for 1.5 m scan legibility.", "format": "markdown"}, {"id": "lab-report", "name": "Lab Report", "category": "Academic & Thesis", "description": "Structured scientific laboratory report with apparatus log, observations, error propagation, and conclusion.", "format": "markdown"}, {"id": "ethics-protocol", "name": "Ethics Protocol", "category": "Academic & Thesis", "description": "Institutional ethics clearance protocol template covering informed consent, data governance, risk mitigation, and privacy.", "format": "markdown"}, {"id": "novel-manuscript", "name": "Novel Manuscript", "category": "Fiction & Narrative", "description": "Standard book-length novel manuscript with frontmatter, act breaks, and chapter formatting.", "format": "markdown"}, {"id": "short-story", "name": "Short Story", "category": "Fiction & Narrative", "description": "Publication-ready short fiction manuscript formatted for literary magazine submissions.", "format": "markdown"}, {"id": "screenplay", "name": "Screenplay", "category": "Fiction & Narrative", "description": "Industry-standard Fountain screenplay template ready for SceneScript parsing and HTML/LaTeX/DOCX export.", "format": "fountain"}, {"id": "story-bible", "name": "Story Bible", "category": "Fiction & Narrative", "description": "Series and worldbuilding reference canon covering lore, factions, magic/tech rules, and continuity timeline.", "format": "markdown"}, {"id": "character-dossier", "name": "Character Dossier", "category": "Fiction & Narrative", "description": "Deep character sheet detailing motivation, flaw, internal arc, voice markers, and relationship web.", "format": "markdown"}, {"id": "chapter-outline", "name": "Chapter Outline", "category": "Fiction & Narrative", "description": "Scene-by-scene beat sheet with POV tracking, goal-conflict-disaster structure, and pacing targets.", "format": "markdown"}, {"id": "executive-report", "name": "Executive Report", "category": "Business & Finance", "description": "Board-ready executive report with KPI scorecard, strategic recommendations, and risk register.", "format": "markdown"}, {"id": "project-proposal", "name": "Project Proposal", "category": "Business & Finance", "description": "Commercial or internal project charter defining scope, deliverables, schedule, and governance.", "format": "markdown"}, {"id": "invoice", "name": "Invoice", "category": "Business & Finance", "description": "Clean itemized commercial invoice template ready for batch FormCast Mail Merge billing.", "format": "markdown"}, {"id": "grant-budget", "name": "Grant Budget", "category": "Business & Finance", "description": "Multi-year research or nonprofit grant budget justification table across personnel, compute, and consumables.", "format": "markdown"}, {"id": "tco-analysis", "name": "TCO Analysis", "category": "Business & Finance", "description": "Total Cost of Ownership financial comparison comparing build-vs-buy or on-prem-vs-cloud options over 3–5 years.", "format": "markdown"}, {"id": "meeting-minutes", "name": "Meeting Minutes", "category": "Business & Finance", "description": "Structured meeting record capturing attendees, agenda resolutions, and dated action owners.", "format": "markdown"}, {"id": "sop-manual", "name": "SOP Manual", "category": "Business & Finance", "description": "ISO-aligned Standard Operating Procedure with document control block, step-by-step protocol, and QC sign-off.", "format": "markdown"}, {"id": "press-release", "name": "Press Release", "category": "Business & Finance", "description": "Media-ready press release with dateline, inverted-pyramid lead, executive quote, and boilerplate.", "format": "markdown"}, {"id": "academic-cv", "name": "Academic CV", "category": "Career & Personal", "description": "Comprehensive curriculum vitae for faculty, postdoctoral, and fellowship applications.", "format": "markdown"}, {"id": "industry-resume", "name": "Industry Resume", "category": "Career & Personal", "description": "ATS-friendly single-column industry resume emphasizing quantified engineering and product outcomes.", "format": "markdown"}, {"id": "cover-letter", "name": "Cover Letter", "category": "Career & Personal", "description": "Targeted application cover letter supporting batch FormCast Mail Merge across organizations.", "format": "markdown"}, {"id": "reference-letter", "name": "Reference Letter", "category": "Career & Personal", "description": "Formal academic or professional letter of recommendation with structured competency assessment.", "format": "markdown"}, {"id": "software-rfc", "name": "Software RFC", "category": "Technical & Software", "description": "Engineering Request for Comments specifying architecture, trade-offs, security invariants, and rollout plan.", "format": "markdown"}, {"id": "api-spec", "name": "API Spec", "category": "Technical & Software", "description": "REST / RPC API contract documentation covering authentication, endpoints, schemas, and error codes.", "format": "markdown"}, {"id": "security-audit", "name": "Security Audit", "category": "Technical & Software", "description": "Application and infrastructure security assessment report with severity matrix and remediation plan.", "format": "markdown"}, {"id": "release-notes", "name": "Release Notes", "category": "Technical & Software", "description": "Keep-a-Changelog compliant software release notes with highlights, breaking changes, and checksums.", "format": "markdown"}, {"id": "ebook-frontmatter", "name": "E-Book Frontmatter", "category": "Publishing", "description": "EPUB 3 & print-on-demand book frontmatter including half-title, copyright colophon, ISBN, and dedication.", "format": "markdown"}, {"id": "slide-deck", "name": "Slide Deck", "category": "Publishing", "description": "SlideCraft / Quarto-compatible presentation deck with YAML frontmatter, speaker notes, math, and 10 pt code.", "format": "qmd"}, {"id": "ieee_transactions", "name": "IEEE Transactions / Conference", "category": "Academic & Thesis", "description": "Two-column IEEEtran conference or transactions paper with IEEEkeywords, system model equation, and scaling table.", "format": "latex"}, {"id": "acm_sigconf", "name": "ACM Conference Proceedings (SIGCONF)", "category": "Academic & Thesis", "description": "Two-column ACM acmart SIGCONF proceedings paper with structured affiliation, CCS concepts, and artifact evaluation notes.", "format": "latex"}, {"id": "nature_springer", "name": "Nature / Springer Scientific Article", "category": "Academic & Thesis", "description": "Springer Nature sn-jnl scientific manuscript with Results-before-Methods layout, keywords, and open data availability.", "format": "latex"}, {"id": "springer_lncs", "name": "Springer LNCS (Lecture Notes in Computer Science)", "category": "Academic & Thesis", "description": "Springer llncs proceedings format with running headers, abstract keywords, booktabs results, and splncs04 bibliography.", "format": "latex"}, {"id": "apa7_manuscript", "name": "APA 7th Edition Manuscript", "category": "Academic & Thesis", "description": "APA 7th Edition social and behavioral science manuscript with running head, author note, Method/Results/Discussion, and APA table.", "format": "latex"}, {"id": "elsevier_article", "name": "Elsevier Journal Article (elsarticle)", "category": "Academic & Thesis", "description": "Elsevier elsarticle manuscript with structured frontmatter, CRediT authorship, competing-interest declaration, and data availability.", "format": "latex"}, {"id": "plos_article", "name": "PLOS ONE / PLOS Biology Article", "category": "Academic & Thesis", "description": "Open-access biomedical PLOS manuscript with Author Summary, structured IMRaD sections, ethics statement, and data availability.", "format": "markdown"}, {"id": "oxford_bioinformatics", "name": "Oxford Bioinformatics (Original Paper / Application Note)", "category": "Academic & Thesis", "description": "Oxford Bioinformatics structured manuscript with Motivation/Results/Availability/Contact abstract, complexity analysis, and benchmark table.", "format": "latex"}, {"id": "cell_press_ajhg", "name": "Cell Press / AJHG (Human Genetics)", "category": "Academic & Thesis", "description": "Cell Press / AJHG human genetics manuscript with eTOC blurb, structured Summary, Subjects and Methods, Web Resources, and Data Availability.", "format": "markdown"}, {"id": "neurips_icml", "name": "NeurIPS / ICML Machine Learning Paper", "category": "Academic & Thesis", "description": "Machine learning conference manuscript with formal optimization objective, ablation table, reproducibility checklist, and broader-impact statement.", "format": "latex"}, {"id": "novella_manuscript", "name": "Novella Manuscript", "category": "Fiction & Narrative", "description": "Focused 17,500–40,000 word novella manuscript scaffold structured around a tight single-POV central dramatic question.", "format": "markdown"}, {"id": "two_act_stageplay", "name": "Two-Act Stageplay Script", "category": "Fiction & Narrative", "description": "Theatrical two-act stageplay template with dramatis personae, stage directions, dialogue cues, and act-break curtain notes.", "format": "markdown"}, {"id": "poetry_anthology", "name": "Poetry Collection & Verse Anthology", "category": "Fiction & Narrative", "description": "Structured poetry chapbook or full-length verse anthology with epigraph, thematic sections, stanzaic spacing, and form notes.", "format": "markdown"}, {"id": "nonfiction_book", "name": "Non-Fiction Trade / Academic Book", "category": "Publishing", "description": "Full-length non-fiction book manuscript with optional foreword, part structure, chapter takeaways, and endnotes.", "format": "markdown"}, {"id": "memoir_biography", "name": "Memoir & Biography Manuscript", "category": "Publishing", "description": "Life-writing manuscript combining chronological eras, vivid scene-grounded reflection, and archival source provenance.", "format": "markdown"}, {"id": "policy_brief", "name": "Evidence-Based Policy Brief", "category": "Business & Finance", "description": "Decision-ready 2–4 page policy brief with inverted-pyramid key takeaways, policy options matrix, cost-benefit table, and implementation roadmap.", "format": "markdown"}, {"id": "case_study_report", "name": "Empirical Case Study Report", "category": "Business & Finance", "description": "Structured applied case study documenting context, diagnostic findings, intervention design, quantified outcomes, and lessons learned.", "format": "markdown"}, {"id": "motivation_letter", "name": "Letter of Motivation / Statement of Purpose", "category": "Career & Personal", "description": "Structured graduate admission, fellowship, or funding motivation letter linking academic record, research trajectory, and program fit.", "format": "markdown"}];
   const PHYSICAL_MEDIA = [{"id": "business_card", "name": "Business Card (85×55 mm)", "w_mm": 85.0, "h_mm": 55.0, "bleed_mm": 3.0, "min_font_pt": 6.5, "dpi": 600}, {"id": "journal_single", "name": "Journal Single-Column (89×68 mm)", "w_mm": 89.0, "h_mm": 68.0, "bleed_mm": 0.0, "min_font_pt": 7.0, "dpi": 600}, {"id": "journal_double", "name": "Journal Double-Column (183×120 mm)", "w_mm": 183.0, "h_mm": 120.0, "bleed_mm": 0.0, "min_font_pt": 7.0, "dpi": 600}, {"id": "a4_thesis", "name": "A4 Thesis Plate (160×110 mm)", "w_mm": 160.0, "h_mm": 110.0, "bleed_mm": 0.0, "min_font_pt": 7.5, "dpi": 600}, {"id": "slide_16x9", "name": "16:9 Presentation Slide (338.7×190.5 mm)", "w_mm": 338.67, "h_mm": 190.5, "bleed_mm": 0.0, "min_font_pt": 14.0, "dpi": 300}, {"id": "a1_poster", "name": "ISO A1 Conference Poster (594×841 mm)", "w_mm": 594.0, "h_mm": 841.0, "bleed_mm": 3.0, "min_font_pt": 18.0, "dpi": 300}, {"id": "a0_poster", "name": "ISO A0 Conference Poster (841×1189 mm)", "w_mm": 841.0, "h_mm": 1189.0, "bleed_mm": 3.0, "min_font_pt": 22.0, "dpi": 300}];
 
@@ -4198,7 +4243,7 @@ FADE OUT.`;
   };
 
   const MODULES_37_CATALOG = [
-    { id: 'inkflow', name: 'InkFlow', category: 'Core Writing & Publishing', mount: 'panel-markdown', cli: 'hey-ho build <file.md> --fmt html|md|docx' },
+    { id: 'inkflow', name: 'MarkWeave', category: 'Core Writing & Publishing', mount: 'panel-markdown', cli: 'hey-ho build <file.md> --fmt html|md|docx' },
     { id: 'folio_canvas', name: 'Folio Canvas', category: 'Core Writing & Publishing', mount: 'panel-word', cli: 'hey-ho build <file.md> --fmt docx|odt' },
     { id: 'typeset_studio', name: 'Typeset Studio', category: 'Core Writing & Publishing', mount: 'panel-latex', cli: 'hey-ho thesis <tex|zip|docx> --pdf --docx --split' },
     { id: 'quillbinder', name: 'QuillBinder', category: 'Core Writing & Publishing', mount: 'sub-binder-main', cli: 'hey-ho scriv <dir> --out book.scriv.zip' },
@@ -4221,15 +4266,15 @@ FADE OUT.`;
     { id: 'flowsketch', name: 'FlowSketch', category: 'Data, Computation & Visuals', mount: 'panel-mermaid', cli: 'hey-ho smartart chevron <in.md> --medium a0_poster' },
     { id: 'citevault', name: 'CiteVault', category: 'Research, Language & AI', mount: 'panel-bib', cli: 'hey-ho bibtex <refs.bib> --style apa7 --dedupe' },
     { id: 'pagelens', name: 'PageLens', category: 'Research, Language & AI', mount: 'modal-pagelens', cli: 'hey-ho pdf native|merge|split|scrub & vector-scale & dpi-check' },
-    { id: 'styleguard', name: 'StyleGuard', category: 'Research, Language & AI', mount: 'quality-audit-out', cli: 'hey-ho lint <file.md> --locale en-GB & watermark/humanise & c2pa-probe' },
+    { id: 'styleguard', name: 'LexiGuard', category: 'Research, Language & AI', mount: 'quality-audit-out', cli: 'hey-ho lint <file.md> --locale en-GB & watermark/humanise & c2pa-probe' },
     { id: 'localmuse', name: 'LocalMuse', category: 'Research, Language & AI', mount: 'panel-ai', cli: 'hey-ho ai-skills list|auto|run (68 skills · q8_0)' },
     { id: 'atlas_explorer', name: 'Atlas Explorer', category: 'Ops, Sync & Security', mount: 'project-explorer-sidebar', cli: 'hey-ho parity --json & hey-ho serve --port 8080' },
-    { id: 'omnisync', name: 'OmniSync', category: 'Ops, Sync & Security', mount: 'sub-ops-omnisync', cli: 'hey-ho collab merge|lan-pin' },
+    { id: 'omnisync', name: 'RelaySync', category: 'Ops, Sync & Security', mount: 'sub-ops-omnisync', cli: 'hey-ho collab merge|lan-pin' },
     { id: 'chronodiff', name: 'ChronoDiff', category: 'Ops, Sync & Security', mount: 'sub-ops-chronodiff', cli: 'hey-ho diff <left.md> <right.md> --format critic' },
     { id: 'ciphergate', name: 'CipherGate', category: 'Ops, Sync & Security', mount: 'modal-password-gate', cli: 'hey-ho gate status|enable|lock|unlock' },
     { id: 'safeledger', name: 'SafeLedger', category: 'Ops, Sync & Security', mount: 'carekit-native-transparency-badge', cli: 'hey-ho doctor --json' },
     { id: 'shieldscan', name: 'ShieldScan', category: 'Ops, Sync & Security', mount: 'phi-audit-out', cli: 'hey-ho privacy <file.md> --redact & phishing-scan' },
-    { id: 'carekit', name: 'CareKit', category: 'Ops, Sync & Security', mount: 'modal-doctor', cli: 'hey-ho doctor --guide & install-status & i18n' },
+    { id: 'carekit', name: 'RigCheck', category: 'Ops, Sync & Security', mount: 'modal-doctor', cli: 'hey-ho doctor --guide & install-status & i18n' },
     { id: 'nexusgraph', name: 'NexusGraph', category: 'hey-ho Exclusives', mount: 'sub-ops-nexusgraph', cli: 'hey-ho graph <notes_dir> --svg-out map.svg' },
     { id: 'memodeck', name: 'MemoDeck', category: 'hey-ho Exclusives', mount: 'sub-ops-memodeck', cli: 'hey-ho flashcards export-apkg <notes.md> -o deck.apkg' },
     { id: 'polymorph', name: 'PolyMorph', category: 'hey-ho Exclusives', mount: 'export-dropdown', cli: 'hey-ho build <in> --fmt docx|odt|pptx|xlsx|tex|html' },
@@ -4271,8 +4316,8 @@ FADE OUT.`;
   /* 36-Prompt Curated Cookbook across all 11 LocalMuse Suites (Suites A–K · 6 in Suite C + 3 per other suite) */
   const LOCALMUSE_PROMPT_COOKBOOK = [
     // Suite A — App Mastery & Studio Ops (3)
-    { id: 'cb-a1', slash: '/onboard', suite: 'Suite A', suiteTitle: 'App Mastery', title: 'Studio Quickstart & 37-Module Map', skillId: 'workspace_onboarding_coach', prompt: 'Map the fastest offline workflow across InkFlow, Typeset Studio, Folio Canvas, GridCalc, and CiteVault for my current manuscript.' },
-    { id: 'cb-a2', slash: '/sync-fix', suite: 'Suite A', suiteTitle: 'App Mastery', title: 'Troubleshoot OmniSync & Formatting', skillId: 'cross_editor_sync_troubleshooter', prompt: 'Inspect my active InkFlow, Typeset LaTeX, and Folio Canvas state for sync drift, broken section breaks, or missing short LOF/LOT headings.' },
+    { id: 'cb-a1', slash: '/onboard', suite: 'Suite A', suiteTitle: 'App Mastery', title: 'Studio Quickstart & 37-Module Map', skillId: 'workspace_onboarding_coach', prompt: 'Map the fastest offline workflow across MarkWeave, Typeset Studio, Folio Canvas, GridCalc, and CiteVault for my current manuscript.' },
+    { id: 'cb-a2', slash: '/sync-fix', suite: 'Suite A', suiteTitle: 'App Mastery', title: 'Troubleshoot RelaySync & Formatting', skillId: 'cross_editor_sync_troubleshooter', prompt: 'Inspect my active MarkWeave, Typeset LaTeX, and Folio Canvas state for sync drift, broken section breaks, or missing short LOF/LOT headings.' },
     { id: 'cb-a3', slash: '/ram-tune', suite: 'Suite A', suiteTitle: 'App Mastery', title: 'Tune LocalMuse q8_0 & 16 GB RAM', skillId: 'offline_runtime_and_ram_tuner', prompt: 'Recommend optimal Turbo-Eco q8_0 local loopback settings (mistral.rs vs Ollama, num_ctx=4096, keep_alive=3m) for my active project size.' },
     // Suite B — Manuscript Architecture & Coherence (3)
     { id: 'cb-b1', slash: '/outline', suite: 'Suite B', suiteTitle: 'Architecture', title: 'Section Architecture & Outline Plan', skillId: 'chapter_outline_architect', prompt: 'Audit the heading hierarchy and word distribution of my manuscript and propose a balanced section-by-section outline plan.' },
@@ -4308,7 +4353,7 @@ FADE OUT.`;
     // Suite I — Privacy (POPIA/PHI), Ethics & Collaboration (3)
     { id: 'cb-i1', slash: '/popia-audit', suite: 'Suite I', suiteTitle: 'Privacy & Ethics', title: 'POPIA / PHI De-Identification Review', skillId: 'popia_phi_review', prompt: 'Audit the manuscript for participant identifiers, personal filesystem paths, credentials, and deceptive links under POPIA privacy rules.' },
     { id: 'cb-i2', slash: '/ethics-ai', suite: 'Suite I', suiteTitle: 'Privacy & Ethics', title: 'Ethics, Consent & AI Governance Check', skillId: 'ethics_consent_and_ai_governance_auditor', prompt: 'Verify ethics clearance disclosures, data sovereignty language, and transparent offline AI governance statements before submission.' },
-    { id: 'cb-i3', slash: '/merge-mediate', suite: 'Suite I', suiteTitle: 'Privacy & Ethics', title: 'Mediate OmniSync 3-Way Conflicts', skillId: 'three_way_merge_and_review_mediator', prompt: 'Compare competing co-author revisions, preserve verified empirical numbers and citations, and suggest clean CriticMarkup resolutions.' },
+    { id: 'cb-i3', slash: '/merge-mediate', suite: 'Suite I', suiteTitle: 'Privacy & Ethics', title: 'Mediate RelaySync 3-Way Conflicts', skillId: 'three_way_merge_and_review_mediator', prompt: 'Compare competing co-author revisions, preserve verified empirical numbers and citations, and suggest clean CriticMarkup resolutions.' },
     // Suite J — Fiction, Screenplay & Narrative Craft (3)
     { id: 'cb-j1', slash: '/scene-pacing', suite: 'Suite J', suiteTitle: 'Fiction & Narrative', title: 'Audit Fiction Pacing & Scene Beats', skillId: 'creative_scene_craft_coach', prompt: 'Audit fiction pacing, dialogue ratio, sentence-length burstiness, filter words, and scene goal-conflict-turn beats.' },
     { id: 'cb-j2', slash: '/continuity', suite: 'Suite J', suiteTitle: 'Fiction & Narrative', title: 'Check CastBook & ArcBoard Continuity', skillId: 'fiction_continuity', prompt: 'Check character ages, timeline causality, POV consistency, and CastBook lore mentions across QuillBinder scenes.' },
@@ -4338,8 +4383,8 @@ FADE OUT.`;
     scopes: [
       { id: 'active_paragraph', label: 'Active / longest paragraph', text: 'focusing on the densest active paragraph' },
       { id: 'current_section', label: 'Current section', text: 'across the current section' },
-      { id: 'whole_manuscript', label: 'Whole InkFlow manuscript', text: 'across the entire InkFlow manuscript' },
-      { id: 'cross_module', label: 'Whole project (all attached modules)', text: 'across all attached project modules (InkFlow, Typeset, GridCalc, CiteVault, QuillBinder, SlideCraft)' },
+      { id: 'whole_manuscript', label: 'Whole MarkWeave manuscript', text: 'across the entire MarkWeave manuscript' },
+      { id: 'cross_module', label: 'Whole project (all attached modules)', text: 'across all attached project modules (MarkWeave, Typeset, GridCalc, CiteVault, QuillBinder, SlideCraft)' },
       { id: 'tables_figures', label: 'Tables, figures & captions', text: 'targeting all tables, figures, and LOF/LOT captions' },
       { id: 'bibliography', label: 'CiteVault bibliography & claims', text: 'cross-referencing prose claims against CiteVault BibTeX entries' }
     ],
@@ -8342,7 +8387,7 @@ window.HH_ENGINES = (function () {
     return new TextDecoder().decode(ptBuf);
   }
 
-  /* ---- CareKit: Install & Uninstall Wizard Command & Script Builder ---- */
+  /* ---- RigCheck: Install & Uninstall Wizard Command & Script Builder ---- */
   function posixSingleQuote(s) {
     return "'" + String(s == null ? '' : s).replace(/'/g, "'\\''") + "'";
   }
@@ -8425,7 +8470,7 @@ window.HH_ENGINES = (function () {
         ok: true,
         filename: built.filename,
         mime: 'text/plain;charset=utf-8',
-        content: '# Hey-Ho CareKit Pre-Configured Wizard Launcher (MIT OR Apache-2.0)\r\n' +
+        content: '# Hey-Ho RigCheck Pre-Configured Wizard Launcher (MIT OR Apache-2.0)\r\n' +
           '# Zero UAC / Admin elevation required. User manuscripts are NEVER touched.\r\n' +
           '$ErrorActionPreference = "Stop"\r\n' +
           built.command + '\r\n'
@@ -8436,14 +8481,14 @@ window.HH_ENGINES = (function () {
       filename: built.filename,
       mime: 'text/x-shellscript;charset=utf-8',
       content: '#!/usr/bin/env bash\n' +
-        '# Hey-Ho CareKit Pre-Configured Wizard Launcher (MIT OR Apache-2.0)\n' +
+        '# Hey-Ho RigCheck Pre-Configured Wizard Launcher (MIT OR Apache-2.0)\n' +
         '# Zero sudo required. User manuscripts are NEVER touched.\n' +
         'set -euo pipefail\n' +
         built.command + '\n'
     };
   }
 
-  /* ---- CareKit Offline Diagnostic Error Taxonomy (aligned with heyho-core/src/error.rs) ---- */
+  /* ---- RigCheck Offline Diagnostic Error Taxonomy (aligned with heyho-core/src/error.rs) ---- */
   const ERROR_CODES = [
     { code: 'HH-E001', category: 'File Not Found', guidance: 'Verify that the target file or directory path exists and is spelled correctly.' },
     { code: 'HH-E002', category: 'Permission Denied', guidance: 'Check filesystem read/write permissions and close any other program holding the file open.' },
@@ -8456,7 +8501,7 @@ window.HH_ENGINES = (function () {
     { code: 'HH-E009', category: 'Format / XML Hygiene', guidance: 'Validate input JSON, XML 1.0 control-char hygiene, ZIP, DEFLATE, or project metadata and check for truncation.' },
     { code: 'HH-E010', category: 'Integrity / Auth Failure', guidance: 'Double-check your CipherGate passphrase or restore from a verified backup; the SHA-256 checksum, AES-GCM tag, or manifest did not match.' },
     { code: 'HH-E011', category: 'Resource Not Found', guidance: 'Confirm that the requested QuillBinder item ID, archive entry, or document path exists in the current project.' },
-    { code: 'HH-E012', category: 'Unexpected Runtime Error', guidance: 'Re-run CareKit Doctor and export diagnostics; inspect the local log without uploading sensitive manuscript data.' }
+    { code: 'HH-E012', category: 'Unexpected Runtime Error', guidance: 'Re-run RigCheck Doctor and export diagnostics; inspect the local log without uploading sensitive manuscript data.' }
   ];
 
 
@@ -8835,7 +8880,7 @@ window.HH_ENGINES = (function () {
     };
 
     const parts = [];
-    if (o.inkflow) parts.push('InkFlow ' + counts.inkflowWords + 'w');
+    if (o.inkflow) parts.push('MarkWeave ' + counts.inkflowWords + 'w');
     if (o.typeset) parts.push('Typeset ' + counts.typesetLines + 'L');
     if (o.binder) parts.push('Binder ' + counts.binderScenes);
     if (o.gridcalc) parts.push('Grid ' + counts.gridRows + 'r');
@@ -9226,7 +9271,7 @@ window.HH_ENGINES = (function () {
       findings.push({
         severity: 'ok',
         label: 'Layer 1 · C2PA v2.5 Active Provenance & 3 Core Asymmetries',
-        detail: 'Use StyleGuard C2PA v2.5 Byte Probe or hey-ho c2pa-probe (caBX/APP11/uuid/jumb/ML-DSA). Absence never proves human origin; presence indicates model processing, not sole authorship; SynthID-Text/Claude/textGrain are key-gated.'
+        detail: 'Use LexiGuard C2PA v2.5 Byte Probe or hey-ho c2pa-probe (caBX/APP11/uuid/jumb/ML-DSA). Absence never proves human origin; presence indicates model processing, not sole authorship; SynthID-Text/Claude/textGrain are key-gated.'
       });
       findings.push({
         severity: wmReport.watermarkCount ? 'high' : 'ok',
@@ -9269,7 +9314,7 @@ window.HH_ENGINES = (function () {
       const humRes = applyUkHumaniserCriticMarkup(originalExcerpt, qual.locale);
       proposedEdit = originalExcerpt
         ? (humRes.editsCount > 0 ? humRes.text : lmPlainEnglishTighten(wmReport.cleanedText ? originalExcerpt : ''))
-        : 'Open StyleGuard & ShieldScan to inspect local C2PA v2.5 assets, clean Unicode/homoglyphs, or run UK-English Humaniser CriticMarkup.';
+        : 'Open LexiGuard & ShieldScan to inspect local C2PA v2.5 assets, clean Unicode/homoglyphs, or run UK-English Humaniser CriticMarkup.';
     } else if (intent === 'readability') {
       headline = 'Readability, Sentence Walls & Cognitive Load Audit';
       summary = 'Analysed ' + qual.words + ' prose words across ' + sentences.length + ' sentences (average ' + qual.avgSentenceWords + ' words/sentence, Flesch-Kincaid Grade ' + qual.fkGrade + ').';
@@ -9338,14 +9383,14 @@ window.HH_ENGINES = (function () {
     } else if (intent === 'rewrite') {
       headline = 'Plain-English CriticMarkup Rewrite';
       originalExcerpt = longestPara ? longestPara.raw : '';
-      proposedEdit = originalExcerpt ? lmPlainEnglishTighten(originalExcerpt) : 'Write or load a manuscript paragraph in InkFlow to generate a CriticMarkup rewrite.';
+      proposedEdit = originalExcerpt ? lmPlainEnglishTighten(originalExcerpt) : 'Write or load a manuscript paragraph in MarkWeave to generate a CriticMarkup rewrite.';
       const origW = originalExcerpt ? (originalExcerpt.match(/\b[A-Za-z0-9'-]+\b/g) || []).length : 0;
       const propW = proposedEdit ? (proposedEdit.match(/\b[A-Za-z0-9'-]+\b/g) || []).length : 0;
       summary = 'Targeted the highest-density paragraph in "' + (longestPara ? longestPara.heading : 'Document') + '" (' + origW + ' words -> ' + propW + ' words) while preserving all citations and numeric tokens verbatim.';
       findings.push({
         severity: 'ok',
         label: 'CriticMarkup Ready (' + origW + 'w -> ' + propW + 'w)',
-        detail: 'Click "Apply as CriticMarkup" below to wrap the exact excerpt in {--original--}{++proposed++} and sync InkFlow, Folio Canvas, Typeset Studio, and Live Preview.'
+        detail: 'Click "Apply as CriticMarkup" below to wrap the exact excerpt in {--original--}{++proposed++} and sync MarkWeave, Folio Canvas, Typeset Studio, and Live Preview.'
       });
       if (wallSentences.length) {
         findings.push({ severity: 'med', label: 'Long Sentences Flagged: ' + wallSentences.length, detail: 'Longest sentence has ' + wallSentences[0].words + ' words.' });
@@ -9474,7 +9519,7 @@ window.HH_ENGINES = (function () {
       bullets.push('Prompt focus: "' + pText.slice(0, 140) + '" routed to ' + routeObj.selected.map(s => s.name).join(', ') + '.');
       bullets.push('Top improvement target: tighten "' + (longestPara ? longestPara.heading : 'active prose') + '" (' + (longestPara ? longestPara.words : 0) + ' words).');
       originalExcerpt = longestPara ? longestPara.raw : '';
-      proposedEdit = originalExcerpt ? lmPlainEnglishTighten(originalExcerpt) : 'Begin drafting in InkFlow to receive grounded CriticMarkup edits.';
+      proposedEdit = originalExcerpt ? lmPlainEnglishTighten(originalExcerpt) : 'Begin drafting in MarkWeave to receive grounded CriticMarkup edits.';
     }
 
     return {
@@ -9728,7 +9773,7 @@ window.HH_ENGINES = (function () {
       headline: 'Insert Multiline OMML Equations & TabulaPress LOF/LOT Captions',
       summary: 'Author numbered or multiline equations compiled to native Word OMML (<m:oMathPara>) and LaTeX, and configure split Short/Full LOF & LOT headings with TabulaPress.',
       steps: [
-        'Write display or multiline equations in InkFlow or Typeset Studio using $$ ... $$, \\begin{equation}...\\end{equation}, or \\begin{align}...\\end{align} — Folio OOXML (.docx) converts them into native Office Math (OMML) while Typeset preserves LaTeX.',
+        'Write display or multiline equations in MarkWeave or Typeset Studio using $$ ... $$, \\begin{equation}...\\end{equation}, or \\begin{align}...\\end{align} — Folio OOXML (.docx) converts them into native Office Math (OMML) while Typeset preserves LaTeX.',
         'Press Ctrl+Shift+S (or click Symbols (508)) to insert Greek letters, operators, relations, calculus notation, accents, and delimiters from the 14-category unified symbol picker in Unicode or LaTeX mode.',
         'For crisp dot-leader Lists of Figures (LOF) and Lists of Tables (LOT), place <!-- lof: Short figure title --> before ![Full caption](fig.svg) or <!-- lot: Short table title --> before a table — Hey-Ho emits \\caption[Short]{Full} in LaTeX and Word TC/LOF/LOT fields in .docx.',
         'Open GridCalc & Visuals -> TabulaPress & Captions (LOF/LOT) to configure \\diagbox{Row}{Col} diagonal headers (exported as native <w:tl2br> in .docx) and 1-click insert complex tables.'
@@ -9738,7 +9783,7 @@ window.HH_ENGINES = (function () {
         { label: 'Open TabulaPress', tab: 'data', subtab: 'table', primary: true },
         { label: 'Open Symbols (508)', modal: 'modal-symbols' },
         { label: 'Open Typeset Studio', tab: 'latex' },
-        { label: 'Open InkFlow', tab: 'markdown' }
+        { label: 'Open MarkWeave', tab: 'markdown' }
       ]
     },
     {
@@ -9769,7 +9814,7 @@ window.HH_ENGINES = (function () {
       summary: 'PolyMorph, Typeset Studio, PageLens PDF, and PressForge generate native publication files 100% client-side with zero cloud uploads.',
       steps: [
         'Click Export (top bar) for PolyMorph native client-side binary exports: Folio OOXML (.docx with Roman->Arabic pgNumType, OMML equations, diagonal \\diagbox <w:tl2br>, TC LOF/LOT fields & 10 pt code), .odt (ODF 1.2), .pptx, .xlsx (AA+ columns), .tex, .md, and standalone .html.',
-        'For Overleaf / LaTeX workflows, open Typeset Studio: bidirectional InkFlow <-> LaTeX sync preserves direct user .tex edits across tab switches and downloads Booktabs-ready .tex source.',
+        'For Overleaf / LaTeX workflows, open Typeset Studio: bidirectional MarkWeave <-> LaTeX sync preserves direct user .tex edits across tab switches and downloads Booktabs-ready .tex source.',
         'For PDF and print geometry, open PageLens PDF to inspect zero-TeX native PDF 1.4 export and physical media tolerances from Business Card (85x55 mm) up to ISO A0 conference posters (841x1189 mm).',
         'For book printing and e-books, open Knowledge & Ops -> PressForge Print/EPUB to compute exact paper-stock spine width, download a full-wrap cover SVG, and run WCAG/EPUB 3 preflight checks.'
       ],
@@ -9791,14 +9836,14 @@ window.HH_ENGINES = (function () {
         'Click CipherGate in the top bar to open the Project Password Gate modal.',
         'Enter a strong passphrase (minimum 8 characters; 12+ recommended) plus an optional non-secret hint, then click Lock Project Now — CipherGate derives an AES-GCM-256 key via 600,000 PBKDF2-HMAC-SHA256 iterations and never stores plaintext passphrases.',
         'Failed unlock attempts enforce exponential lockout backoff (0 / 0 / 0 / 5 / 15 / 60 / 300 s); Web Crypto runs securely over HTTPS or 127.0.0.1 / localhost.',
-        'Before sharing or submitting, open ShieldScan (top bar or StyleGuard & ShieldScan tab) to detect and defang punycode/homograph phishing links, payment cards, seed phrases, and POPIA/PHI identifiers with 1-click redaction.'
+        'Before sharing or submitting, open ShieldScan (top bar or LexiGuard & ShieldScan tab) to detect and defang punycode/homograph phishing links, payment cards, seed phrases, and POPIA/PHI identifiers with 1-click redaction.'
       ],
       tip: 'CipherGate: PBKDF2-HMAC-SHA256 (600,000 iter) + AES-GCM-256  |  Backoff: 0/0/0/5/15/60/300 s',
       actions: [
         { label: 'Open CipherGate', modal: 'modal-password-gate', primary: true },
         { label: 'Open ShieldScan', modal: 'modal-phishing' },
-        { label: 'Open StyleGuard & ShieldScan', tab: 'audit' },
-        { label: 'Open CareKit Doctor', modal: 'modal-doctor' }
+        { label: 'Open LexiGuard & ShieldScan', tab: 'audit' },
+        { label: 'Open RigCheck Doctor', modal: 'modal-doctor' }
       ]
     },
     {
@@ -9817,24 +9862,24 @@ window.HH_ENGINES = (function () {
       actions: [
         { label: 'Open LocalMuse AI (68)', tab: 'ai', primary: true },
         { label: 'Open 68-Skill Router', modal: 'modal-localmuse' },
-        { label: 'Open CareKit Doctor', modal: 'modal-doctor' }
+        { label: 'Open RigCheck Doctor', modal: 'modal-doctor' }
       ]
     },
     {
       id: 'troubleshoot_carekit_install',
       suiteASkill: 'import_migration_repair_advisor',
       keywords: ['troubleshoot', 'error', 'errors', 'carekit', 'doctor', 'install', 'uninstall', 'wizard', 'diagnostics', 'hh-e001', 'hh-e002', 'hh-e003', 'hh-e004', 'hh-e005', 'hh-e006', 'hh-e007', 'hh-e008', 'hh-e009', 'hh-e010', 'hh-e011', 'hh-e012', 'broken', 'fail', 'fix', 'corrupt', 'reset', 'sudo', 'path', 'remove'],
-      headline: 'Troubleshoot Errors (HH-E001..HH-E012) & CareKit Install / Uninstall Wizards',
-      summary: 'Run offline self-diagnostics with CareKit Doctor (covering HH-E001 through HH-E012 and SafeLedger) and manage user-space CLI installs or graceful uninstalls with zero sudo/UAC.',
+      headline: 'Troubleshoot Errors (HH-E001..HH-E012) & RigCheck Install / Uninstall Wizards',
+      summary: 'Run offline self-diagnostics with RigCheck Doctor (covering HH-E001 through HH-E012 and SafeLedger) and manage user-space CLI installs or graceful uninstalls with zero sudo/UAC.',
       steps: [
-        'Open CareKit Doctor (top bar) to run live offline environment checks (Web Crypto, storage quota, air-gap policy, SafeLedger atomic durability) and look up remediation steps for codes HH-E001 through HH-E012.',
+        'Open RigCheck Doctor (top bar) to run live offline environment checks (Web Crypto, storage quota, air-gap policy, SafeLedger atomic durability) and look up remediation steps for codes HH-E001 through HH-E012.',
         'Open Diagnostics (top bar) to execute all 35 automated in-browser self-checks verifying pagination, formulas, SVG compilers, Hebrew script fonts, UK English 5-variant locales, 68-skill 4-Layer AI Forensics & C2PA v2.5 Probe, 3-Source Thesis Compiler, and 37/37 module / 55 CLI subcommand parity.',
         'Click Install Wizard (top bar) to configure a zero-sudo / zero-UAC user-space CLI installation on Linux, macOS, or Windows with --dry-run preview and downloadable scripts.',
         'Click Uninstall Wizard (top bar) for graceful removal — it removes only Hey-Ho binaries, launchers, and marked PATH entries while guaranteeing your manuscripts and project directories are NEVER touched.'
       ],
       tip: 'CLI: hey-ho install-status  |  hey-ho doctor  |  hey-ho-uninstall --dry-run',
       actions: [
-        { label: 'Open CareKit Doctor', modal: 'modal-doctor', primary: true },
+        { label: 'Open RigCheck Doctor', modal: 'modal-doctor', primary: true },
         { label: 'Open Install Wizard', modal: 'modal-wizard' },
         { label: 'Open Uninstall Wizard', modal: 'modal-wizard-uninstall' },
         { label: 'Run Self-Diagnostics', modal: 'hh-diagnostics' }
@@ -9868,7 +9913,7 @@ window.HH_ENGINES = (function () {
       summary: 'Start fast from 50 commercially-safe FormCast templates and generate crisp offline FlowSketch Mermaid or 9-layout SmartArt vector graphics from Business Card to ISO A0.',
       steps: [
         'Click FormCast (50) in the formatting ribbon to filter 50 commercially-safe templates across 6 categories (Academic/Thesis incl. PhD Dissertation, Oxford Bioinformatics, AJHG/Cell Press, IEEE/ACM/Nature; Fiction; Business; Career; Technical; Publishing).',
-        'Click Load Starter on any template to hydrate InkFlow with clean section hierarchy and frontmatter directives.',
+        'Click Load Starter on any template to hydrate MarkWeave with clean section hierarchy and frontmatter directives.',
         'Open FlowSketch SVG (tab="mermaid") to compile 6 offline SVG diagram families (flowchart, sequence, state, class, ER, pie) and download or embed them into your document.',
         'Click SmartArt (9) in the ribbon for 9 geometric layouts (Chevron, Cycle, Pyramid, Funnel, Venn, 2x2 Matrix, Radial, Concentric, Pillars) with Okabe-Ito colour-blind-safe palettes and bleed guides.'
       ],
@@ -9886,7 +9931,7 @@ window.HH_ENGINES = (function () {
       headline: 'Narrative Studio: QuillBinder, ArcBoard, SceneScript, FractalPlan, CastBook & ProsePulse',
       summary: 'Organise book manuscripts, screenplays, character lore, timelines, and prose pacing across all 6 Narrative Studio subtabs.',
       steps: [
-        'QuillBinder (.scriv): Manage frontmatter, draft chapters, and research notes in tree or Corkboard view, compile draft items into InkFlow, or export Scrivener-compatible .scriv.zip bundles.',
+        'QuillBinder (.scriv): Manage frontmatter, draft chapters, and research notes in tree or Corkboard view, compile draft items into MarkWeave, or export Scrivener-compatible .scriv.zip bundles.',
         'ArcBoard & CastBook: Plot multi-act events with automatic chronology/age paradox detection in ArcBoard, and track character and lore mentions automatically across chapters in CastBook.',
         'FractalPlan & SceneScript: Complete the 10-step Snowflake planner and 1-click compile into QuillBinder, or write standard .fountain screenplays with live formatted preview in SceneScript.',
         'ProsePulse: Inspect sentence-length rhythm, burstiness, and pacing curves as live vector SVG charts.'
@@ -9903,19 +9948,19 @@ window.HH_ENGINES = (function () {
       id: 'knowledge_ops_suite',
       suiteASkill: 'cross_editor_sync_troubleshooter',
       keywords: ['ops', 'knowledge', 'nexusgraph', 'wikilink', 'backlink', 'graph', 'memodeck', 'flashcard', 'flashcards', 'sm2', 'spaced', 'trackboard', 'kanban', 'sprint', 'proofseal', 'sha256', 'attestation', 'receipt', 'chronodiff', 'snapshot', 'diff', 'omnisync', 'merge', 'hhreview'],
-      headline: 'Knowledge & Ops: NexusGraph, MemoDeck, TrackBoard, ProofSeal, ChronoDiff, OmniSync & PressForge',
+      headline: 'Knowledge & Ops: NexusGraph, MemoDeck, TrackBoard, ProofSeal, ChronoDiff, RelaySync & PressForge',
       summary: 'Connect notes with wikilinks, study via SM-2 flashcards, track sprints, mint SHA-256 receipts, diff snapshots, run 3-way merges, and audit EPUB 3/print spines.',
       steps: [
         'NexusGraph & MemoDeck (SM-2): Explore [[wikilinks]] and #tags as an interactive SVG graph, and review auto-extracted active-recall flashcards scheduled with the SM-2 algorithm.',
         'TrackBoard & ChronoDiff: Organise manuscript tasks on a Kanban + word-sprint board, and capture local immutable snapshots with line-level diffs in ChronoDiff.',
-        'ProofSeal & OmniSync: Mint pure-JS SHA-256 tamper-evident attestation certificates in ProofSeal, and resolve base/local/remote conflicts via 3-way paragraph merge & .hhreview.json bundles in OmniSync.',
+        'ProofSeal & RelaySync: Mint pure-JS SHA-256 tamper-evident attestation certificates in ProofSeal, and resolve base/local/remote conflicts via 3-way paragraph merge & .hhreview.json bundles in RelaySync.',
         'PressForge: Compute book spine widths by page count and stock, export full-wrap cover SVGs, and verify WCAG/EPUB 3 preflight compliance.'
       ],
       tip: 'Wikilinks: [[Concept]] & #tag auto-link in NexusGraph  |  Receipts: Pure-JS SHA-256 verified offline',
       actions: [
         { label: 'Open Knowledge & Ops', tab: 'ops', subtab: 'ops-nexusgraph', primary: true },
         { label: 'Open ProofSeal SHA-256', tab: 'ops', subtab: 'ops-proofseal' },
-        { label: 'Open OmniSync 3-Way Merge', tab: 'ops', subtab: 'ops-omnisync' },
+        { label: 'Open RelaySync 3-Way Merge', tab: 'ops', subtab: 'ops-omnisync' },
         { label: 'Open MemoDeck (SM-2)', tab: 'ops', subtab: 'ops-memodeck' }
       ]
     },
@@ -9923,17 +9968,17 @@ window.HH_ENGINES = (function () {
       id: 'writing_bib_slides_code_images',
       suiteASkill: 'workspace_onboarding_coach',
       keywords: ['inkflow', 'markdown', 'folio', 'canvas', 'track', 'changes', 'comment', 'comments', 'citevault', 'bib', 'bibtex', 'citation', 'citations', 'ris', 'csl', 'slidecraft', 'slides', 'presentation', 'beamer', 'styleguard', 'readability', 'spelling', 'image', 'picture', 'photo', 'code', 'block', 'inline', 'atlas', 'explorer', 'files', 'folder', 'tree', 'section', 'break'],
-      headline: 'Core Authoring: InkFlow, Folio Canvas, CiteVault, SlideCraft, Code Blocks & Images',
-      summary: 'Write once across synchronised InkFlow, Typeset Studio, paginated Folio Canvas, BibTeX/CSL references, 16:9 SlideCraft decks, 32-language 10 pt code blocks, and sanitized images.',
+      headline: 'Core Authoring: MarkWeave, Folio Canvas, CiteVault, SlideCraft, Code Blocks & Images',
+      summary: 'Write once across synchronised MarkWeave, Typeset Studio, paginated Folio Canvas, BibTeX/CSL references, 16:9 SlideCraft decks, 32-language 10 pt code blocks, and sanitized images.',
       steps: [
-        'InkFlow & Folio Canvas: Draft in Markdown with live dot-leader TOC/LOF/LOT preview, insert dynamic Roman->Arabic and Portrait<->Landscape breaks from the ribbon, and accept/reject CriticMarkup Track Changes in Folio Canvas.',
+        'MarkWeave & Folio Canvas: Draft in Markdown with live dot-leader TOC/LOF/LOT preview, insert dynamic Roman->Arabic and Portrait<->Landscape breaks from the ribbon, and accept/reject CriticMarkup Track Changes in Folio Canvas.',
         '32-Language 10 pt Code & Direct Images: Press Ctrl+E for inline code, Ctrl+Shift+C for 10 pt code blocks across 32 languages, or click Insert Image to embed sanitized .png/.jpg/.svg/.webp figures cleanly.',
-        'CiteVault & StyleGuard: Clean BibTeX double braces and format CSL 1.0.2 bibliographies (APA 7, IEEE, Vancouver, Nature, Chicago) in CiteVault, then audit readability and GB/US spelling in StyleGuard & ShieldScan.',
+        'CiteVault & LexiGuard: Clean BibTeX double braces and format CSL 1.0.2 bibliographies (APA 7, IEEE, Vancouver, Nature, Chicago) in CiteVault, then audit readability and GB/US spelling in LexiGuard & ShieldScan.',
         'SlideCraft & Atlas Explorer: Present 16:9 decks full-screen with speaker notes in SlideCraft (.pptx/Beamer export), and navigate multi-file project trees in the Atlas Explorer sidebar.'
       ],
       tip: 'Shortcuts: Ctrl+K Command Palette  |  Ctrl+E Inline Code  |  Ctrl+Shift+C 10pt Code  |  Ctrl+Shift+S 508 Symbols',
       actions: [
-        { label: 'Open InkFlow', tab: 'markdown', primary: true },
+        { label: 'Open MarkWeave', tab: 'markdown', primary: true },
         { label: 'Open CiteVault', tab: 'bib' },
         { label: 'Open SlideCraft', tab: 'slides' },
         { label: 'Insert Image', modal: 'modal-insert-image' }
@@ -9942,7 +9987,7 @@ window.HH_ENGINES = (function () {
   ];
 
   const MODULE_JUMP_MAP = {
-    inkflow: { label: 'Open InkFlow', tab: 'markdown' },
+    inkflow: { label: 'Open MarkWeave', tab: 'markdown' },
     folio_canvas: { label: 'Open Folio Canvas', tab: 'word' },
     typeset_studio: { label: 'Open Typeset Studio', tab: 'latex' },
     quillbinder: { label: 'Open QuillBinder', tab: 'binder', subtab: 'binder-main' },
@@ -9965,15 +10010,15 @@ window.HH_ENGINES = (function () {
     flowsketch: { label: 'Open FlowSketch SVG', tab: 'mermaid' },
     citevault: { label: 'Open CiteVault', tab: 'bib' },
     pagelens: { label: 'Open PageLens PDF', modal: 'modal-pagelens' },
-    styleguard: { label: 'Open StyleGuard', tab: 'audit' },
+    styleguard: { label: 'Open LexiGuard', tab: 'audit' },
     localmuse: { label: 'Open LocalMuse AI (68)', tab: 'ai' },
-    atlas_explorer: { label: 'Open InkFlow & Atlas', tab: 'markdown' },
-    omnisync: { label: 'Open OmniSync 3-Way Merge', tab: 'ops', subtab: 'ops-omnisync' },
+    atlas_explorer: { label: 'Open MarkWeave & Atlas', tab: 'markdown' },
+    omnisync: { label: 'Open RelaySync 3-Way Merge', tab: 'ops', subtab: 'ops-omnisync' },
     chronodiff: { label: 'Open ChronoDiff', tab: 'ops', subtab: 'ops-chronodiff' },
     ciphergate: { label: 'Open CipherGate', modal: 'modal-password-gate' },
-    safeledger: { label: 'Open CareKit Doctor', modal: 'modal-doctor' },
+    safeledger: { label: 'Open RigCheck Doctor', modal: 'modal-doctor' },
     shieldscan: { label: 'Open ShieldScan', modal: 'modal-phishing' },
-    carekit: { label: 'Open CareKit Doctor', modal: 'modal-doctor' },
+    carekit: { label: 'Open RigCheck Doctor', modal: 'modal-doctor' },
     nexusgraph: { label: 'Open Knowledge & Ops', tab: 'ops', subtab: 'ops-nexusgraph' },
     memodeck: { label: 'Open MemoDeck (SM-2)', tab: 'ops', subtab: 'ops-memodeck' },
     polymorph: { label: 'Open Export Menu', modal: 'export-dropdown' },
@@ -10121,36 +10166,36 @@ window.HH_ENGINES = (function () {
       headline = 'Hey-Ho LocalMuse Help Assistant (37 Modules · 68 Skills · 100% Offline)';
       summary = 'Ask any "How do I...?" question above or click a Quick-Help chip for step-by-step instructions and 1-click jumps straight into any of Hey-Ho\'s 37 offline modules.';
       steps = [
-        'Writing & Typography: Draft in InkFlow, Typeset Studio (.tex / 3-Source Thesis Compiler), paginated Folio Canvas (.docx/.odt), or Narrative Studio (QuillBinder, ArcBoard, SceneScript, FractalPlan, CastBook, ProsePulse) with 28 SIL OFL fonts (incl. Gveret Levin Ktav, Solitreo, Noto Rashi Hebrew) and 508 symbols.',
+        'Writing & Typography: Draft in MarkWeave, Typeset Studio (.tex / 3-Source Thesis Compiler), paginated Folio Canvas (.docx/.odt), or Narrative Studio (QuillBinder, ArcBoard, SceneScript, FractalPlan, CastBook, ProsePulse) with 28 SIL OFL fonts (incl. Gveret Levin Ktav, Solitreo, Noto Rashi Hebrew) and 508 symbols.',
         'Data, Science & Diagrams: Crunch GridCalc formulas, DataLoom pivots, VectorPlot charts (+ Vector Scale & 600-DPI Check), TabulaPress LOF/LOT tables, QueryForge read-only SQL, StatLens tests, MetricBoard, LabBench, and FlowSketch 6-family/9-SmartArt SVG.',
-        'Knowledge, Security & Local AI: Link ideas in NexusGraph, study in MemoDeck (SM-2), seal drafts with ProofSeal SHA-256 & OmniSync 3-way merge, lock projects with CipherGate, scan with StyleGuard (5 regional English variants + 4-Layer AI Forensics & C2PA v2.5 Probe) & ShieldScan, or launch LocalMuse AI (68).',
+        'Knowledge, Security & Local AI: Link ideas in NexusGraph, study in MemoDeck (SM-2), seal drafts with ProofSeal SHA-256 & RelaySync 3-way merge, lock projects with CipherGate, scan with LexiGuard (5 regional English variants + 4-Layer AI Forensics & C2PA v2.5 Probe) & ShieldScan, or launch LocalMuse AI (68).',
         'Exports & Publishing: Export native .docx, .odt, .pptx, .xlsx, .tex, .md, and .html via PolyMorph, check PageLens PDF / PressForge EPUB 3 preflight, or load any of 50 FormCast templates.'
       ];
       tip = 'Tip: Press ? anytime for Help & Shortcuts, or Ctrl+K to open the Command Palette.';
       addAction({ label: 'Open LocalMuse AI (68)', tab: 'ai', primary: true });
       addAction({ label: 'Open FormCast (50)', modal: 'modal-templates' });
       addAction({ label: 'Open Knowledge & Ops', tab: 'ops', subtab: 'ops-nexusgraph' });
-      addAction({ label: 'Open CareKit Doctor', modal: 'modal-doctor' });
+      addAction({ label: 'Open RigCheck Doctor', modal: 'modal-doctor' });
     } else {
       headline = 'LocalMuse Suite A Workspace Guide (All 37 Modules)';
       summary = 'Showing LocalMuse Suite A guidance for "' + displayQ + '" routed through the 68-skill offline catalog. Pick a recommended module jump below or try one of the 6 Quick-Help chips for targeted workflows.';
       steps = [
-        'Use the top-level tabs to switch between InkFlow (.md), Typeset Studio (.tex), Folio Canvas (.docx/.odt), Narrative Studio (QuillBinder/ArcBoard/SceneScript/FractalPlan/CastBook/ProsePulse), Data & Science (GridCalc/DataLoom/VectorPlot/TabulaPress/QueryForge/StatLens/MetricBoard/LabBench), FlowSketch SVG, SlideCraft, CiteVault, StyleGuard & ShieldScan, Knowledge & Ops, and LocalMuse AI (68).',
+        'Use the top-level tabs to switch between MarkWeave (.md), Typeset Studio (.tex), Folio Canvas (.docx/.odt), Narrative Studio (QuillBinder/ArcBoard/SceneScript/FractalPlan/CastBook/ProsePulse), Data & Science (GridCalc/DataLoom/VectorPlot/TabulaPress/QueryForge/StatLens/MetricBoard/LabBench), FlowSketch SVG, SlideCraft, CiteVault, LexiGuard & ShieldScan, Knowledge & Ops, and LocalMuse AI (68).',
         'Use the formatting ribbon for SIL OFL fonts (incl. Cursive Hebrew Ktav, Solitreo, Rashi), 10 pt 32-language code blocks, Insert Image, Symbols (508), SmartArt (9), FormCast (50), and PageLens PDF.',
-        'Use top-bar tools for CareKit Install/Uninstall Wizards, CipherGate password locking, ShieldScan phishing/PHI protection, CareKit Doctor (HH-E001..HH-E012), and PolyMorph native exports.',
+        'Use top-bar tools for RigCheck Install/Uninstall Wizards, CipherGate password locking, ShieldScan phishing/PHI protection, RigCheck Doctor (HH-E001..HH-E012), and PolyMorph native exports.',
         'For deep manuscript analysis or custom drafting prompts on "' + displayQ + '", open the full LocalMuse AI (68) workspace tab.'
       ];
-      tip = 'Try asking about: equations & LOF/LOT · Cursive Hebrew Ktav/Rashi · Export Word/PDF/Overleaf · CipherGate · mistral.rs/Ollama · QueryForge SQL · StatLens · CareKit Doctor';
+      tip = 'Try asking about: equations & LOF/LOT · Cursive Hebrew Ktav/Rashi · Export Word/PDF/Overleaf · CipherGate · mistral.rs/Ollama · QueryForge SQL · StatLens · RigCheck Doctor';
       addAction({ label: 'Open LocalMuse AI (68)', tab: 'ai', primary: true });
       addAction({ label: 'Open TabulaPress', tab: 'data', subtab: 'table' });
       addAction({ label: 'Open Knowledge & Ops', tab: 'ops', subtab: 'ops-nexusgraph' });
-      addAction({ label: 'Open CareKit Doctor', modal: 'modal-doctor' });
+      addAction({ label: 'Open RigCheck Doctor', modal: 'modal-doctor' });
     }
 
     if (matchedErr) {
-      headline = 'CareKit Error Resolution: ' + matchedErr.code + ' (' + matchedErr.category + ')';
+      headline = 'RigCheck Error Resolution: ' + matchedErr.code + ' (' + matchedErr.category + ')';
       steps.unshift('Exact Code Match [' + matchedErr.code + ' · ' + matchedErr.category + ']: ' + matchedErr.guidance);
-      addAction({ label: 'Open CareKit Doctor', modal: 'modal-doctor', primary: true });
+      addAction({ label: 'Open RigCheck Doctor', modal: 'modal-doctor', primary: true });
     }
 
     for (let i = 0; i < matchedMods.length && actions.length < 5; i++) {
@@ -11700,7 +11745,7 @@ window.HH_ENGINES = (function () {
 
   /* ---- 11. NexusGraph: [[wikilinks]], #tags & Headings -> SVG Graph + Backlinks ---- */
   function buildNexusGraph(markdownText, binderItems) {
-    const docs = [{ id: 'doc:InkFlow', label: 'InkFlow', type: 'doc', text: String(markdownText || '') }];
+    const docs = [{ id: 'doc:MarkWeave', label: 'MarkWeave', type: 'doc', text: String(markdownText || '') }];
     (Array.isArray(binderItems) ? binderItems : []).forEach(b => {
       docs.push({ id: 'doc:' + (b.title || b.id), label: String(b.title || b.id), type: 'doc', text: String(b.content || '') });
     });
@@ -12062,7 +12107,7 @@ window.HH_ENGINES = (function () {
     return { lines, added, removed, unchanged };
   }
 
-  /* ---- 15. OmniSync 3-Way Paragraph Merge & .hhreview JSON ---- */
+  /* ---- 15. RelaySync 3-Way Paragraph Merge & .hhreview JSON ---- */
   function splitParagraphs(text) {
     return String(text || '').replace(/\r\n/g, '\n').trim().split(/\n{2,}/).filter(p => p.length > 0);
   }
@@ -12334,14 +12379,14 @@ window.HH_APP = (function () {
       '+Ins': '+Ins',
       '−Del': '−Elim',
       'Comment': 'Comentario',
-      'InkFlow Canonical Source (OmniSync)': 'Fuente Canónica InkFlow (OmniSync)',
+      'MarkWeave Canonical Source (RelaySync)': 'Fuente Canónica MarkWeave (RelaySync)',
       'Load Demo': 'Cargar Demo',
       'Synchronised Instant Preview & TOC / LOF / LOT': 'Vista Previa Sincronizada e Índices TOC / LOF / LOT',
-      'OmniSync ↔ Typeset / Folio': 'OmniSync ↔ Typeset / Folio',
+      'RelaySync ↔ Typeset / Folio': 'RelaySync ↔ Typeset / Folio',
       'Typeset Studio Source (Bidirectional Sync)': 'Fuente Typeset Studio (Bidireccional)',
-      'Synced with InkFlow': 'Sincronizado con InkFlow',
-      'Refresh from InkFlow': 'Actualizar desde InkFlow',
-      'Apply Typeset → InkFlow': 'Aplicar Typeset → InkFlow',
+      'Synced with MarkWeave': 'Sincronizado con MarkWeave',
+      'Refresh from MarkWeave': 'Actualizar desde MarkWeave',
+      'Apply Typeset → MarkWeave': 'Aplicar Typeset → MarkWeave',
       'Typeset Compilation Structure & Directives Inspector': 'Inspector de Estructura y Directivas Typeset',
       'Download .tex': 'Descargar .tex',
       'Show Redlines': 'Mostrar Cambios',
@@ -12388,7 +12433,7 @@ window.HH_APP = (function () {
       'Clean BibTeX Braces': 'Limpiar Llaves BibTeX',
       'Append Refs to Doc': 'Añadir Referencias',
       'CiteVault CSL 1.0.2 Formatted Bibliography': 'Bibliografía CiteVault CSL 1.0.2',
-      'StyleGuard — Readability & Spelling Auditor': 'StyleGuard — Legibilidad y Ortografía',
+      'LexiGuard — Readability & Spelling Auditor': 'LexiGuard — Legibilidad y Ortografía',
       'ShieldScan — Phishing, Deceptive Links & POPIA/PHI Gate': 'ShieldScan — Phishing, Enlaces y POPIA/PHI',
       'Test Phishing': 'Probar Phishing',
       'Defang Links': 'Neutralizar Enlaces',
@@ -12421,14 +12466,14 @@ window.HH_APP = (function () {
       '+Ins': '+Ajt',
       '−Del': '−Sup',
       'Comment': 'Commentaire',
-      'InkFlow Canonical Source (OmniSync)': 'Source Canonique InkFlow (OmniSync)',
+      'MarkWeave Canonical Source (RelaySync)': 'Source Canonique MarkWeave (RelaySync)',
       'Load Demo': 'Charger Démo',
       'Synchronised Instant Preview & TOC / LOF / LOT': 'Aperçu Instantané & Tables TOC / LOF / LOT',
-      'OmniSync ↔ Typeset / Folio': 'OmniSync ↔ Typeset / Folio',
+      'RelaySync ↔ Typeset / Folio': 'RelaySync ↔ Typeset / Folio',
       'Typeset Studio Source (Bidirectional Sync)': 'Source Typeset Studio (Bidirectionnel)',
-      'Synced with InkFlow': 'Synchronisé avec InkFlow',
-      'Refresh from InkFlow': 'Actualiser depuis InkFlow',
-      'Apply Typeset → InkFlow': 'Appliquer Typeset → InkFlow',
+      'Synced with MarkWeave': 'Synchronisé avec MarkWeave',
+      'Refresh from MarkWeave': 'Actualiser depuis MarkWeave',
+      'Apply Typeset → MarkWeave': 'Appliquer Typeset → MarkWeave',
       'Typeset Compilation Structure & Directives Inspector': 'Inspecteur de Structure et Directives Typeset',
       'Download .tex': 'Télécharger .tex',
       'Show Redlines': 'Afficher Marques',
@@ -12475,7 +12520,7 @@ window.HH_APP = (function () {
       'Clean BibTeX Braces': 'Nettoyer Accolades BibTeX',
       'Append Refs to Doc': 'Ajouter Références',
       'CiteVault CSL 1.0.2 Formatted Bibliography': 'Bibliographie CiteVault CSL 1.0.2',
-      'StyleGuard — Readability & Spelling Auditor': 'StyleGuard — Lisibilité & Orthographe',
+      'LexiGuard — Readability & Spelling Auditor': 'LexiGuard — Lisibilité & Orthographe',
       'ShieldScan — Phishing, Deceptive Links & POPIA/PHI Gate': 'ShieldScan — Phishing, Liens & POPIA/PHI',
       'Test Phishing': 'Tester Phishing',
       'Defang Links': 'Désamorcer Liens',
@@ -12508,14 +12553,14 @@ window.HH_APP = (function () {
       '+Ins': '+Einf',
       '−Del': '−Lösch',
       'Comment': 'Kommentar',
-      'InkFlow Canonical Source (OmniSync)': 'InkFlow Kanonische Quelle (OmniSync)',
+      'MarkWeave Canonical Source (RelaySync)': 'MarkWeave Kanonische Quelle (RelaySync)',
       'Load Demo': 'Demo laden',
       'Synchronised Instant Preview & TOC / LOF / LOT': 'Synchronisierte Vorschau & Verzeichnisse',
-      'OmniSync ↔ Typeset / Folio': 'OmniSync ↔ Typeset / Folio',
+      'RelaySync ↔ Typeset / Folio': 'RelaySync ↔ Typeset / Folio',
       'Typeset Studio Source (Bidirectional Sync)': 'Typeset Studio Quelle (Bidirektional)',
-      'Synced with InkFlow': 'Mit InkFlow synchronisiert',
-      'Refresh from InkFlow': 'Aus InkFlow aktualisieren',
-      'Apply Typeset → InkFlow': 'Typeset → InkFlow anwenden',
+      'Synced with MarkWeave': 'Mit MarkWeave synchronisiert',
+      'Refresh from MarkWeave': 'Aus MarkWeave aktualisieren',
+      'Apply Typeset → MarkWeave': 'Typeset → MarkWeave anwenden',
       'Typeset Compilation Structure & Directives Inspector': 'Typeset-Struktur- & Direktiven-Inspektor',
       'Download .tex': '.tex herunterladen',
       'Show Redlines': 'Änderungen zeigen',
@@ -12562,7 +12607,7 @@ window.HH_APP = (function () {
       'Clean BibTeX Braces': 'BibTeX-Klammern bereinigen',
       'Append Refs to Doc': 'Quellen anhängen',
       'CiteVault CSL 1.0.2 Formatted Bibliography': 'CiteVault CSL 1.0.2 Literaturverzeichnis',
-      'StyleGuard — Readability & Spelling Auditor': 'StyleGuard — Stil- & Lesbarkeitsprüfer',
+      'LexiGuard — Readability & Spelling Auditor': 'LexiGuard — Stil- & Lesbarkeitsprüfer',
       'ShieldScan — Phishing, Deceptive Links & POPIA/PHI Gate': 'ShieldScan — Phishing, Links & POPIA/PHI',
       'Test Phishing': 'Phishing testen',
       'Defang Links': 'Links entschärfen',
@@ -12595,14 +12640,14 @@ window.HH_APP = (function () {
       '+Ins': '+إدراج',
       '−Del': '−حذف',
       'Comment': 'تعليق',
-      'InkFlow Canonical Source (OmniSync)': 'مصدر InkFlow القياسي (OmniSync)',
+      'MarkWeave Canonical Source (RelaySync)': 'مصدر MarkWeave القياسي (RelaySync)',
       'Load Demo': 'تحميل نموذج',
       'Synchronised Instant Preview & TOC / LOF / LOT': 'معاينة فورية وفهارس TOC / LOF / LOT',
-      'OmniSync ↔ Typeset / Folio': 'OmniSync ↔ Typeset / Folio',
+      'RelaySync ↔ Typeset / Folio': 'RelaySync ↔ Typeset / Folio',
       'Typeset Studio Source (Bidirectional Sync)': 'مصدر Typeset Studio (مزامنة ثنائية)',
-      'Synced with InkFlow': 'متزامن مع InkFlow',
-      'Refresh from InkFlow': 'تحديث من InkFlow',
-      'Apply Typeset → InkFlow': 'تطبيق Typeset ← InkFlow',
+      'Synced with MarkWeave': 'متزامن مع MarkWeave',
+      'Refresh from MarkWeave': 'تحديث من MarkWeave',
+      'Apply Typeset → MarkWeave': 'تطبيق Typeset ← MarkWeave',
       'Typeset Compilation Structure & Directives Inspector': 'فاحص بنية وتوجيهات Typeset',
       'Download .tex': 'تنزيل .tex',
       'Show Redlines': 'عرض التعديلات',
@@ -12649,7 +12694,7 @@ window.HH_APP = (function () {
       'Clean BibTeX Braces': 'تنظيف أقواس BibTeX',
       'Append Refs to Doc': 'إضافة المراجع',
       'CiteVault CSL 1.0.2 Formatted Bibliography': 'قائمة مراجع CiteVault CSL 1.0.2',
-      'StyleGuard — Readability & Spelling Auditor': 'StyleGuard — مدقق الجودة والإملاء',
+      'LexiGuard — Readability & Spelling Auditor': 'LexiGuard — مدقق الجودة والإملاء',
       'ShieldScan — Phishing, Deceptive Links & POPIA/PHI Gate': 'ShieldScan — التصيد والروابط والخصوصية',
       'Test Phishing': 'اختبار تصيد',
       'Defang Links': 'تعطيل الروابط',
@@ -12682,14 +12727,14 @@ window.HH_APP = (function () {
       '+Ins': '+הוספה',
       '−Del': '−מחיקה',
       'Comment': 'הערה',
-      'InkFlow Canonical Source (OmniSync)': 'מקור InkFlow קנוני (OmniSync)',
+      'MarkWeave Canonical Source (RelaySync)': 'מקור MarkWeave קנוני (RelaySync)',
       'Load Demo': 'טען הדגמה',
       'Synchronised Instant Preview & TOC / LOF / LOT': 'תצוגה מקדימה ומפתחות TOC / LOF / LOT',
-      'OmniSync ↔ Typeset / Folio': 'OmniSync ↔ Typeset / Folio',
+      'RelaySync ↔ Typeset / Folio': 'RelaySync ↔ Typeset / Folio',
       'Typeset Studio Source (Bidirectional Sync)': 'מקור Typeset Studio (דו-כיווני)',
-      'Synced with InkFlow': 'מסונכרן עם InkFlow',
-      'Refresh from InkFlow': 'רענן מ-InkFlow',
-      'Apply Typeset → InkFlow': 'החל Typeset ← InkFlow',
+      'Synced with MarkWeave': 'מסונכרן עם MarkWeave',
+      'Refresh from MarkWeave': 'רענן מ-InkFlow',
+      'Apply Typeset → MarkWeave': 'החל Typeset ← MarkWeave',
       'Typeset Compilation Structure & Directives Inspector': 'בודק מבנה והנחיות Typeset',
       'Download .tex': 'הורד .tex',
       'Show Redlines': 'הצג שינויים',
@@ -12736,7 +12781,7 @@ window.HH_APP = (function () {
       'Clean BibTeX Braces': 'נקה סוגרי BibTeX',
       'Append Refs to Doc': 'צרף ביבליוגרפיה',
       'CiteVault CSL 1.0.2 Formatted Bibliography': 'ביבליוגרפיה CiteVault CSL 1.0.2',
-      'StyleGuard — Readability & Spelling Auditor': 'StyleGuard — איכות כתיבה ואיות',
+      'LexiGuard — Readability & Spelling Auditor': 'LexiGuard — איכות כתיבה ואיות',
       'ShieldScan — Phishing, Deceptive Links & POPIA/PHI Gate': 'ShieldScan — פישינג, קישורים ופרטיות',
       'Test Phishing': 'בדיקת פישינג',
       'Defang Links': 'נטרל קישורים',
@@ -12894,7 +12939,7 @@ window.HH_APP = (function () {
     const sel = $('select-locale');
     if (sel) sel.value = safe;
 
-    // Synchronise StyleGuard spelling selector whenever a regional English locale is active
+    // Synchronise LexiGuard spelling selector whenever a regional English locale is active
     if ((CAT.SUPPORTED_ENGLISH_LOCALES || []).includes(safe) && $('select-spelling-locale')) {
       $('select-spelling-locale').value = safe;
     }
@@ -12946,16 +12991,29 @@ window.HH_APP = (function () {
     qsa('[data-tab]').forEach(tabBtn => {
       const allowed = (tabBtn.getAttribute('data-presets') || '').split(',');
       const vis = state.preset === 'full' || allowed.includes(state.preset);
+      tabBtn.classList.toggle('hidden-by-preset', !vis);
       tabBtn.style.display = vis ? '' : 'none';
       const tabName = tabBtn.getAttribute('data-tab');
       if (vis && !firstVisible) firstVisible = tabName;
       if (vis && tabName === state.activeTab) activeStillVisible = true;
     });
+    const drawer = $('hh-tools-drawer-popover');
+    if (drawer) drawer.classList.remove('open');
+    if ($('btn-hh-tools-drawer')) $('btn-hh-tools-drawer').setAttribute('aria-expanded', 'false');
     if (!activeStillVisible && firstVisible) activateTab(firstVisible);
   }
 
+  function revealAndActivateTab(tabName) {
+    const tabBtn = document.querySelector('[data-tab="' + tabName + '"]');
+    if (tabBtn) {
+      tabBtn.classList.remove('hidden-by-preset');
+      tabBtn.style.display = '';
+    }
+    activateTab(tabName);
+  }
+
   const TASKBAR_MODULE_META = {
-    markdown: { label: 'InkFlow', writing: true, extra: [
+    markdown: { label: 'MarkWeave', writing: true, extra: [
       { action: 'md-split-preview', label: 'Split Preview', cls: '' }
     ] },
     latex: { label: 'Typeset Studio', writing: true, extra: [
@@ -13026,14 +13084,14 @@ window.HH_APP = (function () {
       { action: 'ops-kanban-add', label: '+ Kanban Card', cls: '' },
       { action: 'ops-proofseal', label: 'ProofSeal SHA-256', cls: 'btn-primary' },
       { action: 'ops-chronodiff', label: 'Save ChronoDiff', cls: '' },
-      { action: 'ops-omnisync', label: 'OmniSync 3-Way', cls: '' },
+      { action: 'ops-omnisync', label: 'RelaySync 3-Way', cls: '' },
       { action: 'ops-pressforge', label: 'PressForge Cover/EPUB', cls: 'btn-cobalt' }
     ] },
-    audit: { label: 'StyleGuard & ShieldScan', writing: false, buttons: [
-      { action: 'audit-styleguard', label: 'Run StyleGuard', cls: 'btn-primary' },
+    audit: { label: 'LexiGuard & ShieldScan', writing: false, buttons: [
+      { action: 'audit-styleguard', label: 'Run LexiGuard', cls: 'btn-primary' },
       { action: 'audit-watermark', label: 'Watermark & Humaniser', cls: '' },
       { action: 'audit-shieldscan', label: 'Run ShieldScan', cls: '' },
-      { action: 'audit-doctor', label: 'CareKit Doctor', cls: '' },
+      { action: 'audit-doctor', label: 'RigCheck Doctor', cls: '' },
       { action: 'audit-ciphergate', label: 'CipherGate Lock', cls: 'btn-cobalt' }
     ] }
   };
@@ -13300,7 +13358,7 @@ window.HH_APP = (function () {
       const key = (entries[0] && entries[0].key) || 'knuth1984';
       state.markdown = String(state.markdown || '').trimEnd() + ' [@' + key + ']\n';
       syncAllEditorsFromMarkdown();
-      toast('Inserted citation [@' + key + '] into InkFlow');
+      toast('Inserted citation [@' + key + '] into MarkWeave');
       return true;
     }
 
@@ -13329,8 +13387,8 @@ window.HH_APP = (function () {
     if (action === 'ops-omnisync') { activateSubtab('panel-ops', 'ops-omnisync'); renderOmniSync(true); return true; }
     if (action === 'ops-pressforge') { activateSubtab('panel-ops', 'ops-pressforge'); renderPressForge(); return true; }
 
-    // StyleGuard & ShieldScan (audit)
-    if (action === 'audit-styleguard') { renderAudits(); toast('StyleGuard readability & 5-variant spelling audit refreshed'); return true; }
+    // LexiGuard & ShieldScan (audit)
+    if (action === 'audit-styleguard') { renderAudits(); toast('LexiGuard readability & 5-variant spelling audit refreshed'); return true; }
     if (action === 'audit-watermark') {
       renderAudits();
       const wmEl = $('ai-watermark-panel');
@@ -13492,7 +13550,7 @@ window.HH_APP = (function () {
   }
 
   const LM_CTX_META = [
-    { key: 'inkflow', label: 'InkFlow', countFn: s => s.counts.inkflowWords + 'w' },
+    { key: 'inkflow', label: 'MarkWeave', countFn: s => s.counts.inkflowWords + 'w' },
     { key: 'typeset', label: 'Typeset Studio', countFn: s => s.counts.typesetLines + 'L' },
     { key: 'gridcalc', label: 'GridCalc', countFn: s => s.counts.gridRows + 'r' },
     { key: 'citevault', label: 'CiteVault', countFn: s => String(s.counts.citeEntries) },
@@ -14198,7 +14256,7 @@ window.HH_APP = (function () {
         try { ed.selectionStart = ed.selectionEnd = before.length + inserted.length; } catch (_) {}
       }
       syncAllEditorsFromMarkdown();
-      toast('Inserted proposed edit at InkFlow cursor & synced all editors');
+      toast('Inserted proposed edit at MarkWeave cursor & synced all editors');
       return true;
     }
     if (action === 'append') {
@@ -14230,7 +14288,7 @@ window.HH_APP = (function () {
       b.textContent = 'Direct Typeset edits preserved';
     } else {
       b.className = 'pill-badge ok';
-      b.textContent = 'Synced with InkFlow';
+      b.textContent = 'Synced with MarkWeave';
     }
   }
 
@@ -14239,7 +14297,7 @@ window.HH_APP = (function () {
     if ($('latex-inspector')) {
       $('latex-inspector').innerHTML =
         '<h4>Detected Typeset Compilation Directives</h4>' +
-        '<ul><li><strong>Sync State:</strong> ' + (state.latexDirty ? 'Direct LaTeX edits preserved (won\'t overwrite on tab switch)' : 'Synced from InkFlow') + '</li>' +
+        '<ul><li><strong>Sync State:</strong> ' + (state.latexDirty ? 'Direct LaTeX edits preserved (won\'t overwrite on tab switch)' : 'Synced from MarkWeave') + '</li>' +
         '<li><strong>Sections:</strong> ' + model.sections.length + '</li>' +
         '<li><strong>TOC Headings:</strong> ' + model.toc.length + '</li>' +
         '<li><strong>LOF Short Captions:</strong> ' + model.lof.length + '</li>' +
@@ -14446,7 +14504,7 @@ window.HH_APP = (function () {
         '<span class="pill-badge cobalt">' + ENG.escHtml(c.role) + '</span>' +
         '</div>' +
         '<div style="display:flex;gap:5px;flex-wrap:wrap;">' +
-        '<span class="pill-badge ok">InkFlow: ' + c.manuscriptCount + '</span>' +
+        '<span class="pill-badge ok">MarkWeave: ' + c.manuscriptCount + '</span>' +
         '<span class="pill-badge">Binder: ' + c.binderCount + '</span>' +
         '<span class="pill-badge accent">Total: ' + c.totalCount + '</span>' +
         '</div>' +
@@ -14597,7 +14655,7 @@ window.HH_APP = (function () {
         '<div class="metric-card"><div class="lbl">Citation Density</div><div class="val">' + m.citeDensity + '</div><div style="font-size:11px;color:var(--muted);">' + m.cites + ' cites / 1k w · ' + m.bibCount + ' bib</div></div>' +
         '<div class="metric-card"><div class="lbl">Tables &amp; Figures</div><div class="val">' + m.tables + ' / ' + m.figures + '</div><div style="font-size:11px;color:var(--muted);">LOT / LOF indexed</div></div>' +
         '<div class="metric-card"><div class="lbl">GridCalc Sheet KPIs</div><div class="val" style="font-size:17px;">' + m.gridRows + '&times;' + m.gridCols + '</div><div style="font-size:11px;color:var(--muted);">Numeric mean: ' + m.gridMean + '</div></div>' +
-        '<div class="metric-card"><div class="lbl">StyleGuard Score</div><div class="val" style="color:var(--ok);">' + m.styleScore + '/100</div><div style="font-size:11px;color:var(--muted);">FK ' + m.fkGrade + ' · ' + m.securityAlerts + ' sec alerts</div></div>';
+        '<div class="metric-card"><div class="lbl">LexiGuard Score</div><div class="val" style="color:var(--ok);">' + m.styleScore + '/100</div><div style="font-size:11px;color:var(--muted);">FK ' + m.fkGrade + ' · ' + m.securityAlerts + ' sec alerts</div></div>';
     }
     if ($('metricboard-custom-grid')) {
       $('metricboard-custom-grid').innerHTML = state.customKpis.map(k =>
@@ -14620,7 +14678,7 @@ window.HH_APP = (function () {
       '</div>' +
       '<div style="display:flex;gap:5px;">' +
       '<button type="button" class="btn btn-sm btn-primary" data-lab-run="' + ENG.escHtml(cell.id) + '">Preview</button>' +
-      '<button type="button" class="btn btn-sm btn-cobalt" data-lab-ins="' + ENG.escHtml(cell.id) + '">Insert into InkFlow</button>' +
+      '<button type="button" class="btn btn-sm btn-cobalt" data-lab-ins="' + ENG.escHtml(cell.id) + '">Insert into MarkWeave</button>' +
       '<button type="button" class="btn btn-sm btn-ghost" data-lab-del="' + ENG.escHtml(cell.id) + '">&times;</button>' +
       '</div></div>' +
       '<textarea data-lab-code="' + ENG.escHtml(cell.id) + '" spellcheck="false" aria-label="LabBench code cell">' + ENG.escHtml(cell.code) + '</textarea>' +
@@ -14677,7 +14735,7 @@ window.HH_APP = (function () {
     const cards = md.cards;
     if ($('memo-deck-pill')) $('memo-deck-pill').textContent = cards.length + ' cards';
     if (!cards.length) {
-      if ($('memo-card-stage')) $('memo-card-stage').innerHTML = '<span style="color:var(--muted);">No flashcards yet. Add one on the right or extract Q:/A: from InkFlow.</span>';
+      if ($('memo-card-stage')) $('memo-card-stage').innerHTML = '<span style="color:var(--muted);">No flashcards yet. Add one on the right or extract Q:/A: from MarkWeave.</span>';
       if ($('memo-sm2-meta')) $('memo-sm2-meta').textContent = '';
       if ($('memo-deck-list')) $('memo-deck-list').innerHTML = '';
       return;
@@ -14775,7 +14833,7 @@ window.HH_APP = (function () {
       const row = (name, ok, hash) => '<div class="finding-row ' + (ok ? 'sev-ok' : 'sev-high') + '"><span><strong>' + ENG.escHtml(name) + ':</strong> ' + (ok ? 'MATCH' : 'MISMATCH / TAMPERED') + '<div style="font-family:var(--mono-font);font-size:10.5px;word-break:break-all;color:var(--muted);">' + ENG.escHtml(hash || '—') + '</div></span></div>';
       $('ps-detail-out').innerHTML =
         row('Chained Certificate Seal (seal_sha256)', v.sealValid, certObj.seal_sha256) +
-        row('InkFlow Manuscript SHA-256', v.manuscriptMatch, v.curMdHash) +
+        row('MarkWeave Manuscript SHA-256', v.manuscriptMatch, v.curMdHash) +
         row('GridCalc Dataset SHA-256', v.dataMatch, v.curCsvHash) +
         row('CiteVault BibTeX SHA-256', v.bibtexMatch, v.curBibHash);
     }
@@ -14805,7 +14863,7 @@ window.HH_APP = (function () {
     }
     const selA = $('cd-select-a'), selB = $('cd-select-b');
     const optsHtml = state.snapshots.map(s => '<option value="' + ENG.escHtml(s.id) + '">' + ENG.escHtml(s.label + ' (' + s.hash + ')') + '</option>').join('') +
-      '<option value="__current__">Current Live InkFlow</option>';
+      '<option value="__current__">Current Live MarkWeave</option>';
     if (selA) {
       const prevA = selA.value;
       selA.innerHTML = optsHtml;
@@ -15247,7 +15305,7 @@ window.HH_APP = (function () {
     }
   }
 
-  /* ---- CareKit Wizard Modal Controller ---- */
+  /* ---- RigCheck Wizard Modal Controller ---- */
   function openWizardModal(mode) {
     state.wizard.mode = mode === 'uninstall' ? 'uninstall' : 'install';
     qsa('[data-wiz-mode]').forEach(b => b.classList.toggle('active', b.getAttribute('data-wiz-mode') === state.wizard.mode));
@@ -15398,7 +15456,7 @@ window.HH_APP = (function () {
     }
   }
 
-  /* ---- CareKit Offline Self-Troubleshooting Doctor Controller ---- */
+  /* ---- RigCheck Offline Self-Troubleshooting Doctor Controller ---- */
   function runTroubleshootingDoctor() {
     const checks = [];
     function add(name, pass, code, detail) {
@@ -15512,7 +15570,7 @@ window.HH_APP = (function () {
     check('Short Headings in LOF / LOT', model.lof.length >= 1 && model.lot.length >= 1, 'LOF=' + model.lof.length + ', LOT=' + model.lot.length);
 
     const tex = ENG.markdownToLatex(diagMd, state.fontFamily, state.fontSizePt);
-    check('Bidirectional InkFlow <-> Typeset & 10 pt Listings', tex.includes('\\fontsize{10}{12}') && tex.includes('\\caption['), tex.length + ' chars');
+    check('Bidirectional MarkWeave <-> Typeset & 10 pt Listings', tex.includes('\\fontsize{10}{12}') && tex.includes('\\caption['), tex.length + ' chars');
 
     const gridEval = ENG.evaluateSheet([['Item', 'Val'], ['A', '10'], ['B', '20'], ['Sum', '=SUM(B2:B3)'], ['Look', '=XLOOKUP("B",A2:A3,B2:B3)'], ['Safe', '=IFERROR(MATCH("Z",A2:A3),0)']]);
     check('GridCalc Formula Engine (SUM/XLOOKUP/IFERROR)', gridEval[3][1] === 30 && gridEval[4][1] === 20 && gridEval[5][1] === 0, 'SUM=30, XLOOKUP=20, IFERROR=0');
@@ -15625,7 +15683,7 @@ window.HH_APP = (function () {
       !imgBad.ok && !cleanSvg.includes('<scr' + 'ipt') && !cleanSvg.includes('onload') && imgHtml.includes('<img class="doc-img-thumb"');
     check('Direct Insert Image Handler & SVG/URI XSS Guard', imgOk, 'MD + LaTeX + live <img> + XSS blocked');
 
-    // Check 21: CareKit Install & Uninstall Wizard Command & Script Builder (CB-03 safe)
+    // Check 21: RigCheck Install & Uninstall Wizard Command & Script Builder (CB-03 safe)
     const wLin = ENG.buildWizardCommand({ mode: 'install', os: 'linux', prefix: "/tmp/a'b $HOME", dryRun: true, addPath: false, desktop: false, passwordGate: true });
     const wWin = ENG.buildWizardCommand({ mode: 'uninstall', os: 'windows', prefix: 'C:\\Users\\Demo\\hey-ho', dryRun: true, purgeConfig: true, yes: true });
     const wBad = ENG.buildWizardCommand({ mode: 'install', os: 'linux', prefix: '/tmp/bad\nid' });
@@ -15633,7 +15691,7 @@ window.HH_APP = (function () {
     const wizOk = wLin.ok && wLin.command.includes("--prefix '/tmp/a'\\''b $HOME'") && wLin.command.includes('--no-path') && wLin.command.includes('--password-gate') &&
       wWin.ok && wWin.command.includes('-PurgeConfig') && wWin.command.includes('-Yes') &&
       !wBad.ok && wDl.ok && wDl.content.startsWith('#!/usr/bin/env bash');
-    check('CareKit Install/Uninstall Wizard & CB-03 Quoting', wizOk, 'Linux/macOS/Windows + newline rejected');
+    check('RigCheck Install/Uninstall Wizard & CB-03 Quoting', wizOk, 'Linux/macOS/Windows + newline rejected');
 
     // Check 22: NEW-12 localStorage Workspace Persistence & Corruption Fallback
     let persistOk = false;
@@ -15675,11 +15733,11 @@ window.HH_APP = (function () {
     activateTab(prevTab);
     check('NEW-12 Typeset Studio Direct-Edit Preservation', latexPreservedOk, 'Zero silent overwrite on tab switch');
 
-    // Check 24: CareKit Offline Self-Troubleshooting Doctor (HH-E001..HH-E012)
+    // Check 24: RigCheck Offline Self-Troubleshooting Doctor (HH-E001..HH-E012)
     const docRes = runTroubleshootingDoctor();
     const doctorOk = docRes.total >= 6 && ENG.ERROR_CODES.length === 12 &&
       ENG.ERROR_CODES[0].code === 'HH-E001' && ENG.ERROR_CODES[11].code === 'HH-E012';
-    check('CareKit Troubleshooting Doctor (HH-E001..HH-E012)', doctorOk, docRes.passed + '/' + docRes.total + ' live checks · 12 codes');
+    check('RigCheck Troubleshooting Doctor (HH-E001..HH-E012)', doctorOk, docRes.passed + '/' + docRes.total + ' live checks · 12 codes');
 
     // Check 25: FlowSketch 9-Layout SmartArt + Multi-Scale Vector (Business Card -> ISO A0)
     const saLayouts = ['chevron', 'cycle', 'pyramid', 'funnel', 'venn', 'matrix2x2', 'radial', 'concentric', 'pillars'];
@@ -16147,11 +16205,10 @@ window.HH_APP = (function () {
 
   function wireCommandPalette() {
     const cmds = [
-      { label: 'Switch Preset: Academic & Typeset', run: () => applyPreset('academic') },
-      { label: 'Switch Preset: Novel & QuillBinder', run: () => applyPreset('novel') },
-      { label: 'Switch Preset: GridCalc & VectorPlot', run: () => applyPreset('data') },
-      { label: 'Switch Preset: Folio & SlideCraft', run: () => applyPreset('office') },
-      { label: 'Switch Preset: Full Studio', run: () => applyPreset('full') },
+      { label: 'Switch Preset: Academic Focus (4 calm tabs)', run: () => applyPreset('academic') },
+      { label: 'Switch Preset: Zen Writer (distraction-free)', run: () => applyPreset('zen') },
+      { label: 'Switch Preset: Fiction & Script', run: () => applyPreset('novel') },
+      { label: 'Switch Preset: Full Suite (all 37 modules)', run: () => applyPreset('full') },
       { label: 'Insert Image / Picture (.png, .jpg, .svg, .webp)', run: () => openModal('modal-insert-image') },
       { label: 'Insert Inline Code', run: () => openModal('modal-inline-code') },
       { label: 'Insert 10 pt Code Block (32 Languages)', run: () => { renderCodeLangGrid(''); openModal('modal-code-block'); } },
@@ -16160,9 +16217,9 @@ window.HH_APP = (function () {
       { label: 'LocalMuse AI (68): Open Live Manuscript Assistant Tab (Turbo-Eco q8_0)', run: () => { openLocalMuseTab(true); } },
       { label: 'FormCast: Browse 50 Document Templates', run: () => { openTemplatesModal(); } },
       { label: 'PageLens: PDF Toolkit & Multi-Scale Vector Matrix', run: () => { openPageLensModal(); } },
-      { label: 'CareKit: Open Install Wizard', run: () => openWizardModal('install') },
-      { label: 'CareKit: Open Graceful Uninstall Wizard', run: () => openWizardModal('uninstall') },
-      { label: 'CareKit: Run Offline Self-Troubleshooting Doctor', run: () => { runTroubleshootingDoctor(); openModal('modal-doctor'); } },
+      { label: 'RigCheck: Open Install Wizard', run: () => openWizardModal('install') },
+      { label: 'RigCheck: Open Graceful Uninstall Wizard', run: () => openWizardModal('uninstall') },
+      { label: 'RigCheck: Run Offline Self-Troubleshooting Doctor', run: () => { runTroubleshootingDoctor(); openModal('modal-doctor'); } },
       { label: 'CipherGate: Lock / Unlock Project Password Gate', run: () => { updatePasswordGateUI(); openModal('modal-password-gate'); } },
       { label: 'ShieldScan: Anti-Scammer Phishing & Link Scanner', run: () => { renderPhishingModal(); openModal('modal-phishing'); } },
       { label: 'Export Folio OOXML (.docx)', run: () => triggerExport('docx') },
@@ -16182,10 +16239,10 @@ window.HH_APP = (function () {
       { label: 'Knowledge & Ops: TrackBoard Kanban & Sprint Tracker', run: () => { activateTab('ops'); activateSubtab('panel-ops', 'ops-trackboard'); } },
       { label: 'Knowledge & Ops: ProofSeal SHA-256 Attestation', run: () => { activateTab('ops'); activateSubtab('panel-ops', 'ops-proofseal'); } },
       { label: 'Knowledge & Ops: ChronoDiff Snapshots & Line Diff', run: () => { activateTab('ops'); activateSubtab('panel-ops', 'ops-chronodiff'); } },
-      { label: 'Knowledge & Ops: OmniSync 3-Way Paragraph Merge', run: () => { activateTab('ops'); activateSubtab('panel-ops', 'ops-omnisync'); } },
+      { label: 'Knowledge & Ops: RelaySync 3-Way Paragraph Merge', run: () => { activateTab('ops'); activateSubtab('panel-ops', 'ops-omnisync'); } },
       { label: 'Knowledge & Ops: PressForge Book Spine & EPUB 3 Audit', run: () => { activateTab('ops'); activateSubtab('panel-ops', 'ops-pressforge'); } },
       { label: 'Help: Ask LocalMuse AI Help Assistant & Keyboard Shortcuts (?)', run: () => openHelpAssistantModal('ai') },
-      { label: 'StyleGuard: 4-Layer AI Forensics, C2PA v2.5 Probe & UK Humaniser (67th & 68th Skills)', run: () => { activateTab('audit'); executeTaskbarAction('audit-watermark'); } },
+      { label: 'LexiGuard: 4-Layer AI Forensics, C2PA v2.5 Probe & UK Humaniser (67th & 68th Skills)', run: () => { activateTab('audit'); executeTaskbarAction('audit-watermark'); } },
       { label: 'Typeset Studio: 3-Source PhD Thesis Compiler (.tex / .zip / .docx)', run: () => { activateTab('latex'); renderThesis3SourcePanel(); } },
       { label: 'VectorPlot: Multi-Scale Vector & 600-DPI Preflight Check', run: () => { activateTab('data'); activateSubtab('panel-data', 'chart'); renderVectorDpiPanel(); } },
       { label: 'Run Built-In Self-Diagnostics (35 checks · 37/37 & 55 CLI parity)', run: () => { runSelfDiagnostics(); openModal('hh-diagnostics'); } },
@@ -16442,7 +16499,7 @@ window.HH_APP = (function () {
     if ($('btn-ins-landscape')) $('btn-ins-landscape').addEventListener('click', () => insertAtCursor('\n<!-- section:orientation landscape -->\n\n<!-- section:orientation portrait -->\n'));
     if ($('btn-reset-demo')) $('btn-reset-demo').addEventListener('click', () => { state.markdown = CAT.STARTER_MARKDOWN; if ($('ed-markdown')) $('ed-markdown').value = state.markdown; onMarkdownChanged(); toast('Demo loaded'); });
 
-    if ($('btn-md-to-tex')) $('btn-md-to-tex').addEventListener('click', () => { syncMarkdownToLatex(true); persistWorkspace(); toast('Typeset refreshed from InkFlow'); });
+    if ($('btn-md-to-tex')) $('btn-md-to-tex').addEventListener('click', () => { syncMarkdownToLatex(true); persistWorkspace(); toast('Typeset refreshed from MarkWeave'); });
     if ($('btn-tex-to-md')) $('btn-tex-to-md').addEventListener('click', () => {
       if ($('ed-latex')) {
         state.markdown = ENG.latexToMarkdown($('ed-latex').value);
@@ -16451,7 +16508,7 @@ window.HH_APP = (function () {
         if ($('ed-markdown')) $('ed-markdown').value = state.markdown;
         updateLatexSyncBadge();
         onMarkdownChanged();
-        toast('Applied Typeset → InkFlow');
+        toast('Applied Typeset → MarkWeave');
       }
     });
 
@@ -16775,7 +16832,7 @@ window.HH_APP = (function () {
       toast('Inserted picture into ' + (mode === 'latex' ? 'Typeset Studio' : 'document'));
     });
 
-    /* ---- Wire CareKit Install & Uninstall Wizard Modal ---- */
+    /* ---- Wire RigCheck Install & Uninstall Wizard Modal ---- */
     if ($('btn-install-wizard')) $('btn-install-wizard').addEventListener('click', () => openWizardModal('install'));
     if ($('btn-uninstall-wizard')) $('btn-uninstall-wizard').addEventListener('click', () => openWizardModal('uninstall'));
     if ($('btn-hero-install-wizard')) $('btn-hero-install-wizard').addEventListener('click', () => openWizardModal('install'));
@@ -16799,7 +16856,7 @@ window.HH_APP = (function () {
       const res = renderWizardPreview();
       if (!res.ok) { toast(res.error); return; }
       if (navigator.clipboard) navigator.clipboard.writeText(res.command).catch(() => {});
-      toast('CareKit wizard command copied');
+      toast('RigCheck wizard command copied');
     });
     if ($('btn-wiz-download')) $('btn-wiz-download').addEventListener('click', () => {
       const dl = ENG.buildWizardDownloadScript(currentWizardOptions());
@@ -16855,10 +16912,10 @@ window.HH_APP = (function () {
       onMarkdownChanged(); updatePasswordGateUI(); toast('Reset to clean starter demo');
     });
 
-    /* ---- Wire ShieldScan Phishing Modal & CareKit Doctor Modal ---- */
+    /* ---- Wire ShieldScan Phishing Modal & RigCheck Doctor Modal ---- */
     if ($('btn-phishing-scan')) $('btn-phishing-scan').addEventListener('click', () => { renderPhishingModal(); openModal('modal-phishing'); });
     if ($('btn-doctor')) $('btn-doctor').addEventListener('click', () => { runTroubleshootingDoctor(); openModal('modal-doctor'); });
-    if ($('btn-rerun-doctor')) $('btn-rerun-doctor').addEventListener('click', () => { runTroubleshootingDoctor(); toast('CareKit Doctor checks complete'); });
+    if ($('btn-rerun-doctor')) $('btn-rerun-doctor').addEventListener('click', () => { runTroubleshootingDoctor(); toast('RigCheck Doctor checks complete'); });
 
     document.addEventListener('keydown', e => {
       const k = (e.key || '').toLowerCase();
@@ -17008,11 +17065,32 @@ window.HH_APP = (function () {
 
     qsa('[data-jump-tab]').forEach(b => b.addEventListener('click', () => {
       const targetTab = b.getAttribute('data-jump-tab');
-      applyPreset('full');
-      activateTab(targetTab);
+      revealAndActivateTab(targetTab);
       const studioEl = $('studio');
       if (studioEl && typeof studioEl.scrollIntoView === 'function') studioEl.scrollIntoView({ behavior: 'smooth' });
     }));
+    const hhToolsBtn = $('btn-hh-tools-drawer');
+    const hhToolsPop = $('hh-tools-drawer-popover');
+    if (hhToolsBtn && hhToolsPop) {
+      hhToolsBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = hhToolsPop.classList.toggle('open');
+        hhToolsBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      });
+      hhToolsPop.querySelectorAll('[data-drawer-tab]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          hhToolsPop.classList.remove('open');
+          hhToolsBtn.setAttribute('aria-expanded', 'false');
+          revealAndActivateTab(btn.getAttribute('data-drawer-tab'));
+        });
+      });
+      document.addEventListener('click', (e) => {
+        if (!hhToolsPop.contains(e.target) && e.target !== hhToolsBtn) {
+          hhToolsPop.classList.remove('open');
+          hhToolsBtn.setAttribute('aria-expanded', 'false');
+        }
+      });
+    }
     let activeSmartArtLayout = 'chevron';
     function renderSmartArtModal() {
       const pal = ($('sa-palette') && $('sa-palette').value) || 'okabe_ito';
@@ -17360,7 +17438,7 @@ window.HH_APP = (function () {
     if ($('btn-fountain-insert')) $('btn-fountain-insert').addEventListener('click', () => {
       state.markdown += '\n\n## SceneScript Screenplay Excerpt\n\n```fountain\n' + state.fountain + '\n```\n';
       syncAllEditorsFromMarkdown();
-      toast('Inserted Fountain screenplay into InkFlow');
+      toast('Inserted Fountain screenplay into MarkWeave');
     });
 
     if ($('fractal-steps-container')) $('fractal-steps-container').addEventListener('input', e => {
@@ -17418,7 +17496,7 @@ window.HH_APP = (function () {
       const md = '\n<!-- lot: QueryForge SQL Result -->\n| ' + r.columns.join(' | ') + ' |\n| ' + r.columns.map(() => '---').join(' | ') + ' |\n' + r.rows.map(row => '| ' + row.join(' | ') + ' |').join('\n') + '\n';
       state.markdown += md;
       syncAllEditorsFromMarkdown();
-      toast('Inserted QueryForge SQL table into InkFlow');
+      toast('Inserted QueryForge SQL table into MarkWeave');
     });
 
     ['stat-col-a', 'stat-col-b', 'stat-col-group'].forEach(id => {
@@ -17429,7 +17507,7 @@ window.HH_APP = (function () {
       if (!state.lastStatResult) renderStatLens();
       state.markdown += ENG.formatStatLensMarkdown(state.lastStatResult);
       syncAllEditorsFromMarkdown();
-      toast('Inserted StatLens statistical table into InkFlow');
+      toast('Inserted StatLens statistical table into MarkWeave');
     });
 
     if ($('metric-word-goal')) $('metric-word-goal').addEventListener('input', renderMetricBoard);
@@ -17454,10 +17532,10 @@ window.HH_APP = (function () {
         '| Word Goal Progress | ' + m.words + ' / ' + m.wordGoal + ' | ' + m.progressPct + '% |\n' +
         '| Citation Density | ' + m.citeDensity + ' / 1k words | ' + m.cites + ' citations (' + m.bibCount + ' refs) |\n' +
         '| Tables / Figures | ' + m.tables + ' / ' + m.figures + ' | LOT / LOF indexed |\n' +
-        '| StyleGuard Score | ' + m.styleScore + ' / 100 | FK Grade ' + m.fkGrade + ' |\n';
+        '| LexiGuard Score | ' + m.styleScore + ' / 100 | FK Grade ' + m.fkGrade + ' |\n';
       state.markdown += md;
       syncAllEditorsFromMarkdown();
-      toast('Inserted MetricBoard scorecard into InkFlow');
+      toast('Inserted MetricBoard scorecard into MarkWeave');
     });
 
     if ($('btn-lab-open-wizard')) $('btn-lab-open-wizard').addEventListener('click', () => openWizardModal('install'));
@@ -17501,7 +17579,7 @@ window.HH_APP = (function () {
           if (hit) {
             state.markdown += '\n```' + hit.lang + '\n' + hit.code + '\n```\n';
             syncAllEditorsFromMarkdown();
-            toast('Inserted 10 pt ' + hit.lang + ' cell into InkFlow');
+            toast('Inserted 10 pt ' + hit.lang + ' cell into MarkWeave');
           }
           return;
         }
@@ -17522,7 +17600,7 @@ window.HH_APP = (function () {
       state.markdown += '\n\nSee [[Consensus Calling]], [[POPIA Governance]], and [[ProofSeal]] under #genomics #reproducibility #offline.\n';
       syncAllEditorsFromMarkdown();
       renderNexusGraph();
-      toast('Added [[wikilinks]] & #tags to InkFlow');
+      toast('Added [[wikilinks]] & #tags to MarkWeave');
     });
     if ($('nexusgraph-svg-wrap')) $('nexusgraph-svg-wrap').addEventListener('click', e => {
       const nd = e.target && e.target.closest ? e.target.closest('[data-ng-node]') : null;
@@ -17554,10 +17632,10 @@ window.HH_APP = (function () {
     }));
     if ($('btn-memo-extract')) $('btn-memo-extract').addEventListener('click', () => {
       const ext = ENG.extractFlashcardsFromMarkdown(state.markdown);
-      if (!ext.length) { toast('No Q:/A: or Term :: Definition pairs found in InkFlow'); return; }
+      if (!ext.length) { toast('No Q:/A: or Term :: Definition pairs found in MarkWeave'); return; }
       ext.forEach(c => state.memodeck.cards.push(Object.assign({}, c, { id: 'ext-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6) })));
       renderMemoDeck();
-      toast('Extracted ' + ext.length + ' flashcard(s) from InkFlow');
+      toast('Extracted ' + ext.length + ' flashcard(s) from MarkWeave');
     });
     if ($('btn-memo-add')) $('btn-memo-add').addEventListener('click', () => {
       const q = ($('memo-new-q') && $('memo-new-q').value.trim()) || '';
@@ -17660,11 +17738,11 @@ window.HH_APP = (function () {
       toast('Restored snapshot: ' + hit.label);
     });
 
-    // OmniSync 3-Way Merge + .hhreview
+    // RelaySync 3-Way Merge + .hhreview
     if ($('btn-os-load-current')) $('btn-os-load-current').addEventListener('click', () => {
       if ($('os-local')) $('os-local').value = state.markdown;
       renderOmniSync(true);
-      toast('Loaded active InkFlow manuscript into Local pane');
+      toast('Loaded active MarkWeave manuscript into Local pane');
     });
     if ($('btn-os-merge')) $('btn-os-merge').addEventListener('click', () => { renderOmniSync(true); toast('3-way paragraph merge computed'); });
     if ($('btn-os-apply')) $('btn-os-apply').addEventListener('click', () => {
@@ -17672,7 +17750,7 @@ window.HH_APP = (function () {
       if (res.unresolvedCount > 0) { toast('Resolve ' + res.unresolvedCount + ' remaining conflict(s) first'); return; }
       state.markdown = res.mergedText;
       syncAllEditorsFromMarkdown();
-      toast('Applied merged manuscript to InkFlow');
+      toast('Applied merged manuscript to MarkWeave');
     });
     if ($('os-merge-output')) $('os-merge-output').addEventListener('click', e => {
       const b = e.target && e.target.closest ? e.target.closest('[data-os-res]') : null;

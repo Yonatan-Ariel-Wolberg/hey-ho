@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hey-Ho CareKit — Interactive Step-by-Step Setup Wizard (Linux & macOS)
+# Hey-Ho RigCheck — Interactive Step-by-Step Setup Wizard (Linux & macOS)
 # Dual-licensed under MIT OR Apache-2.0
 # Strictly user-space (zero sudo/root), zero telemetry, offline-ready.
 set -euo pipefail
@@ -21,7 +21,7 @@ WIZ_ALLOW_ROOT=0
 
 usage() {
   cat <<'EOF'
-Hey-Ho CareKit — Interactive Setup Wizard (Linux / macOS · Zero sudo · User-Space)
+Hey-Ho RigCheck — Interactive Setup Wizard (Linux / macOS · Zero sudo · User-Space)
 
 Usage:
   install-wizard.sh [options]
@@ -209,7 +209,7 @@ fi
 
 printf '\n'
 printf '==================================================================\n'
-printf '  Hey-Ho CareKit — Guided Interactive Setup Wizard\n'
+printf '  Hey-Ho RigCheck — Guided Interactive Setup Wizard\n'
 printf '  License: MIT OR Apache-2.0 · Zero sudo · Loopback 127.0.0.1\n'
 printf '==================================================================\n\n'
 
@@ -321,7 +321,7 @@ if is_interactive; then
 fi
 
 # STEP 6: Locate and Invoke install.sh Cleanly
-printf 'Step 6/6 — Executing User-Space Installer & CareKit Verification\n'
+printf 'Step 6/6 — Executing User-Space Installer & RigCheck Verification\n'
 SCRIPT_DIR=""
 if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
   SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -397,13 +397,13 @@ fi
 INSTALLED_BIN="${WIZ_PREFIX}/bin/hey-ho"
 if [[ "$WIZ_DRY_RUN" == "1" ]]; then
   log "[dry-run] Would verify installation via: $(sh_sq "$INSTALLED_BIN") install-status --prefix $(sh_sq "$WIZ_PREFIX")"
-  log "[dry-run] Would run CareKit doctor via: $(sh_sq "$INSTALLED_BIN") doctor"
-  log "CareKit setup wizard dry-run complete — zero files were written or modified."
+  log "[dry-run] Would run RigCheck doctor via: $(sh_sq "$INSTALLED_BIN") doctor"
+  log "RigCheck setup wizard dry-run complete — zero files were written or modified."
 else
   if [[ -x "$INSTALLED_BIN" ]]; then
     log "Running verification: hey-ho install-status --prefix ${WIZ_PREFIX}"
     "$INSTALLED_BIN" install-status --prefix "$WIZ_PREFIX" || log "Warning: install-status returned non-zero."
-    log "Running CareKit verification: hey-ho doctor"
+    log "Running RigCheck verification: hey-ho doctor"
     if ! "$INSTALLED_BIN" doctor 2>/dev/null; then
       log "Note: 'hey-ho doctor' subcommand not available in this binary build; verified version: $("$INSTALLED_BIN" --version 2>/dev/null || printf 'installed')"
     fi
@@ -414,6 +414,6 @@ else
   log "Hey-Ho setup complete!"
   log "  Start local Studio : hey-ho serve --port 0"
   log "  Check install      : hey-ho install-status"
-  log "  CareKit doctor     : hey-ho doctor"
+  log "  RigCheck doctor     : hey-ho doctor"
   log "  Graceful uninstall : hey-ho-uninstall --dry-run"
 fi

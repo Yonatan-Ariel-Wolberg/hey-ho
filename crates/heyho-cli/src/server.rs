@@ -1502,7 +1502,7 @@ fn dispatch(
         }
 
         // -------------------------------------------------------------------
-        // StyleGuard, ShieldScan, PressForge, CareKit
+        // LexiGuard, ShieldScan, PressForge, RigCheck
         // -------------------------------------------------------------------
         ("POST", "/api/lint") => handle_json_body(body, |v| {
             reject_root_override(v)?;
@@ -1573,7 +1573,7 @@ fn dispatch(
             let mut m = BTreeMap::new();
             m.insert(
                 "module".into(),
-                JsonValue::String("StyleGuard · 4-Layer AI Forensics & Humaniser".into()),
+                JsonValue::String("LexiGuard · 4-Layer AI Forensics & Humaniser".into()),
             );
             m.insert(
                 "knowledge_baseline_date".into(),
@@ -3718,7 +3718,7 @@ fn handle_metricboard(v: &JsonValue) -> Result<JsonValue> {
             delta: Some(format!("{} sentences", pulse.sentence_count)),
             trend: KpiTrend::Up,
             category: "Manuscript".into(),
-            description: "Active InkFlow word and sentence volume.".into(),
+            description: "Active MarkWeave word and sentence volume.".into(),
         },
         KpiCard {
             id: "readability".into(),
@@ -3735,7 +3735,7 @@ fn handle_metricboard(v: &JsonValue) -> Result<JsonValue> {
         },
         KpiCard {
             id: "style_score".into(),
-            title: "StyleGuard Score".into(),
+            title: "LexiGuard Score".into(),
             value: format!("{style_score:.0}/100"),
             delta: Some(format!("{} lint issue(s)", lint.issues.len())),
             trend: if lint.issues.is_empty() {
@@ -6440,7 +6440,7 @@ mod tests {
         assert!(merge_str.contains("alpha_ours"));
         assert!(merge_str.contains("gamma_theirs"));
 
-        // 8. GET /api/doctor/guide (CareKit 6 zero-sudo tools)
+        // 8. GET /api/doctor/guide (RigCheck 6 zero-sudo tools)
         let (st, _, _, body) = process_request(
             &make_req("GET", "/api/doctor/guide", host, None, None, b""),
             &state,
@@ -7055,7 +7055,7 @@ mod tests {
         assert!(s.contains("unified_diff"));
         assert!(s.contains("critic_markup"));
 
-        // Verify Studio SPA includes all 13 new endpoints + OmniSync + RT2 security hardening (#13, #18)
+        // Verify Studio SPA includes all 13 new endpoints + RelaySync + RT2 security hardening (#13, #18)
         for ep in [
             "/api/scenescript",
             "/api/fractal",

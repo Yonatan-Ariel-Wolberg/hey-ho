@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! **Folio Canvas** / **Typeset Studio** / **InkFlow** — 28 SIL OFL Fonts, 8–72 pt Scale, 40-Language Highlighter & 508-Symbol Catalog.
+//! **Folio Canvas** / **Typeset Studio** / **MarkWeave** — 28 SIL OFL Fonts, 8–72 pt Scale, 40-Language Highlighter & 508-Symbol Catalog.
 //!
 //! - **Crate / Layer:** `heyho-engines` (Offline Computation, Visualisation, Research & AI Layer)
 //! - **License:** `MIT OR Apache-2.0`

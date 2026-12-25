@@ -1,4 +1,4 @@
-//! **`OmniSync` LAN Peer Sync, i18n/RTL, Plugin Trust Gate & OS Associations**.
+//! **`RelaySync` LAN Peer Sync, i18n/RTL, Plugin Trust Gate & OS Associations**.
 //!
 //! - **Crate / Layer:** `heyho-core` (Zero-Cloud Sync, Localization & Extension Security Layer)
 //! - **License:** `MIT OR Apache-2.0`

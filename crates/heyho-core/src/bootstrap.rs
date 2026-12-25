@@ -1,4 +1,4 @@
-//! **`CareKit` Rootless Runtime Detector & Opt-In Bootstrapper** — Offline Probe & Verified User-Space Setup Plans.
+//! **`RigCheck` Rootless Runtime Detector & Opt-In Bootstrapper** — Offline Probe & Verified User-Space Setup Plans.
 //!
 //! - **Crate / Layer:** `heyho-core` (Rootless Operations & Toolchain Bootstrap Layer)
 //! - **License:** `MIT OR Apache-2.0`

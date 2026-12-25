@@ -234,7 +234,7 @@ verify_installer_uninstaller_dry_run() {
 }
 
 # ---------------------------------------------------------------------------
-# 5. Binary Verification (`--version`, CareKit `doctor`, CipherGate `vault`)
+# 5. Binary Verification (`--version`, RigCheck `doctor`, CipherGate `vault`)
 # ---------------------------------------------------------------------------
 verify_binary_and_doctor() {
   if [[ -z "$BINARY_PATH" || ! -x "$BINARY_PATH" ]]; then
@@ -256,8 +256,8 @@ verify_binary_and_doctor() {
 
   local doc_out
   doc_out="$("$BINARY_PATH" doctor --root "$proj_dir" --json)"
-  [[ "$doc_out" == *'"healthy": true'* ]] || fail "CareKit doctor reported unhealthy status: ${doc_out}"
-  pass "CareKit doctor --root <tmp> --json reported healthy=true"
+  [[ "$doc_out" == *'"healthy": true'* ]] || fail "RigCheck doctor reported unhealthy status: ${doc_out}"
+  pass "RigCheck doctor --root <tmp> --json reported healthy=true"
 
   if [[ "$DRY_RUN" != "1" ]]; then
     local src_file="${WORKDIR}/secret_draft.md"

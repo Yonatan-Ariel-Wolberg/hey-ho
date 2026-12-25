@@ -8,9 +8,9 @@
 //!   `flashcards`, `kanban`, `knowledge_graph`, `provenance`, `snowflake`, and `ywriter`, with
 //!   strictly scoped `unsafe` confined solely to volatile secret zeroization (`sha256`, `vault`)
 //!   and minimal OS process/file-replace FFI (`fs_safe`, `lock`, `vault`).
-//! - **Key Public APIs:** `binder` (`QuillBinder` / `Atlas Explorer`), `bootstrap` (`CareKit`
+//! - **Key Public APIs:** `binder` (`QuillBinder` / `Atlas Explorer`), `bootstrap` (`RigCheck`
 //!   rootless runtime detection & verified opt-in TeX/AI bootstrap plans), `chacha20_poly1305`
-//!   (RFC 8439 AEAD), `collab` (`OmniSync` / `ChronoDiff`), `vault` (`CipherGate` / `ShieldScan`), `versioning` / `fs_safe` / `lock` (`SafeLedger`),
+//!   (RFC 8439 AEAD), `collab` (`RelaySync` / `ChronoDiff`), `vault` (`CipherGate` / `ShieldScan`), `versioning` / `fs_safe` / `lock` (`SafeLedger`),
 //!   `provenance` (`ProofSeal`), `knowledge_graph` (`NexusGraph`), `flashcards` (`MemoDeck`),
 //!   `kanban` (`TrackBoard`), `snowflake` (`FractalPlan` / `ArcBoard` / `ProsePulse`),
 //!   `ywriter` (`CastBook`), `planning`, `search`, `lan_i18n`, `zip`, `deflate`, `sha256`, `crc32`,

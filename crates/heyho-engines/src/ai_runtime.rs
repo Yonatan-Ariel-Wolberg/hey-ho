@@ -2785,7 +2785,7 @@ impl ProjectModuleDomain {
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::Writing => "InkFlow/Folio/Typeset/QuillBinder",
+            Self::Writing => "MarkWeave/Folio/Typeset/QuillBinder",
             Self::SlideCraft => "SlideCraft",
             Self::SceneScript => "SceneScript",
             Self::Planning => "ArcBoard/FractalPlan/CastBook/ProsePulse/TrackBoard",
@@ -2793,7 +2793,7 @@ impl ProjectModuleDomain {
             Self::DataAndCompute => "GridCalc/LabBench/QueryForge/DataLoom/StatLens",
             Self::VisualsAndTables => "VectorPlot/FlowSketch/TabulaPress/MetricBoard",
             Self::References => "CiteVault/PageLens",
-            Self::QualityAndReview => "StyleGuard/CareKit/ChronoDiff",
+            Self::QualityAndReview => "LexiGuard/RigCheck/ChronoDiff",
             Self::CustomSkills => "LocalMuse Custom Skills",
             Self::OtherProjectText => "Project Text Artifact",
         }
