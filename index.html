@@ -13274,8 +13274,9 @@ window.HH_APP = (function () {
     if (action === 'word-page-setup') {
       const ps = $('select-paper-size');
       if (ps) {
-        ps.value = ps.value === 'a4' ? 'letter' : 'a4';
-        state.paperSize = ps.value;
+        const nextPaper = ps.value === 'a4' ? 'letter' : 'a4';
+        ps.value = nextPaper;
+        state.paperSize = nextPaper;
         renderWordCanvas();
         toast('Folio Paper Size: ' + (state.paperSize === 'a4' ? 'A4 (210×297 mm)' : 'US Letter (8.5×11 in)'));
       }
@@ -14426,10 +14427,12 @@ window.HH_APP = (function () {
     const stage = $('word-pages-stage');
     if (!stage) return;
     let html = '';
+    const safePaper = state.paperSize === 'letter' ? 'letter' : 'a4';
     model.pages.forEach((p, i) => {
-      const cls = 'paper-sheet ' + state.paperSize + ' ' + p.orientation;
+      const safeOrient = p.orientation === 'landscape' ? 'landscape' : 'portrait';
+      const cls = 'paper-sheet ' + safePaper + ' ' + safeOrient;
       html += '<article class="' + cls + '" data-page-num="' + ENG.escHtml(p.pageLabel) + '">' +
-        '<div class="paper-header"><span>Hey-Ho Paginated Canvas · ' + state.paperSize.toUpperCase() + ' (' + p.orientation + ')</span><span>Section ' + (i + 1) + '</span></div>' +
+        '<div class="paper-header"><span>Hey-Ho Paginated Canvas · ' + ENG.escHtml(safePaper.toUpperCase()) + ' (' + ENG.escHtml(safeOrient) + ')</span><span>Section ' + (i + 1) + '</span></div>' +
         '<div class="paper-body doc-render">' +
         (i === 0 ? ENG.renderDotLeaderIndex('Table of Contents', model.toc) + ENG.renderDotLeaderIndex('List of Figures', model.lof) + ENG.renderDotLeaderIndex('List of Tables', model.lot) : '') +
         ENG.renderBlocksHtml(p.blocks, state.tcMode) + '</div>' +
@@ -16553,9 +16556,9 @@ window.HH_APP = (function () {
       }
     });
 
-    if ($('select-paper-size')) $('select-paper-size').addEventListener('change', e => { state.paperSize = e.target.value; renderWordCanvas(); });
+    if ($('select-paper-size')) $('select-paper-size').addEventListener('change', e => { state.paperSize = e.target.value === 'letter' ? 'letter' : 'a4'; renderWordCanvas(); });
     qsa('[data-tc-mode]').forEach(b => b.addEventListener('click', () => {
-      state.tcMode = b.getAttribute('data-tc-mode');
+      state.tcMode = b.getAttribute('data-tc-mode') === 'final' ? 'final' : 'markup';
       qsa('[data-tc-mode]').forEach(x => x.classList.toggle('active', x === b));
       renderWordCanvas();
     }));

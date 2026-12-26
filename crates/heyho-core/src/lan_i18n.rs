@@ -173,13 +173,10 @@ impl LanSyncEnvelope {
         }
 
         let nonce_vec = from_hex(&self.nonce_hex)?;
-        if nonce_vec.len() != 16 {
-            return Err(HeyHoError::InvalidFormat(
-                "invalid LAN sync nonce length".into(),
-            ));
-        }
-        let mut nonce = [0u8; 16];
-        nonce.copy_from_slice(&nonce_vec);
+        let Ok(nonce) = <[u8; 16]>::try_from(nonce_vec.as_slice()) else {
+            let msg = "invalid LAN sync nonce length".into();
+            return Err(HeyHoError::InvalidFormat(msg));
+        };
         let ct = from_hex(&self.ciphertext_hex)?;
         let mac = from_hex(&self.mac_hex)?;
 

@@ -485,6 +485,14 @@ pub struct VaultHeader {
     pub ciphertext_len: usize,
 }
 
+fn parse_fixed_bytes<const N: usize>(slice: &[u8], label: &str) -> Result<[u8; N]> {
+    let Ok(arr) = <[u8; N]>::try_from(slice) else {
+        let msg = format!("invalid {label} length");
+        return Err(HeyHoError::InvalidFormat(msg));
+    };
+    Ok(arr)
+}
+
 /// Parses and validates `.hhvault` header framing (v1 or v2) without touching plaintext.
 pub fn parse_vault_header(vault_bytes: &[u8]) -> Result<VaultHeader> {
     if vault_bytes.len() < 54 + 32 {
@@ -514,10 +522,8 @@ pub fn parse_vault_header(vault_bytes: &[u8]) -> Result<VaultHeader> {
             "vault header PBKDF2 iterations ({iterations}) outside safe bounds ({MIN_PBKDF2_ITERS}..={MAX_PBKDF2_ITERS})"
         )));
     }
-    let mut salt = [0u8; 16];
-    salt.copy_from_slice(&vault_bytes[14..30]);
-    let mut nonce = [0u8; 16];
-    nonce.copy_from_slice(&vault_bytes[30..46]);
+    let salt = parse_fixed_bytes(&vault_bytes[14..30], "vault salt")?;
+    let nonce = parse_fixed_bytes(&vault_bytes[30..46], "vault nonce")?;
     let ct_len_u64 = u64::from_be_bytes([
         vault_bytes[46],
         vault_bytes[47],
@@ -886,10 +892,8 @@ pub fn parse_vault_v2_aead_header(vault_bytes: &[u8]) -> Result<VaultV2AeadHeade
             "HHVAULT2 header contains non-zero reserved field (0x{reserved:08x})"
         )));
     }
-    let mut salt = [0u8; 16];
-    salt.copy_from_slice(&vault_bytes[20..36]);
-    let mut nonce = [0u8; AEAD_NONCE_SIZE];
-    nonce.copy_from_slice(&vault_bytes[36..48]);
+    let salt = parse_fixed_bytes(&vault_bytes[20..36], "HHVAULT2 salt")?;
+    let nonce = parse_fixed_bytes(&vault_bytes[36..48], "HHVAULT2 nonce")?;
 
     let ciphertext_len = vault_bytes.len() - VAULT_V2_HEADER_SIZE - VAULT_V2_AEAD_TAG_SIZE;
     Ok(VaultV2AeadHeader {

@@ -3759,7 +3759,8 @@ async function refreshPreview() {
   const md = $('mdInput').value;
   const words = md.trim() ? md.trim().split(/\s+/).length : 0;
   $('wordCount').textContent = words + ' words';
-  const mode = $('previewMode').value;
+  const rawMode = $('previewMode').value;
+  const mode = rawMode === 'a4' ? 'a4' : (rawMode === 'letter' ? 'letter' : 'semantic');
   try {
     const res = await apiFetch('/api/export', {
       method: 'POST',
@@ -3776,6 +3777,7 @@ async function refreshPreview() {
 }
 
 function renderPaginatedHtml(md, htmlFrag, paperMode) {
+  const safeMode = paperMode === 'letter' ? 'letter' : 'a4';
   const sections = htmlFrag.split(/<div class="section-marker">[\s\S]*?<\/div>/);
   const markers = [...md.matchAll(/<!--\s*section:([^>]+)-->/g)].map((m) => m[1]);
   let fmt = 'arabic', num = 1, orient = 'portrait';
@@ -3793,9 +3795,9 @@ function renderPaginatedHtml(md, htmlFrag, paperMode) {
     }
     if (!secHtml.trim()) return;
     const label = fmt === 'none' ? '' : (fmt === 'roman' ? toRoman(num) : String(num));
-    const cls = 'print-page ' + (paperMode === 'letter' ? 'letter ' : '') + (orient === 'landscape' ? 'landscape' : '');
+    const cls = 'print-page ' + (safeMode === 'letter' ? 'letter ' : '') + (orient === 'landscape' ? 'landscape' : '');
     pagesHtml += '<div class="' + cls + '"><div>' + secHtml + '</div><div class="print-footer"><span>' +
-      paperMode.toUpperCase() + ' · ' + orient + '</span><span>' + escHtml(label) + '</span></div></div>';
+      escHtml(safeMode.toUpperCase()) + ' · ' + escHtml(orient) + '</span><span>' + escHtml(label) + '</span></div></div>';
     num += 1;
   });
   pagesHtml += '</div>';
