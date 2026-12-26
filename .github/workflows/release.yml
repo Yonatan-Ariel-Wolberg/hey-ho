@@ -12,7 +12,7 @@ on:
         default: "v1.0.0"
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -56,7 +56,7 @@ jobs:
             native_test: false
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Determine release tag
         id: tag
@@ -175,7 +175,7 @@ jobs:
           }
 
       - name: Upload packaged release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.target }}
           path: dist/out/*
@@ -186,6 +186,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
     steps:
       - name: Determine release tag
         id: tag
@@ -199,7 +201,7 @@ jobs:
           echo "value=${REL_TAG}" >> "${GITHUB_OUTPUT}"
 
       - name: Download all release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: release-*
           merge-multiple: true

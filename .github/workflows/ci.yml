@@ -8,6 +8,9 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   MACOSX_DEPLOYMENT_TARGET: "12.0"
@@ -21,7 +24,7 @@ jobs:
     name: Core Workspace (Test, Clippy, License Gate, Release Smoke)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust stable with clippy & rustfmt
         uses: dtolnay/rust-toolchain@stable
@@ -100,7 +103,7 @@ jobs:
             args: ""
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux WebKitGTK dependencies
         if: matrix.platform == 'ubuntu-latest'

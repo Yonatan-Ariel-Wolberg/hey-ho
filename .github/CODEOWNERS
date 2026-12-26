@@ -1,0 +1,16 @@
+# Default owner for all files in Hey-Ho
+* @Yonatan-Ariel-Wolberg
+
+# CI/CD workflows, security configs, and verification scripts
+/.github/ @Yonatan-Ariel-Wolberg
+/scripts/ @Yonatan-Ariel-Wolberg
+
+# Core pure-Rust workspace & optional desktop wrapper
+/crates/ @Yonatan-Ariel-Wolberg
+/src-tauri/ @Yonatan-Ariel-Wolberg
+
+# License, security, and supply-chain policy
+/LICENSE @Yonatan-Ariel-Wolberg
+/SECURITY.md @Yonatan-Ariel-Wolberg
+/THIRD_PARTY_NOTICES.md @Yonatan-Ariel-Wolberg
+/deny.toml @Yonatan-Ariel-Wolberg

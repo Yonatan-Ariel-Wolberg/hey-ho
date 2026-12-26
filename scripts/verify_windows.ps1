@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Hey-Ho Cross-OS Windows Verification Suite (PowerShell 5.1 & 7+ · MIT OR Apache-2.0)
+    Hey-Ho Cross-OS Windows Verification Suite (PowerShell 5.1 & 7+ · Proprietary — All Rights Reserved)
 .DESCRIPTION
     Verifies the pure-Rust `hey-ho.exe` binary and Windows per-user scripts:
       1. Static AST/syntax & safety verification of install/uninstall PowerShell scripts
@@ -139,7 +139,7 @@ try {
             Fail-Check "hey-ho.exe --version exited with code $LASTEXITCODE"
         }
         $verText = ($verOut | Out-String).Trim()
-        if ($verText -notmatch 'hey-ho\s+[0-9]+\.[0-9]+\.[0-9]+' -or $verText -notmatch 'MIT OR Apache-2\.0') {
+        if ($verText -notmatch 'hey-ho\s+[0-9]+\.[0-9]+\.[0-9]+' -or $verText -notmatch 'Proprietary' -or $verText -notmatch 'All Rights Reserved') {
             Fail-Check "Unexpected --version output: $verText"
         }
         Write-Pass "hey-ho.exe --version -> $verText"

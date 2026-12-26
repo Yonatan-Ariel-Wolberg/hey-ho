@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hey-Ho Cross-OS macOS Verification Suite (MIT OR Apache-2.0)
+# Hey-Ho Cross-OS macOS Verification Suite (Proprietary — All Rights Reserved)
 # Supports `--simulate-os darwin` so Linux CI can exercise macOS branching paths live.
 set -euo pipefail
 
@@ -248,7 +248,7 @@ verify_binary_and_doctor() {
   local ver_out
   ver_out="$("$BINARY_PATH" --version)"
   grep -Eq 'hey-ho [0-9]+\.[0-9]+\.[0-9]+' <<< "$ver_out" || fail "Unexpected --version output: ${ver_out}"
-  [[ "$ver_out" == *'MIT OR Apache-2.0'* ]] || fail "--version missing license declaration: ${ver_out}"
+  [[ "$ver_out" == *'Proprietary'* && "$ver_out" == *'All Rights Reserved'* ]] || fail "--version missing proprietary license declaration: ${ver_out}"
   pass "hey-ho --version -> ${ver_out}"
 
   local proj_dir="${WORKDIR}/doctor-workspace"

@@ -1,5 +1,10 @@
 # Hey-Ho (`hey-ho`)
 
+[![CI](https://github.com/Yonatan-Ariel-Wolberg/hey-ho/actions/workflows/ci.yml/badge.svg)](https://github.com/Yonatan-Ariel-Wolberg/hey-ho/actions/workflows/ci.yml)
+[![Cross-OS Verification](https://github.com/Yonatan-Ariel-Wolberg/hey-ho/actions/workflows/ci-cross-os.yml/badge.svg)](https://github.com/Yonatan-Ariel-Wolberg/hey-ho/actions/workflows/ci-cross-os.yml)
+[![CodeQL Advanced](https://github.com/Yonatan-Ariel-Wolberg/hey-ho/actions/workflows/codeql.yml/badge.svg)](https://github.com/Yonatan-Ariel-Wolberg/hey-ho/actions/workflows/codeql.yml)
+[![Latest Release](https://img.shields.io/github/v/release/Yonatan-Ariel-Wolberg/hey-ho?sort=semver)](https://github.com/Yonatan-Ariel-Wolberg/hey-ho/releases/latest)
+
 **Hey-Ho** is a proprietary (**Copyright © 2026 Yonatan Ariel Wolberg — All Rights Reserved**), offline-first, strictly rootless multi-format writing, publishing, computation, diagramming, and auditing suite written in pure Rust.
 
 All four core workspace crates (**`heyho-core`**, **`heyho-formats`**, **`heyho-engines`**, **`heyho-cli`**) compile **100% offline with zero external `crates.io` dependencies** — built exclusively on the Rust Standard Library (`std`).
