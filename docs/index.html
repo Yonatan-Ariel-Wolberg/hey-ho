@@ -1522,11 +1522,11 @@
   <div class="hero-grid">
     <div>
       <h1 class="hero-title" data-i18n="hero_title">One calm, <em>pure-Rust</em> studio for academic papers, books &amp; publication visuals.</h1>
-      <p class="hero-desc" data-i18n="hero_desc">Write in Markdown, LaTeX, or Word (<code>.docx</code>), build publication tables and vector figures, and verify PDF↔Word parity — all inside a single zero-dependency native binary with zero cloud and zero telemetry.</p>
+      <p class="hero-desc" data-i18n="hero_desc">Write in Markdown, LaTeX, or Word (<code>.docx</code>), replicate Overleaf LaTeX theses losslessly in Microsoft Word (full document &amp; 13-part front matter, chapters, references &amp; appendices with zero-reset live <code>PAGEREF</code> LOF/LOT), and render 20+ scientific, 3D, geo, Datashader, Circos &amp; interactive HTML5 visuals through one universal 4-pillar plotting pipeline — all inside a single zero-dependency pure-Rust binary with zero cloud and zero telemetry.</p>
       <div class="hero-specs">
         <span class="pill-badge accent">Pure Rust · 0 External Deps</span>
-        <span class="pill-badge cobalt">All Rights Reserved</span>
-        <span class="pill-badge ok">100% Offline &amp; Rootless</span>
+        <span class="pill-badge cobalt">Overleaf ↔ Word 13-Split · Live PAGEREF</span>
+        <span class="pill-badge ok">Universal 4-Pillar VectorPlot · Offline &amp; Rootless</span>
       </div>
       <div class="hero-ctas">
         <a class="btn btn-primary" id="btn-hero-download-os" href="https://github.com/Yonatan-Ariel-Wolberg/hey-ho/releases/latest/download/hey-ho-desktop-x86_64-unknown-linux-gnu.AppImage" download style="text-decoration:none;">
@@ -1853,7 +1853,7 @@
           <div id="thesis-3source-panel" style="margin-top:14px;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--bg);display:flex;flex-direction:column;gap:9px;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
               <strong style="font-size:12.5px;">3-Source Thesis Compiler (<code>.tex</code> &middot; <code>.zip</code> &middot; <code>.docx</code>)</strong>
-              <span class="pill-badge cobalt">Staging-Only Overlay · 13-Split TOC/LOF/LOT</span>
+              <span class="pill-badge cobalt">Overleaf A4 &amp; 1.5× Spacing · 13-Split · Zero-Reset PAGEREF LOF/LOT</span>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1.3fr;gap:8px;">
               <label style="font-size:11.5px;font-weight:700;">Input Source Type
@@ -1888,7 +1888,7 @@
             <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:11.5px;">
               <label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" id="thesis-out-pdf" checked> Full Native PDF (<code>--pdf</code> &middot; 0 Type-3)</label>
               <label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" id="thesis-out-docx" checked> Full Thesis DOCX (<code>--docx</code>)</label>
-              <label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" id="thesis-out-split" checked> 13-Split Per-Chapter DOCX (<code>--split</code> &middot; Scoped TOC/LOF/LOT)</label>
+              <label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" id="thesis-out-split" checked> 13-Split Front Matter, Chapters, Refs &amp; Appendices (<code>--split</code> &middot; Zero-Reset Live <code>PAGEREF</code> LOF/LOT)</label>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
               <button type="button" class="btn btn-sm btn-primary" id="btn-thesis-compile-preview">Verify 13-Split Plan</button>

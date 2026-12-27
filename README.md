@@ -15,16 +15,17 @@ All four core workspace crates (**`heyho-core`**, **`heyho-formats`**, **`heyho-
 
 | Metric | Live Verified Value |
 | --- | --- |
-| **Version & License** | `v1.0.2` · **Proprietary — All Rights Reserved** (`Copyright © 2026 Yonatan Ariel Wolberg`; `deny.toml` enforces zero copyleft deps) |
-| **Core External Crates** | **`0`** external `crates.io` dependencies across all 4 core crates (`std`-only) |
-| **Release Binary Size** | **`5.31 MiB`** (`5,572,176` bytes, stripped LTO single-binary CLI + embedded Studio server) |
-| **Offline Test Suite** | **`246 / 246 PASS`**, **`0`** compiler warnings (`80` core · `67` formats · `86` engines · `13` cli) |
+| **Version & License** | `v1.0.3` · **Proprietary — All Rights Reserved** (`Copyright © 2026 Yonatan Ariel Wolberg`; `deny.toml` enforces zero copyleft deps) |
+| **Core External Crates** | **`0`** external `crates.io` dependencies across all 4 core crates (`std`-only, `#![forbid(unsafe_code)]`) |
+| **Release Binary Size** | Stripped LTO single-binary CLI + embedded Studio server + standalone Tauri v2 desktop builds |
+| **Offline Test Suite** | **`356 / 356 PASS`**, **`0`** compiler warnings (`99` core · `98` formats · `132` engines · `27` cli) |
 | **Proprietary Modules** | **`37`** integrated modules across 6 categories (32 unified suite + 5 `hey-ho` exclusives) |
 | **CLI & Local API** | **`44`** CLI subcommands · **`53`** loopback HTTP `/api/*` route groups · **`20`** optional Tauri v2 IPC commands |
 | **Offline AI (`LocalMuse`)** | **`66`** always-on auto-routed skills across **`11`** suites (Suites A–K) + jailed `<project>/ai_skills/*.md` |
 | **Templates (`FormCast`)** | **`50`** commercially-safe templates across **`6`** categories + CSV/TSV/JSON Mail Merge |
 | **Typography & Symbols** | **`535`** symbols across **`15`** categories (incl. Hebrew `32`, Niqqud `76`, Rashi `27`) + **`26`** SIL OFL / alias fonts (incl. `Noto Rashi Hebrew`) + **`40`** code syntax languages |
-| **Visuals (`FlowSketch` / `VectorPlot`)** | **`9`** SmartArt layouts · **`7`** native diagram types · **`6`** Mermaid families · **`7`** physical media presets (Business Card `85 × 55 mm` → ISO A0 Poster `841 × 1,189 mm`) |
+| **Visuals (`FlowSketch` / `VectorPlot`)** | **20+** scientific chart families + 3D, offline Geo, Datashader/Hexbin, Force Networks, GRCh38 Circos, Polar, Ternary, Broken Axes, PGFPlots & Zero-CDN HTML5 with universal 4-pillar pipeline (`symlog`/`logit`/`datetime`, overlays, `inset_zoom`, geometric hatches, ARIA, `transparent: true`) · **`9`** SmartArt layouts · **`7`** physical media presets (Business Card → ISO A0 Poster) |
+| **Overleaf ↔ Word Parity (`Typeset Studio`)** | Exact Overleaf A4 geometry (`\geometry`) & `\onehalfspacing`, recursive `\@input` `.aux` labels, `\captionsetup`-safe Booktabs/landscape tables + provenance footnotes, zero-reset Microsoft Word LOF/LOT via live bookmark-anchored `PAGEREF`, and canonical 13-part doctoral splits (front matter, chapters, consolidated references, appendices) |
 | **Network & Privilege Posture** | **Zero cloud telemetry · Zero external CDNs · Strictly `127.0.0.1` loopback · Strictly rootless (`enforce_rootless_unprivileged()`)** |
 
 ---
