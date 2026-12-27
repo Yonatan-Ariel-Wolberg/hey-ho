@@ -213,25 +213,7 @@ impl Drop for ConnectionGuard {
     }
 }
 
-/// Runs the embedded Studio server strictly bound to `127.0.0.1:<port>` jailed to `root_dir`.
-pub fn run_server(port: u16, root_dir: Option<PathBuf>) -> Result<()> {
-    // Strict Rootless Security Policy: refuse root/sudo/Admin server startup.
-    enforce_rootless_unprivileged()?;
-    let root = match root_dir {
-        Some(p) => p,
-        None => std::env::current_dir()?,
-    };
-    let listener = TcpListener::bind(("127.0.0.1", port))?;
-    let addr = listener.local_addr()?;
-    let state = Arc::new(ServerState::new(root, addr.port())?);
-
-    println!("Hey-Ho Studio listening strictly on http://{addr}/ (air-gapped loopback only)");
-    println!("Workspace root (jailed): {}", state.root_dir.display());
-    if state.is_gate_blocking() {
-        println!("CipherGate: LOCKED (unlock in Studio UI or via `hey-ho gate unlock`)");
-    }
-    println!("Press Ctrl+C to stop.");
-
+fn serve_accept_loop(listener: TcpListener, state: Arc<ServerState>) {
     for incoming in listener.incoming() {
         match incoming {
             Ok(mut stream) => {
@@ -257,6 +239,42 @@ pub fn run_server(port: u16, root_dir: Option<PathBuf>) -> Result<()> {
             }
         }
     }
+}
+
+/// Spawns the embedded Studio server on a background thread strictly bound to `127.0.0.1:<port>`
+/// and returns the actual bound loopback port for native desktop shells (e.g. Tauri WebView).
+pub fn spawn_background_server(port: u16, root_dir: PathBuf) -> Result<u16> {
+    enforce_rootless_unprivileged()?;
+    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    let addr = listener.local_addr()?;
+    let state = Arc::new(ServerState::new(root_dir, addr.port())?);
+    let bound_port = addr.port();
+    thread::spawn(move || {
+        serve_accept_loop(listener, state);
+    });
+    Ok(bound_port)
+}
+
+/// Runs the embedded Studio server strictly bound to `127.0.0.1:<port>` jailed to `root_dir`.
+pub fn run_server(port: u16, root_dir: Option<PathBuf>) -> Result<()> {
+    // Strict Rootless Security Policy: refuse root/sudo/Admin server startup.
+    enforce_rootless_unprivileged()?;
+    let root = match root_dir {
+        Some(p) => p,
+        None => std::env::current_dir()?,
+    };
+    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    let addr = listener.local_addr()?;
+    let state = Arc::new(ServerState::new(root, addr.port())?);
+
+    println!("Hey-Ho Studio listening strictly on http://{addr}/ (air-gapped loopback only)");
+    println!("Workspace root (jailed): {}", state.root_dir.display());
+    if state.is_gate_blocking() {
+        println!("CipherGate: LOCKED (unlock in Studio UI or via `hey-ho gate unlock`)");
+    }
+    println!("Press Ctrl+C to stop.");
+
+    serve_accept_loop(listener, state);
     Ok(())
 }
 

@@ -1,6 +1,6 @@
 [package]
 name = "heyho-desktop"
-version = "1.0.0"
+version = "1.0.3"
 edition = "2021"
 rust-version = "1.75"
 license-file = "../LICENSE"
@@ -15,6 +15,7 @@ tauri-build = { version = "2", features = [] }
 heyho-core = { path = "../crates/heyho-core" }
 heyho-formats = { path = "../crates/heyho-formats" }
 heyho-engines = { path = "../crates/heyho-engines" }
+heyho-cli = { path = "../crates/heyho-cli" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }

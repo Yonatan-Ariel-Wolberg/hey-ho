@@ -272,10 +272,47 @@ fn audit_markdown_docx(markdown: String) -> Result<String, String> {
     Ok(report.to_json().to_compact_string())
 }
 
+fn default_desktop_workspace_dir() -> std::path::PathBuf {
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("hey-ho"));
+
+    #[cfg(windows)]
+    {
+        let onedrive_docs = home.join("OneDrive").join("Documents");
+        if onedrive_docs.is_dir() {
+            return onedrive_docs.join("Hey-Ho Projects");
+        }
+    }
+
+    let docs = home.join("Documents");
+    if docs.is_dir() {
+        return docs.join("Hey-Ho Projects");
+    }
+    home.join("Hey-Ho Projects")
+}
+
 fn main() {
+    let workspace_dir = default_desktop_workspace_dir();
+    let _ = std::fs::create_dir_all(&workspace_dir);
+    let _ = std::env::set_current_dir(&workspace_dir);
+
     enforce_rootless_unprivileged()
         .expect("Hey-Ho Desktop refuses to run as root / sudo / Administrator");
+
     tauri::Builder::default()
+        .setup(move |app| {
+            let port = heyho_cli::server::spawn_background_server(0, workspace_dir)
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+            let url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/"))?;
+            tauri::WebviewWindowBuilder::new(app.handle(), "main", tauri::WebviewUrl::External(url))
+                .title("Hey-Ho Studio — Pure-Rust Offline Publishing Suite")
+                .inner_size(1366.0, 860.0)
+                .resizable(true)
+                .build()?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             export_docx,
             export_odt,

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (e.g. v1.0.0)"
+        description: "Release tag to publish (e.g. v1.0.3)"
         required: false
-        default: "v1.0.0"
+        default: "v1.0.3"
 
 permissions:
   contents: read
@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build & Package (${{ matrix.target }})
+    name: Build & Package CLI (${{ matrix.target }})
     strategy:
       fail-fast: false
       matrix:
@@ -63,7 +63,7 @@ jobs:
         shell: bash
         run: |
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            REL_TAG="${{ inputs.tag || 'v1.0.0' }}"
+            REL_TAG="${{ inputs.tag || 'v1.0.3' }}"
           else
             REL_TAG="${GITHUB_REF_NAME}"
           fi
@@ -174,16 +174,200 @@ jobs:
             Add-Content -Encoding ascii "dist\out\$arch.sha256" ""
           }
 
-      - name: Upload packaged release artifacts
+      - name: Upload packaged CLI release artifacts
         uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.target }}
           path: dist/out/*
           if-no-files-found: error
 
+  build-desktop:
+    name: Build Standalone Desktop App (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            kind: win-x64
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            kind: win-arm64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            kind: macos
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            kind: macos
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            kind: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Determine release tag
+        id: tag
+        shell: bash
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            REL_TAG="${{ inputs.tag || 'v1.0.3' }}"
+          else
+            REL_TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "value=${REL_TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install Linux WebKitGTK dependencies
+        if: matrix.kind == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Install Rust stable toolchain (${{ matrix.target }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Setup Node.js (for Tauri CLI)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build & Package Windows x64 Desktop App (NSIS per-user installer + portable .zip)
+        if: matrix.kind == 'win-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Tag = "${{ steps.tag.outputs.value }}"
+          $Target = "${{ matrix.target }}"
+          Push-Location src-tauri
+          try {
+            npx --yes @tauri-apps/cli@2 build --target $Target --bundles nsis
+            if ($LASTEXITCODE -ne 0) { throw "tauri build failed with exit code $LASTEXITCODE" }
+          } finally {
+            Pop-Location
+          }
+
+          New-Item -ItemType Directory -Force -Path "dist\desktop" | Out-Null
+
+          $nsisSetup = Get-ChildItem "src-tauri\target\$Target\release\bundle\nsis\*-setup.exe" | Select-Object -First 1
+          if (-not $nsisSetup) { throw "NSIS setup.exe not found" }
+
+          $VerSetup = "hey-ho-desktop-$Tag-$Target-setup.exe"
+          $LatestSetup = "hey-ho-desktop-$Target-setup.exe"
+          Copy-Item $nsisSetup.FullName "dist\desktop\$VerSetup" -Force
+          Copy-Item $nsisSetup.FullName "dist\desktop\$LatestSetup" -Force
+
+          $Stage = "dist\hey-ho-desktop-$Tag-$Target"
+          New-Item -ItemType Directory -Force -Path $Stage | Out-Null
+          Copy-Item "src-tauri\target\$Target\release\heyho-desktop.exe" "$Stage\Hey-Ho-Studio.exe" -Force
+          foreach ($f in @("LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "SECURITY.md")) {
+            Copy-Item $f "$Stage\$f" -Force
+          }
+
+          $VerZip = "hey-ho-desktop-$Tag-$Target.zip"
+          $LatestZip = "hey-ho-desktop-$Target.zip"
+          Compress-Archive -Path "$Stage\*" -DestinationPath "dist\desktop\$VerZip" -Force
+          Copy-Item "dist\desktop\$VerZip" "dist\desktop\$LatestZip" -Force
+
+          foreach ($arch in @($VerSetup, $LatestSetup, $VerZip, $LatestZip)) {
+            $hash = (Get-FileHash -LiteralPath "dist\desktop\$arch" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $arch" | Set-Content -Encoding ascii -NoNewline "dist\desktop\$arch.sha256"
+            Add-Content -Encoding ascii "dist\desktop\$arch.sha256" ""
+          }
+
+      - name: Build & Package Windows ARM64 Desktop App (portable .zip)
+        if: matrix.kind == 'win-arm64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Tag = "${{ steps.tag.outputs.value }}"
+          $Target = "${{ matrix.target }}"
+          Push-Location src-tauri
+          try {
+            npx --yes @tauri-apps/cli@2 build --no-bundle --target $Target
+            if ($LASTEXITCODE -ne 0) { throw "tauri build failed with exit code $LASTEXITCODE" }
+          } finally {
+            Pop-Location
+          }
+
+          New-Item -ItemType Directory -Force -Path "dist\desktop" | Out-Null
+          $Stage = "dist\hey-ho-desktop-$Tag-$Target"
+          New-Item -ItemType Directory -Force -Path $Stage | Out-Null
+          Copy-Item "src-tauri\target\$Target\release\heyho-desktop.exe" "$Stage\Hey-Ho-Studio.exe" -Force
+          foreach ($f in @("LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "SECURITY.md")) {
+            Copy-Item $f "$Stage\$f" -Force
+          }
+
+          $VerZip = "hey-ho-desktop-$Tag-$Target.zip"
+          $LatestZip = "hey-ho-desktop-$Target.zip"
+          Compress-Archive -Path "$Stage\*" -DestinationPath "dist\desktop\$VerZip" -Force
+          Copy-Item "dist\desktop\$VerZip" "dist\desktop\$LatestZip" -Force
+
+          foreach ($arch in @($VerZip, $LatestZip)) {
+            $hash = (Get-FileHash -LiteralPath "dist\desktop\$arch" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $arch" | Set-Content -Encoding ascii -NoNewline "dist\desktop\$arch.sha256"
+            Add-Content -Encoding ascii "dist\desktop\$arch.sha256" ""
+          }
+
+      - name: Build & Package macOS Desktop App (.dmg)
+        if: matrix.kind == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.tag.outputs.value }}"
+          TARGET="${{ matrix.target }}"
+          (cd src-tauri && npx --yes @tauri-apps/cli@2 build --target "${TARGET}" --bundles dmg)
+
+          mkdir -p dist/desktop
+          DMG_FILE="$(ls src-tauri/target/${TARGET}/release/bundle/dmg/*.dmg | head -n 1)"
+          VER_DMG="hey-ho-desktop-${TAG}-${TARGET}.dmg"
+          LATEST_DMG="hey-ho-desktop-${TARGET}.dmg"
+          cp "${DMG_FILE}" "dist/desktop/${VER_DMG}"
+          cp "${DMG_FILE}" "dist/desktop/${LATEST_DMG}"
+
+          (
+            cd dist/desktop
+            shasum -a 256 "${VER_DMG}" > "${VER_DMG}.sha256"
+            shasum -a 256 "${LATEST_DMG}" > "${LATEST_DMG}.sha256"
+          )
+
+      - name: Build & Package Linux x64 Desktop App (.AppImage)
+        if: matrix.kind == 'linux'
+        env:
+          NO_STRIP: "true"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.tag.outputs.value }}"
+          TARGET="${{ matrix.target }}"
+          (cd src-tauri && npx --yes @tauri-apps/cli@2 build --target "${TARGET}" --bundles appimage)
+
+          mkdir -p dist/desktop
+          APPIMG="$(ls src-tauri/target/${TARGET}/release/bundle/appimage/*.AppImage | head -n 1)"
+          VER_IMG="hey-ho-desktop-${TAG}-${TARGET}.AppImage"
+          LATEST_IMG="hey-ho-desktop-${TARGET}.AppImage"
+          cp "${APPIMG}" "dist/desktop/${VER_IMG}"
+          cp "${APPIMG}" "dist/desktop/${LATEST_IMG}"
+          chmod 0755 "dist/desktop/${VER_IMG}" "dist/desktop/${LATEST_IMG}"
+
+          (
+            cd dist/desktop
+            sha256sum "${VER_IMG}" > "${VER_IMG}.sha256"
+            sha256sum "${LATEST_IMG}" > "${LATEST_IMG}.sha256"
+          )
+
+      - name: Upload packaged Desktop release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.target }}
+          path: dist/desktop/*
+          if-no-files-found: error
+
   publish-release:
     name: Publish GitHub Release & SHA256SUMS.txt
-    needs: build
+    needs: [build, build-desktop]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     permissions:
@@ -194,16 +378,23 @@ jobs:
         shell: bash
         run: |
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            REL_TAG="${{ inputs.tag || 'v1.0.0' }}"
+            REL_TAG="${{ inputs.tag || 'v1.0.3' }}"
           else
             REL_TAG="${GITHUB_REF_NAME}"
           fi
           echo "value=${REL_TAG}" >> "${GITHUB_OUTPUT}"
 
-      - name: Download all release artifacts
+      - name: Download all CLI release artifacts
         uses: actions/download-artifact@v8
         with:
           pattern: release-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Download all Desktop release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
           merge-multiple: true
           path: release-assets
 
@@ -211,8 +402,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          shopt -s nullglob
           cd release-assets
-          LC_ALL=C sha256sum -- *.tar.gz *.zip > SHA256SUMS.txt
+          LC_ALL=C sha256sum -- *.tar.gz *.zip *.exe *.dmg *.AppImage > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -226,6 +418,9 @@ jobs:
           files: |
             release-assets/*.tar.gz
             release-assets/*.zip
+            release-assets/*.exe
+            release-assets/*.dmg
+            release-assets/*.AppImage
             release-assets/*.sha256
             release-assets/SHA256SUMS.txt
         env:
