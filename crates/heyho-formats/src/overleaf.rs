@@ -3991,10 +3991,9 @@ fn parse_tex_len_dxa(raw: &str) -> Option<u32> {
         (v, 56.692_913_386)
     } else if let Some(v) = s.strip_suffix("in") {
         (v, 1440.0)
-    } else if let Some(v) = s.strip_suffix("pt") {
-        (v, 20.0)
     } else {
-        return None;
+        let v = s.strip_suffix("pt")?;
+        (v, 20.0)
     };
     let n: f64 = num_s.trim().parse().ok()?;
     if !n.is_finite() || n <= 0.0 {
@@ -4126,14 +4125,13 @@ fn extract_table_trailing_note(
             .find("\\end{minipage}")
             .map(|e| &body_start[..e])
             .unwrap_or(body_start)
-    } else if let Some(tp) = tail.find("\\begin{tablenotes}") {
+    } else {
+        let tp = tail.find("\\begin{tablenotes}")?;
         let after_t = &tail[tp + "\\begin{tablenotes}".len()..];
         after_t
             .find("\\end{tablenotes}")
             .map(|e| &after_t[..e])
             .unwrap_or(after_t)
-    } else {
-        return None;
     };
     let cleaned = clean_table_cell_text(inner, bib_map, label_map);
     let trimmed = cleaned.trim();

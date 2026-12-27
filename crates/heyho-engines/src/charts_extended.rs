@@ -1179,6 +1179,7 @@ fn draw_x_ticks_scaled(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_std_axes(
     out: &mut String,
     x0: f64,
@@ -1342,6 +1343,7 @@ fn draw_std_axes(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_x_ticks(
     out: &mut String,
     x0: f64,
@@ -1546,7 +1548,8 @@ fn draw_overlays(
     }
 
     // 0d. OLS Trendlines (`trendlines: [{ x?, y?, series_index?, color?, show_eq?, show_r2? }]` or `"trendline": true`)
-    let mut trend_items: Vec<(Vec<f64>, Vec<f64>, String, bool, bool)> = Vec::new();
+    type TrendItem = (Vec<f64>, Vec<f64>, String, bool, bool);
+    let mut trend_items: Vec<TrendItem> = Vec::new();
     if let Some(trs) = val.get("trendlines").and_then(JsonValue::as_array) {
         let s_arr = val.get("series").and_then(JsonValue::as_array);
         for (ti, t) in trs.iter().enumerate() {
@@ -2067,6 +2070,7 @@ fn draw_overlays(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_universal_legend(
     out: &mut String,
     items: &[(String, &str, &str, &str)],
@@ -2140,6 +2144,7 @@ fn draw_universal_legend(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_colorbar(
     out: &mut String,
     x: f64,
@@ -2428,9 +2433,9 @@ fn render_asymmetric_multipanel(val: &JsonValue, theme: &ThemeTokens) -> Result<
         while occupied.len() < r0 + rs {
             occupied.push(vec![false; cols]);
         }
-        for rr in r0..r0 + rs {
-            for cc in c0..c0 + cs {
-                occupied[rr][cc] = true;
+        for row in occupied.iter_mut().skip(r0).take(rs) {
+            for cell in row.iter_mut().skip(c0).take(cs) {
+                *cell = true;
             }
         }
         placements.push((r0, c0, rs, cs));
@@ -2857,7 +2862,7 @@ fn render_enhanced_core(
         let y_scale = parse_axis_scale(val, "y_scale", log_y);
         let series_arr = val.get("series").and_then(JsonValue::as_array);
         // (name, x, y, yerr_lo, yerr_hi, hatch, linestyle, marker)
-        let mut series: Vec<(
+        type EnhancedSeries = (
             String,
             Vec<f64>,
             Vec<f64>,
@@ -2866,7 +2871,8 @@ fn render_enhanced_core(
             String,
             String,
             String,
-        )> = Vec::new();
+        );
+        let mut series: Vec<EnhancedSeries> = Vec::new();
         if let Some(arr) = series_arr {
             for (i, s) in arr.iter().enumerate() {
                 let name = j_str(s, "name").if_empty_then(|| format!("Series {}", i + 1));
@@ -2947,8 +2953,8 @@ fn render_enhanced_core(
                 None => {
                     if y_scale == AxisScale::Logit {
                         (
-                            raw_ymin.min(0.01).max(0.001),
-                            raw_ymax.max(0.99).min(0.999),
+                            raw_ymin.clamp(0.001, 0.01),
+                            raw_ymax.clamp(0.99, 0.999),
                             0.2,
                         )
                     } else {
@@ -3728,6 +3734,7 @@ fn render_dumbbell(
 // ============================================================================
 // 7. Pie & Donut
 // ============================================================================
+#[allow(clippy::too_many_arguments)]
 fn render_pie_donut(
     out: &mut String,
     val: &JsonValue,
@@ -3825,7 +3832,8 @@ fn render_kaplan_meier(
         .or_else(|| val.get("series"))
         .and_then(JsonValue::as_array)
         .ok_or_else(|| HeyHoError::InvalidFormat("kaplan_meier requires 'arms' array".into()))?;
-    let mut curves: Vec<(String, Vec<(f64, f64, bool)>)> = Vec::new();
+    type KmCurve = (String, Vec<(f64, f64, bool)>);
+    let mut curves: Vec<KmCurve> = Vec::new();
     let mut tmax = 1.0_f64;
     for (ai, arm) in arms.iter().enumerate() {
         let name = j_str(arm, "name").if_empty_then(|| format!("Arm {}", ai + 1));
@@ -5136,7 +5144,9 @@ fn render_3d(
 // ============================================================================
 // 20. Offline Geospatial / Cartographic Engine (choropleth, geo_scatter, geo_map)
 // ============================================================================
-fn builtin_geo_regions() -> Vec<(&'static str, &'static str, &'static [(f64, f64)])> {
+type GeoRegion = (&'static str, &'static str, &'static [(f64, f64)]);
+
+fn builtin_geo_regions() -> Vec<GeoRegion> {
     // Simplified offline Natural-Earth-style continent & key regional polygons (lon, lat)
     vec![
         (
@@ -5322,6 +5332,7 @@ fn project_geo(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_geo(
     out: &mut String,
     val: &JsonValue,

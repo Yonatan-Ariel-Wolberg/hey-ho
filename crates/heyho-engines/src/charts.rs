@@ -1943,6 +1943,7 @@ fn draw_horizontal_legend(out: &mut String, x0: f64, pw: f64, top_y: f64, series
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_x_axis_nice(
     out: &mut String,
     x0: f64,
