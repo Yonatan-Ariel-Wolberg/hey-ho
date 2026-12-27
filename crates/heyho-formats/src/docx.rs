@@ -86,9 +86,16 @@ impl Default for SectionState {
 }
 
 enum MediaPayload {
-    SvgWithPngFallback { svg_xml: String },
-    Png { bytes: Vec<u8> },
-    Jpeg { bytes: Vec<u8> },
+    SvgWithPngFallback {
+        svg_xml: String,
+        png_bytes: Option<Vec<u8>>,
+    },
+    Png {
+        bytes: Vec<u8>,
+    },
+    Jpeg {
+        bytes: Vec<u8>,
+    },
 }
 
 struct MediaAsset {
@@ -1114,6 +1121,169 @@ fn is_external_image_href(val: &str) -> bool {
     !is_safe_inline_raster
 }
 
+/// Pure-Rust RFC 4648 base64 encoder (0 external deps, `#![forbid(unsafe_code)]`).
+pub(crate) fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    let mut i = 0usize;
+    while i + 3 <= input.len() {
+        let n = (u32::from(input[i]) << 16)
+            | (u32::from(input[i + 1]) << 8)
+            | u32::from(input[i + 2]);
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+        out.push(TABLE[(n & 0x3F) as usize] as char);
+        i += 3;
+    }
+    let rem = input.len() - i;
+    if rem == 1 {
+        let n = u32::from(input[i]) << 16;
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push('=');
+        out.push('=');
+    } else if rem == 2 {
+        let n = (u32::from(input[i]) << 16) | (u32::from(input[i + 1]) << 8);
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+        out.push('=');
+    }
+    out
+}
+
+/// Pure-Rust RFC 4648 base64 decoder (ignores ASCII whitespace).
+pub(crate) fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf = [0u8; 4];
+    let mut count = 0usize;
+    let mut pad = 0usize;
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b'=' {
+            buf[count] = 0;
+            count += 1;
+            pad += 1;
+        } else {
+            if pad > 0 {
+                return None;
+            }
+            buf[count] = val(b)?;
+            count += 1;
+        }
+        if count == 4 {
+            let n = (u32::from(buf[0]) << 18)
+                | (u32::from(buf[1]) << 12)
+                | (u32::from(buf[2]) << 6)
+                | u32::from(buf[3]);
+            out.push(((n >> 16) & 0xFF) as u8);
+            if pad < 2 {
+                out.push(((n >> 8) & 0xFF) as u8);
+            }
+            if pad < 1 {
+                out.push((n & 0xFF) as u8);
+            }
+            count = 0;
+            pad = 0;
+        }
+    }
+    if count != 0 {
+        return None;
+    }
+    Some(out)
+}
+
+fn decode_data_uri_raster(src: &str) -> Option<(&'static str, Vec<u8>)> {
+    let trimmed = src.trim();
+    if let Some(b64) = trimmed
+        .strip_prefix("data:image/png;base64,")
+        .or_else(|| trimmed.strip_prefix("data:image/PNG;base64,"))
+    {
+        let bytes = base64_decode(b64)?;
+        if is_png_bytes(&bytes) && bytes.len() <= MAX_RASTER_BYTES {
+            return Some(("png", bytes));
+        }
+    }
+    if let Some(b64) = trimmed
+        .strip_prefix("data:image/jpeg;base64,")
+        .or_else(|| trimmed.strip_prefix("data:image/jpg;base64,"))
+    {
+        let bytes = base64_decode(b64)?;
+        if is_jpeg_bytes(&bytes) && bytes.len() <= MAX_RASTER_BYTES {
+            return Some(("jpg", bytes));
+        }
+    }
+    None
+}
+
+fn svg_aspect_emu_box(svg_xml: &str) -> (u64, u64) {
+    let mut w_opt: Option<f64> = None;
+    let mut h_opt: Option<f64> = None;
+    if let Some(svg_start) = svg_xml.find("<svg") {
+        if let Some(gt) = svg_xml[svg_start..].find('>') {
+            let tag = &svg_xml[svg_start..=svg_start + gt];
+            if let Some(vb) = extract_attr(tag, "viewBox") {
+                let nums: Vec<f64> = vb
+                    .split(|c: char| c.is_ascii_whitespace() || c == ',')
+                    .filter(|s| !s.is_empty())
+                    .filter_map(|s| s.parse::<f64>().ok())
+                    .collect();
+                if nums.len() == 4 && nums[2] > 0.0 && nums[3] > 0.0 {
+                    w_opt = Some(nums[2]);
+                    h_opt = Some(nums[3]);
+                }
+            }
+            if w_opt.is_none() {
+                let parse_len = |raw: &str| -> Option<f64> {
+                    let s = raw.trim();
+                    let (num_s, mult) = if let Some(n) = s.strip_suffix("mm") {
+                        (n, 3.779_527_559)
+                    } else if let Some(n) = s.strip_suffix("in") {
+                        (n, 96.0)
+                    } else if let Some(n) = s.strip_suffix("pt") {
+                        (n, 96.0 / 72.0)
+                    } else {
+                        (s.trim_end_matches("px"), 1.0)
+                    };
+                    num_s.trim().parse::<f64>().ok().map(|v| v * mult)
+                };
+                w_opt = extract_attr(tag, "width").and_then(|s| parse_len(&s));
+                h_opt = extract_attr(tag, "height").and_then(|s| parse_len(&s));
+            }
+        }
+    }
+    if let (Some(w), Some(h)) = (w_opt, h_opt) {
+        if w > 1.0 && h > 1.0 {
+            let cx = DEFAULT_IMG_CX_EMU as f64;
+            let mut cy = cx * (h / w);
+            let mut final_cx = cx;
+            if cy > MAX_IMG_CY_EMU as f64 {
+                let s = (MAX_IMG_CY_EMU as f64) / cy;
+                cy *= s;
+                final_cx *= s;
+            }
+            return (
+                final_cx.round().max(457_200.0) as u64,
+                cy.round().max(457_200.0) as u64,
+            );
+        }
+    }
+    (DEFAULT_IMG_CX_EMU, DEFAULT_IMG_CY_EMU)
+}
+
 /// Resolves an image block strictly within `base_dir` (never escaping `base_dir`, never
 /// following symlinks outside `base_dir`, and never reading the filesystem when `base_dir` is `None`).
 fn resolve_media_asset(
@@ -1124,9 +1294,47 @@ fn resolve_media_asset(
     idx: usize,
     next_rid: &mut usize,
 ) -> MediaAsset {
+    let inline_raster = decode_data_uri_raster(src);
     if let Some(raw_svg) = svg_data {
         let valid_svg = sanitize_and_validate_svg(raw_svg).unwrap_or_else(|| placeholder_svg(alt));
-        return make_svg_asset(idx, next_rid, valid_svg);
+        let png_fallback = match inline_raster {
+            Some(("png", bytes)) => Some(bytes),
+            _ => None,
+        };
+        return make_svg_asset_with_png(idx, next_rid, valid_svg, png_fallback);
+    }
+
+    if let Some((kind, bytes)) = inline_raster {
+        if kind == "png" {
+            let (cx, cy) = png_dimensions(&bytes)
+                .map(|(w, h)| fit_emu_box(w, h))
+                .unwrap_or((DEFAULT_IMG_CX_EMU, DEFAULT_IMG_CY_EMU));
+            let r_id = format!("rId{}", *next_rid);
+            *next_rid += 1;
+            return MediaAsset {
+                r_id_primary: r_id,
+                r_id_svg: None,
+                primary_target: format!("media/image{idx}.png"),
+                svg_target: None,
+                payload: MediaPayload::Png { bytes },
+                cx_emu: cx,
+                cy_emu: cy,
+            };
+        }
+        let (cx, cy) = jpeg_dimensions(&bytes)
+            .map(|(w, h)| fit_emu_box(w, h))
+            .unwrap_or((DEFAULT_IMG_CX_EMU, DEFAULT_IMG_CY_EMU));
+        let r_id = format!("rId{}", *next_rid);
+        *next_rid += 1;
+        return MediaAsset {
+            r_id_primary: r_id,
+            r_id_svg: None,
+            primary_target: format!("media/image{idx}.jpg"),
+            svg_target: None,
+            payload: MediaPayload::Jpeg { bytes },
+            cx_emu: cx,
+            cy_emu: cy,
+        };
     }
 
     if let Some(root) = base_dir {
@@ -1143,7 +1351,25 @@ fn resolve_media_asset(
         }
     }
 
-    make_svg_asset(idx, next_rid, placeholder_svg(alt))
+    make_svg_asset_with_png(idx, next_rid, placeholder_svg(alt), None)
+}
+
+fn read_jailed_file_bytes(canon_root: &Path, cand: &str, max_bytes: usize) -> Option<(PathBuf, Vec<u8>)> {
+    // Jail relative figure lookups strictly inside `canon_root` and block escaping symlinks (anti-LFI).
+    let joined = safe_join(canon_root, cand).ok()?;
+    let meta = fs::symlink_metadata(&joined).ok()?;
+    if meta.file_type().is_symlink() {
+        let resolved = fs::canonicalize(&joined).ok()?;
+        if !resolved.starts_with(canon_root) {
+            return None;
+        }
+    }
+    let file_meta = fs::metadata(&joined).ok()?;
+    if !file_meta.is_file() || file_meta.len() as usize > max_bytes {
+        return None;
+    }
+    let bytes = fs::read(&joined).ok()?;
+    Some((joined, bytes))
 }
 
 fn try_load_jailed_local_asset(
@@ -1153,54 +1379,100 @@ fn try_load_jailed_local_asset(
     idx: usize,
     next_rid: &mut usize,
 ) -> Option<MediaAsset> {
-    let mut candidates = vec![rel_src.to_string()];
+    let canon_root = fs::canonicalize(root).ok()?;
     let lower = rel_src.to_ascii_lowercase();
-    if lower.ends_with(".pdf") {
-        let stem = &rel_src[..rel_src.len() - 4];
-        candidates.push(format!("{stem}.png"));
-        candidates.push(format!("{stem}.jpg"));
-        candidates.push(format!("{stem}.jpeg"));
-        candidates.push(format!("{stem}.svg"));
-    } else if !lower.ends_with(".png")
-        && !lower.ends_with(".jpg")
-        && !lower.ends_with(".jpeg")
-        && !lower.ends_with(".svg")
+    let stem = if let Some(s) = rel_src
+        .strip_suffix(".pdf")
+        .or_else(|| rel_src.strip_suffix(".PDF"))
+        .or_else(|| rel_src.strip_suffix(".png"))
+        .or_else(|| rel_src.strip_suffix(".PNG"))
+        .or_else(|| rel_src.strip_suffix(".jpg"))
+        .or_else(|| rel_src.strip_suffix(".JPG"))
+        .or_else(|| rel_src.strip_suffix(".jpeg"))
+        .or_else(|| rel_src.strip_suffix(".JPEG"))
+        .or_else(|| rel_src.strip_suffix(".svg"))
+        .or_else(|| rel_src.strip_suffix(".SVG"))
     {
-        candidates.push(format!("{rel_src}.png"));
-        candidates.push(format!("{rel_src}.jpg"));
-        candidates.push(format!("{rel_src}.jpeg"));
-        candidates.push(format!("{rel_src}.svg"));
+        s.to_string()
+    } else {
+        rel_src.to_string()
+    };
+
+    // Build candidate stem roots: exact path first, then `figures/<file_stem>` fallback inside `canon_root`.
+    let mut stem_roots = vec![stem.clone()];
+    if let Some(base_stem) = Path::new(&stem).file_name().and_then(|n| n.to_str()) {
+        let fig_fallback = format!("figures/{base_stem}");
+        if fig_fallback != stem {
+            stem_roots.push(fig_fallback);
+        }
     }
 
-    let canon_root = fs::canonicalize(root).ok()?;
-    for cand in candidates {
-        // Jail relative figure lookups strictly inside `canon_root` and block escaping symlinks (anti-LFI).
-        let Ok(joined) = safe_join(&canon_root, &cand) else {
-            continue;
-        };
-        let Ok(meta) = fs::symlink_metadata(&joined) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            let Ok(resolved) = fs::canonicalize(&joined) else {
-                continue;
-            };
-            if !resolved.starts_with(&canon_root) {
-                continue;
+    // If caller explicitly referenced a `.png`/`.jpg`/`.jpeg` file directly, try exact match first
+    // unless a sibling `.svg` also exists for `.pdf`/extensionless references.
+    if lower.ends_with(".png") {
+        if let Some((_, bytes)) = read_jailed_file_bytes(&canon_root, rel_src, MAX_RASTER_BYTES) {
+            if is_png_bytes(&bytes) {
+                let (cx, cy) = png_dimensions(&bytes)
+                    .map(|(w, h)| fit_emu_box(w, h))
+                    .unwrap_or((DEFAULT_IMG_CX_EMU, DEFAULT_IMG_CY_EMU));
+                let r_id = format!("rId{}", *next_rid);
+                *next_rid += 1;
+                return Some(MediaAsset {
+                    r_id_primary: r_id,
+                    r_id_svg: None,
+                    primary_target: format!("media/image{idx}.png"),
+                    svg_target: None,
+                    payload: MediaPayload::Png { bytes },
+                    cx_emu: cx,
+                    cy_emu: cy,
+                });
             }
         }
-        let Ok(file_meta) = fs::metadata(&joined) else {
-            continue;
-        };
-        if !file_meta.is_file() || file_meta.len() as usize > MAX_RASTER_BYTES {
-            continue;
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        if let Some((_, bytes)) = read_jailed_file_bytes(&canon_root, rel_src, MAX_RASTER_BYTES) {
+            if is_jpeg_bytes(&bytes) {
+                let (cx, cy) = jpeg_dimensions(&bytes)
+                    .map(|(w, h)| fit_emu_box(w, h))
+                    .unwrap_or((DEFAULT_IMG_CX_EMU, DEFAULT_IMG_CY_EMU));
+                let r_id = format!("rId{}", *next_rid);
+                *next_rid += 1;
+                return Some(MediaAsset {
+                    r_id_primary: r_id,
+                    r_id_svg: None,
+                    primary_target: format!("media/image{idx}.jpg"),
+                    svg_target: None,
+                    payload: MediaPayload::Jpeg { bytes },
+                    cx_emu: cx,
+                    cy_emu: cy,
+                });
+            }
         }
-        let Ok(bytes) = fs::read(&joined) else {
-            continue;
-        };
+    }
 
-        let cand_lower = cand.to_ascii_lowercase();
-        if cand_lower.ends_with(".png") && is_png_bytes(&bytes) {
+    // Check each stem root for:
+    // 1. Paired SVG + PNG (best OOXML vector + crisp high-DPI raster fallback)
+    // 2. Standalone PNG
+    // 3. Standalone JPEG
+    // 4. Standalone SVG (with aspect-matched EMU box and raster fallback)
+    // 5. Standalone PDF (check companion page1 PNG or extract embedded images natively in Rust)
+    for sroot in &stem_roots {
+        let svg_cand = format!("{sroot}.svg");
+        let png_cand = format!("{sroot}.png");
+        let jpg_cand = format!("{sroot}.jpg");
+        let jpeg_cand = format!("{sroot}.jpeg");
+        let pdf_cand = format!("{sroot}.pdf");
+
+        let svg_loaded = read_jailed_file_bytes(&canon_root, &svg_cand, MAX_SVG_BYTES)
+            .and_then(|(_, b)| String::from_utf8(b).ok())
+            .and_then(|raw| sanitize_and_validate_svg(&raw));
+        let png_loaded = read_jailed_file_bytes(&canon_root, &png_cand, MAX_RASTER_BYTES)
+            .map(|(_, b)| b)
+            .filter(|b| is_png_bytes(b));
+
+        if let Some(valid_svg) = svg_loaded {
+            return Some(make_svg_asset_with_png(idx, next_rid, valid_svg, png_loaded));
+        }
+        if let Some(bytes) = png_loaded {
             let (cx, cy) = png_dimensions(&bytes)
                 .map(|(w, h)| fit_emu_box(w, h))
                 .unwrap_or((DEFAULT_IMG_CX_EMU, DEFAULT_IMG_CY_EMU));
@@ -1216,37 +1488,91 @@ fn try_load_jailed_local_asset(
                 cy_emu: cy,
             });
         }
-        if (cand_lower.ends_with(".jpg") || cand_lower.ends_with(".jpeg")) && is_jpeg_bytes(&bytes)
-        {
-            let (cx, cy) = jpeg_dimensions(&bytes)
-                .map(|(w, h)| fit_emu_box(w, h))
-                .unwrap_or((DEFAULT_IMG_CX_EMU, DEFAULT_IMG_CY_EMU));
-            let r_id = format!("rId{}", *next_rid);
-            *next_rid += 1;
-            return Some(MediaAsset {
-                r_id_primary: r_id,
-                r_id_svg: None,
-                primary_target: format!("media/image{idx}.jpg"),
-                svg_target: None,
-                payload: MediaPayload::Jpeg { bytes },
-                cx_emu: cx,
-                cy_emu: cy,
-            });
+        for jc in [&jpg_cand, &jpeg_cand] {
+            if let Some((_, bytes)) = read_jailed_file_bytes(&canon_root, jc, MAX_RASTER_BYTES) {
+                if is_jpeg_bytes(&bytes) {
+                    let (cx, cy) = jpeg_dimensions(&bytes)
+                        .map(|(w, h)| fit_emu_box(w, h))
+                        .unwrap_or((DEFAULT_IMG_CX_EMU, DEFAULT_IMG_CY_EMU));
+                    let r_id = format!("rId{}", *next_rid);
+                    *next_rid += 1;
+                    return Some(MediaAsset {
+                        r_id_primary: r_id,
+                        r_id_svg: None,
+                        primary_target: format!("media/image{idx}.jpg"),
+                        svg_target: None,
+                        payload: MediaPayload::Jpeg { bytes },
+                        cx_emu: cx,
+                        cy_emu: cy,
+                    });
+                }
+            }
         }
-        if cand_lower.ends_with(".svg") && bytes.len() <= MAX_SVG_BYTES {
-            if let Ok(raw_svg) = String::from_utf8(bytes) {
-                let valid =
-                    sanitize_and_validate_svg(&raw_svg).unwrap_or_else(|| placeholder_svg(alt));
-                return Some(make_svg_asset(idx, next_rid, valid));
+        if let Some((_, bytes)) = read_jailed_file_bytes(&canon_root, &pdf_cand, MAX_RASTER_BYTES) {
+            if bytes.starts_with(b"%PDF-") {
+                // First check for an accompanying page-1 PNG (e.g. `ethics_approval_page1.png`),
+                // then extract embedded raster XObjects natively in pure Rust (0 external binaries!).
+                let page1_png = format!("{sroot}_page1.png");
+                if let Some((_, p1_bytes)) =
+                    read_jailed_file_bytes(&canon_root, &page1_png, MAX_RASTER_BYTES)
+                {
+                    if is_png_bytes(&p1_bytes) {
+                        let (cx, cy) = png_dimensions(&p1_bytes)
+                            .map(|(w, h)| fit_emu_box(w, h))
+                            .unwrap_or((DEFAULT_IMG_CX_EMU, DEFAULT_IMG_CY_EMU));
+                        let r_id = format!("rId{}", *next_rid);
+                        *next_rid += 1;
+                        return Some(MediaAsset {
+                            r_id_primary: r_id,
+                            r_id_svg: None,
+                            primary_target: format!("media/image{idx}.png"),
+                            svg_target: None,
+                            payload: MediaPayload::Png { bytes: p1_bytes },
+                            cx_emu: cx,
+                            cy_emu: cy,
+                        });
+                    }
+                }
+                if let Some(png_bytes) =
+                    crate::pdf_native::extract_pdf_embedded_images_as_png(&bytes)
+                {
+                    if is_png_bytes(&png_bytes) {
+                        let (cx, cy) = png_dimensions(&png_bytes)
+                            .map(|(w, h)| fit_emu_box(w, h))
+                            .unwrap_or((DEFAULT_IMG_CX_EMU, DEFAULT_IMG_CY_EMU));
+                        let r_id = format!("rId{}", *next_rid);
+                        *next_rid += 1;
+                        return Some(MediaAsset {
+                            r_id_primary: r_id,
+                            r_id_svg: None,
+                            primary_target: format!("media/image{idx}.png"),
+                            svg_target: None,
+                            payload: MediaPayload::Png { bytes: png_bytes },
+                            cx_emu: cx,
+                            cy_emu: cy,
+                        });
+                    }
+                }
             }
         }
     }
+    let _ = alt;
     None
 }
 
-fn make_svg_asset(idx: usize, next_rid: &mut usize, svg_xml: String) -> MediaAsset {
-    // OOXML SVG embedding pairs a primary raster fallback (`rId_png`, 1x1 transparent PNG) with the
-    // vector `<asvg:svgBlip>` extension relationship (`rId_svg`) so older and modern viewers both validate.
+fn make_svg_asset_with_png(
+    idx: usize,
+    next_rid: &mut usize,
+    svg_xml: String,
+    png_bytes: Option<Vec<u8>>,
+) -> MediaAsset {
+    // OOXML SVG embedding pairs a primary raster fallback (`rId_png`, preferring a real PNG sibling
+    // or rendered fallback over the 1x1 stub) with `<asvg:svgBlip>` (`rId_svg`) for crisp vector scaling.
+    let (cx_emu, cy_emu) = png_bytes
+        .as_deref()
+        .and_then(png_dimensions)
+        .map(|(w, h)| fit_emu_box(w, h))
+        .unwrap_or_else(|| svg_aspect_emu_box(&svg_xml));
     let r_id_png = format!("rId{}", *next_rid);
     *next_rid += 1;
     let r_id_svg = format!("rId{}", *next_rid);
@@ -1256,9 +1582,9 @@ fn make_svg_asset(idx: usize, next_rid: &mut usize, svg_xml: String) -> MediaAss
         r_id_svg: Some(r_id_svg),
         primary_target: format!("media/image{idx}.png"),
         svg_target: Some(format!("media/image{idx}.svg")),
-        payload: MediaPayload::SvgWithPngFallback { svg_xml },
-        cx_emu: DEFAULT_IMG_CX_EMU,
-        cy_emu: DEFAULT_IMG_CY_EMU,
+        payload: MediaPayload::SvgWithPngFallback { svg_xml, png_bytes },
+        cx_emu,
+        cy_emu,
     }
 }
 
@@ -1389,11 +1715,32 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
         opts.author.as_str()
     };
 
+    let explicit_margins = doc.metadata.get("overleaf.margins_dxa").and_then(|s| {
+        let parts: Vec<u32> = s.split(',').filter_map(|p| p.trim().parse::<u32>().ok()).collect();
+        if parts.len() == 4 {
+            Some((parts[0], parts[1], parts[2], parts[3]))
+        } else {
+            None
+        }
+    });
+    let margins_dxa: (u32, u32, u32, u32) = explicit_margins.unwrap_or((1440, 1273, 1440, 1273));
+    let line_spacing_twips: Option<u32> = doc
+        .metadata
+        .get("overleaf.line_spacing_twips")
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .filter(|&v| (200..=720).contains(&v));
+
     let section_count = sections.len();
     for (sec_idx, (sec_state, blocks)) in sections.iter().enumerate() {
-        let tbl_width_dxa: u32 = match sec_state.orientation {
-            SectionOrientation::Portrait => 9_360,
-            SectionOrientation::Landscape => 12_960,
+        let tbl_width_dxa: u32 = match (sec_state.orientation, explicit_margins) {
+            (SectionOrientation::Portrait, Some((_, r, _, l))) => {
+                11_906u32.saturating_sub(r).saturating_sub(l).clamp(6_000, 10_800)
+            }
+            (SectionOrientation::Landscape, Some((t, _, b, _))) => {
+                16_838u32.saturating_sub(t).saturating_sub(b).clamp(9_000, 15_200)
+            }
+            (SectionOrientation::Portrait, None) => 9_360,
+            (SectionOrientation::Landscape, None) => 12_960,
         };
 
         for block in blocks {
@@ -1587,7 +1934,7 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
             }
         }
 
-        let sect_xml = build_sect_pr(sec_state);
+        let sect_xml = build_sect_pr(sec_state, margins_dxa);
         if sec_idx + 1 < section_count {
             body_xml.push_str("<w:p><w:pPr>");
             body_xml.push_str(&sect_xml);
@@ -1637,7 +1984,8 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
         "word/_rels/document.xml.rels",
         build_document_rels(!comments.is_empty(), &media, &ext_links).as_bytes(),
     )?;
-    zip.add_deflated("word/styles.xml", STYLES_XML.as_bytes())?;
+    let styles_xml = build_styles_xml(line_spacing_twips);
+    zip.add_deflated("word/styles.xml", styles_xml.as_bytes())?;
     zip.add_deflated("word/numbering.xml", NUMBERING_XML.as_bytes())?;
     zip.add_deflated("word/settings.xml", SETTINGS_XML.as_bytes())?;
     zip.add_deflated("word/footer1.xml", FOOTER_PAGE_XML.as_bytes())?;
@@ -1656,8 +2004,9 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
     }
     for asset in &media {
         match &asset.payload {
-            MediaPayload::SvgWithPngFallback { svg_xml } => {
-                zip.add_stored(&format!("word/{}", asset.primary_target), FALLBACK_PNG_1X1)?;
+            MediaPayload::SvgWithPngFallback { svg_xml, png_bytes } => {
+                let png_slice = png_bytes.as_deref().unwrap_or(FALLBACK_PNG_1X1);
+                zip.add_stored(&format!("word/{}", asset.primary_target), png_slice)?;
                 if let Some(svg_t) = &asset.svg_target {
                     zip.add_deflated(&format!("word/{svg_t}"), svg_xml.as_bytes())?;
                 }
@@ -1715,9 +2064,11 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<Document> {
     }
 
     let mut link_rels: BTreeMap<String, String> = BTreeMap::new();
+    let mut image_rels: BTreeMap<String, String> = BTreeMap::new();
     if let Ok(rels_xml) = reader.read_text("word/_rels/document.xml.rels") {
         validate_well_formed_xml(&rels_xml)?;
         parse_hyperlink_rels(&rels_xml, &mut link_rels);
+        parse_image_rels(&rels_xml, &mut image_rels);
     }
 
     let mut doc = Document::default();
@@ -1734,6 +2085,26 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<Document> {
     let body_content = extract_inner(&doc_xml, "<w:body>", "</w:body>").unwrap_or(&doc_xml);
     let mut pos = 0usize;
     let mut section_blocks: Vec<Block> = Vec::new();
+    let mut cur_orientation = SectionOrientation::Portrait;
+
+    let emit_section_if_needed =
+        |sect_xml: &str,
+         cur_orientation: &mut SectionOrientation,
+         doc_blocks: &mut Vec<Block>,
+         section_blocks: &mut Vec<Block>| {
+            if let Some(dir) = parse_sect_pr(sect_xml) {
+                let target_ori = dir.orientation.unwrap_or(SectionOrientation::Portrait);
+                let ori_changed = target_ori != *cur_orientation;
+                let has_other = dir.page_number.is_some()
+                    || dir.page_start.is_some()
+                    || dir.different_first_page;
+                if ori_changed || has_other {
+                    doc_blocks.push(Block::SectionBreak(dir));
+                    *cur_orientation = target_ori;
+                }
+            }
+            doc_blocks.append(section_blocks);
+        };
 
     while pos < body_content.len() {
         let rest = &body_content[pos..];
@@ -1781,12 +2152,16 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<Document> {
                         p_xml,
                         &comment_map,
                         &link_rels,
+                        &image_rels,
+                        &reader,
                     ));
                     if let Some(sect_xml) = extract_element(p_xml, "<w:sectPr", "</w:sectPr>") {
-                        if let Some(dir) = parse_sect_pr(sect_xml) {
-                            doc.blocks.push(Block::SectionBreak(dir));
-                        }
-                        doc.blocks.append(&mut section_blocks);
+                        emit_section_if_needed(
+                            sect_xml,
+                            &mut cur_orientation,
+                            &mut doc.blocks,
+                            &mut section_blocks,
+                        );
                     }
                     pos = full_end;
                     continue;
@@ -1797,10 +2172,12 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<Document> {
         if Some(rel) == next_sect && is_element_start(&body_content[abs..], "<w:sectPr") {
             if let Some(end_rel) = body_content[abs..].find("</w:sectPr>") {
                 let sect_xml = &body_content[abs..abs + end_rel + "</w:sectPr>".len()];
-                if let Some(dir) = parse_sect_pr(sect_xml) {
-                    doc.blocks.push(Block::SectionBreak(dir));
-                }
-                doc.blocks.append(&mut section_blocks);
+                emit_section_if_needed(
+                    sect_xml,
+                    &mut cur_orientation,
+                    &mut doc.blocks,
+                    &mut section_blocks,
+                );
                 pos = abs + end_rel + "</w:sectPr>".len();
                 continue;
             }
@@ -1822,9 +2199,11 @@ pub fn import_docx_to_markdown(bytes: &[u8]) -> Result<String> {
     Ok(render_markdown(&doc))
 }
 
-fn build_sect_pr(sec: &SectionState) -> String {
-    // Emit section orientation (`<w:pgSz>` portrait 12240x15840 DXA vs landscape 15840x12240 DXA),
-    // Roman/Arabic/alphabetic `<w:pgNumType w:fmt w:start>`, and `<w:titlePg/>` first-page suppression.
+fn build_sect_pr(sec: &SectionState, margins_dxa: (u32, u32, u32, u32)) -> String {
+    // Emit ISO A4 section orientation (`<w:pgSz>` portrait 11906x16838 DXA vs landscape 16838x11906 DXA)
+    // honoring parsed Overleaf `\usepackage[...]{geometry}` margins (or balanced A4 defaults),
+    // plus Roman/Arabic `<w:pgNumType>` and `<w:titlePg/>`.
+    let (m_top, m_right, m_bottom, m_left) = margins_dxa;
     let mut xml = String::from("<w:sectPr>");
     if sec.page_number == Some(PageNumberFormat::None) {
         xml.push_str(r#"<w:footerReference w:type="default" r:id="rIdFooterEmpty"/>"#);
@@ -1836,15 +2215,18 @@ fn build_sect_pr(sec: &SectionState) -> String {
     }
     match sec.orientation {
         SectionOrientation::Portrait => {
-            xml.push_str(r#"<w:pgSz w:w="12240" w:h="15840"/>"#);
+            xml.push_str(r#"<w:pgSz w:w="11906" w:h="16838"/>"#);
+            xml.push_str(&format!(
+                r#"<w:pgMar w:top="{m_top}" w:right="{m_right}" w:bottom="{m_bottom}" w:left="{m_left}" w:header="720" w:footer="720" w:gutter="0"/>"#
+            ));
         }
         SectionOrientation::Landscape => {
-            xml.push_str(r#"<w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/>"#);
+            xml.push_str(r#"<w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/>"#);
+            xml.push_str(&format!(
+                r#"<w:pgMar w:top="{m_left}" w:right="{m_top}" w:bottom="{m_right}" w:left="{m_bottom}" w:header="720" w:footer="720" w:gutter="0"/>"#
+            ));
         }
     }
-    xml.push_str(
-        r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#,
-    );
     if let Some(fmt) = sec.page_number {
         if let Some(ooxml_fmt) = fmt.to_ooxml_fmt() {
             if let Some(start) = sec.page_start {
@@ -2283,9 +2665,9 @@ fn write_tc_caption_paragraph(
     };
     out.push_str(&format!(
         concat!(
-            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
-            r#"<w:r><w:instrText xml:space="preserve"> TC "{tc}" \f {flag} \l 1 </w:instrText></w:r>"#,
-            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"<w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r#"<w:r><w:rPr><w:vanish/></w:rPr><w:instrText xml:space="preserve"> TC "{tc}" \f {flag} \l 1 </w:instrText></w:r>"#,
+            r#"<w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>"#,
             r#"<w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">{vis}</w:t></w:r>"#,
         ),
         tc = xml_escape(clean_tc.trim()),
@@ -2298,25 +2680,29 @@ fn write_tc_caption_paragraph(
     out.push_str("</w:p>\n");
 }
 
-/// Emits a genuine Word OOXML field (`TOC \o "1-3"`, `TOC \f F`, or `TOC \f T`) paired with
-/// immediately visible pre-populated right-aligned dot-leader entries (`<w:tabs>` with
-/// `w:leader="dot"`) so both Microsoft Word and LibreOffice render a complete TOC, LOF (short
-/// figure headings), and LOT (short table headings) on initial open.
+/// Emits a genuine Word Table of Contents (`TOC \o "1-3" \h \z \u`) or zero-reset bookmark-anchored
+/// List of Figures / List of Tables (`<w:hyperlink>` + right-aligned dot-leader `<w:tab/>` + live
+/// `PAGEREF <bm> \h`).
+///
+/// NOTE: Microsoft Word's `<w:updateFields w:val="true"/>` resets/overwrites `TOC \f F` / `TOC \f T`
+/// fields on open (replacing entries with Heading 1-3 or "No table of contents entries found.").
+/// Emitting standalone `hyperlink + dot-leader tab + PAGEREF` paragraphs guarantees Microsoft Word
+/// updates every live page number automatically on open while NEVER resetting LOF or LOT entries.
 fn write_toc_field(kind: TocFieldKind, index: &DocIndex, tab_pos_dxa: u32, out: &mut String) {
-    let (heading, instr, empty_msg) = match kind {
+    let (heading, toc_instr, empty_msg) = match kind {
         TocFieldKind::TableOfContents => (
             "Table of Contents",
-            r#" TOC \o "1-3" \h \z \u "#,
+            Some(r#" TOC \o "1-3" \h \z \u "#),
             "No headings in this section.",
         ),
         TocFieldKind::ListOfFigures => (
             "List of Figures",
-            r#" TOC \f F \h \z \u "#,
+            None,
             "No figures in this section.",
         ),
         TocFieldKind::ListOfTables => (
             "List of Tables",
-            r#" TOC \f T \h \z \u "#,
+            None,
             "No tables in this section.",
         ),
     };
@@ -2352,20 +2738,29 @@ fn write_toc_field(kind: TocFieldKind, index: &DocIndex, tab_pos_dxa: u32, out: 
     }
 
     if rows.is_empty() {
-        out.push_str(&format!(
-            concat!(
-                r#"<w:p><w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="{tab}"/></w:tabs></w:pPr>"#,
-                r#"<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r>"#,
-                r#"<w:r><w:instrText xml:space="preserve">{instr}</w:instrText></w:r>"#,
-                r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
-                r#"<w:r><w:rPr><w:i/><w:color w:val="64748B"/></w:rPr><w:t>{empty}</w:t></w:r>"#,
-                r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
-                "\n"
-            ),
-            tab = tab_pos_dxa,
-            instr = xml_escape(instr),
-            empty = xml_escape(empty_msg)
-        ));
+        if let Some(instr) = toc_instr {
+            out.push_str(&format!(
+                concat!(
+                    r#"<w:p><w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="{tab}"/></w:tabs></w:pPr>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r>"#,
+                    r#"<w:r><w:instrText xml:space="preserve">{instr}</w:instrText></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                    r#"<w:r><w:rPr><w:i/><w:color w:val="64748B"/></w:rPr><w:t>{empty}</w:t></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+                    "\n"
+                ),
+                tab = tab_pos_dxa,
+                instr = xml_escape(instr),
+                empty = xml_escape(empty_msg)
+            ));
+        } else {
+            out.push_str(&format!(
+                r#"<w:p><w:pPr><w:pStyle w:val="TableofFigures"/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="{tab}"/></w:tabs></w:pPr><w:r><w:rPr><w:i/><w:color w:val="64748B"/></w:rPr><w:t>{empty}</w:t></w:r></w:p>"#,
+                tab = tab_pos_dxa,
+                empty = xml_escape(empty_msg)
+            ));
+            out.push('\n');
+        }
         return;
     }
 
@@ -2376,26 +2771,54 @@ fn write_toc_field(kind: TocFieldKind, index: &DocIndex, tab_pos_dxa: u32, out: 
         out.push_str(&format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/>"#,));
         if indent > 0 {
             out.push_str(&format!(r#"<w:ind w:left="{indent}"/>"#));
+        } else if toc_instr.is_none() {
+            out.push_str(r#"<w:ind w:left="1152" w:hanging="1152"/>"#);
         }
         out.push_str(&format!(
             r#"<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="{tab_pos_dxa}"/></w:tabs><w:spacing w:before="20" w:after="20"/></w:pPr>"#
         ));
         if is_first {
-            out.push_str(&format!(
-                concat!(
-                    r#"<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r>"#,
-                    r#"<w:r><w:instrText xml:space="preserve">{instr}</w:instrText></w:r>"#,
-                    r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
-                ),
-                instr = xml_escape(instr)
-            ));
+            if let Some(instr) = toc_instr {
+                out.push_str(&format!(
+                    concat!(
+                        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                        r#"<w:r><w:instrText xml:space="preserve">{instr}</w:instrText></w:r>"#,
+                        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                    ),
+                    instr = xml_escape(instr)
+                ));
+            }
         }
         if !bookmark.is_empty() {
             let esc_bm = xml_escape(bookmark);
+            let label_runs = if toc_instr.is_none() {
+                if let Some(colon_idx) = label.find(':') {
+                    let prefix = &label[..=colon_idx];
+                    let rest = label[colon_idx + 1..].trim_start();
+                    format!(
+                        concat!(
+                            r#"<w:r><w:rPr><w:b/><w:color w:val="1E3A8A"/></w:rPr><w:t xml:space="preserve">{pre} </w:t></w:r>"#,
+                            r#"<w:r><w:rPr><w:color w:val="1F2937"/></w:rPr><w:t xml:space="preserve">{rst}</w:t></w:r>"#,
+                        ),
+                        pre = xml_escape(prefix),
+                        rst = xml_escape(rest)
+                    )
+                } else {
+                    format!(
+                        r#"<w:r><w:rPr><w:color w:val="1F2937"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                        xml_escape(label)
+                    )
+                }
+            } else {
+                format!(
+                    r#"<w:r><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                    xml_escape(label)
+                )
+            };
             out.push_str(&format!(
                 concat!(
                     r#"<w:hyperlink w:anchor="{bm}" w:history="1">"#,
-                    r#"<w:r><w:t xml:space="preserve">{lbl}</w:t></w:r>"#,
+                    r#"{lbl_runs}"#,
                     r#"<w:r><w:tab/></w:r>"#,
                     r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
                     r#"<w:r><w:instrText xml:space="preserve"> PAGEREF {bm} \h </w:instrText></w:r>"#,
@@ -2405,7 +2828,7 @@ fn write_toc_field(kind: TocFieldKind, index: &DocIndex, tab_pos_dxa: u32, out: 
                     r#"</w:hyperlink>"#,
                 ),
                 bm = esc_bm,
-                lbl = xml_escape(label),
+                lbl_runs = label_runs,
                 pg = xml_escape(page)
             ));
         } else {
@@ -2415,7 +2838,7 @@ fn write_toc_field(kind: TocFieldKind, index: &DocIndex, tab_pos_dxa: u32, out: 
                 xml_escape(page)
             ));
         }
-        if is_last {
+        if is_last && toc_instr.is_some() {
             out.push_str(r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#);
         }
         out.push_str("</w:p>\n");
@@ -2872,6 +3295,24 @@ fn parse_hyperlink_rels(xml: &str, map: &mut BTreeMap<String, String>) {
     }
 }
 
+fn parse_image_rels(xml: &str, map: &mut BTreeMap<String, String>) {
+    let mut pos = 0usize;
+    while let Some(rel) = xml[pos..].find("<Relationship ") {
+        let start = pos + rel;
+        let Some(end_rel) = xml[start..].find('>') else {
+            break;
+        };
+        let tag = &xml[start..start + end_rel + 1];
+        if tag.contains("relationships/image") {
+            if let (Some(id), Some(target)) = (extract_attr(tag, "Id"), extract_attr(tag, "Target"))
+            {
+                map.insert(id, target);
+            }
+        }
+        pos = start + end_rel + 1;
+    }
+}
+
 fn build_comments_xml(comments: &[CommentRecord], author: &str, date_iso: &str) -> String {
     let mut xml = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -2938,6 +3379,19 @@ const FOOTER_EMPTY_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalon
   <w:p/>
 </w:ftr>
 "#;
+
+fn build_styles_xml(line_spacing_twips: Option<u32>) -> String {
+    if let Some(tw) = line_spacing_twips {
+        STYLES_XML.replace(
+            r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr>"#,
+            &format!(
+                r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:spacing w:line="{tw}" w:lineRule="auto" w:after="120"/><w:widowControl/></w:pPr><w:rPr>"#
+            ),
+        )
+    } else {
+        STYLES_XML.to_string()
+    }
+}
 
 const STYLES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -3019,8 +3473,15 @@ fn parse_sect_pr(sect_xml: &str) -> Option<SectionDirective> {
     if let Some(pgsz_pos) = sect_xml.find("<w:pgSz") {
         if let Some(end) = sect_xml[pgsz_pos..].find('>') {
             let tag = &sect_xml[pgsz_pos..pgsz_pos + end + 1];
-            if extract_attr(tag, "w:orient").as_deref() == Some("landscape") {
+            let orient_attr = extract_attr(tag, "w:orient");
+            let w_val = extract_attr(tag, "w:w").and_then(|s| s.parse::<u32>().ok());
+            let h_val = extract_attr(tag, "w:h").and_then(|s| s.parse::<u32>().ok());
+            let is_landscape = orient_attr.as_deref() == Some("landscape")
+                || matches!((w_val, h_val), (Some(w), Some(h)) if w > h);
+            if is_landscape {
                 dir.orientation = Some(SectionOrientation::Landscape);
+            } else {
+                dir.orientation = Some(SectionOrientation::Portrait);
             }
         }
     }
@@ -3269,10 +3730,109 @@ fn parse_ooxml_equation_table(tbl_xml: &str) -> Option<Block> {
     Some(Block::MathBlock(combined))
 }
 
+fn extract_ooxml_drawing_image(
+    chunk: &str,
+    image_rels: &BTreeMap<String, String>,
+    reader: &ZipReader,
+) -> Option<Block> {
+    if !chunk.contains("<w:drawing") {
+        return None;
+    }
+    // Extract alt/descr from `<wp:docPr ...>` or `<pic:cNvPr ...>`
+    let mut alt = String::new();
+    for tag_prefix in ["<wp:docPr", "<pic:cNvPr"] {
+        if let Some(p) = chunk.find(tag_prefix) {
+            if let Some(gt) = chunk[p..].find('>') {
+                let tag = &chunk[p..=p + gt];
+                if let Some(d) = extract_attr(tag, "descr").filter(|s| !s.trim().is_empty()) {
+                    alt = xml_unescape(&d);
+                    break;
+                }
+                if alt.is_empty() {
+                    if let Some(n) = extract_attr(tag, "name").filter(|s| !s.trim().is_empty()) {
+                        alt = xml_unescape(&n);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut primary_rid: Option<String> = None;
+    if let Some(bp) = chunk.find("<a:blip") {
+        if let Some(gt) = chunk[bp..].find('>') {
+            let tag = &chunk[bp..=bp + gt];
+            primary_rid = extract_attr(tag, "r:embed");
+        }
+    }
+    let mut svg_rid: Option<String> = None;
+    if let Some(sp) = chunk.find("svgBlip") {
+        if let Some(lt) = chunk[..sp].rfind('<') {
+            if let Some(gt) = chunk[sp..].find('>') {
+                let tag = &chunk[lt..=sp + gt];
+                svg_rid = extract_attr(tag, "r:embed");
+            }
+        }
+    }
+
+    let lookup_member = |rid: &str| -> Option<(String, Vec<u8>)> {
+        let raw_target = image_rels.get(rid)?;
+        let clean = raw_target.trim_start_matches('/').trim_start_matches("../");
+        let member = if clean.starts_with("word/") {
+            clean.to_string()
+        } else {
+            format!("word/{clean}")
+        };
+        let entry = reader.get(&member)?;
+        Some((member, entry.data.clone()))
+    };
+
+    let mut src = String::new();
+    let mut svg_data: Option<String> = None;
+
+    if let Some(ref srid) = svg_rid {
+        if let Some((_, bytes)) = lookup_member(srid) {
+            if bytes.len() <= MAX_SVG_BYTES {
+                if let Ok(svg_text) = String::from_utf8(bytes) {
+                    svg_data = sanitize_and_validate_svg(&svg_text);
+                }
+            }
+        }
+    }
+
+    if let Some(ref prid) = primary_rid {
+        if let Some((member, bytes)) = lookup_member(prid) {
+            if is_png_bytes(&bytes) && bytes.len() <= MAX_RASTER_BYTES {
+                src = format!("data:image/png;base64,{}", base64_encode(&bytes));
+            } else if is_jpeg_bytes(&bytes) && bytes.len() <= MAX_RASTER_BYTES {
+                src = format!("data:image/jpeg;base64,{}", base64_encode(&bytes));
+            } else if member.to_ascii_lowercase().ends_with(".svg") && bytes.len() <= MAX_SVG_BYTES
+            {
+                if let Ok(svg_text) = String::from_utf8(bytes) {
+                    svg_data = sanitize_and_validate_svg(&svg_text);
+                    src = member;
+                }
+            }
+        }
+    }
+
+    if src.is_empty() && svg_data.is_none() {
+        return None;
+    }
+
+    Some(Block::Image {
+        alt,
+        src,
+        svg_data,
+        short_caption: None,
+    })
+}
+
 fn parse_ooxml_paragraph_blocks(
     p_xml: &str,
     comments: &BTreeMap<String, String>,
     link_rels: &BTreeMap<String, String>,
+    image_rels: &BTreeMap<String, String>,
+    reader: &ZipReader,
 ) -> Vec<Block> {
     let mut heading_level: Option<u8> = None;
     let mut is_code_para = false;
@@ -3448,6 +4008,12 @@ fn parse_ooxml_paragraph_blocks(
         if Some(rel) == next_run || Some(rel) == next_run_attr {
             if let Some(end) = p_xml[abs..].find("</w:r>") {
                 let chunk = &p_xml[abs..abs + end + "</w:r>".len()];
+                if let Some(img_block) = extract_ooxml_drawing_image(chunk, image_rels, reader) {
+                    if let Some(prev) = make_text_block(std::mem::take(&mut inlines)) {
+                        blocks.push(prev);
+                    }
+                    blocks.push(img_block);
+                }
                 if let Some(cmt_pos) = chunk.find("<w:commentReference") {
                     if let Some(gt) = chunk[cmt_pos..].find('>') {
                         let tag = &chunk[cmt_pos..cmt_pos + gt + 1];
@@ -3873,18 +4439,22 @@ mod tests {
         let doc_xml = zr.read_text("word/document.xml").unwrap();
         let settings_xml = zr.read_text("word/settings.xml").unwrap();
 
-        // Genuine Word OOXML fields + auto-update setting
+        // Genuine Word OOXML TOC + zero-reset PAGEREF-anchored LOF/LOT + auto-update setting
         assert!(settings_xml.contains(r#"<w:updateFields w:val="true"/>"#));
         assert!(doc_xml.contains(r#"TOC \o &quot;1-3&quot;"#));
-        assert!(doc_xml.contains(r#"TOC \f F"#));
-        assert!(doc_xml.contains(r#"TOC \f T"#));
+        assert!(!doc_xml.contains(r#"TOC \f F"#), "LOF must never use self-resetting TOC \\f F");
+        assert!(!doc_xml.contains(r#"TOC \f T"#), "LOT must never use self-resetting TOC \\f T");
+        assert!(doc_xml.contains(r#"PAGEREF _Fig_1 \h"#));
+        assert!(doc_xml.contains(r#"PAGEREF _Tbl_1 \h"#));
 
         // Immediately visible pre-populated right-aligned dot-leader tabs
         assert!(doc_xml.contains(r#"<w:tab w:val="right" w:leader="dot" w:pos="9360"/>"#));
         assert!(doc_xml.contains("Chapter 4: Results"));
         assert!(doc_xml.contains("4.1 Precision-Recall Benchmarks"));
-        assert!(doc_xml.contains("Figure 1: Pipeline architecture overview."));
-        assert!(doc_xml.contains("Table 1: Stratified caller accuracy."));
+        assert!(doc_xml.contains("Figure 1: "));
+        assert!(doc_xml.contains("Pipeline architecture overview."));
+        assert!(doc_xml.contains("Table 1: "));
+        assert!(doc_xml.contains("Stratified caller accuracy."));
 
         // Ensure TC fields and LOF/LOT entries use ONLY short headings, NEVER the 2nd sentence!
         let tc_fig_pos = doc_xml.find(r#"TC "Figure 1:"#).unwrap();

@@ -22,6 +22,8 @@ pub mod bibtex;
 pub mod budget_templates;
 pub mod calc_notebook;
 pub mod charts;
+pub mod charts_extended;
+pub mod charts_interactive;
 pub mod csl_pdf;
 pub mod dashboard;
 pub mod data;

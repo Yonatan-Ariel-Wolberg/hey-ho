@@ -452,17 +452,18 @@ pub fn parse_smartart_outline(markdown: &str) -> Result<SmartArtSpec> {
 
         // Indented bullets (`>= 2` spaces or tab) attach as detail sub-bullets of the
         // preceding top-level node; top-level `Title: subtitle` splits on the first `": "`.
-        if let Some(item_text) = strip_bullet_prefix(trimmed) {
+        if let Some(raw_item_text) = strip_bullet_prefix(trimmed) {
+            let item_text = strip_inline_markdown_markers(raw_item_text);
             if leading_spaces >= 2 && !nodes.is_empty() {
                 if let Some(last) = nodes.last_mut() {
-                    last.bullets.push(item_text.to_string());
+                    last.bullets.push(item_text);
                 }
             } else {
                 let (node_title, node_sub) = match item_text.split_once(": ") {
                     Some((t, sub)) if !t.trim().is_empty() && !sub.trim().is_empty() => {
                         (t.trim().to_string(), Some(sub.trim().to_string()))
                     }
-                    _ => (item_text.to_string(), None),
+                    _ => (item_text, None),
                 };
                 nodes.push(SmartArtNode {
                     title: node_title,
@@ -505,6 +506,23 @@ fn strip_directive<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     } else {
         None
     }
+}
+
+fn strip_inline_markdown_markers(s: &str) -> String {
+    let mut out = s.replace("**", "").replace("__", "").replace('`', "");
+    // Strip single-asterisk italics only when balanced around non-space text
+    while let Some(a) = out.find('*') {
+        if let Some(rel) = out[a + 1..].find('*') {
+            let b = a + 1 + rel;
+            if b > a + 1 {
+                let inner = out[a + 1..b].to_string();
+                out.replace_range(a..=b, &inner);
+                continue;
+            }
+        }
+        break;
+    }
+    out.trim().to_string()
 }
 
 fn strip_bullet_prefix(trimmed: &str) -> Option<&str> {
@@ -1489,22 +1507,9 @@ fn render_pillar_cards(spec: &SmartArtSpec, w: f64, h: f64, svg: &mut String) {
     let pad_x = 34.0;
     let gap = 14.0;
     let col_w = (w - 2.0 * pad_x - gap * (n.saturating_sub(1) as f64)) / n as f64;
-    let roof_y = 64.0;
-    let col_top = 104.0;
-    let base_h = 26.0;
-    let col_bot = h - 42.0 - base_h - 10.0;
-    let col_h = (col_bot - col_top).max(140.0);
-
-    // Architectural roof beam.
-    svg.push_str(&format!(
-        "  <rect x=\"{pad_x:.1}\" y=\"{roof_y:.1}\" width=\"{:.1}\" height=\"28\" rx=\"6\" fill=\"#1E293B\"/>\n",
-        w - 2.0 * pad_x
-    ));
-    svg.push_str(&format!(
-        "  <text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"700\" fill=\"#F8FAFC\">STRATEGIC PILLARS</text>\n",
-        w / 2.0,
-        roof_y + 18.0
-    ));
+    let col_top = 66.0;
+    let col_bot = h - 38.0;
+    let col_h = (col_bot - col_top).max(160.0);
 
     for (i, node) in spec.nodes.iter().take(n).enumerate() {
         let x = pad_x + i as f64 * (col_w + gap);
@@ -1539,53 +1544,50 @@ fn render_pillar_cards(spec: &SmartArtSpec, w: f64, h: f64, svg: &mut String) {
             "middle",
         );
 
-        let mut cy = col_top + 76.0;
+        let mut cy = col_top + 78.0;
         let chars = ((col_w - 22.0) / 6.8).max(10.0) as usize;
         if let Some(ref sub) = node.subtitle {
+            let sub_lines = wrap_text(sub, chars, 10).len();
             push_wrapped_text(
                 svg,
                 sub,
                 x + 12.0,
-                cy,
+                cy + (sub_lines.saturating_sub(1) as f64) * 7.2,
                 chars,
-                3,
+                10,
                 11.5,
-                14.5,
+                15.0,
                 "#0F172A",
                 "600",
                 "start",
             );
-            cy += 44.0;
+            cy += (sub_lines as f64) * 16.0 + 14.0;
         }
-        for b in node.bullets.iter().take(5) {
+        for b in node.bullets.iter().take(6) {
             let line = format!("• {b}");
+            let b_lines = wrap_text(&line, chars, 4).len();
             push_wrapped_text(
                 svg,
                 &line,
                 x + 12.0,
-                cy,
+                cy + (b_lines.saturating_sub(1) as f64) * 6.8,
                 chars,
-                2,
+                4,
                 11.0,
                 14.0,
                 "#334155",
                 "400",
                 "start",
             );
-            cy += 30.0;
+            cy += (b_lines as f64) * 15.0 + 10.0;
         }
     }
 
-    // Foundation base slab.
+    // Subtle divider line instead of hardcoded corporate placeholder text.
     let base_y = col_top + col_h + 10.0;
     svg.push_str(&format!(
-        "  <rect x=\"{pad_x:.1}\" y=\"{base_y:.1}\" width=\"{:.1}\" height=\"{base_h:.1}\" rx=\"6\" fill=\"#334155\"/>\n",
-        w - 2.0 * pad_x
-    ));
-    svg.push_str(&format!(
-        "  <text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"11.5\" font-weight=\"600\" fill=\"#F8FAFC\">REPRODUCIBLE FOUNDATION</text>\n",
-        w / 2.0,
-        base_y + 17.0
+        "  <line x1=\"{pad_x:.1}\" y1=\"{base_y:.1}\" x2=\"{:.1}\" y2=\"{base_y:.1}\" stroke=\"#CBD5E1\" stroke-width=\"1.5\"/>\n",
+        w - pad_x
     ));
 }
 

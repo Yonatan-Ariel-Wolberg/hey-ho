@@ -233,7 +233,19 @@ fn render_flowchart(source: &str, pal: ThemePalette) -> String {
             continue;
         }
         if let Some(rest) = t.strip_prefix("subgraph ") {
-            sub_stack.push(rest.trim().trim_matches('"').to_string());
+            let raw_sub = rest.trim();
+            // Parse `subgraph ID ["Clean Label"]` or `subgraph ID["Clean Label"]`
+            let clean_title = if let (Some(lb), Some(rb)) = (raw_sub.find('['), raw_sub.rfind(']'))
+            {
+                if rb > lb + 1 {
+                    raw_sub[lb + 1..rb].trim().trim_matches('"').to_string()
+                } else {
+                    raw_sub.trim_matches('"').to_string()
+                }
+            } else {
+                raw_sub.trim_matches('"').to_string()
+            };
+            sub_stack.push(clean_title);
             continue;
         }
         if t == "end" {
@@ -286,15 +298,22 @@ fn render_flowchart(source: &str, pal: ThemePalette) -> String {
         by_layer.entry(l).or_default().push(idx);
     }
 
-    let node_w = 170.0f64;
-    let node_h = 46.0f64;
-    let gap_x = 64.0f64;
-    let gap_y = 66.0f64;
+    let node_w = 224.0f64;
+    let node_h = 68.0f64;
+    let gap_x = 52.0f64;
+    let gap_y = 60.0f64;
     let pad = 48.0f64;
 
     let mut coords: BTreeMap<String, (f64, f64)> = BTreeMap::new();
     let max_in_layer = by_layer.values().map(Vec::len).max().unwrap_or(1);
     let num_layers = by_layer.len().max(1);
+    // Reflow ultra-wide linear LR chains (>= 6 layers with <= 2 nodes/layer) to top-down
+    // so thesis A4 diagrams stay legible rather than collapsing into a 10:1 panoramic strip.
+    let horizontal = if horizontal && num_layers >= 6 && max_in_layer <= 2 {
+        false
+    } else {
+        horizontal
+    };
 
     for (l_ord_raw, (_, idxs)) in by_layer.iter().enumerate() {
         let l_ord = if reversed {
@@ -394,6 +413,27 @@ fn render_flowchart(source: &str, pal: ThemePalette) -> String {
                 pal.edge
             ));
             svg.push('\n');
+            // Explicit vector arrowhead polygon so PDF/PNG renderers without SVG <marker> support draw crisp arrows.
+            let dx_e = ex - sx;
+            let dy_e = ey - sy;
+            let len_e = (dx_e * dx_e + dy_e * dy_e).sqrt();
+            if len_e > 1.0 {
+                let ux = dx_e / len_e;
+                let uy = dy_e / len_e;
+                let bx = ex - ux * 8.5;
+                let by = ey - uy * 8.5;
+                let px = -uy * 4.2;
+                let py = ux * 4.2;
+                svg.push_str(&format!(
+                    r#"  <polygon points="{ex:.1},{ey:.1} {:.1},{:.1} {:.1},{:.1}" fill="{}"/>"#,
+                    bx + px,
+                    by + py,
+                    bx - px,
+                    by - py,
+                    pal.edge
+                ));
+                svg.push('\n');
+            }
             if !e.label.is_empty() {
                 let mx = (sx + ex) / 2.0;
                 let my = (sy + ey) / 2.0 - 4.0;
@@ -452,17 +492,52 @@ fn render_flowchart(source: &str, pal: ThemePalette) -> String {
             }
         }
         svg.push('\n');
+        // Multi-line wrapped node label (up to 4 lines x 28 chars) avoiding truncation with `...`.
+        let wrapped_lines = wrap_flow_label(&n.label, 28, 4);
+        let lh = 13.0f64;
+        let first_y = cy - ((wrapped_lines.len().saturating_sub(1)) as f64 * lh) * 0.5 + 4.0;
         svg.push_str(&format!(
-            r#"  <text x="{cx:.1}" y="{:.1}" text-anchor="middle" font-size="12.5" font-weight="600" fill="{}">{}</text>"#,
-            cy + 4.0,
-            pal.text,
-            xml_escape(&truncate_label(&n.label, 26))
+            r#"  <text x="{cx:.1}" y="{first_y:.1}" text-anchor="middle" font-size="11.5" font-weight="600" fill="{}">"#,
+            pal.text
         ));
-        svg.push('\n');
+        for (li, line) in wrapped_lines.iter().enumerate() {
+            let dy = if li == 0 { 0.0 } else { lh };
+            svg.push_str(&format!(
+                r#"<tspan x="{cx:.1}" dy="{dy:.1}">{}</tspan>"#,
+                xml_escape(line)
+            ));
+        }
+        svg.push_str("</text>\n");
     }
 
     svg.push_str("</svg>\n");
     svg
+}
+
+fn wrap_flow_label(label: &str, max_chars: usize, max_lines: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    for word in label.split_whitespace() {
+        if cur.is_empty() {
+            cur.push_str(word);
+        } else if cur.chars().count() + 1 + word.chars().count() <= max_chars {
+            cur.push(' ');
+            cur.push_str(word);
+        } else {
+            lines.push(std::mem::take(&mut cur));
+            if lines.len() >= max_lines {
+                break;
+            }
+            cur.push_str(word);
+        }
+    }
+    if !cur.is_empty() && lines.len() < max_lines {
+        lines.push(cur);
+    }
+    if lines.is_empty() {
+        lines.push(label.to_string());
+    }
+    lines
 }
 
 fn parse_node_token(raw: &str) -> (String, String, NodeShape) {

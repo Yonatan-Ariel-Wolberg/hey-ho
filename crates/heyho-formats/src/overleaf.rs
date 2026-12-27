@@ -469,16 +469,33 @@ impl OverleafProject {
 
         let (title, author) = extract_title_and_author(&expanded_preamble, &expanded_body);
 
+        // Build cross-reference label map from optional `.aux` file + sequential LaTeX counter scan
+        let label_map = build_latex_label_map(src, &main_tex_path, &expanded_body);
+
+        // Extract Overleaf page geometry margins and line spacing from preamble
+        let layout_meta = extract_overleaf_layout_metadata(&expanded_preamble);
+
         // Extract logical parts (`00_Front_Matter`, `01_Chapter_1`.., `09_Consolidated_References`, `10_Appendix_A`..)
-        let parts =
-            partition_overleaf_parts(&expanded_body, &title, &author, &bibliography, &bib_map);
+        let mut parts = partition_overleaf_parts(
+            &expanded_body,
+            &title,
+            &author,
+            &bibliography,
+            &bib_map,
+            &label_map,
+        );
+        for part in &mut parts {
+            for (k, v) in &layout_meta {
+                part.document.metadata.insert(k.clone(), v.clone());
+            }
+        }
 
         // Assemble full unified Document across all parts
         let mut full_doc = Document {
             title: title.clone(),
             author: author.clone(),
             date: String::new(),
-            metadata: BTreeMap::new(),
+            metadata: layout_meta,
             blocks: Vec::new(),
         };
         for part in &parts {
@@ -1004,20 +1021,37 @@ pub fn stage_overleaf_readonly_with_overlays_and_texmf(
             let dst_default = safe_join(&fig_stage_dir, fname)?;
             atomic_write_bytes(&dst_default, &data)?;
 
-            // Also update any matching filename anywhere inside `stage_dir` (e.g. `figures/ch4/<fname>`)
+            // Also update any matching filename OR sibling-stem figure anywhere inside `stage_dir`
+            // (e.g. staging `figures/ch4/fig_x.svg` + `fig_x.png` next to `figures/ch4/fig_x.pdf`
+            // so DOCX vector/raster embedding resolves sibling formats inside Overleaf ZIPs too).
             let mut matched_paths = Vec::new();
             for existing in &existing_files {
-                if existing
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n == fname)
-                {
+                let ex_fname = existing.file_name().and_then(|n| n.to_str());
+                let ex_stem = existing.file_stem().and_then(|s| s.to_str());
+                let ex_ext = existing.extension().and_then(|e| e.to_str()).unwrap_or("");
+                if ex_fname == Some(fname) {
                     let existing_portable = to_portable_rel_path(existing)?;
                     let dst = safe_join(&stage_dir, &existing_portable)?;
                     if dst != dst_default {
                         atomic_write_bytes(&dst, &data)?;
                     }
                     matched_paths.push(existing_portable);
+                } else if !fstem.is_empty()
+                    && ex_stem == Some(fstem)
+                    && is_figure_extension(ex_ext)
+                {
+                    let sib_rel = match existing.parent().filter(|p| !p.as_os_str().is_empty()) {
+                        Some(parent) => parent.join(fname),
+                        None => PathBuf::from(fname),
+                    };
+                    let sib_portable = to_portable_rel_path(&sib_rel)?;
+                    let dst = safe_join(&stage_dir, &sib_portable)?;
+                    if dst != dst_default {
+                        atomic_write_bytes(&dst, &data)?;
+                    }
+                    if !matched_paths.contains(&sib_portable) {
+                        matched_paths.push(sib_portable);
+                    }
                 }
             }
             // Mirror any matching figure referenced via `images/<fname>` in staged `.tex` files
@@ -1932,17 +1966,21 @@ fn normalize_docx_captions(blocks: Vec<Block>) -> Vec<Block> {
                     continue;
                 }
             }
-            // Convert standalone "Figure N: ..." caption paragraphs into Block::Image markers
-            // (preserving caption + short_caption for scoped per-chapter LOF!)
+            // Attach "Figure N: ..." caption paragraphs ONLY to an immediately preceding imported
+            // `Block::Image` — NEVER fabricate empty placeholder `Block::Image` boxes from
+            // standalone text lines (e.g. Front Matter List of Figures entries!).
             if let Some(cap_body) = parse_caption_paragraph(trimmed, "Figure") {
-                out.push(Block::Image {
-                    alt: cap_body.to_string(),
-                    src: String::new(),
-                    svg_data: None,
-                    short_caption: Some(derive_short_caption(None, Some(cap_body), "Figure")),
-                });
-                i += 1;
-                continue;
+                if let Some(Block::Image {
+                    alt,
+                    short_caption,
+                    ..
+                }) = out.last_mut()
+                {
+                    *alt = cap_body.to_string();
+                    *short_caption = Some(derive_short_caption(None, Some(cap_body), "Figure"));
+                    i += 1;
+                    continue;
+                }
             }
         }
         let mut blk = blocks[i].clone();
@@ -2413,9 +2451,265 @@ fn included_chunk_contains_chapter(lines: &[&str], begin_idx: usize, allow_starr
     false
 }
 
+/// Builds a thesis-wide `\label{...}` -> resolved display number map by first reading
+/// `\newlabel{key}{{num}{page}...}` from `<stem>.aux` / `main.aux` (when present) and then
+/// filling any remaining labels via a deterministic sequential LaTeX counter pass.
+fn build_latex_label_map(
+    src: &ProjectSource<'_>,
+    main_tex_path: &str,
+    expanded_body: &str,
+) -> HashMap<String, String> {
+    let mut labels: HashMap<String, String> = HashMap::new();
+
+    // 1. Parse `.aux` `\newlabel{key}{{num}{page}...}` entries if present (including `\@input{...aux}` chapter aux files!)
+    let stem = Path::new(main_tex_path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("main");
+    let aux_candidates = [format!("{stem}.aux"), "main.aux".to_string()];
+    let mut aux_queue: Vec<String> = Vec::new();
+    for aux_rel in aux_candidates {
+        if src.exists(&aux_rel) {
+            aux_queue.push(aux_rel);
+            break;
+        }
+    }
+    let mut visited_aux: HashSet<String> = HashSet::new();
+    while let Some(aux_rel) = aux_queue.pop() {
+        if !visited_aux.insert(aux_rel.clone()) || visited_aux.len() > 64 {
+            continue;
+        }
+        if let Ok(aux_txt) = src.read_text(&aux_rel) {
+            for line in aux_txt.lines() {
+                let t = line.trim();
+                if let Some(rest) = t.strip_prefix("\\@input{") {
+                    if let Some((child_aux, _)) = read_balanced_braces(rest, 0) {
+                        let ca = child_aux.trim().to_string();
+                        if !ca.is_empty() && !visited_aux.contains(&ca) {
+                            aux_queue.push(ca);
+                        }
+                    }
+                    continue;
+                }
+                if let Some(rest) = t.strip_prefix("\\newlabel{") {
+                    if let Some((key, after_key)) = read_balanced_braces(rest, 0) {
+                        if let Some((val_group, _)) = read_balanced_braces(rest, after_key) {
+                            if let Some((num_str, _)) = read_balanced_braces(&val_group, 0) {
+                                let cleaned = clean_latex_plain(&num_str);
+                                if !key.is_empty() && !cleaned.is_empty() {
+                                    labels.entry(key).or_insert(cleaned);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Fallback sequential counter pass across `expanded_body`
+    let mut in_appendix = false;
+    let mut ch_num = 0usize;
+    let mut app_num = 0usize;
+    let mut sec_num = 0usize;
+    let mut subsec_num = 0usize;
+    let mut subsub_num = 0usize;
+    let mut fig_num = 0usize;
+    let mut tbl_num = 0usize;
+    let mut eq_num = 0usize;
+
+    enum CounterCtx {
+        None,
+        Chapter,
+        Section,
+        Subsection,
+        Subsubsection,
+        Figure,
+        Table,
+        Equation,
+    }
+    let mut ctx = CounterCtx::None;
+
+    let ch_prefix = |in_app: bool, ch: usize, app: usize| -> String {
+        if in_app && app > 0 {
+            let letter = (b'A' + ((app - 1) as u8 % 26)) as char;
+            letter.to_string()
+        } else if ch > 0 {
+            ch.to_string()
+        } else {
+            String::new()
+        }
+    };
+
+    for raw_line in expanded_body.lines() {
+        let trimmed = strip_tex_comment(raw_line).trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed == "\\appendix" || trimmed.starts_with("\\appendix ") {
+            in_appendix = true;
+            sec_num = 0;
+            subsec_num = 0;
+            subsub_num = 0;
+            continue;
+        }
+        if trimmed.starts_with("\\chapter{") || trimmed.starts_with("\\chapter[") {
+            if in_appendix {
+                app_num += 1;
+            } else {
+                ch_num += 1;
+            }
+            sec_num = 0;
+            subsec_num = 0;
+            subsub_num = 0;
+            fig_num = 0;
+            tbl_num = 0;
+            eq_num = 0;
+            ctx = CounterCtx::Chapter;
+        } else if trimmed.starts_with("\\section{") || trimmed.starts_with("\\section[") {
+            sec_num += 1;
+            subsec_num = 0;
+            subsub_num = 0;
+            ctx = CounterCtx::Section;
+        } else if trimmed.starts_with("\\subsection{") || trimmed.starts_with("\\subsection[") {
+            subsec_num += 1;
+            subsub_num = 0;
+            ctx = CounterCtx::Subsection;
+        } else if trimmed.starts_with("\\subsubsection{") || trimmed.starts_with("\\subsubsection[") {
+            subsub_num += 1;
+            ctx = CounterCtx::Subsubsection;
+        } else if trimmed.starts_with("\\begin{figure") {
+            fig_num += 1;
+            ctx = CounterCtx::Figure;
+        } else if trimmed.starts_with("\\begin{table")
+            || trimmed.starts_with("\\begin{sidewaystable")
+            || trimmed.starts_with("\\begin{longtable")
+            || trimmed.starts_with("\\begin{xltabular")
+        {
+            tbl_num += 1;
+            ctx = CounterCtx::Table;
+        } else if trimmed.starts_with("\\begin{equation}")
+            || trimmed.starts_with("\\begin{align}")
+            || trimmed.starts_with("\\begin{gather}")
+            || trimmed.starts_with("\\begin{multline}")
+        {
+            eq_num += 1;
+            ctx = CounterCtx::Equation;
+        }
+
+        // Capture any `\label{...}` on this line
+        let mut lpos = 0usize;
+        while let Some(rel) = trimmed[lpos..].find("\\label{") {
+            let start = lpos + rel;
+            if let Some((key, after)) = read_balanced_braces(trimmed, start + "\\label".len()) {
+                let k = key.trim().to_string();
+                let cp = ch_prefix(in_appendix, ch_num, app_num);
+                let num = match ctx {
+                    CounterCtx::Chapter if !cp.is_empty() => cp.clone(),
+                    CounterCtx::Section => {
+                        if cp.is_empty() {
+                            format!("{sec_num}")
+                        } else {
+                            format!("{cp}.{sec_num}")
+                        }
+                    }
+                    CounterCtx::Subsection => {
+                        if cp.is_empty() {
+                            format!("{sec_num}.{subsec_num}")
+                        } else {
+                            format!("{cp}.{sec_num}.{subsec_num}")
+                        }
+                    }
+                    CounterCtx::Subsubsection => {
+                        if cp.is_empty() {
+                            format!("{sec_num}.{subsec_num}.{subsub_num}")
+                        } else {
+                            format!("{cp}.{sec_num}.{subsec_num}.{subsub_num}")
+                        }
+                    }
+                    CounterCtx::Figure => {
+                        if cp.is_empty() {
+                            format!("{fig_num}")
+                        } else {
+                            format!("{cp}.{fig_num}")
+                        }
+                    }
+                    CounterCtx::Table => {
+                        if cp.is_empty() {
+                            format!("{tbl_num}")
+                        } else {
+                            format!("{cp}.{tbl_num}")
+                        }
+                    }
+                    CounterCtx::Equation => {
+                        if cp.is_empty() {
+                            format!("{eq_num}")
+                        } else {
+                            format!("{cp}.{eq_num}")
+                        }
+                    }
+                    _ => String::new(),
+                };
+                if !k.is_empty() && !num.is_empty() {
+                    labels.entry(k).or_insert(num);
+                }
+                lpos = after;
+            } else {
+                lpos = start + "\\label{".len();
+            }
+        }
+    }
+
+    labels
+}
+
+/// Extracts all BibTeX keys cited inside a LaTeX chunk (for Divided-Block per-chapter References).
+fn extract_cited_bib_keys(tex: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut seen = HashSet::new();
+    for cmd in [
+        "\\parencites",
+        "\\parencite",
+        "\\citep",
+        "\\autocite",
+        "\\textcite",
+        "\\citet",
+        "\\cite",
+    ] {
+        let mut pos = 0usize;
+        while let Some(rel) = tex[pos..].find(cmd) {
+            let start = pos + rel;
+            let after_cmd = start + cmd.len();
+            if !matches!(tex.as_bytes().get(after_cmd), Some(b'{' | b'[')) {
+                pos = after_cmd;
+                continue;
+            }
+            let mut rest = &tex[after_cmd..];
+            for _ in 0..2 {
+                if rest.starts_with('[') {
+                    rest = strip_leading_opt_bracket(rest);
+                }
+            }
+            let brace_pos = tex.len() - rest.len();
+            if let Some((arg, after)) = read_balanced_braces(tex, brace_pos) {
+                for item in arg.split(',') {
+                    let k = item.trim();
+                    if !k.is_empty() && seen.insert(k.to_ascii_lowercase()) {
+                        keys.push(k.to_string());
+                    }
+                }
+                pos = after;
+            } else {
+                pos = after_cmd;
+            }
+        }
+    }
+    keys
+}
+
 /// Partitions the flattened LaTeX body into:
 /// - `00_Front_Matter` (Roman `i..N`, `<w:titlePg/>`)
-/// - `01_Chapter_1` .. `0N_Chapter_N` (Arabic `1..N`)
+/// - `01_Chapter_1` .. `0N_Chapter_N` (Arabic `1..N`, preserving Divided-Block chapter references)
 /// - `09_Consolidated_References` (Harvard-ordered `.bib` bibliography, when present)
 /// - `10_Appendix_A` .. `12_Appendix_C` (appendices after `\appendix`)
 fn partition_overleaf_parts(
@@ -2424,10 +2718,11 @@ fn partition_overleaf_parts(
     proj_author: &str,
     bibliography: &[BibEntry],
     bib_map: &HashMap<String, BibEntry>,
+    label_map: &HashMap<String, String>,
 ) -> Vec<OverleafPart> {
     let mut front_latex = String::new();
     let mut front_files: Vec<String> = Vec::new();
-    let mut chapter_chunks: Vec<(String, Vec<String>, String)> = Vec::new();
+    let mut chapter_chunks: Vec<(String, Vec<String>, String, bool)> = Vec::new();
     let mut appendix_chunks: Vec<(String, Vec<String>, String)> = Vec::new();
     let mut saw_printbib = false;
 
@@ -2464,14 +2759,24 @@ fn partition_overleaf_parts(
                     Zone::Front => {
                         if fname.starts_with("chapters/") && is_top_level && has_chapter {
                             zone = Zone::Main;
-                            chapter_chunks.push((String::new(), vec![fname_owned], String::new()));
+                            chapter_chunks.push((
+                                String::new(),
+                                vec![fname_owned],
+                                String::new(),
+                                false,
+                            ));
                         } else if !front_files.contains(&fname_owned) {
                             front_files.push(fname_owned);
                         }
                     }
                     Zone::Main => {
                         if fname.starts_with("chapters/") && is_top_level && has_chapter {
-                            chapter_chunks.push((String::new(), vec![fname_owned], String::new()));
+                            chapter_chunks.push((
+                                String::new(),
+                                vec![fname_owned],
+                                String::new(),
+                                false,
+                            ));
                         } else if let Some(last) = chapter_chunks.last_mut() {
                             if !last.1.contains(&fname_owned) {
                                 last.1.push(fname_owned);
@@ -2502,6 +2807,11 @@ fn partition_overleaf_parts(
         }
         if trimmed.starts_with("\\printbibliography") || trimmed.starts_with("\\bibliography{") {
             saw_printbib = true;
+            if matches!(zone, Zone::Main) && trimmed.contains("segment=") {
+                if let Some(last) = chapter_chunks.last_mut() {
+                    last.3 = true;
+                }
+            }
             continue;
         }
         if trimmed == "\\mainmatter" || trimmed == "\\pagenumbering{arabic}" {
@@ -2534,14 +2844,14 @@ fn partition_overleaf_parts(
             match zone {
                 Zone::Front => {
                     zone = Zone::Main;
-                    chapter_chunks.push((ch_title, cur_file_vec, format!("{line}\n")));
+                    chapter_chunks.push((ch_title, cur_file_vec, format!("{line}\n"), false));
                     continue;
                 }
                 Zone::Main => {
                     // Reuse empty chunk created just before by %%HEYHO_INCLUDE_BEGIN:chapters/...
                     let reuse = chapter_chunks
                         .last()
-                        .is_some_and(|(t, _, body)| t.is_empty() && !chunk_has_chapter(body));
+                        .is_some_and(|(t, _, body, _)| t.is_empty() && !chunk_has_chapter(body));
                     if reuse {
                         if let Some(last) = chapter_chunks.last_mut() {
                             last.0 = ch_title;
@@ -2549,7 +2859,7 @@ fn partition_overleaf_parts(
                             last.2.push('\n');
                         }
                     } else {
-                        chapter_chunks.push((ch_title, cur_file_vec, format!("{line}\n")));
+                        chapter_chunks.push((ch_title, cur_file_vec, format!("{line}\n"), false));
                     }
                     continue;
                 }
@@ -2578,7 +2888,7 @@ fn partition_overleaf_parts(
             }
             Zone::Main => {
                 if chapter_chunks.is_empty() {
-                    chapter_chunks.push((String::new(), Vec::new(), String::new()));
+                    chapter_chunks.push((String::new(), Vec::new(), String::new(), false));
                 }
                 if let Some(last) = chapter_chunks.last_mut() {
                     last.2.push_str(line);
@@ -2601,7 +2911,14 @@ fn partition_overleaf_parts(
 
     // 00_Front_Matter
     if !front_latex.trim().is_empty() {
-        let mut doc = latex_chunk_to_document(&front_latex, proj_title, proj_author, bib_map);
+        let mut doc = latex_chunk_to_document(
+            &front_latex,
+            proj_title,
+            proj_author,
+            bib_map,
+            label_map,
+            None,
+        );
         // Prepend Roman i..N section directive with <w:titlePg/>
         doc.blocks.insert(
             0,
@@ -2624,7 +2941,7 @@ fn partition_overleaf_parts(
 
     // 01_Chapter_1 .. 0N_Chapter_N
     let mut ch_num = 0usize;
-    for (raw_title, files, tex) in chapter_chunks {
+    for (raw_title, files, tex, has_chapter_bib) in chapter_chunks {
         if tex.trim().is_empty() {
             continue;
         }
@@ -2634,7 +2951,42 @@ fn partition_overleaf_parts(
         } else {
             raw_title
         };
-        let mut doc = latex_chunk_to_document(&tex, &title, proj_author, bib_map);
+        let ch_prefix = ch_num.to_string();
+        let mut doc = latex_chunk_to_document(
+            &tex,
+            &title,
+            proj_author,
+            bib_map,
+            label_map,
+            Some(&ch_prefix),
+        );
+        // Restore Divided-Block per-chapter References whenever `\printbibliography[segment=...]` occurred
+        if has_chapter_bib && !bib_map.is_empty() {
+            let cited = extract_cited_bib_keys(&tex);
+            let mut ch_entries: Vec<&BibEntry> =
+                cited.iter().filter_map(|k| bib_map.get(k)).collect();
+            ch_entries.sort_by(|a, b| {
+                a.primary_surname()
+                    .to_ascii_lowercase()
+                    .cmp(&b.primary_surname().to_ascii_lowercase())
+                    .then_with(|| a.year.cmp(&b.year))
+                    .then_with(|| {
+                        a.title
+                            .to_ascii_lowercase()
+                            .cmp(&b.title.to_ascii_lowercase())
+                    })
+            });
+            if !ch_entries.is_empty() {
+                doc.blocks.push(Block::Heading {
+                    level: 2,
+                    inlines: vec![Inline::Text("References".to_string())],
+                });
+                for entry in ch_entries {
+                    doc.blocks
+                        .push(Block::Paragraph(parse_inlines(&entry.harvard_reference())));
+                }
+            }
+        }
         // Chapter 1 starts Arabic page numbering at 1; subsequent chapters preserve Arabic numbering
         if ch_num == 1 {
             doc.blocks.insert(
@@ -2703,7 +3055,15 @@ fn partition_overleaf_parts(
         } else {
             format!("Appendix {letter}: {raw_title}")
         };
-        let doc = latex_chunk_to_document(&tex, &title, proj_author, bib_map);
+        let app_prefix = letter.to_string();
+        let doc = latex_chunk_to_document(
+            &tex,
+            &title,
+            proj_author,
+            bib_map,
+            label_map,
+            Some(&app_prefix),
+        );
         parts.push(OverleafPart {
             slug: format!("{next_idx:02}_Appendix_{letter}"),
             title,
@@ -2717,7 +3077,14 @@ fn partition_overleaf_parts(
 
     // Fallback when single-file LaTeX had no chapters/frontmatter split
     if parts.is_empty() {
-        let doc = latex_chunk_to_document(expanded_body, proj_title, proj_author, bib_map);
+        let doc = latex_chunk_to_document(
+            expanded_body,
+            proj_title,
+            proj_author,
+            bib_map,
+            label_map,
+            None,
+        );
         parts.push(OverleafPart {
             slug: "01_Chapter_1".to_string(),
             title: if proj_title.is_empty() {
@@ -2743,11 +3110,15 @@ fn latex_chunk_to_document(
     title: &str,
     author: &str,
     bib_map: &HashMap<String, BibEntry>,
+    label_map: &HashMap<String, String>,
+    chapter_prefix: Option<&str>,
 ) -> Document {
     let mut blocks: Vec<Block> = Vec::new();
     let lines: Vec<&str> = tex.lines().collect();
     let mut i = 0usize;
     let mut para_buf: Vec<String> = Vec::new();
+    let mut local_fig_seq = 0usize;
+    let mut local_tbl_seq = 0usize;
 
     let flush_para = |buf: &mut Vec<String>, blocks: &mut Vec<Block>| {
         if buf.is_empty() {
@@ -2755,7 +3126,7 @@ fn latex_chunk_to_document(
         }
         let joined = buf.join(" ");
         buf.clear();
-        let md_inline = convert_rich_inline_latex(&joined, bib_map);
+        let md_inline = convert_rich_inline_latex(&joined, bib_map, label_map);
         let trimmed = md_inline.trim();
         if !trimmed.is_empty() {
             blocks.push(Block::Paragraph(parse_inlines(trimmed)));
@@ -2817,6 +3188,7 @@ fn latex_chunk_to_document(
             || trimmed.starts_with("\\pagestyle")
             || trimmed.starts_with("\\setstretch")
             || trimmed.starts_with("\\label{")
+            || trimmed.starts_with("\\ifdefined\\texlabdummy")
             || trimmed.starts_with("\\begin{tcolorbox}[")
             || trimmed.starts_with("\\printbibliography")
         {
@@ -2911,7 +3283,7 @@ fn latex_chunk_to_document(
                     i += 1;
                 }
             }
-            let mut text = convert_rich_inline_latex(&heading_raw, bib_map);
+            let mut text = convert_rich_inline_latex(&heading_raw, bib_map, label_map);
             if let Some(lbl) = label {
                 text.push_str(&format!(" {{#{lbl}}}"));
             }
@@ -3140,8 +3512,23 @@ fn latex_chunk_to_document(
                 i += 1;
             }
             let src_path = extract_includegraphics_path(&env_buf).unwrap_or_default();
-            let (short_cap, full_cap) = extract_caption_short_and_full(&env_buf, bib_map);
-            let derived_short = if short_cap.is_some() || full_cap.is_some() {
+            let (short_cap, full_cap) =
+                extract_caption_short_and_full(&env_buf, bib_map, label_map);
+            let has_cap = short_cap.is_some() || full_cap.is_some();
+            if has_cap {
+                local_fig_seq += 1;
+            }
+            let fig_num_str = extract_inline_label(&env_buf)
+                .and_then(|k| label_map.get(&k).cloned())
+                .filter(|n| n.contains('.'))
+                .or_else(|| {
+                    if has_cap {
+                        chapter_prefix.map(|p| format!("{p}.{local_fig_seq}"))
+                    } else {
+                        None
+                    }
+                });
+            let mut derived_short = if short_cap.is_some() || full_cap.is_some() {
                 Some(derive_short_caption(
                     short_cap.as_deref(),
                     full_cap.as_deref(),
@@ -3150,9 +3537,19 @@ fn latex_chunk_to_document(
             } else {
                 None
             };
-            let alt = full_cap
+            let mut alt = full_cap
                 .or_else(|| derived_short.clone())
                 .unwrap_or_else(|| src_path.clone());
+            if let Some(num_s) = fig_num_str {
+                if let Some(ref mut sc) = derived_short {
+                    if !sc.to_ascii_lowercase().starts_with("figure ") {
+                        *sc = format!("Figure {num_s}: {sc}");
+                    }
+                }
+                if !alt.is_empty() && !alt.to_ascii_lowercase().starts_with("figure ") {
+                    alt = format!("Figure {num_s}: {alt}");
+                }
+            }
             blocks.push(Block::Image {
                 alt,
                 src: src_path,
@@ -3210,7 +3607,34 @@ fn latex_chunk_to_document(
             } else {
                 i += 1;
             }
-            if let Some(tbl) = parse_rich_latex_table(&env_buf, bib_map) {
+            if let Some(mut tbl) = parse_rich_latex_table(&env_buf, bib_map, label_map) {
+                let has_cap = tbl.caption.is_some() || tbl.short_caption.is_some();
+                if has_cap {
+                    local_tbl_seq += 1;
+                }
+                if let Some(num_s) = extract_inline_label(&env_buf)
+                    .and_then(|k| label_map.get(&k).cloned())
+                    .filter(|n| n.contains('.'))
+                    .or_else(|| {
+                        if has_cap {
+                            chapter_prefix.map(|p| format!("{p}.{local_tbl_seq}"))
+                        } else {
+                            None
+                        }
+                    })
+                {
+                    if let Some(ref mut sc) = tbl.short_caption {
+                        if !sc.to_ascii_lowercase().starts_with("table ") {
+                            *sc = format!("Table {num_s}: {sc}");
+                        }
+                    }
+                    if let Some(ref mut fc) = tbl.caption {
+                        if !fc.to_ascii_lowercase().starts_with("table ") {
+                            *fc = format!("Table {num_s}: {fc}");
+                        }
+                    }
+                }
+                let footnote = extract_table_trailing_note(&env_buf, bib_map, label_map);
                 if is_sideways {
                     blocks.push(Block::SectionBreak(SectionDirective {
                         orientation: Some(SectionOrientation::Landscape),
@@ -3218,6 +3642,9 @@ fn latex_chunk_to_document(
                     }));
                 }
                 blocks.push(Block::Table(tbl));
+                if let Some(note_txt) = footnote {
+                    blocks.push(Block::Paragraph(vec![Inline::Italic(note_txt)]));
+                }
                 if is_sideways {
                     blocks.push(Block::SectionBreak(SectionDirective {
                         orientation: Some(SectionOrientation::Portrait),
@@ -3244,7 +3671,7 @@ fn latex_chunk_to_document(
                 let l = strip_tex_comment(lines[i]).trim();
                 if let Some(after_item) = l.strip_prefix("\\item") {
                     if !cur_item.trim().is_empty() {
-                        let md = convert_rich_inline_latex(&cur_item, bib_map);
+                        let md = convert_rich_inline_latex(&cur_item, bib_map, label_map);
                         items.push(parse_inlines(md.trim()));
                         cur_item.clear();
                     }
@@ -3260,7 +3687,7 @@ fn latex_chunk_to_document(
                 i += 1;
             }
             if !cur_item.trim().is_empty() {
-                let md = convert_rich_inline_latex(&cur_item, bib_map);
+                let md = convert_rich_inline_latex(&cur_item, bib_map, label_map);
                 items.push(parse_inlines(md.trim()));
             }
             if i < lines.len() {
@@ -3288,7 +3715,7 @@ fn latex_chunk_to_document(
                 i += 1;
             }
             if !q.is_empty() {
-                let md = convert_rich_inline_latex(&q.join(" "), bib_map);
+                let md = convert_rich_inline_latex(&q.join(" "), bib_map, label_map);
                 blocks.push(Block::BlockQuote(parse_inlines(md.trim())));
             }
             continue;
@@ -3559,11 +3986,166 @@ fn extract_includegraphics_path(chunk: &str) -> Option<String> {
     read_balanced_braces(after_opt, 0).map(|(p, _)| p.trim().to_string())
 }
 
+fn parse_tex_len_dxa(raw: &str) -> Option<u32> {
+    let s = raw.trim().to_ascii_lowercase();
+    let (num_s, mult) = if let Some(v) = s.strip_suffix("cm") {
+        (v, 566.929_133_858)
+    } else if let Some(v) = s.strip_suffix("mm") {
+        (v, 56.692_913_386)
+    } else if let Some(v) = s.strip_suffix("in") {
+        (v, 1440.0)
+    } else if let Some(v) = s.strip_suffix("pt") {
+        (v, 20.0)
+    } else {
+        return None;
+    };
+    let n: f64 = num_s.trim().parse().ok()?;
+    if !n.is_finite() || n <= 0.0 {
+        return None;
+    }
+    Some((n * mult).round().clamp(360.0, 3600.0) as u32)
+}
+
+fn extract_overleaf_layout_metadata(preamble: &str) -> BTreeMap<String, String> {
+    let mut meta = BTreeMap::new();
+    let mut top = 1440u32;
+    let mut right = 1273u32;
+    let mut bottom = 1440u32;
+    let mut left = 1273u32;
+    let mut found_geo = false;
+    for line in preamble.lines() {
+        let clean = strip_tex_comment(line);
+        let opts_str = if let Some(pos) = clean.find("{geometry}") {
+            clean[..pos]
+                .rfind('[')
+                .and_then(|lb| clean[lb + 1..pos].find(']').map(|rb| &clean[lb + 1..lb + 1 + rb]))
+        } else if let Some(pos) = clean.find("\\geometry{") {
+            read_balanced_braces(clean, pos + "\\geometry".len()).map(|(s, _)| {
+                // leaked temporary not needed; parse below directly
+                let _ = s;
+                ""
+            })
+        } else {
+            None
+        };
+        let geo_owned: Option<String> = if let Some(o) = opts_str {
+            if !o.is_empty() {
+                Some(o.to_string())
+            } else if let Some(pos) = clean.find("\\geometry{") {
+                read_balanced_braces(clean, pos + "\\geometry".len()).map(|(s, _)| s)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(opts) = geo_owned {
+            for kv in opts.split(',') {
+                if let Some((k, v)) = kv.split_once('=') {
+                    if let Some(dxa) = parse_tex_len_dxa(v) {
+                        match k.trim().to_ascii_lowercase().as_str() {
+                            "top" | "tmargin" => { top = dxa; found_geo = true; }
+                            "bottom" | "bmargin" => { bottom = dxa; found_geo = true; }
+                            "left" | "lmargin" | "inner" => { left = dxa; found_geo = true; }
+                            "right" | "rmargin" | "outer" => { right = dxa; found_geo = true; }
+                            "margin" => { top = dxa; right = dxa; bottom = dxa; left = dxa; found_geo = true; }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        if clean.contains("\\onehalfspacing") {
+            meta.insert("overleaf.line_spacing_twips".into(), "360".into());
+        } else if clean.contains("\\doublespacing") {
+            meta.insert("overleaf.line_spacing_twips".into(), "480".into());
+        } else if let Some(pos) = clean.find("\\setstretch{") {
+            if let Some((val, _)) = read_balanced_braces(clean, pos + "\\setstretch".len()) {
+                if let Ok(mult) = val.trim().parse::<f64>() {
+                    if mult.is_finite() && (1.0..=2.5).contains(&mult) {
+                        meta.insert(
+                            "overleaf.line_spacing_twips".into(),
+                            format!("{}", (mult * 240.0).round() as u32),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    if found_geo {
+        meta.insert(
+            "overleaf.margins_dxa".into(),
+            format!("{top},{right},{bottom},{left}"),
+        );
+    }
+    meta
+}
+
+fn extract_table_trailing_note(
+    env_buf: &str,
+    bib_map: &HashMap<String, BibEntry>,
+    label_map: &HashMap<String, String>,
+) -> Option<String> {
+    let mut after_pos: Option<usize> = None;
+    for marker in [
+        "\\end{tabularx}",
+        "\\end{xltabular}",
+        "\\end{longtable}",
+        "\\end{tabular}",
+    ] {
+        if let Some(p) = env_buf.rfind(marker) {
+            let end_p = p + marker.len();
+            after_pos = Some(after_pos.map_or(end_p, |cur| cur.max(end_p)));
+        }
+    }
+    let tail = &env_buf[after_pos?..];
+    let inner = if let Some(mp) = tail.find("\\begin{minipage}") {
+        let after_m = &tail[mp + "\\begin{minipage}".len()..];
+        let after_opt = strip_leading_opt_bracket(after_m);
+        let body_start = read_balanced_braces(after_opt, 0)
+            .map(|(_, after_b)| &after_opt[after_b..])
+            .unwrap_or(after_opt);
+        body_start
+            .find("\\end{minipage}")
+            .map(|e| &body_start[..e])
+            .unwrap_or(body_start)
+    } else if let Some(tp) = tail.find("\\begin{tablenotes}") {
+        let after_t = &tail[tp + "\\begin{tablenotes}".len()..];
+        after_t
+            .find("\\end{tablenotes}")
+            .map(|e| &after_t[..e])
+            .unwrap_or(after_t)
+    } else {
+        return None;
+    };
+    let cleaned = clean_table_cell_text(inner, bib_map, label_map);
+    let trimmed = cleaned.trim();
+    if trimmed.len() >= 12 {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
 fn extract_caption_short_and_full(
     chunk: &str,
     bib_map: &HashMap<String, BibEntry>,
+    label_map: &HashMap<String, String>,
 ) -> (Option<String>, Option<String>) {
-    let Some(pos) = chunk.find("\\caption") else {
+    // Find genuine `\caption` (skipping `\captionsetup`, `\captionof`, etc. where next char is a letter!)
+    let mut search_from = 0usize;
+    let mut found_pos = None;
+    while let Some(rel) = chunk[search_from..].find("\\caption") {
+        let abs = search_from + rel;
+        let after_idx = abs + "\\caption".len();
+        let next_b = chunk.as_bytes().get(after_idx).copied();
+        if !matches!(next_b, Some(b) if b.is_ascii_alphabetic()) {
+            found_pos = Some(abs);
+            break;
+        }
+        search_from = after_idx;
+    }
+    let Some(pos) = found_pos else {
         return (None, None);
     };
     let mut rest = &chunk[pos + "\\caption".len()..];
@@ -3590,11 +4172,12 @@ fn extract_caption_short_and_full(
         }
         if let Some(e) = end_idx {
             let raw_short = &after_lb[..e];
-            short = Some(clean_table_cell_text(raw_short, bib_map));
+            short = Some(clean_table_cell_text(raw_short, bib_map, label_map));
             rest = after_lb[e + 1..].trim_start();
         }
     }
-    let full = read_balanced_braces(rest, 0).map(|(f, _)| clean_table_cell_text(&f, bib_map));
+    let full =
+        read_balanced_braces(rest, 0).map(|(f, _)| clean_table_cell_text(&f, bib_map, label_map));
     (short, full)
 }
 
@@ -3605,8 +4188,12 @@ struct ParsedCell {
     row_span: i32,
 }
 
-fn parse_rich_latex_table(env_buf: &str, bib_map: &HashMap<String, BibEntry>) -> Option<Table> {
-    let (raw_short, caption) = extract_caption_short_and_full(env_buf, bib_map);
+fn parse_rich_latex_table(
+    env_buf: &str,
+    bib_map: &HashMap<String, BibEntry>,
+    label_map: &HashMap<String, String>,
+) -> Option<Table> {
+    let (raw_short, caption) = extract_caption_short_and_full(env_buf, bib_map, label_map);
     let short_caption = if raw_short.is_some() || caption.is_some() {
         Some(derive_short_caption(
             raw_short.as_deref(),
@@ -3718,7 +4305,13 @@ fn parse_rich_latex_table(env_buf: &str, bib_map: &HashMap<String, BibEntry>) ->
                     .to_ascii_lowercase()
                     .contains("continued from previous")
             {
-                push_parsed_table_row(trimmed_row, bib_map, &mut parsed_rows, &mut pending_vmerge);
+                push_parsed_table_row(
+                    trimmed_row,
+                    bib_map,
+                    label_map,
+                    &mut parsed_rows,
+                    &mut pending_vmerge,
+                );
             }
             let next_rest = strip_leading_opt_bracket(rest).trim().to_string();
             row_accum = next_rest;
@@ -3731,7 +4324,13 @@ fn parse_rich_latex_table(env_buf: &str, bib_map: &HashMap<String, BibEntry>) ->
         .trim_end_matches("\\hline")
         .trim();
     if !trailing.is_empty() && (trailing.contains('&') || trailing.contains("\\multicolumn")) {
-        push_parsed_table_row(trailing, bib_map, &mut parsed_rows, &mut pending_vmerge);
+        push_parsed_table_row(
+            trailing,
+            bib_map,
+            label_map,
+            &mut parsed_rows,
+            &mut pending_vmerge,
+        );
     }
 
     if parsed_rows.is_empty() {
@@ -3836,13 +4435,14 @@ fn split_first_unnested_row_break(s: &str) -> Option<(&str, &str)> {
 fn push_parsed_table_row(
     row_str: &str,
     bib_map: &HashMap<String, BibEntry>,
+    label_map: &HashMap<String, String>,
     parsed_rows: &mut Vec<(Vec<String>, Vec<TableCellSpan>)>,
     pending_vmerge: &mut Vec<usize>,
 ) {
     let raw_cells = split_unescaped_amp(row_str);
     let parsed: Vec<ParsedCell> = raw_cells
         .into_iter()
-        .map(|raw| parse_latex_table_cell(raw.trim(), bib_map))
+        .map(|raw| parse_latex_table_cell(raw.trim(), bib_map, label_map))
         .collect();
     let visual_cols: usize = parsed.iter().map(|c| c.col_span.max(1)).sum();
     if visual_cols < 2 && parsed.len() < 2 {
@@ -3926,7 +4526,11 @@ fn grid_col_to_cell_idx(spans: &[TableCellSpan], target_grid_col: usize) -> Opti
     None
 }
 
-fn parse_latex_table_cell(raw: &str, bib_map: &HashMap<String, BibEntry>) -> ParsedCell {
+fn parse_latex_table_cell(
+    raw: &str,
+    bib_map: &HashMap<String, BibEntry>,
+    label_map: &HashMap<String, String>,
+) -> ParsedCell {
     let mut col_span = 1usize;
     let mut row_span = 1i32;
     let mut content = raw.trim().to_string();
@@ -3950,7 +4554,7 @@ fn parse_latex_table_cell(raw: &str, bib_map: &HashMap<String, BibEntry>) -> Par
         break;
     }
 
-    let text = clean_table_cell_text(&content, bib_map);
+    let text = clean_table_cell_text(&content, bib_map, label_map);
     ParsedCell {
         text,
         col_span,
@@ -4300,7 +4904,11 @@ fn to_unicode_superscript(s: &str) -> String {
     out
 }
 
-fn clean_table_cell_text(raw: &str, bib_map: &HashMap<String, BibEntry>) -> String {
+fn clean_table_cell_text(
+    raw: &str,
+    bib_map: &HashMap<String, BibEntry>,
+    label_map: &HashMap<String, String>,
+) -> String {
     let mut s = raw.to_string();
     for sz in [
         "\\tiny",
@@ -4318,7 +4926,7 @@ fn clean_table_cell_text(raw: &str, bib_map: &HashMap<String, BibEntry>) -> Stri
         s = replace_macro_boundary(&s, sz, "");
     }
     s = normalize_latex_symbols(&s, true);
-    let rich = convert_rich_inline_latex(&s, bib_map);
+    let rich = convert_rich_inline_latex(&s, bib_map, label_map);
     clean_latex_plain(&rich).replace("\\$", "$")
 }
 
@@ -4425,10 +5033,129 @@ fn restore_inline_math_spans(input: &str, saved: &[String]) -> String {
     s
 }
 
+fn autoref_prefix_for_label(key: &str, capitalized: bool) -> &'static str {
+    let lower = key.to_ascii_lowercase();
+    if lower.starts_with("ch:") || lower.starts_with("chap:") {
+        if capitalized { "Chapter " } else { "chapter " }
+    } else if lower.starts_with("sec:") || lower.starts_with("subsec:") {
+        if capitalized { "Section " } else { "section " }
+    } else if lower.starts_with("tab:") || lower.starts_with("tbl:") {
+        if capitalized { "Table " } else { "table " }
+    } else if lower.starts_with("fig:") {
+        if capitalized { "Figure " } else { "figure " }
+    } else if lower.starts_with("eq:") {
+        if capitalized { "Equation " } else { "equation " }
+    } else if lower.starts_with("app:") {
+        if capitalized { "Appendix " } else { "appendix " }
+    } else if capitalized {
+        "Section "
+    } else {
+        "section "
+    }
+}
+
+fn humanize_unresolved_label(key: &str) -> String {
+    let tail = key.split_once(':').map(|(_, t)| t).unwrap_or(key);
+    let words: Vec<String> = tail
+        .split(['_', '-'])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut chs = w.chars();
+            match chs.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chs.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        "Section".to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+/// Resolves `\ref{k}`, `\eqref{k}`, `\autoref{k}`, `\Cref{k}`, `\cref{k}`, `\nameref{k}`,
+/// and `\pageref{k}` against `label_map` so raw LaTeX label keys (`ch:obj1`, `tab:...`, `fig:...`)
+/// never leak verbatim into Word or PDF prose.
+fn resolve_latex_refs_with_map(input: &str, label_map: &HashMap<String, String>) -> String {
+    let mut s = input.to_string();
+    for (cmd, kind) in [
+        ("\\autoref", "auto_cap"),
+        ("\\Cref", "auto_cap"),
+        ("\\cref", "auto_low"),
+        ("\\eqref", "eq"),
+        ("\\nameref", "plain"),
+        ("\\pageref", "page"),
+        ("\\ref", "plain"),
+    ] {
+        let needle = format!("{cmd}{{");
+        let mut out = String::with_capacity(s.len());
+        let mut pos = 0usize;
+        while let Some(rel) = s[pos..].find(&needle) {
+            let start = pos + rel;
+            out.push_str(&s[pos..start]);
+            if let Some((raw_key, after)) = read_balanced_braces(&s, start + cmd.len()) {
+                let key = raw_key.trim();
+                let resolved_num = label_map
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_else(|| humanize_unresolved_label(key));
+                let display = match kind {
+                    "auto_cap" => format!("{}{resolved_num}", autoref_prefix_for_label(key, true)),
+                    "auto_low" => {
+                        format!("{}{resolved_num}", autoref_prefix_for_label(key, false))
+                    }
+                    "eq" => {
+                        if resolved_num.starts_with('(') {
+                            resolved_num
+                        } else {
+                            format!("({resolved_num})")
+                        }
+                    }
+                    "page" => format!("p. {resolved_num}"),
+                    _ => resolved_num,
+                };
+                let anchor = key.replace([':', ' '], "_");
+                out.push_str(&format!("[{display}](#{anchor})"));
+                pos = after;
+            } else {
+                out.push_str(&needle);
+                pos = start + needle.len();
+            }
+        }
+        out.push_str(&s[pos..]);
+        s = out;
+    }
+    s
+}
+
+/// Strips redundant LaTeX grouping braces (`{TEXT}` -> `TEXT`) after font/size switches
+/// like `{\fontsize{18}{22}\selectfont \textbf{TITLE}}` have been stripped.
+fn strip_redundant_grouping_braces(input: &str) -> String {
+    let mut s = input.trim().to_string();
+    for _ in 0..4 {
+        let t = s.trim();
+        if t.starts_with('{') && t.ends_with('}') {
+            if let Some((inner, end)) = read_balanced_braces(t, 0) {
+                if end == t.len() {
+                    s = inner.trim().to_string();
+                    continue;
+                }
+            }
+        }
+        break;
+    }
+    s
+}
+
 /// Converts inline LaTeX (including `\texorpdfstring`, `\MakeUppercase`, `\textcolor`,
 /// `\parencites`, `\textcite`, `\code`, accents `\'e`, and typographic symbols) into clean
 /// Markdown inline syntax.
-fn convert_rich_inline_latex(input: &str, bib_map: &HashMap<String, BibEntry>) -> String {
+fn convert_rich_inline_latex(
+    input: &str,
+    bib_map: &HashMap<String, BibEntry>,
+    label_map: &HashMap<String, String>,
+) -> String {
     let mut s = normalize_latex_symbols(input, false);
     s = convert_paren_inline_math(&s);
     let (mut s, mut saved_math) = protect_inline_math_spans(&s);
@@ -4449,14 +5176,63 @@ fn convert_rich_inline_latex(input: &str, bib_map: &HashMap<String, BibEntry>) -
     }
     // \texorpdfstring{A}{B} -> A
     s = replace_two_arg_keep_first(&s, "\\texorpdfstring");
-    // \textcolor{color}{text} -> text
+    // \textcolor{color}{text}, \colorbox{color}{text} -> text
     s = replace_two_arg_keep_second(&s, "\\textcolor");
+    s = replace_two_arg_keep_second(&s, "\\colorbox");
+    // \fcolorbox{border}{bg}{text} -> text
+    while let Some(pos) = s.find("\\fcolorbox{") {
+        if let Some((_, p1)) = read_balanced_braces(&s, pos + "\\fcolorbox".len()) {
+            let ws1 = s[p1..].len() - s[p1..].trim_start().len();
+            if let Some((_, p2)) = read_balanced_braces(&s, p1 + ws1) {
+                let ws2 = s[p2..].len() - s[p2..].trim_start().len();
+                if let Some((txt, p3)) = read_balanced_braces(&s, p2 + ws2) {
+                    s.replace_range(pos..p3, &txt);
+                    continue;
+                }
+            }
+        }
+        break;
+    }
+    // \shortstack[opt]{line1 \\ line2} -> "line1 line2"
+    while let Some(pos) = s.find("\\shortstack") {
+        let mut cur = pos + "\\shortstack".len();
+        if s[cur..].starts_with('[') {
+            if let Some(rel_end) = s[cur..].find(']') {
+                cur += rel_end + 1;
+            }
+        }
+        let ws = s[cur..].len() - s[cur..].trim_start().len();
+        if let Some((inner, end_pos)) = read_balanced_braces(&s, cur + ws) {
+            let flat = inner.replace("\\\\", " ");
+            s.replace_range(pos..end_pos, flat.trim());
+        } else {
+            s.replace_range(pos..pos + "\\shortstack".len(), "");
+        }
+    }
     // \MakeUppercase{text} -> TEXT
     s = replace_one_arg_transform(&s, "\\MakeUppercase", |inner| inner.to_uppercase());
     // Resolve Harvard citations using parsed `.bib` map
     s = resolve_harvard_citations(&s, bib_map);
+    // Resolve cross-references (\ref, \eqref, \autoref, \Cref, \cref, \nameref) against thesis label map
+    s = resolve_latex_refs_with_map(&s, label_map);
     // Strip formatting-only wrappers (`flushright`, `flushleft`, `center`, `minipage`, `landscape`, `\rule`, etc.)
     s = strip_layout_env_wrappers(&s);
+    for decl in [
+        "\\bfseries",
+        "\\itshape",
+        "\\scshape",
+        "\\rmfamily",
+        "\\sffamily",
+        "\\ttfamily",
+        "\\Huge",
+        "\\huge",
+        "\\LARGE",
+        "\\qquad",
+        "\\quad",
+    ] {
+        s = replace_macro_boundary(&s, decl, " ");
+    }
+    s = strip_redundant_grouping_braces(&s);
     // Common LaTeX diacritics (e.g., Zan\'e -> Zané) and control space `\ `
     s = s
         .replace("\\'e", "é")
@@ -4470,8 +5246,8 @@ fn convert_rich_inline_latex(input: &str, bib_map: &HashMap<String, BibEntry>) -
         .replace("---", "—")
         .replace("--", "–");
 
-    // Delegate standard inline commands (\textbf, \textit, \code, \texttt, \href, \url, \hyperref, \ref, etc.)
-    let converted = crate::latex::convert_inline_latex(&s);
+    // Delegate standard inline commands (\textbf, \textit, \code, \texttt, \href, \url, \hyperref, etc.)
+    let converted = strip_redundant_grouping_braces(&crate::latex::convert_inline_latex(&s));
     restore_inline_math_spans(&converted, &saved_math)
 }
 
@@ -5153,8 +5929,18 @@ Ethics clearance protocol M2502103.
                 doc_xml.contains(r#"TOC \o &quot;1-3&quot;"#),
                 "{name} missing TOC field"
             );
-            assert!(doc_xml.contains(r#"TOC \f F"#), "{name} missing LOF field");
-            assert!(doc_xml.contains(r#"TOC \f T"#), "{name} missing LOT field");
+            assert!(
+                doc_xml.contains("List of Figures"),
+                "{name} missing List of Figures"
+            );
+            assert!(
+                doc_xml.contains("List of Tables"),
+                "{name} missing List of Tables"
+            );
+            assert!(
+                !doc_xml.contains(r#"TOC \f F"#) && !doc_xml.contains(r#"TOC \f T"#),
+                "{name} must not emit Word-resetting TOC \\f F/T"
+            );
             assert!(
                 doc_xml.contains(r#"w:leader="dot""#),
                 "{name} missing right-aligned dot-leader tabs"
@@ -5168,14 +5954,16 @@ Ethics clearance protocol M2502103.
             .unwrap();
         assert!(ch1_xml.contains("Introduction"));
         assert!(ch1_xml.contains("Background"));
-        assert!(ch1_xml.contains("Figure 1: Pipeline architecture."));
+        assert!(ch1_xml.contains("Figure 1.1: "));
+        assert!(ch1_xml.contains("Pipeline architecture."));
+        assert!(ch1_xml.contains(r#"PAGEREF _Fig_1 \h"#));
         assert!(ch1_xml.contains("No tables in this section."));
         assert!(!ch1_xml.contains("Benchmark metrics."));
         // Verify LOF pre-populated hyperlink uses ONLY short heading, NEVER full multi-sentence caption
         let lof_section_pos = ch1_xml.find("List of Figures").unwrap();
         let lot_section_pos = ch1_xml.find("List of Tables").unwrap();
         let lof_slice = &ch1_xml[lof_section_pos..lot_section_pos];
-        assert!(lof_slice.contains("Figure 1: Pipeline architecture."));
+        assert!(lof_slice.contains("Figure 1.1: ") && lof_slice.contains("Pipeline architecture."));
         assert!(!lof_slice.contains("Full multi-caller Nextflow pipeline architecture."));
 
         // Chapter 2 split DOCX: scoped to Chapter 2 headings + SHORT table heading ONLY
@@ -5184,7 +5972,9 @@ Ethics clearance protocol M2502103.
             .read_text("word/document.xml")
             .unwrap();
         assert!(ch2_xml.contains("Methods"));
-        assert!(ch2_xml.contains("Table 1: Benchmark metrics."));
+        assert!(ch2_xml.contains("Table 2.1: "));
+        assert!(ch2_xml.contains("Benchmark metrics."));
+        assert!(ch2_xml.contains(r#"PAGEREF _Tbl_1 \h"#));
         assert!(ch2_xml.contains("No figures in this section."));
         assert!(!ch2_xml.contains("Pipeline architecture."));
         let ch2_lot_pos = ch2_xml.find("List of Tables").unwrap();
@@ -5193,7 +5983,7 @@ Ethics clearance protocol M2502103.
             .map(|p| ch2_lot_pos + p)
             .unwrap();
         let lot_slice = &ch2_xml[ch2_lot_pos..ch2_body_pos];
-        assert!(lot_slice.contains("Table 1: Benchmark metrics."));
+        assert!(lot_slice.contains("Table 2.1: ") && lot_slice.contains("Benchmark metrics."));
         assert!(!lot_slice.contains("Full stratified benchmark metrics across callers."));
 
         let _ = fs::remove_dir_all(&root);
@@ -5831,7 +6621,12 @@ y_2 = \gamma + \delta
 
         let figs = base.join("figs");
         fs::create_dir_all(&figs).unwrap();
-        fs::write(figs.join("wits-logo.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        let real_png = crate::pdf_native::svg_to_png_bytes(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#0072b2"/></svg>"##,
+            72,
+        )
+        .unwrap();
+        fs::write(figs.join("wits-logo.png"), &real_png).unwrap();
 
         // 1. Staging preserves ONLY `.texmf/custom.sty` while blocking `.git`, `.ssh`, `.env`,
         // `.heyho-gate.json`, `.texmf/.hidden`, AND mirrors `images/wits-logo.png`!
@@ -5845,7 +6640,6 @@ y_2 = \gamma + \delta
         assert!(!staged.stage_dir.join(".env").exists());
         assert!(!staged.stage_dir.join(".heyho-gate.json").exists());
         assert!(staged.stage_dir.join("images/wits-logo.png").is_file());
-        drop(staged);
 
         // Verify TEXINPUTS / INDEXSTYLE search-path builder preserves trailing separator and existing path
         let ti_none = build_texmf_search_path(None);
@@ -5856,7 +6650,7 @@ y_2 = \gamma + \delta
 
         // 2. Partitioning keeps nested `appendices/table_b5_extra.tex` & `table_b6_extra.tex`
         // inside Appendix C (NO spurious Appendix D / E)!
-        let loaded = OverleafProject::from_dir(&proj).unwrap();
+        let loaded = OverleafProject::from_dir(&staged.stage_dir).unwrap();
         let slugs: Vec<&str> = loaded.parts.iter().map(|p| p.slug.as_str()).collect();
         assert_eq!(
             slugs,
@@ -5870,8 +6664,9 @@ y_2 = \gamma + \delta
             ]
         );
 
-        // 3. Full DOCX passes audit with ZERO LATEX_LEAK errors and ZERO TBL_MISSING_HEADER_REPEAT warnings!
+        // 3. Full DOCX passes audit with ZERO LATEX_LEAK errors, ZERO placeholder images, and ZERO warnings!
         let full_docx = compile_overleaf_to_docx(&loaded, &DocxOptions::default()).unwrap();
+        drop(staged);
         let rep = crate::audit::audit_docx(&full_docx, None);
         assert!(rep.passed, "audit issues: {:?}", rep.issues);
         assert!(

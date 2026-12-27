@@ -79,6 +79,8 @@ use heyho_engines::calc_notebook::{CalcSheet, Notebook};
 use heyho_engines::charts::{
     chart_from_csv, parse_chart_spec_json, render_chart, render_chart_input_spec, ChartInputSpec,
 };
+use heyho_engines::charts_extended::render_pgfplots_from_json;
+use heyho_engines::charts_interactive::render_interactive_html;
 use heyho_engines::csl_pdf::{
     extract_pdf_highlights, highlights_to_markdown, render_csl_bundle_json,
 };
@@ -4599,14 +4601,22 @@ fn cmd_chart(args: &[String]) -> Result<()> {
 
     let pdf_out = flag_value(args, "--pdf");
     let png_out = flag_value(args, "--png");
-    if out_primary.is_none() && pdf_out.is_none() && png_out.is_none() {
+    let html_out = flag_value(args, "--html");
+    let pgf_out = flag_value(args, "--pgfplots");
+    if out_primary.is_none()
+        && pdf_out.is_none()
+        && png_out.is_none()
+        && html_out.is_none()
+        && pgf_out.is_none()
+    {
         return Err(HeyHoError::InvalidFormat(
-            "usage: hey-ho chart (--spec <json> | --svg <in.svg> | --csv <path> --kind <kind> | --db <sqlite> --query \"<SQL>\" --kind <kind> | --copy-verified <src>) [--title ...] [--medium journal_double|thesis_full|a0_poster|...] [--out <out.svg>] [--pdf <out.pdf>] [--png <out.png> --dpi 600] [--json]".into(),
+            "usage: hey-ho chart (--spec <json> | --svg <in.svg> | --csv <path> --kind <kind> | --db <sqlite> --query \"<SQL>\" --kind <kind> | --copy-verified <src>) [--title ...] [--medium journal_double|thesis_full|a0_poster|...] [--out <out.svg>] [--pdf <out.pdf>] [--png <out.png> --dpi 600] [--html <out.html>] [--pgfplots <out.tex>] [--json]".into(),
         ));
     }
 
     let title_override = flag_value(args, "--title");
     let kind_arg = flag_value(args, "--kind").unwrap_or("bar");
+    let mut parsed_spec_json: Option<JsonValue> = None;
     let raw_svg = if let Some(svg_path) = flag_value(args, "--svg") {
         let svg_txt = fs::read_to_string(svg_path)?;
         validate_well_formed_xml(&svg_txt)?;
@@ -4618,11 +4628,24 @@ fn cmd_chart(args: &[String]) -> Result<()> {
         svg_txt
     } else if let Some(spec_path) = flag_value(args, "--spec") {
         let raw_json = fs::read_to_string(spec_path)?;
+        if let Ok(mut jv) = parse_json(&raw_json) {
+            if let Some(t) = title_override {
+                if let JsonValue::Object(ref mut m) = jv {
+                    m.insert("title".into(), JsonValue::String(t.to_string()));
+                }
+            }
+            parsed_spec_json = Some(jv);
+        }
         let mut parsed = parse_chart_spec_json(&raw_json)?;
         if let Some(t) = title_override {
             match &mut parsed {
                 ChartInputSpec::Single(s) => s.title = t.to_string(),
                 ChartInputSpec::MultiPanel { title, .. } => *title = Some(t.to_string()),
+                ChartInputSpec::Extended(jv) => {
+                    if let JsonValue::Object(ref mut m) = **jv {
+                        m.insert("title".into(), JsonValue::String(t.to_string()));
+                    }
+                }
             }
         }
         render_chart_input_spec(&parsed)?
@@ -4720,6 +4743,27 @@ fn cmd_chart(args: &[String]) -> Result<()> {
         root.insert("png_dpi".into(), JsonValue::Number(f64::from(dpi)));
         root.insert("png_width_px".into(), JsonValue::Number(f64::from(pw)));
         root.insert("png_height_px".into(), JsonValue::Number(f64::from(ph)));
+    }
+
+    if let Some(html_path) = html_out {
+        let fallback_val = JsonValue::Object(BTreeMap::new());
+        let spec_ref = parsed_spec_json.as_ref().unwrap_or(&fallback_val);
+        let html_doc = render_interactive_html(spec_ref, &final_svg)?;
+        atomic_write(Path::new(html_path), &html_doc)?;
+        written_outputs.push(html_path.to_string());
+        root.insert("html_path".into(), JsonValue::String(html_path.to_string()));
+        root.insert("html_bytes".into(), JsonValue::Number(html_doc.len() as f64));
+    }
+
+    if let Some(pgf_path) = pgf_out {
+        let spec_ref = parsed_spec_json.as_ref().ok_or_else(|| {
+            HeyHoError::InvalidFormat("`--pgfplots` requires a `--spec <json>` chart specification".into())
+        })?;
+        let pgf_tex = render_pgfplots_from_json(spec_ref)?;
+        atomic_write(Path::new(pgf_path), &pgf_tex)?;
+        written_outputs.push(pgf_path.to_string());
+        root.insert("pgfplots_path".into(), JsonValue::String(pgf_path.to_string()));
+        root.insert("pgfplots_bytes".into(), JsonValue::Number(pgf_tex.len() as f64));
     }
 
     root.insert(
@@ -7802,8 +7846,12 @@ mod tests {
                 "{fname}"
             );
             assert!(doc_xml.contains(r#"TOC \o &quot;1-3&quot;"#), "{fname}");
-            assert!(doc_xml.contains(r#"TOC \f F"#), "{fname}");
-            assert!(doc_xml.contains(r#"TOC \f T"#), "{fname}");
+            assert!(doc_xml.contains("List of Figures"), "{fname}");
+            assert!(doc_xml.contains("List of Tables"), "{fname}");
+            assert!(
+                !doc_xml.contains(r#"TOC \f F"#) && !doc_xml.contains(r#"TOC \f T"#),
+                "{fname}"
+            );
             assert!(doc_xml.contains(r#"w:leader="dot""#), "{fname}");
         }
 

@@ -128,7 +128,7 @@ pub struct ChartSpec {
     pub kind: ChartKind,
 }
 
-/// Unified single-chart or multi-panel chart specification parsed from JSON.
+/// Unified single-chart, multi-panel, or extended chart specification parsed from JSON.
 #[derive(Clone, Debug)]
 pub enum ChartInputSpec {
     Single(ChartSpec),
@@ -137,9 +137,12 @@ pub enum ChartInputSpec {
         cols: usize,
         panels: Vec<ChartSpec>,
     },
+    /// Extended scientific, 3D, geospatial, big-data, network, Circos, polar, ternary,
+    /// broken-axis, dual-Y, or asymmetric multi-panel specification rendered by `charts_extended`.
+    Extended(Box<JsonValue>),
 }
 
-/// Renders either a single [`ChartSpec`] or a multi-panel grid from [`ChartInputSpec`].
+/// Renders either a single [`ChartSpec`], a multi-panel grid, or an extended spec from [`ChartInputSpec`].
 pub fn render_chart_input_spec(spec: &ChartInputSpec) -> Result<String> {
     match spec {
         ChartInputSpec::Single(single) => render_chart(single),
@@ -148,12 +151,18 @@ pub fn render_chart_input_spec(spec: &ChartInputSpec) -> Result<String> {
             cols,
             panels,
         } => render_multipanel_with_title(panels, *cols, title.as_deref()),
+        ChartInputSpec::Extended(val) => crate::charts_extended::render_extended_chart_value(val),
     }
 }
 
-/// Parses a JSON string into a [`ChartInputSpec`] supporting ALL chart kinds:
-/// `bar`, `grouped_bar`, `stacked_bar`, `line`, `scatter`, `box`, `forest`,
-/// `volcano`, `roc`, `pr`, `heatmap`, `gantt`, and `multipanel`.
+/// Parses a JSON string into a [`ChartInputSpec`] supporting ALL core + extended chart kinds
+/// (`bar`, `grouped_bar`, `stacked_bar`, `horizontal_bar`, `line`, `area`, `stacked_area`,
+/// `scatter`, `histogram`, `box`, `violin`, `box_jitter`, `raincloud`, `lollipop`, `dumbbell`,
+/// `pie`, `donut`, `forest`, `kaplan_meier`, `bland_altman`, `volcano`, `roc`, `pr`, `upset`,
+/// `sankey`, `manhattan`, `qq`, `waterfall`, `radar`, `treemap`, `candlestick`, `faceted`,
+/// `heatmap`, `gantt`, `scatter3d`, `surface3d`, `wireframe3d`, `mesh3d`, `choropleth`,
+/// `geo_scatter`, `geo_map`, `datashader`, `density2d`, `hexbin`, `network`, `polar`, `circos`,
+/// `ternary`, and uniform/asymmetric `multipanel`).
 pub fn parse_chart_spec_json(json_str: &str) -> Result<ChartInputSpec> {
     let val = parse_json(json_str)?;
     parse_chart_spec_value(&val)
@@ -161,6 +170,9 @@ pub fn parse_chart_spec_json(json_str: &str) -> Result<ChartInputSpec> {
 
 /// Parses a [`JsonValue`] into a [`ChartInputSpec`].
 pub fn parse_chart_spec_value(val: &JsonValue) -> Result<ChartInputSpec> {
+    if crate::charts_extended::needs_extended_renderer(val) {
+        return Ok(ChartInputSpec::Extended(Box::new(val.clone())));
+    }
     let kind_str = val
         .get("kind")
         .or_else(|| val.get("type"))
@@ -816,13 +828,21 @@ pub fn render_multipanel_with_title(
         let ox = c as f64 * cell_w;
         let oy = title_pad + r as f64 * cell_h;
         let letter = panel_letter(idx);
+        let trimmed_title = panel.title.trim();
+        let has_letter_prefix = trimmed_title.starts_with(&format!("{letter}."))
+            || trimmed_title.starts_with(&format!("{letter})"))
+            || trimmed_title.starts_with(&format!("{letter}:"))
+            || trimmed_title.starts_with(&format!("{letter} "));
         body.push_str(&format!(r#"  <g transform="translate({ox:.1},{oy:.1})">"#));
         body.push('\n');
         body.push_str(&render_chart_inner(panel, 0.0, 0.0)?);
-        body.push_str(&format!(
-            r##"  <text x="14" y="24" font-size="16" font-weight="800" fill="#1c2430">{letter}</text>"##
-        ));
-        body.push_str("\n  </g>\n");
+        if !has_letter_prefix {
+            body.push_str(&format!(
+                r##"  <text x="14" y="24" font-size="15" font-weight="800" fill="#1c2430">{letter}</text>"##
+            ));
+            body.push('\n');
+        }
+        body.push_str("  </g>\n");
     }
 
     Ok(format!(
@@ -1193,21 +1213,61 @@ pub fn chart_from_csv(csv: &str, kind: &str, title: &str) -> Result<ChartSpec> {
     })
 }
 
+pub(crate) fn render_chart_inner_pub(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
+    validate_chart_spec_finite(spec)?;
+    render_chart_inner(spec, ox, oy)
+}
+
 fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
-    let ml = 68.0f64;
-    let mr = 28.0f64;
-    let mt = 44.0f64;
-    let mb = 52.0f64;
-    let pw = (spec.width - ml - mr).max(120.0);
-    let ph = (spec.height - mt - mb).max(100.0);
+    let max_left_label_chars: usize = match &spec.kind {
+        ChartKind::Forest { rows, .. } => rows.iter().map(|r| r.label.chars().count()).max().unwrap_or(0),
+        ChartKind::Heatmap { row_labels, .. } => row_labels.iter().map(|r| r.chars().count()).max().unwrap_or(0),
+        ChartKind::Gantt { tasks } => tasks.iter().map(|t| t.label.chars().count()).max().unwrap_or(0),
+        _ => 0,
+    };
+    let has_multi_legend = match &spec.kind {
+        ChartKind::Bar { series, .. }
+        | ChartKind::StackedBar { series, .. }
+        | ChartKind::Line { series }
+        | ChartKind::Scatter { series } => series.len() > 1,
+        _ => false,
+    };
+    let cat_labels_opt: Option<&[String]> = match &spec.kind {
+        ChartKind::Bar { categories, .. } | ChartKind::StackedBar { categories, .. } => {
+            Some(categories.as_slice())
+        }
+        ChartKind::Heatmap { col_labels, .. } => Some(col_labels.as_slice()),
+        _ => None,
+    };
+    let ml = if max_left_label_chars > 0 {
+        (max_left_label_chars as f64 * 6.4 + 18.0).clamp(76.0, 178.0)
+    } else {
+        72.0
+    };
+    let mr = 24.0f64;
+    let mt = if has_multi_legend { 62.0 } else { 42.0 };
+    let est_pw = (spec.width - ml - mr).max(120.0);
+    let rotate_cats = cat_labels_opt.is_some_and(|cats| {
+        let total_chars: usize = cats.iter().map(|c| c.chars().count() + 2).sum();
+        let max_cat = cats.iter().map(|c| c.chars().count()).max().unwrap_or(0);
+        (total_chars as f64 * 6.0) > est_pw || (max_cat as f64 * 6.2) > (est_pw / cats.len().max(1) as f64)
+    });
+    let mb = if rotate_cats { 82.0 } else { 54.0 };
+    let pw = est_pw;
+    let ph = (spec.height - mt - mb).max(96.0);
     let x0 = ox + ml;
     let y0 = oy + mt;
 
     let mut out = String::new();
+    let title_size = if (spec.title.chars().count() as f64 * 7.6) > (spec.width - 24.0) {
+        11.5
+    } else {
+        13.0
+    };
     out.push_str(&format!(
-        r##"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="14" font-weight="700" fill="#1c2430">{}</text>"##,
+        r##"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="{title_size:.1}" font-weight="700" fill="#1c2430">{}</text>"##,
         ox + spec.width / 2.0,
-        oy + 24.0,
+        oy + 22.0,
         xml_escape(&spec.title)
     ));
     out.push('\n');
@@ -1224,16 +1284,17 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
                 .flat_map(|s| s.y.iter().copied())
                 .filter(|v| v.is_finite())
                 .fold(0.0_f64, f64::max);
-            let min_y = if raw_min < 0.0 { raw_min * 1.1 } else { 0.0 };
-            let max_y = if raw_max > 0.0 {
-                raw_max * 1.1
+            let raw_lo = if raw_min < 0.0 { raw_min } else { 0.0 };
+            let raw_hi = if raw_max > 0.0 {
+                raw_max
             } else if raw_min < 0.0 {
                 0.0
             } else {
                 1.0
             };
+            let (min_y, max_y, y_step) = nice_bounds(raw_lo, raw_hi, 5);
             let span_y = (max_y - min_y).max(1e-6);
-            draw_axes(
+            draw_axes_nice(
                 &mut out,
                 x0,
                 y0,
@@ -1243,9 +1304,9 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
                 &spec.y_label,
                 min_y,
                 max_y,
+                y_step,
+                rotate_cats,
             );
-            // Anchor both positive and negative bars to the exact `y = 0` baseline rather
-            // than the bottom axis whenever signed series values are present.
             let zero_y = y0 + ph - ((0.0 - min_y) / span_y) * ph;
             if min_y < 0.0 {
                 out.push_str(&format!(
@@ -1272,20 +1333,28 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
                     let col = OKABE_ITO_PALETTE[si % OKABE_ITO_PALETTE.len()];
                     out.push_str(&format!(
                         r#"  <rect x="{bx:.1}" y="{by:.1}" width="{:.1}" height="{bh:.1}" fill="{col}" rx="2"/>"#,
-                        (bar_w - 2.0).max(2.0)
+                        (bar_w - 1.5).max(2.0)
                     ));
                     out.push('\n');
                 }
-                out.push_str(&format!(
-                    r##"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="10.5" fill="#334155">{}</text>"##,
-                    x0 + (ci as f64 + 0.5) * group_w,
-                    y0 + ph + 16.0,
-                    xml_escape(cat)
-                ));
+                let cx = x0 + (ci as f64 + 0.5) * group_w;
+                if rotate_cats {
+                    let ly = y0 + ph + 12.0;
+                    out.push_str(&format!(
+                        r##"  <text x="{cx:.1}" y="{ly:.1}" text-anchor="end" font-size="9.0" fill="#334155" transform="rotate(-28 {cx:.1} {ly:.1})">{}</text>"##,
+                        xml_escape(cat)
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        r##"  <text x="{cx:.1}" y="{:.1}" text-anchor="middle" font-size="9.5" fill="#334155">{}</text>"##,
+                        y0 + ph + 15.0,
+                        xml_escape(cat)
+                    ));
+                }
                 out.push('\n');
             }
             if series.len() > 1 {
-                draw_series_legend(&mut out, x0 + pw, y0 + 4.0, series);
+                draw_horizontal_legend(&mut out, x0, pw, oy + 36.0, series);
             }
         }
         ChartKind::StackedBar { categories, series } => {
@@ -1307,16 +1376,17 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
             }
             let raw_min = neg_totals.iter().copied().fold(0.0_f64, f64::min);
             let raw_max = pos_totals.iter().copied().fold(0.0_f64, f64::max);
-            let min_y = if raw_min < 0.0 { raw_min * 1.1 } else { 0.0 };
-            let max_y = if raw_max > 0.0 {
-                raw_max * 1.1
+            let raw_lo = if raw_min < 0.0 { raw_min } else { 0.0 };
+            let raw_hi = if raw_max > 0.0 {
+                raw_max
             } else if raw_min < 0.0 {
                 0.0
             } else {
                 1.0
             };
+            let (min_y, max_y, y_step) = nice_bounds(raw_lo, raw_hi, 5);
             let span_y = (max_y - min_y).max(1e-6);
-            draw_axes(
+            draw_axes_nice(
                 &mut out,
                 x0,
                 y0,
@@ -1326,6 +1396,8 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
                 &spec.y_label,
                 min_y,
                 max_y,
+                y_step,
+                rotate_cats,
             );
             let zero_y = y0 + ph - ((0.0 - min_y) / span_y) * ph;
             if min_y < 0.0 {
@@ -1336,7 +1408,7 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
                 out.push('\n');
             }
             let group_w = pw / n_cat as f64;
-            let bar_w = (group_w * 0.62).max(4.0);
+            let bar_w = (group_w * 0.54).clamp(8.0, 96.0);
             for (ci, cat) in categories.iter().enumerate() {
                 let bx = x0 + (ci as f64 + 0.5) * group_w - bar_w / 2.0;
                 let mut pos_acc = 0.0_f64;
@@ -1364,32 +1436,45 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
                     ));
                     out.push('\n');
                 }
-                out.push_str(&format!(
-                    r##"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="10.5" fill="#334155">{}</text>"##,
-                    x0 + (ci as f64 + 0.5) * group_w,
-                    y0 + ph + 16.0,
-                    xml_escape(cat)
-                ));
+                let cx = x0 + (ci as f64 + 0.5) * group_w;
+                if rotate_cats {
+                    let ly = y0 + ph + 12.0;
+                    out.push_str(&format!(
+                        r##"  <text x="{cx:.1}" y="{ly:.1}" text-anchor="end" font-size="9.0" fill="#334155" transform="rotate(-28 {cx:.1} {ly:.1})">{}</text>"##,
+                        xml_escape(cat)
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        r##"  <text x="{cx:.1}" y="{:.1}" text-anchor="middle" font-size="9.5" fill="#334155">{}</text>"##,
+                        y0 + ph + 15.0,
+                        xml_escape(cat)
+                    ));
+                }
                 out.push('\n');
             }
             if series.len() > 1 {
-                draw_series_legend(&mut out, x0 + pw, y0 + 4.0, series);
+                draw_horizontal_legend(&mut out, x0, pw, oy + 36.0, series);
             }
         }
         ChartKind::Line { series } | ChartKind::Scatter { series } => {
             let is_line = matches!(spec.kind, ChartKind::Line { .. });
-            let (xmin, xmax, ymin, ymax) = series_bounds(series);
-            draw_axes(
+            let (raw_xmin, raw_xmax, raw_ymin, raw_ymax) = series_bounds(series);
+            let (xmin, xmax, x_step) = nice_bounds(raw_xmin, raw_xmax, 5);
+            let (ymin, ymax, y_step) = nice_bounds(raw_ymin, raw_ymax, 5);
+            draw_axes_nice(
                 &mut out,
                 x0,
                 y0,
                 pw,
                 ph,
-                &spec.x_label,
+                "",
                 &spec.y_label,
                 ymin,
                 ymax,
+                y_step,
+                false,
             );
+            draw_x_axis_nice(&mut out, x0, y0 + ph, pw, &spec.x_label, xmin, xmax, x_step);
             for (si, ser) in series.iter().enumerate() {
                 let col = OKABE_ITO_PALETTE[si % OKABE_ITO_PALETTE.len()];
                 let mut pts = Vec::new();
@@ -1416,6 +1501,9 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
                     ));
                     out.push('\n');
                 }
+            }
+            if series.len() > 1 {
+                draw_horizontal_legend(&mut out, x0, pw, oy + 36.0, series);
             }
         }
         ChartKind::Box { boxes } => {
@@ -1758,20 +1846,199 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
     Ok(out)
 }
 
-fn draw_series_legend(out: &mut String, right_x: f64, top_y: f64, series: &[Series]) {
+fn nice_bounds(raw_lo: f64, raw_hi: f64, target_ticks: usize) -> (f64, f64, f64) {
+    let (lo, hi) = safe_range(raw_lo, raw_hi);
+    let range = (hi - lo).max(1e-9);
+    let rough_step = range / (target_ticks.saturating_sub(1).max(2) as f64);
+    let mag = 10.0_f64.powf(rough_step.log10().floor());
+    let norm = rough_step / mag;
+    let nice_norm = if norm <= 1.0 {
+        1.0
+    } else if norm <= 2.0 {
+        2.0
+    } else if norm <= 2.5 {
+        2.5
+    } else if norm <= 5.0 {
+        5.0
+    } else {
+        10.0
+    };
+    let step = nice_norm * mag;
+    let nice_lo = (lo / step).floor() * step;
+    let nice_hi = (hi / step).ceil() * step;
+    let nice_lo = if nice_lo.abs() < 1e-12 { 0.0 } else { nice_lo };
+    let nice_hi = if (nice_hi - nice_lo).abs() < 1e-12 {
+        nice_lo + step
+    } else {
+        nice_hi
+    };
+    (nice_lo, nice_hi, step)
+}
+
+fn format_nice_tick(val: f64, step: f64) -> String {
+    let v = if val.abs() < 1e-10 { 0.0 } else { val };
+    if step >= 1.0 && (v - v.round()).abs() < 1e-6 {
+        format!("{:.0}", v.round())
+    } else if step >= 0.1 && ((step * 10.0) - (step * 10.0).round()).abs() < 1e-4 {
+        format!("{v:.1}")
+    } else if step >= 0.01 {
+        format!("{v:.2}")
+    } else {
+        format!("{v:.3}")
+    }
+}
+
+fn draw_horizontal_legend(out: &mut String, x0: f64, pw: f64, top_y: f64, series: &[Series]) {
+    let n = series.len().max(1);
+    let mut item_widths: Vec<f64> = series
+        .iter()
+        .map(|s| 14.0 + (s.name.chars().count().min(28) as f64) * 5.2 + 10.0)
+        .collect();
+    let total_w: f64 = item_widths.iter().sum();
+    let scale = if total_w > pw && total_w > 0.0 {
+        pw / total_w
+    } else {
+        1.0
+    };
+    for w in &mut item_widths {
+        *w *= scale;
+    }
+    let eff_total: f64 = item_widths.iter().sum();
+    let mut cx = x0 + ((pw - eff_total) * 0.5).max(0.0);
+    let fsize = if scale < 0.85 { 8.0 } else { 8.8 };
     for (si, ser) in series.iter().enumerate() {
         let col = OKABE_ITO_PALETTE[si % OKABE_ITO_PALETTE.len()];
-        let ly = top_y + si as f64 * 15.0;
-        let rx = right_x - 10.0;
         out.push_str(&format!(
-            r#"  <rect x="{rx:.1}" y="{ly:.1}" width="8" height="8" rx="1" fill="{col}"/>"#
+            r#"  <rect x="{cx:.1}" y="{top_y:.1}" width="8" height="8" rx="1.5" fill="{col}"/>"#
         ));
         out.push('\n');
+        let label = if ser.name.chars().count() > 28 && n > 2 {
+            let mut s: String = ser.name.chars().take(26).collect();
+            s.push('…');
+            s
+        } else {
+            ser.name.clone()
+        };
         out.push_str(&format!(
-            r##"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="9.5" fill="#334155">{}</text>"##,
-            rx - 4.0,
-            ly + 7.5,
-            xml_escape(&ser.name)
+            r##"  <text x="{:.1}" y="{:.1}" text-anchor="start" font-size="{fsize:.1}" fill="#334155">{}</text>"##,
+            cx + 11.0,
+            top_y + 7.2,
+            xml_escape(&label)
+        ));
+        out.push('\n');
+        cx += item_widths[si];
+    }
+}
+
+fn draw_x_axis_nice(
+    out: &mut String,
+    x0: f64,
+    y_axis: f64,
+    pw: f64,
+    x_label: &str,
+    xmin: f64,
+    xmax: f64,
+    step: f64,
+) {
+    out.push_str(&format!(
+        r##"  <line x1="{x0:.1}" y1="{y_axis:.1}" x2="{:.1}" y2="{y_axis:.1}" stroke="#1c2430" stroke-width="1.4"/>"##,
+        x0 + pw
+    ));
+    out.push('\n');
+    let span = (xmax - xmin).max(1e-9);
+    let n_ticks = ((span / step).round() as usize).clamp(1, 8);
+    for k in 0..=n_ticks {
+        let val = xmin + (k as f64) * step;
+        if val > xmax + step * 0.05 {
+            break;
+        }
+        let frac = ((val - xmin) / span).clamp(0.0, 1.0);
+        let x = x0 + frac * pw;
+        out.push_str(&format!(
+            r##"  <text x="{x:.1}" y="{:.1}" text-anchor="middle" font-size="9.5" fill="#475569">{}</text>"##,
+            y_axis + 14.0,
+            format_nice_tick(val, step)
+        ));
+        out.push('\n');
+    }
+    if !x_label.is_empty() {
+        out.push_str(&format!(
+            r##"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="11.0" font-weight="600" fill="#1c2430">{}</text>"##,
+            x0 + pw / 2.0,
+            y_axis + 36.0,
+            xml_escape(x_label)
+        ));
+        out.push('\n');
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_axes_nice(
+    out: &mut String,
+    x0: f64,
+    y0: f64,
+    pw: f64,
+    ph: f64,
+    x_label: &str,
+    y_label: &str,
+    ymin: f64,
+    ymax: f64,
+    step: f64,
+    rotated_x: bool,
+) {
+    let span = (ymax - ymin).max(1e-9);
+    let n_ticks = ((span / step).round() as usize).clamp(1, 8);
+    for k in 0..=n_ticks {
+        let val = ymin + (k as f64) * step;
+        if val > ymax + step * 0.05 {
+            break;
+        }
+        let frac = ((val - ymin) / span).clamp(0.0, 1.0);
+        let y = y0 + ph - frac * ph;
+        if k > 0 {
+            out.push_str(&format!(
+                r##"  <line x1="{x0:.1}" y1="{y:.1}" x2="{:.1}" y2="{y:.1}" stroke="#e2e8f0" stroke-width="0.8" stroke-dasharray="3,3"/>"##,
+                x0 + pw
+            ));
+            out.push('\n');
+        }
+        out.push_str(&format!(
+            r##"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="9.5" fill="#475569">{}</text>"##,
+            x0 - 6.0,
+            y + 3.5,
+            format_nice_tick(val, step)
+        ));
+        out.push('\n');
+    }
+    out.push_str(&format!(
+        r##"  <line x1="{x0:.1}" y1="{y0:.1}" x2="{x0:.1}" y2="{:.1}" stroke="#1c2430" stroke-width="1.4"/>"##,
+        y0 + ph
+    ));
+    out.push('\n');
+    out.push_str(&format!(
+        r##"  <line x1="{x0:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="#1c2430" stroke-width="1.4"/>"##,
+        y0 + ph,
+        x0 + pw,
+        y0 + ph
+    ));
+    out.push('\n');
+    if !x_label.is_empty() {
+        let x_lbl_y = if rotated_x { y0 + ph + 68.0 } else { y0 + ph + 38.0 };
+        out.push_str(&format!(
+            r##"  <text x="{:.1}" y="{x_lbl_y:.1}" text-anchor="middle" font-size="11.0" font-weight="600" fill="#1c2430">{}</text>"##,
+            x0 + pw / 2.0,
+            xml_escape(x_label)
+        ));
+        out.push('\n');
+    }
+    if !y_label.is_empty() {
+        out.push_str(&format!(
+            r##"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="11.0" font-weight="600" fill="#1c2430" transform="rotate(-90 {:.1} {:.1})">{}</text>"##,
+            x0 - 48.0,
+            y0 + ph / 2.0,
+            x0 - 48.0,
+            y0 + ph / 2.0,
+            xml_escape(y_label)
         ));
         out.push('\n');
     }
@@ -1786,30 +2053,8 @@ fn draw_x_axis(
     xmin: f64,
     xmax: f64,
 ) {
-    out.push_str(&format!(
-        r##"  <line x1="{x0:.1}" y1="{y_axis:.1}" x2="{:.1}" y2="{y_axis:.1}" stroke="#1c2430" stroke-width="1.4"/>"##,
-        x0 + pw
-    ));
-    out.push('\n');
-    for step in 0..=4 {
-        let frac = step as f64 / 4.0;
-        let x = x0 + frac * pw;
-        let val = xmin + frac * (xmax - xmin);
-        out.push_str(&format!(
-            r##"  <text x="{x:.1}" y="{:.1}" text-anchor="middle" font-size="10" fill="#475569">{val:.2}</text>"##,
-            y_axis + 14.0
-        ));
-        out.push('\n');
-    }
-    if !x_label.is_empty() {
-        out.push_str(&format!(
-            r##"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1c2430">{}</text>"##,
-            x0 + pw / 2.0,
-            y_axis + 36.0,
-            xml_escape(x_label)
-        ));
-        out.push('\n');
-    }
+    let (nlo, nhi, step) = nice_bounds(xmin, xmax, 5);
+    draw_x_axis_nice(out, x0, y_axis, pw, x_label, nlo, nhi, step);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1824,45 +2069,8 @@ fn draw_axes(
     ymin: f64,
     ymax: f64,
 ) {
-    out.push_str(&format!(
-        r##"  <line x1="{x0:.1}" y1="{y0:.1}" x2="{x0:.1}" y2="{:.1}" stroke="#1c2430" stroke-width="1.4"/>"##,
-        y0 + ph
-    ));
-    out.push('\n');
-    out.push_str(&format!(
-        r##"  <line x1="{x0:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="#1c2430" stroke-width="1.4"/>"##,
-        y0 + ph,
-        x0 + pw,
-        y0 + ph
-    ));
-    out.push('\n');
-    for step in 0..=4 {
-        let frac = step as f64 / 4.0;
-        let y = y0 + ph - frac * ph;
-        let val = ymin + frac * (ymax - ymin);
-        out.push_str(&format!(
-            r##"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="10" fill="#475569">{val:.2}</text>"##,
-            x0 - 6.0,
-            y + 3.5
-        ));
-        out.push('\n');
-    }
-    out.push_str(&format!(
-        r##"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1c2430">{}</text>"##,
-        x0 + pw / 2.0,
-        y0 + ph + 38.0,
-        xml_escape(x_label)
-    ));
-    out.push('\n');
-    out.push_str(&format!(
-        r##"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1c2430" transform="rotate(-90 {:.1} {:.1})">{}</text>"##,
-        x0 - 46.0,
-        y0 + ph / 2.0,
-        x0 - 46.0,
-        y0 + ph / 2.0,
-        xml_escape(y_label)
-    ));
-    out.push('\n');
+    let (nlo, nhi, step) = nice_bounds(ymin, ymax, 5);
+    draw_axes_nice(out, x0, y0, pw, ph, x_label, y_label, nlo, nhi, step, false);
 }
 
 fn series_bounds(series: &[Series]) -> (f64, f64, f64, f64) {

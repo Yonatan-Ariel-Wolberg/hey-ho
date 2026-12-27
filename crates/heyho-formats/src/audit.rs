@@ -111,7 +111,51 @@ const LATEX_LEAK_TOKENS: &[&str] = &[
     "\\midrule",
     "\\bottomrule",
     "\\ref{",
+    "\\textbackslash",
+    "\\textasciicircum",
+    "\\shortstack",
+    "\\quad",
 ];
+
+fn is_placeholder_svg_content(svg: &str) -> bool {
+    svg.contains(r#"width="480" height="240""#)
+        && svg.contains(r##"fill="#f8fafc" stroke="#0072b2""##)
+}
+
+fn find_unresolved_latex_labels(prose: &str) -> Vec<String> {
+    let prefixes = [
+        "ch:", "chap:", "sec:", "subsec:", "tab:", "tbl:", "fig:", "eq:", "app:",
+    ];
+    let mut found = Vec::new();
+    for raw_tok in prose.split_whitespace() {
+        let tok = raw_tok.trim_matches(|c: char| {
+            matches!(
+                c,
+                '(' | ')' | '[' | ']' | '{' | '}' | ',' | '.' | ';' | '\'' | '"'
+            )
+        });
+        if tok.contains("://") || tok.contains('/') || tok.starts_with('#') {
+            continue;
+        }
+        let lower = tok.to_ascii_lowercase();
+        for p in prefixes {
+            if let Some(rest) = lower.strip_prefix(p) {
+                if rest.len() >= 2
+                    && rest
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                    && rest.chars().any(|c| c.is_ascii_alphabetic())
+                {
+                    if !found.contains(&tok.to_string()) {
+                        found.push(tok.to_string());
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    found
+}
 
 /// Audits a `.docx` byte buffer for ZIP/XML validity, internal rels integrity,
 /// zero raw LaTeX leaks in body prose, per-table Booktabs DXA quality,
@@ -219,7 +263,29 @@ pub fn audit_docx(docx_bytes: &[u8], reference_markdown: Option<&str>) -> AuditR
     }
 
     let doc_xml = reader.read_text("word/document.xml").unwrap_or_default();
-    let svg_blip_count = doc_xml.matches("svgBlip").count();
+    let mut placeholder_svg_count = 0usize;
+    for entry in reader.entries() {
+        if entry.name.starts_with("word/media/") && entry.name.ends_with(".svg") {
+            if let Ok(svg_txt) = std::str::from_utf8(&entry.data) {
+                if is_placeholder_svg_content(svg_txt) {
+                    placeholder_svg_count += 1;
+                }
+            }
+        }
+    }
+    if placeholder_svg_count > 0 {
+        issues.push(AuditIssue {
+            severity: "ERROR".into(),
+            code: "PLACEHOLDER_IMAGE".into(),
+            message: format!(
+                "{placeholder_svg_count} embedded figure(s) fell back to grey placeholder SVG boxes instead of real artwork"
+            ),
+        });
+    }
+    let svg_blip_count = doc_xml
+        .matches("svgBlip")
+        .count()
+        .saturating_sub(placeholder_svg_count);
     let page_num_type_count = doc_xml.matches("<w:pgNumType").count();
 
     let imported = match import_docx_bytes(docx_bytes) {
@@ -255,6 +321,19 @@ pub fn audit_docx(docx_bytes: &[u8], reference_markdown: Option<&str>) -> AuditR
                 message: format!("Raw LaTeX token '{leak}' leaked into .docx body text"),
             });
         }
+    }
+    let unresolved_labels = find_unresolved_latex_labels(&prose_text);
+    if !unresolved_labels.is_empty() {
+        let sample: Vec<&str> = unresolved_labels.iter().take(5).map(String::as_str).collect();
+        issues.push(AuditIssue {
+            severity: "ERROR".into(),
+            code: "UNRESOLVED_LATEX_LABEL".into(),
+            message: format!(
+                "{} unresolved raw LaTeX cross-reference label(s) leaked into .docx prose (e.g. {})",
+                unresolved_labels.len(),
+                sample.join(", ")
+            ),
+        });
     }
 
     // Per-table structural DXA & pagination verification

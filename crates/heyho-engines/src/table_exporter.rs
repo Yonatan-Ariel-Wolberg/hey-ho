@@ -290,6 +290,50 @@ fn map_unicode_to_latex(ch: char) -> Option<&'static str> {
         '∼' => Some(r"$\sim$"),
         '∣' => Some(r"$\mid$"),
         '−' => Some("-"),
+        '∈' => Some(r"$\in$"),
+        '∉' => Some(r"$\notin$"),
+        '∨' => Some(r"$\lor$"),
+        '∧' => Some(r"$\land$"),
+        '⊂' => Some(r"$\subset$"),
+        '⊆' => Some(r"$\subseteq$"),
+        '∪' => Some(r"$\cup$"),
+        '∩' => Some(r"$\cap$"),
+        _ => None,
+    }
+}
+
+fn unicode_sup_char(c: char) -> Option<char> {
+    match c {
+        '⁰' => Some('0'),
+        '¹' => Some('1'),
+        '²' => Some('2'),
+        '³' => Some('3'),
+        '⁴' => Some('4'),
+        '⁵' => Some('5'),
+        '⁶' => Some('6'),
+        '⁷' => Some('7'),
+        '⁸' => Some('8'),
+        '⁹' => Some('9'),
+        '⁻' => Some('-'),
+        '⁺' => Some('+'),
+        _ => None,
+    }
+}
+
+fn unicode_sub_char(c: char) -> Option<char> {
+    match c {
+        '₀' => Some('0'),
+        '₁' => Some('1'),
+        '₂' => Some('2'),
+        '₃' => Some('3'),
+        '₄' => Some('4'),
+        '₅' => Some('5'),
+        '₆' => Some('6'),
+        '₇' => Some('7'),
+        '₈' => Some('8'),
+        '₉' => Some('9'),
+        'ᵢ' => Some('i'),
+        'ⱼ' => Some('j'),
         _ => None,
     }
 }
@@ -352,6 +396,34 @@ pub fn escape_latex_cell(input: &str, preserve_latex_refs: bool) -> String {
             }
         }
         let ch = rest.chars().next().unwrap();
+        if unicode_sup_char(ch).is_some() {
+            let mut sup = String::new();
+            while idx < input.len() {
+                let c = input[idx..].chars().next().unwrap();
+                if let Some(m) = unicode_sup_char(c) {
+                    sup.push(m);
+                    idx += c.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            out.push_str(&format!("$^{{{sup}}}$"));
+            continue;
+        }
+        if unicode_sub_char(ch).is_some() {
+            let mut sub = String::new();
+            while idx < input.len() {
+                let c = input[idx..].chars().next().unwrap();
+                if let Some(m) = unicode_sub_char(c) {
+                    sub.push(m);
+                    idx += c.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            out.push_str(&format!("$_{{{sub}}}$"));
+            continue;
+        }
         idx += ch.len_utf8();
         if let Some(mapped) = map_unicode_to_latex(ch) {
             out.push_str(mapped);
@@ -805,6 +877,10 @@ pub fn to_latex_booktabs(table: &PublicationTable, spec: &TableFormatSpec) -> Re
                 out.push_str(lbl);
                 out.push('\n');
             }
+            let auto_fit_tabular = spec.env == TableEnv::Tabular && col_count >= 5 && !col_spec.contains('X');
+            if auto_fit_tabular {
+                out.push_str("\\begingroup\\footnotesize\\setlength{\\tabcolsep}{4pt}\n\\resizebox{\\ifdim\\width>\\linewidth\\linewidth\\else\\width\\fi}{!}{%\n");
+            }
             if spec.env == TableEnv::Tabular {
                 out.push_str(&format!("\\begin{{tabular}}{{{col_spec}}}\n"));
             } else {
@@ -850,6 +926,9 @@ pub fn to_latex_booktabs(table: &PublicationTable, spec: &TableFormatSpec) -> Re
             } else {
                 out.push_str("\\end{tabularx}\n");
             }
+            if auto_fit_tabular {
+                out.push_str("}%\n\\endgroup\n");
+            }
             if use_tpt {
                 out.push_str("\\begin{tablenotes}[flushleft]\n\\footnotesize\n");
                 for note in &spec.tablenotes {
@@ -872,11 +951,45 @@ pub fn to_latex_booktabs(table: &PublicationTable, spec: &TableFormatSpec) -> Re
             out.push_str("\\end{table}\n");
         }
         TableEnv::LongTable | TableEnv::XlTabular => {
+            let dense_long = col_count >= 7;
+            // For wide LongTables (>=9 cols without explicit p{}/X wrapping), replace wide leading `l`
+            // columns with bounded `p{...}` columns and compact scriptsize/tiny typography so all
+            // columns remain strictly inside the A4/landscape page margins without clipping.
+            let eff_col_spec = if spec.env == TableEnv::LongTable
+                && col_count >= 9
+                && !col_spec.contains("p{")
+                && !col_spec.contains('X')
+            {
+                let mut chars_out = String::new();
+                let mut l_seen = 0usize;
+                for ch in col_spec.chars() {
+                    if ch == 'l' && l_seen < 3 {
+                        match l_seen {
+                            0 => chars_out.push_str("p{4.8cm}"),
+                            1 => chars_out.push_str("p{3.6cm}"),
+                            _ => chars_out.push_str("p{2.3cm}"),
+                        }
+                        l_seen += 1;
+                    } else {
+                        chars_out.push(ch);
+                    }
+                }
+                chars_out
+            } else {
+                col_spec.clone()
+            };
+            if dense_long {
+                if col_count >= 10 {
+                    out.push_str("{\\scriptsize\\setlength{\\tabcolsep}{2.5pt}\n");
+                } else {
+                    out.push_str("{\\footnotesize\\setlength{\\tabcolsep}{3.5pt}\n");
+                }
+            }
             if spec.env == TableEnv::LongTable {
-                out.push_str(&format!("\\begin{{longtable}}{{{col_spec}}}\n"));
+                out.push_str(&format!("\\begin{{longtable}}{{{eff_col_spec}}}\n"));
             } else {
                 out.push_str(&format!(
-                    "\\begin{{xltabular}}{{\\textwidth}}{{{col_spec}}}\n"
+                    "\\begin{{xltabular}}{{\\textwidth}}{{{eff_col_spec}}}\n"
                 ));
             }
             if let Some(cap) = &caption_cmd {
@@ -947,6 +1060,9 @@ pub fn to_latex_booktabs(table: &PublicationTable, spec: &TableFormatSpec) -> Re
             } else {
                 out.push_str("\\end{xltabular}\n");
             }
+            if dense_long {
+                out.push_str("}\n");
+            }
         }
     }
 
@@ -1001,9 +1117,9 @@ pub fn to_ooxml_table_xml(table: &PublicationTable, spec: &TableFormatSpec) -> R
         out.push_str(&format!(
             concat!(
                 r#"<w:p><w:pPr><w:pStyle w:val="Caption"/><w:keepNext/></w:pPr>"#,
-                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
-                r#"<w:r><w:instrText xml:space="preserve"> TC "{tc}" \f T \l 1 </w:instrText></w:r>"#,
-                r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                r#"<w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                r#"<w:r><w:rPr><w:vanish/></w:rPr><w:instrText xml:space="preserve"> TC "{tc}" \f T \l 1 </w:instrText></w:r>"#,
+                r#"<w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>"#,
                 r#"<w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">{vis}</w:t></w:r></w:p>"#,
                 "\n"
             ),
@@ -1471,9 +1587,52 @@ fn replace_math_symbol_macros(input: &str) -> String {
         ("\\beta", "β"),
         ("\\gamma", "γ"),
         ("\\delta", "δ"),
+        ("\\varepsilon", "ε"),
+        ("\\epsilon", "ε"),
+        ("\\zeta", "ζ"),
+        ("\\eta", "η"),
+        ("\\theta", "θ"),
+        ("\\kappa", "κ"),
+        ("\\lambda", "λ"),
         ("\\mu", "μ"),
+        ("\\nu", "ν"),
+        ("\\pi", "π"),
+        ("\\rho", "ρ"),
         ("\\sigma", "σ"),
+        ("\\tau", "τ"),
+        ("\\varphi", "φ"),
+        ("\\phi", "φ"),
+        ("\\chi", "χ"),
+        ("\\psi", "ψ"),
+        ("\\omega", "ω"),
+        ("\\Gamma", "Γ"),
         ("\\Delta", "Δ"),
+        ("\\Sigma", "Σ"),
+        ("\\Phi", "Φ"),
+        ("\\Psi", "Ψ"),
+        ("\\Omega", "Ω"),
+        ("\\sum", "Σ"),
+        ("\\in", "∈"),
+        ("\\notin", "∉"),
+        ("\\lor", "∨"),
+        ("\\land", "∧"),
+        ("\\subset", "⊂"),
+        ("\\subseteq", "⊆"),
+        ("\\cup", "∪"),
+        ("\\cap", "∩"),
+        ("\\max", "max"),
+        ("\\min", "min"),
+        ("\\log", "log"),
+        ("\\exp", "exp"),
+        ("\\star", "*"),
+        ("\\ddagger", "‡"),
+        ("\\dagger", "†"),
+        ("\\qquad", " "),
+        ("\\quad", " "),
+        ("\\enspace", " "),
+        ("\\thinspace", " "),
+        ("\\left", ""),
+        ("\\right", ""),
         ("\\S", "§"),
     ] {
         s = replace_tex_macro_boundary(&s, cmd, sym);
@@ -1483,6 +1642,21 @@ fn replace_math_symbol_macros(input: &str) -> String {
 
 fn clean_parsed_latex_text(raw: &str) -> String {
     let mut s = replace_math_symbol_macros(raw);
+    // Unwrap 2-arg \frac{a}{b} -> (a)/(b)
+    while let Some(pos) = s.find("\\frac") {
+        let mut cur = pos + "\\frac".len();
+        cur += s[cur..].len() - s[cur..].trim_start().len();
+        if let Some((num, after_num)) = read_tex_balanced_braces(&s, cur) {
+            let mut cur2 = after_num;
+            cur2 += s[cur2..].len() - s[cur2..].trim_start().len();
+            if let Some((den, after_den)) = read_tex_balanced_braces(&s, cur2) {
+                let rep = format!("({num})/({den})");
+                s.replace_range(pos..after_den, &rep);
+                continue;
+            }
+        }
+        break;
+    }
     for cmd in [
         "\\textbf",
         "\\textit",
@@ -1491,10 +1665,21 @@ fn clean_parsed_latex_text(raw: &str) -> String {
         "\\code",
         "\\textrm",
         "\\textsf",
+        "\\textsc",
+        "\\textup",
+        "\\textnormal",
         "\\mathrm",
         "\\mathbf",
         "\\mathit",
+        "\\mathbb",
+        "\\mathcal",
+        "\\overline",
+        "\\bar",
+        "\\hat",
+        "\\tilde",
+        "\\underline",
         "\\text",
+        "\\url",
         "\\fittowidth",
     ] {
         for _ in 0..3 {
@@ -1505,8 +1690,8 @@ fn clean_parsed_latex_text(raw: &str) -> String {
             s = next;
         }
     }
-    // Unwrap \makecell / \thead (with optional alignment bracket)
-    for cmd in ["\\makecell", "\\thead"] {
+    // Unwrap \shortstack / \makecell / \thead (with optional alignment bracket)
+    for cmd in ["\\shortstack", "\\makecell", "\\thead"] {
         while let Some(pos) = s.find(cmd) {
             let after = &s[pos + cmd.len()..];
             let rest = strip_tex_opt_bracket(after);
@@ -1621,9 +1806,102 @@ fn clean_parsed_latex_text(raw: &str) -> String {
         s = s.replace(pat, rep);
     }
     s = replace_math_symbol_macros(&s);
+    // Normalize LaTeX superscripts `^{...}` / `^x` and subscripts `_{...}` / `_x` into clean
+    // Unicode so re-emission to LaTeX/CSV/MD never prints literal `\textasciicircum{}` or `\{...\}`.
+    s = normalize_tex_scripts(&s);
     // Strip remaining bare `$` math delimiters around simple expressions
     s = s.replace('$', "");
     s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn to_unicode_superscript(raw: &str) -> String {
+    let mut out = String::new();
+    for ch in raw.chars() {
+        match ch {
+            '0' => out.push('⁰'),
+            '1' => out.push('¹'),
+            '2' => out.push('²'),
+            '3' => out.push('³'),
+            '4' => out.push('⁴'),
+            '5' => out.push('⁵'),
+            '6' => out.push('⁶'),
+            '7' => out.push('⁷'),
+            '8' => out.push('⁸'),
+            '9' => out.push('⁹'),
+            '-' | '−' => out.push('⁻'),
+            '+' => out.push('⁺'),
+            ' ' | '{' | '}' => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn to_unicode_subscript(raw: &str) -> Option<String> {
+    let mut out = String::new();
+    for ch in raw.chars() {
+        match ch {
+            '0' => out.push('₀'),
+            '1' => out.push('₁'),
+            '2' => out.push('₂'),
+            '3' => out.push('₃'),
+            '4' => out.push('₄'),
+            '5' => out.push('₅'),
+            '6' => out.push('₆'),
+            '7' => out.push('₇'),
+            '8' => out.push('₈'),
+            '9' => out.push('₉'),
+            'i' => out.push('ᵢ'),
+            'j' => out.push('ⱼ'),
+            _ => return None,
+        }
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
+fn normalize_tex_scripts(input: &str) -> String {
+    let mut s = input.to_string();
+    // Handle `^{...}`
+    while let Some(pos) = s.find("^{") {
+        if let Some((inner, end)) = read_tex_balanced_braces(&s, pos + 1) {
+            let rep = to_unicode_superscript(inner.trim());
+            s.replace_range(pos..end, &rep);
+        } else {
+            break;
+        }
+    }
+    // Handle single-char `^x` (e.g. `N=43^*`, `10^2`, `10^7`)
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '^' {
+            if let Some(&next_ch) = chars.peek() {
+                if next_ch != '^' && !next_ch.is_whitespace() {
+                    chars.next();
+                    out.push_str(&to_unicode_superscript(&next_ch.to_string()));
+                    continue;
+                }
+            }
+        }
+        out.push(ch);
+    }
+    s = out;
+    // Handle `_{...}` (convert numeric/i/j subscripts to Unicode; unwrap textual subscripts cleanly)
+    while let Some(pos) = s.find("_{") {
+        if let Some((inner, end)) = read_tex_balanced_braces(&s, pos + 1) {
+            let trimmed = inner.trim();
+            let rep = to_unicode_subscript(trimmed).unwrap_or_else(|| format!("_{trimmed}"));
+            s.replace_range(pos..end, &rep);
+        } else {
+            break;
+        }
+    }
+    // Convert common math tokens like `F_2` -> `F₂`, `log_2` -> `log₂`, `Ω_j` -> `Ωⱼ`
+    s = s
+        .replace("F_2", "F₂")
+        .replace("log_2", "log₂")
+        .replace("Ω_j", "Ωⱼ");
+    s
 }
 
 fn split_tex_row_break(s: &str) -> Option<(&str, &str)> {
@@ -2065,6 +2343,13 @@ fn parse_single_latex_table_chunk(
         if t == "\\midrule" {
             if header_row_count.is_none() && !raw_rows.is_empty() {
                 header_row_count = Some(raw_rows.len());
+            } else if let Some(hc) = header_row_count {
+                if raw_rows.len() > hc {
+                    let body_idx = raw_rows.len() - hc - 1;
+                    if !spec.midrules_after.contains(&body_idx) {
+                        spec.midrules_after.push(body_idx);
+                    }
+                }
             }
             continue;
         }

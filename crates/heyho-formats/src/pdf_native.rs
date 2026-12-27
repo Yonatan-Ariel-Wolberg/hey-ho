@@ -8,13 +8,14 @@
 //!
 //! Renders `Document` IR or Markdown directly into multi-page `%PDF-1.4` files with wrapped typography, 10 pt `/Courier` code blocks, Booktabs ruled tables with repeating continuation headers, Roman/Arabic section `/PageLabels` and footers, and hierarchical `/Outlines` bookmark trees, AND converts SVG vector graphics directly into native `%PDF-1.4` (0 Type-3 fonts) and exact-DPI lossless PNG (`pHYs` chunk + pure-Rust zlib/DEFLATE + CRC32).
 
+use crate::docx::base64_decode;
 use crate::ir::{
     Block, Document, Inline, PageNumberFormat, SectionDirective, SectionOrientation, Table,
     TocFieldKind,
 };
 use crate::markdown::parse_markdown;
 use heyho_core::crc32::crc32;
-use heyho_core::deflate::deflate_raw;
+use heyho_core::deflate::{deflate_raw, inflate_raw};
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::fs_safe::atomic_write_bytes;
 use heyho_core::xml::{validate_well_formed_xml, xml_unescape};
@@ -91,6 +92,14 @@ struct OutlineItem {
 }
 
 #[derive(Clone, Debug)]
+struct PdfEmbeddedImage {
+    width: u32,
+    height: u32,
+    filter: &'static str,
+    data: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
 struct RenderedPage {
     width: f64,
     height: f64,
@@ -99,6 +108,7 @@ struct RenderedPage {
     page_number: u32,
     suppress_footer: bool,
     has_content: bool,
+    image_refs: Vec<(String, usize)>,
 }
 
 impl RenderedPage {
@@ -120,6 +130,7 @@ impl RenderedPage {
             page_number,
             suppress_footer,
             has_content: false,
+            image_refs: Vec::new(),
         }
     }
 
@@ -131,6 +142,7 @@ impl RenderedPage {
 struct PdfLayoutEngine {
     pages: Vec<RenderedPage>,
     outlines: Vec<OutlineItem>,
+    images: Vec<PdfEmbeddedImage>,
     cursor_y: f64,
     orientation: SectionOrientation,
     page_num_format: PageNumberFormat,
@@ -150,6 +162,7 @@ impl PdfLayoutEngine {
         Self {
             pages: vec![first],
             outlines: Vec::new(),
+            images: Vec::new(),
             cursor_y: top_y,
             orientation: SectionOrientation::Portrait,
             page_num_format: PageNumberFormat::Decimal,
@@ -318,16 +331,29 @@ impl PdfLayoutEngine {
     }
 
     fn emit_document(&mut self, doc: &Document) {
-        // Optional document title banner if doc starts with non-heading body and has an explicit title
-        let starts_with_h1 = doc
+        // Optional document title banner ONLY when a standalone Markdown doc lacks its own
+        // titlepage/heading/logo and has a human-authored title (never emit bogus `python-docx` banners!).
+        let first_content = doc
             .blocks
             .iter()
-            .find(|b| !matches!(b, Block::SectionBreak(_) | Block::TocField(_)))
-            .is_some_and(|b| matches!(b, Block::Heading { level: 1, .. }));
+            .find(|b| !matches!(b, Block::SectionBreak(_) | Block::TocField(_)));
+        let starts_with_h1_or_img = matches!(
+            first_content,
+            Some(Block::Heading { level: 1, .. } | Block::Image { .. })
+        );
+        let synthetic_author = matches!(
+            doc.author.trim().to_ascii_lowercase().as_str(),
+            "python-docx" | "hey-ho author"
+        );
+        let trimmed_title = doc.title.trim();
+        let filename_like_title = trimmed_title.contains('_') && !trimmed_title.contains(' ');
 
-        if !starts_with_h1
-            && !doc.title.trim().is_empty()
-            && doc.title.trim() != "Untitled Document"
+        if !starts_with_h1_or_img
+            && !synthetic_author
+            && !filename_like_title
+            && !trimmed_title.is_empty()
+            && trimmed_title != "Untitled Document"
+            && trimmed_title != "Imported Document"
         {
             let title_str = doc.title.clone();
             let title_inlines = vec![Inline::Bold(title_str)];
@@ -379,7 +405,7 @@ impl PdfLayoutEngine {
                     self.emit_code_block(lang, code);
                 }
                 Block::MathBlock(expr) => {
-                    self.emit_code_block("math", expr);
+                    self.emit_math_block(expr);
                 }
                 Block::Table(table) => {
                     self.emit_booktabs_table(table);
@@ -404,15 +430,15 @@ impl PdfLayoutEngine {
                 Block::Image {
                     alt,
                     src,
+                    svg_data,
                     short_caption,
-                    ..
                 } => {
-                    let label = short_caption
-                        .as_deref()
-                        .filter(|s| !s.trim().is_empty())
-                        .or_else(|| (!alt.trim().is_empty()).then_some(alt.as_str()))
-                        .unwrap_or(src.as_str());
-                    self.emit_figure_placeholder(label);
+                    self.emit_image_block(
+                        alt,
+                        src,
+                        svg_data.as_deref(),
+                        short_caption.as_deref(),
+                    );
                 }
                 Block::TocField(kind) => {
                     self.emit_toc_field(*kind, doc);
@@ -930,6 +956,180 @@ impl PdfLayoutEngine {
         }
     }
 
+    fn emit_math_block(&mut self, expr: &str) {
+        let mut s = expr.trim().to_string();
+        for env in [
+            "equation*",
+            "equation",
+            "align*",
+            "align",
+            "aligned",
+            "gather*",
+            "gather",
+            "multline*",
+            "multline",
+            "split",
+            "displaymath",
+        ] {
+            s = s
+                .replace(&format!("\\begin{{{env}}}"), "")
+                .replace(&format!("\\end{{{env}}}"), "");
+        }
+        // Extract trailing `\tag{...}` if present
+        let mut eq_tag: Option<String> = None;
+        if let Some(tpos) = s.rfind("\\tag{") {
+            if let Some(end_rel) = s[tpos + 5..].find('}') {
+                let raw_t = s[tpos + 5..tpos + 5 + end_rel].trim();
+                if !raw_t.is_empty() {
+                    eq_tag = Some(if raw_t.starts_with('(') {
+                        raw_t.to_string()
+                    } else {
+                        format!("({raw_t})")
+                    });
+                }
+                s.replace_range(tpos..tpos + 5 + end_rel + 1, "");
+            }
+        }
+        let cleaned = format_latex_math_readable(&s);
+        let raw_lines: Vec<&str> = cleaned
+            .split('\n')
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        if raw_lines.is_empty() {
+            return;
+        }
+        let max_w = self.content_width() - if eq_tag.is_some() { 64.0 } else { 24.0 };
+        let mut wrapped = Vec::new();
+        for rl in raw_lines {
+            wrapped.extend(wrap_plain_text(rl, PdfFont::HelveticaOblique, 10.0, max_w));
+        }
+        let block_h = (wrapped.len() as f64) * 14.0 + 10.0;
+        self.ensure_vertical_space(block_h);
+        self.cursor_y -= 4.0;
+        let first_y = self.cursor_y;
+        let full_w = self.content_width();
+        for line in &wrapped {
+            let lw = measure_text_width(line, PdfFont::HelveticaOblique, 10.0);
+            let x = (MARGIN_X + (full_w - lw).max(0.0) * 0.5).max(MARGIN_X + 8.0);
+            self.draw_text_run(
+                x,
+                self.cursor_y - 10.0,
+                line,
+                PdfFont::HelveticaOblique,
+                10.0,
+                (0.10, 0.12, 0.18),
+            );
+            self.cursor_y -= 14.0;
+        }
+        if let Some(tag) = eq_tag {
+            let tw = measure_text_width(&tag, PdfFont::Helvetica, 9.5);
+            let tag_y = first_y - ((wrapped.len() as f64) * 14.0) * 0.5 - 3.0;
+            self.draw_text_run(
+                MARGIN_X + full_w - tw,
+                tag_y,
+                &tag,
+                PdfFont::Helvetica,
+                9.5,
+                (0.25, 0.28, 0.34),
+            );
+        }
+        self.cursor_y -= 6.0;
+    }
+
+    fn emit_image_block(
+        &mut self,
+        alt: &str,
+        src: &str,
+        svg_data: Option<&str>,
+        short_caption: Option<&str>,
+    ) {
+        let decoded = decode_image_for_pdf(src, svg_data);
+        let Some((img, natural_dpi)) = decoded else {
+            let label = short_caption
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| (!alt.trim().is_empty()).then_some(alt))
+                .unwrap_or(src);
+            self.emit_figure_placeholder(label);
+            return;
+        };
+
+        let cw = self.content_width();
+        let page_usable_h = self.current_page().height - MARGIN_TOP - MARGIN_BOTTOM;
+        let max_h = (page_usable_h * 0.62).max(160.0);
+
+        let dpi = natural_dpi.clamp(72.0, 600.0);
+        let nat_w = (f64::from(img.width) / dpi) * 72.0;
+        let nat_h = (f64::from(img.height) / dpi) * 72.0;
+        // Scale down oversized figures to fit content box, while keeping small logos crisp and unstretched
+        let mut draw_w = nat_w.min(cw);
+        let mut draw_h = draw_w * (nat_h / nat_w.max(1.0));
+        if draw_h > max_h {
+            let s = max_h / draw_h;
+            draw_w *= s;
+            draw_h *= s;
+        }
+        draw_w = draw_w.max(36.0);
+        draw_h = draw_h.max(24.0);
+
+        let caption_str = short_caption
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                let t = alt.trim();
+                let looks_like_file = t.is_empty()
+                    || t.ends_with(".png")
+                    || t.ends_with(".jpg")
+                    || t.ends_with(".jpeg")
+                    || t.ends_with(".pdf")
+                    || t.ends_with(".svg")
+                    || t.starts_with("Picture ")
+                    || t.starts_with("Figure ");
+                (!looks_like_file).then_some(t)
+            });
+        let cap_lines = caption_str
+            .map(|c| wrap_plain_text(c, PdfFont::HelveticaOblique, 9.0, cw - 12.0))
+            .unwrap_or_default();
+        let cap_h = if cap_lines.is_empty() {
+            0.0
+        } else {
+            (cap_lines.len() as f64) * 12.0 + 8.0
+        };
+
+        self.ensure_vertical_space(draw_h + cap_h + 14.0);
+        self.cursor_y -= 4.0;
+        let img_y = self.cursor_y - draw_h;
+        let img_x = MARGIN_X + ((cw - draw_w).max(0.0)) * 0.5;
+
+        let img_idx = self.images.len();
+        self.images.push(img);
+        let res_name = format!("/Im{}", img_idx + 1);
+        {
+            let cur = self.current_page_mut();
+            cur.has_content = true;
+            cur.image_refs.push((res_name.clone(), img_idx));
+            let _ = writeln!(
+                cur.stream,
+                "q {draw_w:.2} 0 0 {draw_h:.2} {img_x:.2} {img_y:.2} cm {res_name} Do Q"
+            );
+        }
+        self.cursor_y = img_y - 6.0;
+
+        for line in &cap_lines {
+            let lw = measure_text_width(line, PdfFont::HelveticaOblique, 9.0);
+            let cx = MARGIN_X + ((cw - lw).max(0.0)) * 0.5;
+            self.draw_text_run(
+                cx,
+                self.cursor_y - 9.0,
+                line,
+                PdfFont::HelveticaOblique,
+                9.0,
+                (0.25, 0.28, 0.34),
+            );
+            self.cursor_y -= 12.0;
+        }
+        self.cursor_y -= 6.0;
+    }
+
     fn emit_figure_placeholder(&mut self, label: &str) {
         let box_w = self.content_width();
         let box_h = 34.0;
@@ -1024,6 +1224,7 @@ impl PdfLayoutEngine {
     fn serialize_pdf(&self, doc: &Document) -> Vec<u8> {
         let num_pages = self.pages.len();
         let num_outlines = self.outlines.len();
+        let num_images = self.images.len();
 
         // Object ID layout:
         // 1: Catalog
@@ -1033,6 +1234,7 @@ impl PdfLayoutEngine {
         // 8 .. 8 + 2*num_pages - 1: (Page_i, Content_i) pairs
         // outlines_root_id (if num_outlines > 0): 8 + 2*num_pages
         // outline items: outlines_root_id + 1 ..= outlines_root_id + num_outlines
+        // image XObjects: first_image_obj_id .. first_image_obj_id + num_images - 1
         let page_obj_id = |i: usize| -> usize { 8 + 2 * i };
         let content_obj_id = |i: usize| -> usize { 8 + 2 * i + 1 };
         let outlines_root_id = if num_outlines > 0 {
@@ -1040,13 +1242,14 @@ impl PdfLayoutEngine {
         } else {
             None
         };
-        let total_objects = 7
+        let first_image_obj_id = 8
             + 2 * num_pages
             + if num_outlines > 0 {
                 1 + num_outlines
             } else {
                 0
             };
+        let total_objects = first_image_obj_id - 1 + num_images;
 
         let mut pdf: Vec<u8> = Vec::with_capacity(16 * 1024);
         // Binary header comment per PDF 1.4 §3.4.1
@@ -1118,8 +1321,23 @@ impl PdfLayoutEngine {
         for (i, page) in self.pages.iter().enumerate() {
             let pid = page_obj_id(i);
             let cid = content_obj_id(i);
+            let xobj_part = if page.image_refs.is_empty() {
+                String::new()
+            } else {
+                let entries: Vec<String> = page
+                    .image_refs
+                    .iter()
+                    .map(|(name, idx)| format!("{name} {} 0 R", first_image_obj_id + *idx))
+                    .collect();
+                format!(" /XObject << {} >>", entries.join(" "))
+            };
+            let procset = if page.image_refs.is_empty() {
+                "[/PDF /Text]"
+            } else {
+                "[/PDF /Text /ImageC]"
+            };
             let page_dict = format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> /ProcSet [/PDF /Text] >> /Contents {cid} 0 R >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >>{xobj_part} /ProcSet {procset} >> /Contents {cid} 0 R >>",
                 w = page.width,
                 h = page.height
             );
@@ -1170,6 +1388,23 @@ impl PdfLayoutEngine {
                 );
                 write_indirect_obj(&mut pdf, &mut offsets, obj_id, d.as_bytes());
             }
+        }
+
+        // Embedded Image XObjects (`/FlateDecode` RGB or `/DCTDecode` JPEG)
+        for (idx, img) in self.images.iter().enumerate() {
+            let obj_id = first_image_obj_id + idx;
+            let hdr = format!(
+                "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter {} /Length {} >>\nstream\n",
+                img.width,
+                img.height,
+                img.filter,
+                img.data.len()
+            );
+            let mut stream_obj = Vec::with_capacity(hdr.len() + img.data.len() + 16);
+            stream_obj.extend_from_slice(hdr.as_bytes());
+            stream_obj.extend_from_slice(&img.data);
+            stream_obj.extend_from_slice(b"\nendstream");
+            write_indirect_obj(&mut pdf, &mut offsets, obj_id, &stream_obj);
         }
 
         // Exact byte-offset xref table (strict 20-byte entries per PDF 1.4 §3.4.3):
@@ -1708,29 +1943,515 @@ fn measure_text_width(text: &str, font: PdfFont, size: f64) -> f64 {
 }
 
 /// Maps Unicode characters outside WinAnsiEncoding to clean ASCII equivalents so PDF strings
-/// remain crisp and legible across all Type-1 Helvetica/Courier viewers.
+/// remain crisp and legible across all Type-1 Helvetica/Courier viewers (never dropping to `?`).
 fn transliterate_non_winansi(ch: char) -> Option<&'static str> {
     match ch {
         '\u{2264}' => Some("<="),
         '\u{2265}' => Some(">="),
         '\u{2260}' => Some("!="),
         '\u{2248}' => Some("~="),
-        '\u{2192}' => Some("->"),
-        '\u{2190}' => Some("<-"),
-        '\u{2194}' => Some("<->"),
+        '\u{2261}' => Some("=="),
+        '\u{221D}' => Some("~"),
+        '\u{2192}' | '\u{27F6}' => Some("->"),
+        '\u{2190}' | '\u{27F5}' => Some("<-"),
+        '\u{2194}' | '\u{27F7}' => Some("<->"),
+        '\u{21D2}' | '\u{27F9}' => Some("=>"),
+        '\u{21D0}' | '\u{27F8}' => Some("<="),
+        '\u{21D4}' | '\u{27FA}' => Some("<=>"),
         '\u{221E}' => Some("inf"),
+        '\u{2208}' => Some(" in "),
+        '\u{2209}' => Some(" notin "),
+        '\u{2282}' => Some(" subset "),
+        '\u{2286}' => Some(" subseteq "),
+        '\u{222A}' => Some(" U "),
+        '\u{2229}' => Some(" cap "),
+        '\u{2205}' => Some("{}"),
+        '\u{2200}' => Some("forall "),
+        '\u{2203}' => Some("exists "),
+        '\u{2227}' => Some(" AND "),
+        '\u{2228}' => Some(" OR "),
+        '\u{2211}' => Some("Sum"),
+        '\u{220F}' => Some("Prod"),
+        '\u{222B}' => Some("Int"),
+        '\u{221A}' => Some("sqrt"),
+        '\u{2202}' => Some("d"),
+        '\u{2207}' => Some("grad"),
+        '\u{22C5}' | '\u{2217}' => Some("*"),
+        '\u{2295}' => Some("(+)"),
+        '\u{2297}' => Some("(x)"),
+        '\u{2212}' => Some("-"),
+        '\u{2713}' | '\u{2714}' => Some("[ok]"),
+        '\u{2717}' | '\u{2718}' => Some("[x]"),
+        '\u{25CF}' | '\u{25AA}' => Some("*"),
+        // Greek lowercase & uppercase
         '\u{03B1}' => Some("alpha"),
         '\u{03B2}' => Some("beta"),
         '\u{03B3}' => Some("gamma"),
         '\u{03B4}' => Some("delta"),
+        '\u{03B5}' | '\u{03F5}' => Some("eps"),
+        '\u{03B6}' => Some("zeta"),
+        '\u{03B7}' => Some("eta"),
+        '\u{03B8}' | '\u{03D1}' => Some("theta"),
+        '\u{03BA}' => Some("kappa"),
+        '\u{03BB}' => Some("lambda"),
+        '\u{03BC}' => Some("u"),
+        '\u{03BD}' => Some("nu"),
+        '\u{03BE}' => Some("xi"),
         '\u{03C0}' => Some("pi"),
+        '\u{03C1}' => Some("rho"),
         '\u{03C3}' => Some("sigma"),
-        '\u{03A3}' => Some("Sigma"),
+        '\u{03C4}' => Some("tau"),
+        '\u{03C6}' | '\u{03D5}' => Some("phi"),
+        '\u{03C7}' => Some("chi"),
+        '\u{03C8}' => Some("psi"),
+        '\u{03C9}' => Some("omega"),
+        '\u{0393}' => Some("Gamma"),
         '\u{0394}' => Some("Delta"),
-        '\u{2212}' => Some("-"),
-        '\u{00A0}' | '\u{2009}' | '\u{202F}' => Some(" "),
+        '\u{0398}' => Some("Theta"),
+        '\u{039B}' => Some("Lambda"),
+        '\u{03A0}' => Some("Pi"),
+        '\u{03A3}' => Some("Sigma"),
+        '\u{03A6}' => Some("Phi"),
+        '\u{03A8}' => Some("Psi"),
+        '\u{03A9}' => Some("Omega"),
+        // Mathematical italic/script capitals commonly used in stats/genomics
+        '\u{1D4AE}' => Some("S"),
+        '\u{1D4AD}' => Some("R"),
+        '\u{1D4AB}' => Some("P"),
+        '\u{1D4AC}' => Some("Q"),
+        '\u{1D49E}' => Some("C"),
+        '\u{1D49F}' => Some("D"),
+        '\u{1D4A9}' => Some("N"),
+        '\u{211D}' => Some("R"),
+        '\u{2115}' => Some("N"),
+        '\u{2124}' => Some("Z"),
+        // Combining accents/macron (avoid stray `?` after x-bar / y-bar)
+        '\u{0304}' => Some("_bar"),
+        '\u{0302}' => Some("^"),
+        '\u{0303}' => Some("~"),
+        '\u{0301}' | '\u{0300}' | '\u{0308}' => Some(""),
+        // Unicode superscripts & subscripts
+        '\u{2070}' => Some("^0"),
+        '\u{00B9}' => Some("^1"),
+        '\u{00B2}' => Some("^2"),
+        '\u{00B3}' => Some("^3"),
+        '\u{2074}' => Some("^4"),
+        '\u{2075}' => Some("^5"),
+        '\u{2076}' => Some("^6"),
+        '\u{2077}' => Some("^7"),
+        '\u{2078}' => Some("^8"),
+        '\u{2079}' => Some("^9"),
+        '\u{207A}' => Some("^+"),
+        '\u{207B}' => Some("^-"),
+        '\u{207F}' => Some("^n"),
+        '\u{2071}' => Some("^i"),
+        '\u{2080}' => Some("_0"),
+        '\u{2081}' => Some("_1"),
+        '\u{2082}' => Some("_2"),
+        '\u{2083}' => Some("_3"),
+        '\u{2084}' => Some("_4"),
+        '\u{2085}' => Some("_5"),
+        '\u{2086}' => Some("_6"),
+        '\u{2087}' => Some("_7"),
+        '\u{2088}' => Some("_8"),
+        '\u{2089}' => Some("_9"),
+        '\u{208A}' => Some("_+"),
+        '\u{208B}' => Some("_-"),
+        '\u{1D62}' => Some("_i"),
+        '\u{2C7C}' => Some("_j"),
+        '\u{00A0}' | '\u{2009}' | '\u{202F}' | '\u{2002}' | '\u{2003}' => Some(" "),
+        '\u{200B}' | '\u{FEFF}' => Some(""),
         _ => None,
     }
+}
+
+fn format_latex_math_readable(raw: &str) -> String {
+    let mut s = raw
+        .replace("\\\\", "\n")
+        .replace("&=", " = ")
+        .replace(" & ", " ")
+        .replace("\\left", "")
+        .replace("\\right", "")
+        .replace("\\displaystyle", "")
+        .replace("\\nonumber", "")
+        .replace("\\notag", "")
+        .replace("\\quad", "  ")
+        .replace("\\qquad", "    ")
+        .replace("\\,", " ")
+        .replace("\\;", " ")
+        .replace("\\!", "");
+    // Unwrap \frac{A}{B} -> (A)/(B)
+    for _ in 0..8 {
+        let Some(pos) = s.find("\\frac{") else {
+            break;
+        };
+        if let Some((num, p1)) = crate::latex::read_balanced_braces(&s, pos + 5) {
+            if let Some((den, p2)) = crate::latex::read_balanced_braces(&s, p1) {
+                s.replace_range(pos..p2, &format!("({num})/({den})"));
+                continue;
+            }
+        }
+        break;
+    }
+    // Unwrap \text{...}, \mathrm{...}, \mathbf{...}, \operatorname{...}, \mathbb{...}, \mathcal{...}, \sqrt{...}
+    for (cmd, pre, suf) in [
+        ("\\text{", "", ""),
+        ("\\mathrm{", "", ""),
+        ("\\mathbf{", "", ""),
+        ("\\mathit{", "", ""),
+        ("\\operatorname{", "", ""),
+        ("\\mathbb{", "", ""),
+        ("\\mathcal{", "", ""),
+        ("\\bar{", "", "_bar"),
+        ("\\overline{", "", "_bar"),
+        ("\\hat{", "", "^"),
+        ("\\sqrt{", "sqrt(", ")"),
+    ] {
+        for _ in 0..16 {
+            let Some(pos) = s.find(cmd) else {
+                break;
+            };
+            let brace_pos = pos + cmd.len() - 1;
+            if let Some((inner, end)) = crate::latex::read_balanced_braces(&s, brace_pos) {
+                s.replace_range(pos..end, &format!("{pre}{inner}{suf}"));
+            } else {
+                break;
+            }
+        }
+    }
+    for (k, v) in [
+        ("\\sum", "Sum"),
+        ("\\prod", "Prod"),
+        ("\\cdot", " * "),
+        ("\\times", " x "),
+        ("\\pm", " +/- "),
+        ("\\leq", " <= "),
+        ("\\le", " <= "),
+        ("\\geq", " >= "),
+        ("\\ge", " >= "),
+        ("\\neq", " != "),
+        ("\\ne", " != "),
+        ("\\approx", " ~= "),
+        ("\\in", " in "),
+        ("\\notin", " notin "),
+        ("\\iff", " <=> "),
+        ("\\Leftrightarrow", " <=> "),
+        ("\\Rightarrow", " => "),
+        ("\\rightarrow", " -> "),
+        ("\\to", " -> "),
+        ("\\infty", "inf"),
+        ("\\alpha", "alpha"),
+        ("\\beta", "beta"),
+        ("\\gamma", "gamma"),
+        ("\\delta", "delta"),
+        ("\\epsilon", "eps"),
+        ("\\varepsilon", "eps"),
+        ("\\lambda", "lambda"),
+        ("\\mu", "mu"),
+        ("\\pi", "pi"),
+        ("\\rho", "rho"),
+        ("\\sigma", "sigma"),
+        ("\\tau", "tau"),
+        ("\\phi", "phi"),
+        ("\\varphi", "phi"),
+        ("\\omega", "omega"),
+        ("\\Omega", "Omega"),
+        ("\\Sigma", "Sigma"),
+        ("\\Delta", "Delta"),
+        ("\\|", "||"),
+        ("\\{", "{"),
+        ("\\}", "}"),
+    ] {
+        s = s.replace(k, v);
+    }
+    s.replace(['{', '}'], "")
+}
+
+fn adler32_checksum(data: &[u8]) -> u32 {
+    const MOD: u32 = 65_521;
+    let mut a: u32 = 1;
+    let mut b: u32 = 0;
+    for &byte in data {
+        a = (a + u32::from(byte)) % MOD;
+        b = (b + a) % MOD;
+    }
+    (b << 16) | a
+}
+
+fn zlib_compress_rgb(raw_rgb: &[u8]) -> Vec<u8> {
+    let deflated = deflate_raw(raw_rgb);
+    let mut out = Vec::with_capacity(deflated.len() + 6);
+    out.push(0x78);
+    out.push(0x9C);
+    out.extend_from_slice(&deflated);
+    out.extend_from_slice(&adler32_checksum(raw_rgb).to_be_bytes());
+    out
+}
+
+fn paeth_predictor(a: u8, b: u8, c: u8) -> u8 {
+    let ia = i32::from(a);
+    let ib = i32::from(b);
+    let ic = i32::from(c);
+    let p = ia + ib - ic;
+    let pa = (p - ia).abs();
+    let pb = (p - ib).abs();
+    let pc = (p - ic).abs();
+    if pa <= pb && pa <= pc {
+        a
+    } else if pb <= pc {
+        b
+    } else {
+        c
+    }
+}
+
+/// Pure-Rust PNG decoder (8-bit Gray/RGB/Palette/GrayAlpha/RGBA, non-interlaced) compositing
+/// alpha channels over pure white `(255, 255, 255)` into a `/FlateDecode` RGB PDF Image XObject.
+fn decode_png_for_pdf(png: &[u8]) -> Option<(PdfEmbeddedImage, f64)> {
+    if png.len() < 33 || !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return None;
+    }
+    let mut width = 0u32;
+    let mut height = 0u32;
+    let mut bit_depth = 0u8;
+    let mut color_type = 0u8;
+    let mut interlace = 0u8;
+    let mut palette: Vec<[u8; 3]> = Vec::new();
+    let mut trns: Vec<u8> = Vec::new();
+    let mut idat = Vec::new();
+    let mut dpi = 150.0f64;
+
+    let mut pos = 8usize;
+    while pos + 12 <= png.len() {
+        let len = u32::from_be_bytes([png[pos], png[pos + 1], png[pos + 2], png[pos + 3]]) as usize;
+        let ctype = &png[pos + 4..pos + 8];
+        let start = pos + 8;
+        let end = start.checked_add(len)?;
+        if end + 4 > png.len() {
+            break;
+        }
+        let chunk = &png[start..end];
+        match ctype {
+            b"IHDR" if len >= 13 => {
+                width = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                height = u32::from_be_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+                bit_depth = chunk[8];
+                color_type = chunk[9];
+                interlace = chunk[12];
+            }
+            b"PLTE" => {
+                for rgb in chunk.chunks_exact(3) {
+                    palette.push([rgb[0], rgb[1], rgb[2]]);
+                }
+            }
+            b"tRNS" => {
+                trns.extend_from_slice(chunk);
+            }
+            b"pHYs" if len == 9 && chunk[8] == 1 => {
+                let px_per_m = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                if px_per_m > 0 {
+                    dpi = f64::from(px_per_m) * 0.0254;
+                }
+            }
+            b"IDAT" => idat.extend_from_slice(chunk),
+            b"IEND" => break,
+            _ => {}
+        }
+        pos = end + 4;
+    }
+
+    if width == 0 || height == 0 || bit_depth != 8 || interlace != 0 || idat.len() < 6 {
+        return None;
+    }
+    let bpp: usize = match color_type {
+        0 | 3 => 1,
+        2 => 3,
+        4 => 2,
+        6 => 4,
+        _ => return None,
+    };
+    let w_usize = width as usize;
+    let h_usize = height as usize;
+    let stride = w_usize.checked_mul(bpp)?;
+    let expected_raw = h_usize.checked_mul(stride.checked_add(1)?)?;
+    if expected_raw > 64 * 1024 * 1024 {
+        return None;
+    }
+
+    // Zlib stream: 2-byte header (+ optional 4-byte FDICT) + raw DEFLATE + 4-byte Adler32
+    let hdr_len = if (idat[1] & 0x20) != 0 { 6 } else { 2 };
+    if idat.len() <= hdr_len + 4 {
+        return None;
+    }
+    let inflated = inflate_raw(&idat[hdr_len..idat.len() - 4], expected_raw + 64).ok()?;
+    if inflated.len() < expected_raw {
+        return None;
+    }
+
+    let mut prev_row = vec![0u8; stride];
+    let mut cur_row = vec![0u8; stride];
+    let mut rgb_out = Vec::with_capacity(w_usize * h_usize * 3);
+
+    for y in 0..h_usize {
+        let row_off = y * (stride + 1);
+        let filter = inflated[row_off];
+        let raw_line = &inflated[row_off + 1..row_off + 1 + stride];
+        for i in 0..stride {
+            let x = raw_line[i];
+            let a = if i >= bpp { cur_row[i - bpp] } else { 0 };
+            let b = prev_row[i];
+            let c = if i >= bpp { prev_row[i - bpp] } else { 0 };
+            cur_row[i] = match filter {
+                0 => x,
+                1 => x.wrapping_add(a),
+                2 => x.wrapping_add(b),
+                3 => x.wrapping_add(((u16::from(a) + u16::from(b)) / 2) as u8),
+                4 => x.wrapping_add(paeth_predictor(a, b, c)),
+                _ => return None,
+            };
+        }
+        // Composite onto white (255, 255, 255)
+        match color_type {
+            0 => {
+                for &g in &cur_row {
+                    rgb_out.extend_from_slice(&[g, g, g]);
+                }
+            }
+            2 => rgb_out.extend_from_slice(&cur_row),
+            3 => {
+                for &idx in &cur_row {
+                    let [r, g, b] = palette.get(usize::from(idx)).copied().unwrap_or([255, 255, 255]);
+                    let a = trns.get(usize::from(idx)).copied().unwrap_or(255);
+                    if a == 255 {
+                        rgb_out.extend_from_slice(&[r, g, b]);
+                    } else {
+                        let inv = 255u16 - u16::from(a);
+                        let blend = |ch: u8| -> u8 {
+                            ((u16::from(ch) * u16::from(a) + 255 * inv) / 255) as u8
+                        };
+                        rgb_out.extend_from_slice(&[blend(r), blend(g), blend(b)]);
+                    }
+                }
+            }
+            4 => {
+                for ga in cur_row.chunks_exact(2) {
+                    let g = ga[0];
+                    let a = ga[1];
+                    let inv = 255u16 - u16::from(a);
+                    let blended = ((u16::from(g) * u16::from(a) + 255 * inv) / 255) as u8;
+                    rgb_out.extend_from_slice(&[blended, blended, blended]);
+                }
+            }
+            6 => {
+                for rgba in cur_row.chunks_exact(4) {
+                    let a = rgba[3];
+                    if a == 255 {
+                        rgb_out.extend_from_slice(&rgba[..3]);
+                    } else {
+                        let inv = 255u16 - u16::from(a);
+                        let blend = |ch: u8| -> u8 {
+                            ((u16::from(ch) * u16::from(a) + 255 * inv) / 255) as u8
+                        };
+                        rgb_out.extend_from_slice(&[
+                            blend(rgba[0]),
+                            blend(rgba[1]),
+                            blend(rgba[2]),
+                        ]);
+                    }
+                }
+            }
+            _ => return None,
+        }
+        std::mem::swap(&mut prev_row, &mut cur_row);
+    }
+
+    let compressed = zlib_compress_rgb(&rgb_out);
+    Some((
+        PdfEmbeddedImage {
+            width,
+            height,
+            filter: "/FlateDecode",
+            data: compressed,
+        },
+        dpi,
+    ))
+}
+
+fn jpeg_dimensions_pdf(b: &[u8]) -> Option<(u32, u32)> {
+    if b.len() < 4 || b[0] != 0xFF || b[1] != 0xD8 || b[2] != 0xFF {
+        return None;
+    }
+    let mut i = 2usize;
+    while i + 4 < b.len() {
+        if b[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        while i < b.len() && b[i] == 0xFF {
+            i += 1;
+        }
+        if i >= b.len() {
+            break;
+        }
+        let marker = b[i];
+        i += 1;
+        if marker == 0xD9 || marker == 0xDA || i + 2 > b.len() {
+            break;
+        }
+        let seg_len = usize::from(u16::from_be_bytes([b[i], b[i + 1]]));
+        if seg_len < 2 || i + seg_len > b.len() {
+            break;
+        }
+        if matches!(marker, 0xC0..=0xC2) && seg_len >= 7 {
+            let h = u32::from(u16::from_be_bytes([b[i + 3], b[i + 4]]));
+            let w = u32::from(u16::from_be_bytes([b[i + 5], b[i + 6]]));
+            if w > 0 && h > 0 {
+                return Some((w, h));
+            }
+        }
+        i += seg_len;
+    }
+    None
+}
+
+fn decode_image_for_pdf(src: &str, svg_data: Option<&str>) -> Option<(PdfEmbeddedImage, f64)> {
+    let trimmed = src.trim();
+    if let Some(b64) = trimmed
+        .strip_prefix("data:image/png;base64,")
+        .or_else(|| trimmed.strip_prefix("data:image/PNG;base64,"))
+    {
+        if let Some(png_bytes) = base64_decode(b64) {
+            if let Some(res) = decode_png_for_pdf(&png_bytes) {
+                return Some(res);
+            }
+        }
+    }
+    if let Some(b64) = trimmed
+        .strip_prefix("data:image/jpeg;base64,")
+        .or_else(|| trimmed.strip_prefix("data:image/jpg;base64,"))
+    {
+        if let Some(jpg_bytes) = base64_decode(b64) {
+            if let Some((w, h)) = jpeg_dimensions_pdf(&jpg_bytes) {
+                return Some((
+                    PdfEmbeddedImage {
+                        width: w,
+                        height: h,
+                        filter: "/DCTDecode",
+                        data: jpg_bytes,
+                    },
+                    150.0,
+                ));
+            }
+        }
+    }
+    if let Some(svg) = svg_data {
+        if let Ok(png_bytes) = svg_to_png_bytes(svg, 150) {
+            if let Some(res) = decode_png_for_pdf(&png_bytes) {
+                return Some(res);
+            }
+        }
+    }
+    None
 }
 
 fn char_to_winansi_byte(ch: char) -> Option<u8> {
@@ -2123,7 +2844,7 @@ fn parse_svg_color(raw: &str) -> Option<ParsedSvgColor> {
     if t.is_empty() || t == "inherit" {
         return None;
     }
-    if t == "none" || t == "transparent" {
+    if t == "none" || t == "transparent" || t.starts_with("url(") {
         return Some((None, None));
     }
     if let Some(hex) = t.strip_prefix('#') {
@@ -3044,13 +3765,27 @@ fn parse_svg_scene(svg: &str) -> Result<SvgScene> {
                     }
                     _ => None,
                 };
+                let preserve_none = attrs
+                    .get("preserveaspectratio")
+                    .map(|s| s.trim().eq_ignore_ascii_case("none"))
+                    .unwrap_or(false);
                 let root_transform = match (w_pt, h_pt, vb) {
                     (Some(w), Some(h), Some(v)) => {
-                        page_w_pt = w;
-                        page_h_pt = h;
-                        let sx = w / v[2];
-                        let sy = h / v[3];
-                        Affine2D::scale(sx, sy).multiply(Affine2D::translate(-v[0], -v[1]))
+                        if preserve_none {
+                            page_w_pt = w;
+                            page_h_pt = h;
+                            let sx = w / v[2];
+                            let sy = h / v[3];
+                            Affine2D::scale(sx, sy).multiply(Affine2D::translate(-v[0], -v[1]))
+                        } else {
+                            // Honor SVG preserveAspectRatio="xMidYMid meet" with uniform scaling
+                            // and a tight aspect-preserving PDF MediaBox so typography and circles
+                            // are never anisotropically squashed or stretched.
+                            let s = (w / v[2]).min(h / v[3]);
+                            page_w_pt = (v[2] * s).clamp(16.0, MAX_SVG_PAGE_PT);
+                            page_h_pt = (v[3] * s).clamp(16.0, MAX_SVG_PAGE_PT);
+                            Affine2D::scale(s, s).multiply(Affine2D::translate(-v[0], -v[1]))
+                        }
                     }
                     (Some(w), Some(h), None) => {
                         page_w_pt = w;
@@ -3283,15 +4018,58 @@ fn parse_svg_scene(svg: &str) -> Result<SvgScene> {
                         .map(|rel| pos + rel);
                     if let Some(end) = end_pos {
                         let inner_raw = &svg[pos..end];
-                        let content = strip_inner_xml_tags(inner_raw);
-                        if !content.is_empty() {
-                            primitives.push(SvgPrimitive::Text {
-                                x: x + dx,
-                                y: y + dy,
-                                content,
-                                style: cur_style,
-                                transform: cur_tf,
-                            });
+                        if inner_raw.contains("<tspan") {
+                            let mut cur_x = x + dx;
+                            let mut cur_y = y + dy;
+                            let mut tpos = 0usize;
+                            while let Some(rel) = inner_raw[tpos..].find("<tspan") {
+                                let ts = tpos + rel;
+                                let Some(gt_rel) = inner_raw[ts..].find('>') else {
+                                    break;
+                                };
+                                let tag_end = ts + gt_rel;
+                                let t_attr_str = &inner_raw[ts + 1..tag_end];
+                                let t_attrs = parse_xml_attributes(t_attr_str);
+                                let t_style = apply_style_attrs(&cur_style, &t_attrs);
+                                if let Some(tx) = t_attrs.get("x").and_then(|s| parse_svg_number(s)) {
+                                    cur_x = tx;
+                                }
+                                if let Some(ty) = t_attrs.get("y").and_then(|s| parse_svg_number(s)) {
+                                    cur_y = ty;
+                                }
+                                if let Some(tdx) = t_attrs.get("dx").and_then(|s| parse_svg_number(s)) {
+                                    cur_x += tdx;
+                                }
+                                if let Some(tdy) = t_attrs.get("dy").and_then(|s| parse_svg_number(s)) {
+                                    cur_y += tdy;
+                                }
+                                let body_start = tag_end + 1;
+                                let Some(cl_rel) = inner_raw[body_start..].find("</tspan>") else {
+                                    break;
+                                };
+                                let span_txt = strip_inner_xml_tags(&inner_raw[body_start..body_start + cl_rel]);
+                                if !span_txt.is_empty() {
+                                    primitives.push(SvgPrimitive::Text {
+                                        x: cur_x,
+                                        y: cur_y,
+                                        content: span_txt,
+                                        style: t_style,
+                                        transform: cur_tf,
+                                    });
+                                }
+                                tpos = body_start + cl_rel + "</tspan>".len();
+                            }
+                        } else {
+                            let content = strip_inner_xml_tags(inner_raw);
+                            if !content.is_empty() {
+                                primitives.push(SvgPrimitive::Text {
+                                    x: x + dx,
+                                    y: y + dy,
+                                    content,
+                                    style: cur_style,
+                                    transform: cur_tf,
+                                });
+                            }
                         }
                         pos = svg[end..]
                             .find('>')
@@ -3860,104 +4638,109 @@ fn flatten_path_ops(ops: &[PathOp], tf: Affine2D) -> Vec<(Vec<(f64, f64)>, bool)
     contours
 }
 
-/// Crisp 5x7 bitmap glyph table for ASCII `0x20..=0x7E` (bit 4 = leftmost pixel of 5-pixel row).
-const FONT_5X7: [[u8; 7]; 95] = [
-    [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], // ' '
-    [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04], // '!'
-    [0x0A, 0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00], // '"'
-    [0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A], // '#'
-    [0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04], // '$'
-    [0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03], // '%'
-    [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D], // '&'
-    [0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00], // '''
-    [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02], // '('
-    [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08], // ')'
-    [0x00, 0x04, 0x15, 0x0E, 0x15, 0x04, 0x00], // '*'
-    [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00], // '+'
-    [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08], // ','
-    [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00], // '-'
-    [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C], // '.'
-    [0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10], // '/'
-    [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E], // '0'
-    [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E], // '1'
-    [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F], // '2'
-    [0x1F, 0x02, 0x04, 0x06, 0x01, 0x11, 0x0E], // '3'
-    [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02], // '4'
-    [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E], // '5'
-    [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E], // '6'
-    [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08], // '7'
-    [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E], // '8'
-    [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C], // '9'
-    [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00], // ':'
-    [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x04, 0x08], // ';'
-    [0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02], // '<'
-    [0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00], // '='
-    [0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08], // '>'
-    [0x0E, 0x11, 0x01, 0x06, 0x04, 0x00, 0x04], // '?'
-    [0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E], // '@'
-    [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11], // 'A'
-    [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E], // 'B'
-    [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E], // 'C'
-    [0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E], // 'D'
-    [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F], // 'E'
-    [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10], // 'F'
-    [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F], // 'G'
-    [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11], // 'H'
-    [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E], // 'I'
-    [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C], // 'J'
-    [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11], // 'K'
-    [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F], // 'L'
-    [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11], // 'M'
-    [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11], // 'N'
-    [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E], // 'O'
-    [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10], // 'P'
-    [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D], // 'Q'
-    [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11], // 'R'
-    [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E], // 'S'
-    [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04], // 'T'
-    [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E], // 'U'
-    [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04], // 'V'
-    [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11], // 'W'
-    [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11], // 'X'
-    [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04], // 'Y'
-    [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F], // 'Z'
-    [0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E], // '['
-    [0x10, 0x10, 0x08, 0x04, 0x02, 0x01, 0x01], // '\'
-    [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E], // ']'
-    [0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00], // '^'
-    [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F], // '_'
-    [0x08, 0x04, 0x02, 0x00, 0x00, 0x00, 0x00], // '`'
-    [0x00, 0x00, 0x0E, 0x01, 0x0F, 0x11, 0x0F], // 'a'
-    [0x10, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x1E], // 'b'
-    [0x00, 0x00, 0x0E, 0x10, 0x10, 0x11, 0x0E], // 'c'
-    [0x01, 0x01, 0x0F, 0x11, 0x11, 0x11, 0x0F], // 'd'
-    [0x00, 0x00, 0x0E, 0x11, 0x1F, 0x10, 0x0E], // 'e'
-    [0x06, 0x08, 0x1E, 0x08, 0x08, 0x08, 0x08], // 'f'
-    [0x00, 0x00, 0x0F, 0x11, 0x0F, 0x01, 0x0E], // 'g'
-    [0x10, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x11], // 'h'
-    [0x04, 0x00, 0x0C, 0x04, 0x04, 0x04, 0x0E], // 'i'
-    [0x02, 0x00, 0x06, 0x02, 0x02, 0x12, 0x0C], // 'j'
-    [0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12], // 'k'
-    [0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E], // 'l'
-    [0x00, 0x00, 0x1A, 0x15, 0x15, 0x15, 0x11], // 'm'
-    [0x00, 0x00, 0x1E, 0x11, 0x11, 0x11, 0x11], // 'n'
-    [0x00, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E], // 'o'
-    [0x00, 0x00, 0x1E, 0x11, 0x1E, 0x10, 0x10], // 'p'
-    [0x00, 0x00, 0x0F, 0x11, 0x0F, 0x01, 0x01], // 'q'
-    [0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10], // 'r'
-    [0x00, 0x00, 0x0F, 0x10, 0x0E, 0x01, 0x1E], // 's'
-    [0x08, 0x08, 0x1E, 0x08, 0x08, 0x09, 0x06], // 't'
-    [0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x0D], // 'u'
-    [0x00, 0x00, 0x11, 0x11, 0x11, 0x0A, 0x04], // 'v'
-    [0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0A], // 'w'
-    [0x00, 0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11], // 'x'
-    [0x00, 0x00, 0x11, 0x11, 0x0F, 0x01, 0x0E], // 'y'
-    [0x00, 0x00, 0x1F, 0x02, 0x04, 0x08, 0x1F], // 'z'
-    [0x02, 0x04, 0x04, 0x08, 0x04, 0x04, 0x02], // '{'
-    [0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04], // '|'
-    [0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08], // '}'
-    [0x00, 0x08, 0x15, 0x02, 0x00, 0x00, 0x00], // '~'
-];
+/// Smooth proportional sans-serif vector stroke glyph polylines in a normalized
+/// coordinate box `x in [0..6], y in [0..10]` (cap height `y = 2..9`, x-height `y = 4.4..9`,
+/// baseline `y = 9`, descender `y = 11`). Returns `(advance_units, strokes)`.
+fn vector_sans_glyph(b: u8) -> (f64, &'static [&'static [(f64, f64)]]) {
+    match b {
+        b' ' => (3.2, &[]),
+        b'!' => (2.4, &[&[(1.2, 2.0), (1.2, 6.8)], &[(1.2, 8.4), (1.2, 8.9)]]),
+        b'"' => (3.4, &[&[(1.1, 2.0), (1.1, 4.0)], &[(2.3, 2.0), (2.3, 4.0)]]),
+        b'#' => (5.6, &[&[(1.8, 2.2), (1.2, 8.8)], &[(4.2, 2.2), (3.6, 8.8)], &[(0.5, 4.4), (5.0, 4.4)], &[(0.3, 6.6), (4.8, 6.6)]]),
+        b'$' => (5.4, &[&[(4.5, 3.2), (3.6, 2.3), (1.8, 2.3), (0.9, 3.3), (1.2, 4.6), (4.2, 5.8), (4.6, 7.2), (3.6, 8.6), (1.6, 8.6), (0.7, 7.6)], &[(2.7, 1.4), (2.7, 9.6)]]),
+        b'%' => (6.6, &[&[(5.4, 2.2), (1.2, 8.8)], &[(1.4, 2.3), (2.2, 2.8), (2.2, 3.9), (1.4, 4.4), (0.6, 3.9), (0.6, 2.8), (1.4, 2.3)], &[(5.2, 6.5), (6.0, 7.0), (6.0, 8.1), (5.2, 8.6), (4.4, 8.1), (4.4, 7.0), (5.2, 6.5)]]),
+        b'&' => (5.8, &[&[(5.2, 8.8), (1.5, 4.5), (1.3, 3.2), (2.1, 2.2), (3.3, 2.2), (4.0, 3.1), (3.5, 4.3), (1.0, 6.3), (0.9, 7.8), (2.0, 8.9), (3.6, 8.6), (5.0, 6.5)]]),
+        b'\'' => (2.0, &[&[(1.0, 2.0), (1.0, 3.9)]]),
+        b'(' => (3.0, &[&[(2.3, 1.8), (1.3, 3.4), (0.9, 5.6), (1.3, 7.8), (2.3, 9.5)]]),
+        b')' => (3.0, &[&[(0.7, 1.8), (1.7, 3.4), (2.1, 5.6), (1.7, 7.8), (0.7, 9.5)]]),
+        b'*' => (4.4, &[&[(2.2, 2.4), (2.2, 5.8)], &[(0.7, 3.3), (3.7, 4.9)], &[(3.7, 3.3), (0.7, 4.9)]]),
+        b'+' => (5.2, &[&[(2.6, 3.3), (2.6, 7.7)], &[(0.5, 5.5), (4.7, 5.5)]]),
+        b',' => (2.4, &[&[(1.3, 8.2), (1.2, 9.2), (0.7, 10.1)]]),
+        b'-' => (3.8, &[&[(0.6, 5.8), (3.2, 5.8)]]),
+        b'.' => (2.4, &[&[(1.2, 8.5), (1.2, 8.9)]]),
+        b'/' => (3.6, &[&[(3.1, 2.0), (0.5, 9.2)]]),
+        b'0' => (5.4, &[&[(2.7, 2.1), (4.1, 2.6), (4.7, 4.2), (4.7, 6.8), (4.1, 8.4), (2.7, 8.9), (1.3, 8.4), (0.7, 6.8), (0.7, 4.2), (1.3, 2.6), (2.7, 2.1)]]),
+        b'1' => (5.0, &[&[(1.3, 3.6), (2.7, 2.1), (2.7, 8.9)], &[(1.3, 8.9), (4.1, 8.9)]]),
+        b'2' => (5.4, &[&[(0.9, 3.5), (1.7, 2.2), (3.5, 2.2), (4.5, 3.2), (4.4, 4.7), (0.8, 8.9), (4.7, 8.9)]]),
+        b'3' => (5.4, &[&[(0.9, 3.1), (1.9, 2.1), (3.6, 2.2), (4.5, 3.3), (4.3, 4.6), (3.1, 5.3), (2.1, 5.3)], &[(3.1, 5.3), (4.4, 6.0), (4.7, 7.3), (3.8, 8.7), (1.8, 8.9), (0.8, 7.9)]]),
+        b'4' => (5.4, &[&[(3.8, 8.9), (3.8, 2.1), (0.6, 6.7), (4.9, 6.7)]]),
+        b'5' => (5.4, &[&[(4.4, 2.1), (1.2, 2.1), (0.9, 5.2), (2.1, 4.6), (3.7, 4.8), (4.6, 6.0), (4.6, 7.5), (3.6, 8.8), (1.8, 8.9), (0.8, 7.9)]]),
+        b'6' => (5.4, &[&[(4.4, 3.0), (3.4, 2.1), (1.9, 2.2), (0.9, 3.6), (0.7, 6.5), (1.4, 8.4), (2.8, 8.9), (4.2, 8.3), (4.7, 6.9), (4.2, 5.4), (2.7, 4.9), (1.3, 5.4), (0.7, 6.5)]]),
+        b'7' => (5.4, &[&[(0.7, 2.1), (4.7, 2.1), (2.0, 8.9)]]),
+        b'8' => (5.4, &[&[(2.7, 5.3), (1.4, 4.7), (0.9, 3.5), (1.5, 2.3), (2.7, 2.1), (3.9, 2.3), (4.5, 3.5), (4.0, 4.7), (2.7, 5.3), (1.2, 6.0), (0.7, 7.3), (1.4, 8.6), (2.7, 8.9), (4.0, 8.6), (4.7, 7.3), (4.2, 6.0), (2.7, 5.3)]]),
+        b'9' => (5.4, &[&[(4.7, 4.6), (4.0, 5.8), (2.6, 6.2), (1.2, 5.6), (0.7, 4.2), (1.2, 2.6), (2.6, 2.1), (4.1, 2.7), (4.7, 4.6), (4.6, 7.1), (3.7, 8.6), (2.1, 8.9), (1.0, 8.2)]]),
+        b':' => (2.4, &[&[(1.2, 4.8), (1.2, 5.1)], &[(1.2, 8.5), (1.2, 8.9)]]),
+        b';' => (2.4, &[&[(1.2, 4.8), (1.2, 5.1)], &[(1.3, 8.3), (1.2, 9.2), (0.7, 10.1)]]),
+        b'<' => (5.2, &[&[(4.5, 3.4), (0.7, 5.5), (4.5, 7.6)]]),
+        b'=' => (5.2, &[&[(0.6, 4.6), (4.6, 4.6)], &[(0.6, 6.5), (4.6, 6.5)]]),
+        b'>' => (5.2, &[&[(0.7, 3.4), (4.5, 5.5), (0.7, 7.6)]]),
+        b'?' => (5.0, &[&[(0.9, 3.5), (1.6, 2.2), (3.3, 2.2), (4.2, 3.2), (4.1, 4.4), (2.6, 5.6), (2.5, 6.8)], &[(2.5, 8.5), (2.5, 8.9)]]),
+        b'@' => (7.2, &[&[(4.7, 6.7), (4.7, 4.2), (3.7, 3.6), (2.5, 4.2), (2.2, 5.7), (2.7, 6.9), (3.9, 6.9), (4.7, 5.9)], &[(4.7, 6.5), (5.5, 7.0), (6.3, 6.2), (6.4, 4.2), (5.5, 2.5), (3.6, 2.0), (1.7, 2.7), (0.8, 4.7), (1.1, 7.1), (2.4, 8.6), (4.6, 8.8), (6.0, 8.2)]]),
+        b'A' => (6.0, &[&[(0.5, 8.9), (3.0, 2.0), (5.5, 8.9)], &[(1.4, 6.5), (4.6, 6.5)]]),
+        b'B' => (5.8, &[&[(0.9, 8.9), (0.9, 2.1), (3.5, 2.1), (4.6, 2.7), (4.7, 3.9), (3.9, 5.0), (0.9, 5.2)], &[(3.7, 5.2), (4.9, 5.9), (5.0, 7.4), (4.1, 8.7), (2.9, 8.9), (0.9, 8.9)]]),
+        b'C' => (6.0, &[&[(5.3, 3.4), (4.3, 2.2), (2.6, 2.1), (1.3, 2.9), (0.7, 4.7), (0.7, 6.4), (1.3, 8.1), (2.6, 8.9), (4.3, 8.8), (5.3, 7.6)]]),
+        b'D' => (6.0, &[&[(0.9, 8.9), (0.9, 2.1), (3.1, 2.1), (4.5, 2.8), (5.2, 4.5), (5.2, 6.5), (4.5, 8.2), (3.1, 8.9), (0.9, 8.9)]]),
+        b'E' => (5.5, &[&[(4.8, 2.1), (0.9, 2.1), (0.9, 8.9), (4.9, 8.9)], &[(0.9, 5.3), (4.3, 5.3)]]),
+        b'F' => (5.2, &[&[(4.6, 2.1), (0.9, 2.1), (0.9, 8.9)], &[(0.9, 5.3), (4.1, 5.3)]]),
+        b'G' => (6.2, &[&[(5.4, 3.3), (4.4, 2.2), (2.7, 2.1), (1.3, 2.9), (0.7, 4.7), (0.7, 6.5), (1.4, 8.2), (2.8, 8.9), (4.5, 8.6), (5.4, 7.5), (5.4, 5.7), (3.3, 5.7)]]),
+        b'H' => (6.0, &[&[(0.9, 2.1), (0.9, 8.9)], &[(5.1, 2.1), (5.1, 8.9)], &[(0.9, 5.4), (5.1, 5.4)]]),
+        b'I' => (2.6, &[&[(1.3, 2.1), (1.3, 8.9)]]),
+        b'J' => (4.6, &[&[(3.7, 2.1), (3.7, 7.2), (3.1, 8.5), (1.9, 8.9), (0.8, 8.3), (0.6, 7.2)]]),
+        b'K' => (5.8, &[&[(0.9, 2.1), (0.9, 8.9)], &[(5.0, 2.1), (0.9, 6.1)], &[(2.2, 4.9), (5.2, 8.9)]]),
+        b'L' => (5.0, &[&[(0.9, 2.1), (0.9, 8.9), (4.6, 8.9)]]),
+        b'M' => (7.2, &[&[(0.9, 8.9), (0.9, 2.1), (3.6, 8.2), (6.3, 2.1), (6.3, 8.9)]]),
+        b'N' => (6.0, &[&[(0.9, 8.9), (0.9, 2.1), (5.1, 8.9), (5.1, 2.1)]]),
+        b'O' => (6.4, &[&[(3.2, 2.1), (4.7, 2.7), (5.5, 4.4), (5.5, 6.6), (4.7, 8.3), (3.2, 8.9), (1.7, 8.3), (0.9, 6.6), (0.9, 4.4), (1.7, 2.7), (3.2, 2.1)]]),
+        b'P' => (5.6, &[&[(0.9, 8.9), (0.9, 2.1), (3.6, 2.1), (4.7, 2.8), (4.9, 4.0), (4.5, 5.1), (3.5, 5.6), (0.9, 5.6)]]),
+        b'Q' => (6.4, &[&[(3.2, 2.1), (4.7, 2.7), (5.5, 4.4), (5.5, 6.6), (4.7, 8.3), (3.2, 8.9), (1.7, 8.3), (0.9, 6.6), (0.9, 4.4), (1.7, 2.7), (3.2, 2.1)], &[(3.7, 7.1), (5.7, 9.3)]]),
+        b'R' => (5.8, &[&[(0.9, 8.9), (0.9, 2.1), (3.6, 2.1), (4.7, 2.8), (4.9, 4.0), (4.5, 5.0), (3.5, 5.5), (0.9, 5.5)], &[(3.2, 5.5), (5.1, 8.9)]]),
+        b'S' => (5.6, &[&[(4.8, 3.2), (3.9, 2.2), (2.2, 2.1), (1.1, 2.8), (0.9, 3.9), (1.6, 4.9), (3.9, 5.6), (4.9, 6.5), (4.9, 7.9), (3.8, 8.8), (2.0, 8.9), (0.8, 7.9)]]),
+        b'T' => (5.4, &[&[(0.4, 2.1), (5.0, 2.1)], &[(2.7, 2.1), (2.7, 8.9)]]),
+        b'U' => (6.0, &[&[(0.9, 2.1), (0.9, 6.8), (1.6, 8.4), (3.0, 8.9), (4.4, 8.4), (5.1, 6.8), (5.1, 2.1)]]),
+        b'V' => (5.8, &[&[(0.6, 2.1), (2.9, 8.9), (5.2, 2.1)]]),
+        b'W' => (7.8, &[&[(0.5, 2.1), (2.1, 8.9), (3.9, 3.2), (5.7, 8.9), (7.3, 2.1)]]),
+        b'X' => (5.6, &[&[(0.7, 2.1), (4.9, 8.9)], &[(4.9, 2.1), (0.7, 8.9)]]),
+        b'Y' => (5.6, &[&[(0.6, 2.1), (2.8, 5.6), (5.0, 2.1)], &[(2.8, 5.6), (2.8, 8.9)]]),
+        b'Z' => (5.4, &[&[(0.7, 2.1), (4.7, 2.1), (0.7, 8.9), (4.8, 8.9)]]),
+        b'[' => (3.0, &[&[(2.3, 1.9), (1.0, 1.9), (1.0, 9.5), (2.3, 9.5)]]),
+        b'\\' => (3.6, &[&[(0.5, 2.0), (3.1, 9.2)]]),
+        b']' => (3.0, &[&[(0.7, 1.9), (2.0, 1.9), (2.0, 9.5), (0.7, 9.5)]]),
+        b'^' => (4.4, &[&[(0.7, 4.6), (2.2, 2.1), (3.7, 4.6)]]),
+        b'_' => (5.0, &[&[(0.4, 9.6), (4.6, 9.6)]]),
+        b'`' => (2.6, &[&[(0.8, 2.1), (1.8, 3.4)]]),
+        b'a' => (5.0, &[&[(0.9, 5.1), (1.8, 4.3), (3.3, 4.3), (4.1, 5.0), (4.2, 8.9)], &[(4.2, 6.3), (1.7, 6.4), (0.8, 7.1), (0.9, 8.3), (2.0, 8.9), (3.4, 8.7), (4.2, 7.8)]]),
+        b'b' => (5.2, &[&[(0.9, 2.0), (0.9, 8.9)], &[(0.9, 5.4), (1.8, 4.4), (3.2, 4.3), (4.2, 5.2), (4.4, 6.6), (4.2, 8.1), (3.2, 8.9), (1.8, 8.8), (0.9, 7.8)]]),
+        b'c' => (4.8, &[&[(4.2, 5.3), (3.4, 4.4), (2.1, 4.3), (1.0, 5.2), (0.8, 6.6), (1.0, 8.1), (2.1, 8.9), (3.4, 8.8), (4.2, 7.9)]]),
+        b'd' => (5.2, &[&[(4.3, 2.0), (4.3, 8.9)], &[(4.3, 5.4), (3.4, 4.4), (2.0, 4.3), (1.0, 5.2), (0.8, 6.6), (1.0, 8.1), (2.0, 8.9), (3.4, 8.8), (4.3, 7.8)]]),
+        b'e' => (5.0, &[&[(0.8, 6.4), (4.3, 6.4), (4.2, 5.2), (3.4, 4.4), (2.1, 4.3), (1.1, 5.1), (0.8, 6.5), (1.1, 8.1), (2.3, 8.9), (3.6, 8.8), (4.2, 8.1)]]),
+        b'f' => (3.2, &[&[(2.8, 2.1), (1.9, 2.1), (1.4, 2.8), (1.4, 8.9)], &[(0.4, 4.4), (2.7, 4.4)]]),
+        b'g' => (5.2, &[&[(4.3, 4.4), (4.3, 9.6), (3.6, 10.7), (2.2, 11.0), (1.1, 10.5)], &[(4.3, 5.4), (3.4, 4.4), (2.0, 4.3), (1.0, 5.2), (0.8, 6.6), (1.0, 8.0), (2.0, 8.8), (3.4, 8.7), (4.3, 7.7)]]),
+        b'h' => (5.0, &[&[(0.9, 2.0), (0.9, 8.9)], &[(0.9, 5.4), (1.8, 4.4), (3.2, 4.4), (4.1, 5.2), (4.1, 8.9)]]),
+        b'i' => (2.2, &[&[(1.1, 4.4), (1.1, 8.9)], &[(1.1, 2.5), (1.1, 2.9)]]),
+        b'j' => (2.4, &[&[(1.4, 4.4), (1.4, 9.8), (1.0, 10.8), (0.3, 10.9)], &[(1.4, 2.5), (1.4, 2.9)]]),
+        b'k' => (4.8, &[&[(0.9, 2.0), (0.9, 8.9)], &[(4.1, 4.4), (0.9, 7.1)], &[(2.0, 6.2), (4.3, 8.9)]]),
+        b'l' => (2.2, &[&[(1.1, 2.0), (1.1, 8.9)]]),
+        b'm' => (7.4, &[&[(0.9, 4.4), (0.9, 8.9)], &[(0.9, 5.3), (1.7, 4.4), (2.9, 4.4), (3.7, 5.2), (3.7, 8.9)], &[(3.7, 5.3), (4.5, 4.4), (5.7, 4.4), (6.5, 5.2), (6.5, 8.9)]]),
+        b'n' => (5.0, &[&[(0.9, 4.4), (0.9, 8.9)], &[(0.9, 5.4), (1.8, 4.4), (3.2, 4.4), (4.1, 5.2), (4.1, 8.9)]]),
+        b'o' => (5.2, &[&[(2.6, 4.3), (3.9, 4.9), (4.4, 6.6), (3.9, 8.3), (2.6, 8.9), (1.3, 8.3), (0.8, 6.6), (1.3, 4.9), (2.6, 4.3)]]),
+        b'p' => (5.2, &[&[(0.9, 4.4), (0.9, 11.0)], &[(0.9, 5.4), (1.8, 4.4), (3.2, 4.3), (4.2, 5.2), (4.4, 6.6), (4.2, 8.1), (3.2, 8.9), (1.8, 8.8), (0.9, 7.8)]]),
+        b'q' => (5.2, &[&[(4.3, 4.4), (4.3, 11.0)], &[(4.3, 5.4), (3.4, 4.4), (2.0, 4.3), (1.0, 5.2), (0.8, 6.6), (1.0, 8.1), (2.0, 8.9), (3.4, 8.8), (4.3, 7.8)]]),
+        b'r' => (3.4, &[&[(0.9, 4.4), (0.9, 8.9)], &[(0.9, 5.7), (1.7, 4.5), (2.9, 4.4)]]),
+        b's' => (4.6, &[&[(4.0, 5.2), (3.2, 4.4), (1.7, 4.4), (0.9, 5.1), (1.1, 6.0), (3.6, 6.7), (4.1, 7.5), (3.7, 8.6), (2.3, 8.9), (1.0, 8.6), (0.6, 7.9)]]),
+        b't' => (3.2, &[&[(1.4, 2.7), (1.4, 8.0), (1.9, 8.8), (2.8, 8.8)], &[(0.4, 4.4), (2.7, 4.4)]]),
+        b'u' => (5.0, &[&[(0.9, 4.4), (0.9, 7.7), (1.6, 8.8), (3.0, 8.8), (4.1, 7.8)], &[(4.1, 4.4), (4.1, 8.9)]]),
+        b'v' => (4.8, &[&[(0.6, 4.4), (2.4, 8.9), (4.2, 4.4)]]),
+        b'w' => (6.8, &[&[(0.5, 4.4), (1.8, 8.9), (3.4, 4.9), (5.0, 8.9), (6.3, 4.4)]]),
+        b'x' => (4.8, &[&[(0.7, 4.4), (4.1, 8.9)], &[(4.1, 4.4), (0.7, 8.9)]]),
+        b'y' => (4.8, &[&[(0.6, 4.4), (2.4, 8.8)], &[(4.2, 4.4), (1.9, 10.4), (1.2, 11.0), (0.6, 11.0)]]),
+        b'z' => (4.6, &[&[(0.7, 4.4), (3.9, 4.4), (0.7, 8.9), (4.0, 8.9)]]),
+        b'{' => (3.4, &[&[(2.7, 1.9), (1.9, 2.3), (1.7, 4.8), (0.8, 5.6), (1.7, 6.4), (1.9, 8.9), (2.7, 9.4)]]),
+        b'|' => (2.4, &[&[(1.2, 1.8), (1.2, 9.6)]]),
+        b'}' => (3.4, &[&[(0.7, 1.9), (1.5, 2.3), (1.7, 4.8), (2.6, 5.6), (1.7, 6.4), (1.5, 8.9), (0.7, 9.4)]]),
+        b'~' => (5.2, &[&[(0.6, 5.9), (1.7, 4.9), (3.5, 6.2), (4.6, 5.2)]]),
+        _ => (4.8, &[&[(0.8, 2.2), (4.0, 2.2), (4.0, 8.8), (0.8, 8.8), (0.8, 2.2)]]),
+    }
+}
 
 fn rasterize_svg_text(
     canvas: &mut RgbCanvas,
@@ -3974,7 +4757,6 @@ fn rasterize_svg_text(
     if alpha <= 0.001 || content.is_empty() {
         return;
     }
-    // Transliterate non-ASCII math symbols cleanly for crisp 5x7 rendering
     let mut ascii_text = String::with_capacity(content.len());
     for ch in content.chars() {
         if let Some(sub) = transliterate_non_winansi(ch) {
@@ -3992,53 +4774,325 @@ fn rasterize_svg_text(
         }
     }
 
-    let cell_h = style.font_size / 7.0;
-    let cell_w = cell_h * 0.92;
-    let advance = cell_w * 6.0;
-    let total_w = (ascii_text.len() as f64) * advance;
+    // Scale glyph unit box (cap height = 7.0 units, baseline at y = 9.0) to match SVG font-size.
+    let unit = style.font_size / 9.2;
+    let total_w: f64 = ascii_text
+        .bytes()
+        .map(|b| vector_sans_glyph(b).0 * unit)
+        .sum();
     let start_x = match style.text_anchor {
         SvgTextAnchor::Start => x,
         SvgTextAnchor::Middle => x - total_w * 0.5,
         SvgTextAnchor::End => x - total_w,
     };
-    let top_y = y - cell_h * 6.0;
-    let dot_r =
-        ((cell_w * tf.avg_scale()) * if style.font_bold { 0.65 } else { 0.52 }).clamp(0.6, 64.0);
-    let max_x_i = (canvas.width as i32) - 1;
-    let max_y_i = (canvas.height as i32) - 1;
+    let top_y = y - 9.0 * unit;
+    let stroke_w = ((style.font_size * tf.avg_scale())
+        * if style.font_bold { 0.125 } else { 0.088 })
+        .clamp(0.95, 24.0);
 
-    for (ci, b) in ascii_text.bytes().enumerate() {
-        let idx = (b.clamp(0x20, 0x7E) - 0x20) as usize;
-        let glyph = FONT_5X7[idx];
-        let gx = start_x + (ci as f64) * advance;
-        for (row, &bits) in glyph.iter().enumerate() {
-            if bits == 0 {
-                continue;
-            }
-            let ly = top_y + (row as f64 + 0.5) * cell_h;
-            for col in 0..5usize {
-                if (bits & (1 << (4 - col))) != 0 {
-                    let lx = gx + (col as f64 + 0.5) * cell_w;
-                    let (px, py) = tf.apply(lx, ly);
-                    if !px.is_finite() || !py.is_finite() {
-                        continue;
-                    }
-                    let x0 = ((px - dot_r).floor() as i32).max(0);
-                    let x1 = ((px + dot_r).ceil() as i32).min(max_x_i);
-                    let y0 = ((py - dot_r).floor() as i32).max(0);
-                    let y1 = ((py + dot_r).ceil() as i32).min(max_y_i);
-                    if x0 > x1 || y0 > y1 {
-                        continue;
-                    }
-                    for iy in y0..=y1 {
-                        for ix in x0..=x1 {
-                            canvas.blend_pixel(ix, iy, rgb, alpha);
-                        }
-                    }
+    let mut cur_gx = start_x;
+    for b in ascii_text.bytes() {
+        let (adv_units, strokes) = vector_sans_glyph(b);
+        let gx = cur_gx;
+        cur_gx += adv_units * unit;
+        for poly in strokes {
+            if poly.len() == 1 {
+                let (px, py) = tf.apply(gx + poly[0].0 * unit, top_y + poly[0].1 * unit);
+                canvas.stroke_segment(px, py, px, py, stroke_w * 1.15, rgb, alpha);
+            } else {
+                for seg in poly.windows(2) {
+                    let (x1, y1) = tf.apply(gx + seg[0].0 * unit, top_y + seg[0].1 * unit);
+                    let (x2, y2) = tf.apply(gx + seg[1].0 * unit, top_y + seg[1].1 * unit);
+                    canvas.stroke_segment(x1, y1, x2, y2, stroke_w, rgb, alpha);
                 }
             }
         }
     }
+}
+
+/// Encodes a raw packed 24-bit RGB pixel buffer into a pure-Rust lossless PNG with `pHYs` DPI chunk.
+fn encode_rgb_buffer_to_png(pixels: &[u8], px_w: usize, px_h: usize, dpi: u32) -> Vec<u8> {
+    let row_stride = px_w * 3;
+    let mut raw_scanlines = Vec::with_capacity((row_stride + 1) * px_h);
+    for row in 0..px_h {
+        raw_scanlines.push(0u8);
+        let off = row * row_stride;
+        raw_scanlines.extend_from_slice(&pixels[off..off + row_stride]);
+    }
+    let deflated = deflate_raw(&raw_scanlines);
+    let mut zlib_stream = Vec::with_capacity(deflated.len() + 6);
+    zlib_stream.push(0x78);
+    zlib_stream.push(0x01);
+    zlib_stream.extend_from_slice(&deflated);
+    zlib_stream.extend_from_slice(&adler32(&raw_scanlines).to_be_bytes());
+
+    let mut png = Vec::with_capacity(zlib_stream.len() + 128);
+    png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&(px_w as u32).to_be_bytes());
+    ihdr[4..8].copy_from_slice(&(px_h as u32).to_be_bytes());
+    ihdr[8] = 8;
+    ihdr[9] = 2;
+    ihdr[10] = 0;
+    ihdr[11] = 0;
+    ihdr[12] = 0;
+    push_png_chunk(&mut png, b"IHDR", &ihdr);
+
+    let ppm = ((f64::from(dpi.clamp(72, 2400))) / 0.0254).round() as u32;
+    let mut phys = [0u8; 9];
+    phys[0..4].copy_from_slice(&ppm.to_be_bytes());
+    phys[4..8].copy_from_slice(&ppm.to_be_bytes());
+    phys[8] = 1;
+    push_png_chunk(&mut png, b"pHYs", &phys);
+
+    push_png_chunk(&mut png, b"IDAT", &zlib_stream);
+    push_png_chunk(&mut png, b"IEND", &[]);
+    png
+}
+
+/// Pure-Rust native PDF embedded-image extractor (zero external tools): extracts 8-bit
+/// `/FlateDecode` DeviceRGB/DeviceGray image XObjects from a PDF and composites them cleanly
+/// into a single lossless PNG (e.g. multi-panel IGV PDFs such as `fig_b2`/`fig_b3`).
+pub(crate) fn extract_pdf_embedded_images_as_png(pdf_bytes: &[u8]) -> Option<Vec<u8>> {
+    if !pdf_bytes.starts_with(b"%PDF-") {
+        return None;
+    }
+    let find_sub = |hay: &[u8], needle: &[u8], start: usize| -> Option<usize> {
+        if start >= hay.len() || needle.is_empty() || hay.len() < needle.len() {
+            return None;
+        }
+        hay[start..]
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .map(|p| start + p)
+    };
+    let parse_int_key = |dict: &str, key: &str| -> Option<usize> {
+        let mut pos = 0usize;
+        while let Some(rel) = dict[pos..].find(key) {
+            let after = pos + rel + key.len();
+            if dict.as_bytes().get(after).is_some_and(|b| b.is_ascii_alphabetic()) {
+                pos = after;
+                continue;
+            }
+            let rest = dict[after..].trim_start();
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(v) = digits.parse::<usize>() {
+                return Some(v);
+            }
+            pos = after;
+        }
+        None
+    };
+
+    let mut extracted: Vec<(usize, usize, Vec<u8>)> = Vec::new();
+    let mut pos = 0usize;
+    while let Some(sub_pos) = find_sub(pdf_bytes, b"/Subtype", pos) {
+        pos = sub_pos + 8;
+        // Find enclosing balanced `<<` ... `>>` (handles nested `/DecodeParms << ... >>`)
+        let dict_start = {
+            let mut i = sub_pos;
+            let mut depth = 0i32;
+            let mut found = None;
+            while i >= 2 {
+                i -= 1;
+                if pdf_bytes[i - 1] == b'>' && pdf_bytes[i] == b'>' {
+                    depth += 1;
+                    i -= 1;
+                } else if pdf_bytes[i - 1] == b'<' && pdf_bytes[i] == b'<' {
+                    if depth == 0 {
+                        found = Some(i - 1);
+                        break;
+                    }
+                    depth -= 1;
+                    i -= 1;
+                }
+            }
+            match found {
+                Some(s) => s,
+                None => continue,
+            }
+        };
+        let dict_end = {
+            let mut i = dict_start + 2;
+            let mut depth = 1i32;
+            let mut found = None;
+            while i + 1 < pdf_bytes.len() && i < dict_start + 4096 {
+                if pdf_bytes[i] == b'<' && pdf_bytes[i + 1] == b'<' {
+                    depth += 1;
+                    i += 2;
+                } else if pdf_bytes[i] == b'>' && pdf_bytes[i + 1] == b'>' {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        found = Some(i);
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            match found {
+                Some(e) => e,
+                None => continue,
+            }
+        };
+        let dict_str = String::from_utf8_lossy(&pdf_bytes[dict_start..dict_end]);
+        if !dict_str.contains("/Image") {
+            continue;
+        }
+        // Skip tiny 1-bit or alpha mask images
+        let bpc = parse_int_key(&dict_str, "/BitsPerComponent").unwrap_or(8);
+        if bpc != 8 {
+            continue;
+        }
+        let is_rgb = dict_str.contains("/DeviceRGB");
+        let is_gray = dict_str.contains("/DeviceGray");
+        if !is_rgb && !is_gray {
+            continue;
+        }
+        if !dict_str.contains("/FlateDecode") {
+            continue;
+        }
+        let w = parse_int_key(&dict_str, "/Width").unwrap_or(0);
+        let h = parse_int_key(&dict_str, "/Height").unwrap_or(0);
+        if w < 16 || h < 16 || w > 8192 || h > 8192 {
+            continue;
+        }
+        let predictor = parse_int_key(&dict_str, "/Predictor").unwrap_or(1);
+        let Some(stream_kw) = find_sub(pdf_bytes, b"stream", dict_end) else {
+            continue;
+        };
+        if stream_kw > dict_end + 32 {
+            continue;
+        }
+        let mut data_start = stream_kw + 6;
+        if pdf_bytes.get(data_start) == Some(&b'\r') {
+            data_start += 1;
+        }
+        if pdf_bytes.get(data_start) == Some(&b'\n') {
+            data_start += 1;
+        }
+        let Some(endstream_pos) = find_sub(pdf_bytes, b"endstream", data_start) else {
+            continue;
+        };
+        let mut data_end = endstream_pos;
+        while data_end > data_start
+            && matches!(pdf_bytes[data_end - 1], b'\n' | b'\r')
+        {
+            data_end -= 1;
+        }
+        let raw_stream = &pdf_bytes[data_start..data_end];
+        if raw_stream.len() < 6 {
+            continue;
+        }
+        let hdr_len = if (raw_stream[1] & 0x20) != 0 { 6 } else { 2 };
+        if raw_stream.len() <= hdr_len + 4 {
+            continue;
+        }
+        let channels = if is_rgb { 3 } else { 1 };
+        let stride = w.checked_mul(channels)?;
+        let expected_pixels = stride.checked_mul(h)?;
+        let expected_inflated = if predictor >= 10 {
+            (stride + 1).checked_mul(h)?
+        } else {
+            expected_pixels
+        };
+        if expected_inflated > 48 * 1024 * 1024 {
+            continue;
+        }
+        let Ok(inflated) =
+            inflate_raw(&raw_stream[hdr_len..raw_stream.len() - 4], expected_inflated + 1024)
+        else {
+            continue;
+        };
+        if inflated.len() < expected_inflated {
+            continue;
+        }
+        let decoded_pixels = if predictor >= 10 {
+            // PNG row predictors (10..15): 1-byte filter prefix + `stride` bytes per scanline
+            let mut prev_row = vec![0u8; stride];
+            let mut cur_row = vec![0u8; stride];
+            let mut out = Vec::with_capacity(expected_pixels);
+            let mut ok_rows = true;
+            for row in 0..h {
+                let row_off = row * (stride + 1);
+                let filter = inflated[row_off];
+                let raw_line = &inflated[row_off + 1..row_off + 1 + stride];
+                for i in 0..stride {
+                    let x = raw_line[i];
+                    let a = if i >= channels { cur_row[i - channels] } else { 0 };
+                    let b = prev_row[i];
+                    let c = if i >= channels { prev_row[i - channels] } else { 0 };
+                    cur_row[i] = match filter {
+                        0 => x,
+                        1 => x.wrapping_add(a),
+                        2 => x.wrapping_add(b),
+                        3 => x.wrapping_add(((u16::from(a) + u16::from(b)) / 2) as u8),
+                        4 => x.wrapping_add(paeth_predictor(a, b, c)),
+                        _ => {
+                            ok_rows = false;
+                            break;
+                        }
+                    };
+                }
+                if !ok_rows {
+                    break;
+                }
+                out.extend_from_slice(&cur_row);
+                std::mem::swap(&mut prev_row, &mut cur_row);
+            }
+            if !ok_rows || out.len() != expected_pixels {
+                continue;
+            }
+            out
+        } else {
+            inflated[..expected_pixels].to_vec()
+        };
+        let rgb = if is_rgb {
+            decoded_pixels
+        } else {
+            let mut out = Vec::with_capacity(w * h * 3);
+            for &g in &decoded_pixels[..w * h] {
+                out.extend_from_slice(&[g, g, g]);
+            }
+            out
+        };
+        extracted.push((w, h, rgb));
+        pos = endstream_pos + 9;
+        if extracted.len() >= 4 {
+            break;
+        }
+    }
+
+    if extracted.is_empty() {
+        return None;
+    }
+    if extracted.len() == 1 {
+        let (w, h, rgb) = &extracted[0];
+        return Some(encode_rgb_buffer_to_png(rgb, *w, *h, 200));
+    }
+    // Composite multiple page panels vertically onto a clean white canvas
+    let total_w = extracted.iter().map(|(w, _, _)| *w).max().unwrap_or(1);
+    let pad = 16usize;
+    let total_h: usize = extracted.iter().map(|(_, h, _)| *h).sum::<usize>()
+        + pad * extracted.len().saturating_sub(1);
+    if total_w.saturating_mul(total_h) > 36_000_000 {
+        let (w, h, rgb) = &extracted[0];
+        return Some(encode_rgb_buffer_to_png(rgb, *w, *h, 200));
+    }
+    let mut canvas = vec![255u8; total_w * total_h * 3];
+    let mut cur_y = 0usize;
+    for (w, h, rgb) in &extracted {
+        let off_x = (total_w - *w) / 2;
+        for row in 0..*h {
+            let src_off = row * (*w) * 3;
+            let dst_off = ((cur_y + row) * total_w + off_x) * 3;
+            canvas[dst_off..dst_off + (*w) * 3].copy_from_slice(&rgb[src_off..src_off + (*w) * 3]);
+        }
+        cur_y += *h + pad;
+    }
+    Some(encode_rgb_buffer_to_png(&canvas, total_w, total_h, 200))
 }
 
 fn adler32(data: &[u8]) -> u32 {
