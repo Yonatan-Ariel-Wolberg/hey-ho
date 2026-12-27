@@ -1220,9 +1220,21 @@ pub(crate) fn render_chart_inner_pub(spec: &ChartSpec, ox: f64, oy: f64) -> Resu
 
 fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
     let max_left_label_chars: usize = match &spec.kind {
-        ChartKind::Forest { rows, .. } => rows.iter().map(|r| r.label.chars().count()).max().unwrap_or(0),
-        ChartKind::Heatmap { row_labels, .. } => row_labels.iter().map(|r| r.chars().count()).max().unwrap_or(0),
-        ChartKind::Gantt { tasks } => tasks.iter().map(|t| t.label.chars().count()).max().unwrap_or(0),
+        ChartKind::Forest { rows, .. } => rows
+            .iter()
+            .map(|r| r.label.chars().count())
+            .max()
+            .unwrap_or(0),
+        ChartKind::Heatmap { row_labels, .. } => row_labels
+            .iter()
+            .map(|r| r.chars().count())
+            .max()
+            .unwrap_or(0),
+        ChartKind::Gantt { tasks } => tasks
+            .iter()
+            .map(|t| t.label.chars().count())
+            .max()
+            .unwrap_or(0),
         _ => 0,
     };
     let has_multi_legend = match &spec.kind {
@@ -1250,7 +1262,8 @@ fn render_chart_inner(spec: &ChartSpec, ox: f64, oy: f64) -> Result<String> {
     let rotate_cats = cat_labels_opt.is_some_and(|cats| {
         let total_chars: usize = cats.iter().map(|c| c.chars().count() + 2).sum();
         let max_cat = cats.iter().map(|c| c.chars().count()).max().unwrap_or(0);
-        (total_chars as f64 * 6.0) > est_pw || (max_cat as f64 * 6.2) > (est_pw / cats.len().max(1) as f64)
+        (total_chars as f64 * 6.0) > est_pw
+            || (max_cat as f64 * 6.2) > (est_pw / cats.len().max(1) as f64)
     });
     let mb = if rotate_cats { 82.0 } else { 54.0 };
     let pw = est_pw;
@@ -2023,7 +2036,11 @@ fn draw_axes_nice(
     ));
     out.push('\n');
     if !x_label.is_empty() {
-        let x_lbl_y = if rotated_x { y0 + ph + 68.0 } else { y0 + ph + 38.0 };
+        let x_lbl_y = if rotated_x {
+            y0 + ph + 68.0
+        } else {
+            y0 + ph + 38.0
+        };
         out.push_str(&format!(
             r##"  <text x="{:.1}" y="{x_lbl_y:.1}" text-anchor="middle" font-size="11.0" font-weight="600" fill="#1c2430">{}</text>"##,
             x0 + pw / 2.0,

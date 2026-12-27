@@ -877,7 +877,8 @@ pub fn to_latex_booktabs(table: &PublicationTable, spec: &TableFormatSpec) -> Re
                 out.push_str(lbl);
                 out.push('\n');
             }
-            let auto_fit_tabular = spec.env == TableEnv::Tabular && col_count >= 5 && !col_spec.contains('X');
+            let auto_fit_tabular =
+                spec.env == TableEnv::Tabular && col_count >= 5 && !col_spec.contains('X');
             if auto_fit_tabular {
                 out.push_str("\\begingroup\\footnotesize\\setlength{\\tabcolsep}{4pt}\n\\resizebox{\\ifdim\\width>\\linewidth\\linewidth\\else\\width\\fi}{!}{%\n");
             }
@@ -1856,7 +1857,11 @@ fn to_unicode_subscript(raw: &str) -> Option<String> {
             _ => return None,
         }
     }
-    if out.is_empty() { None } else { Some(out) }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
 }
 
 fn normalize_tex_scripts(input: &str) -> String {

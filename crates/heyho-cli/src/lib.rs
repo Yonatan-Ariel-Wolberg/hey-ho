@@ -4752,18 +4752,29 @@ fn cmd_chart(args: &[String]) -> Result<()> {
         atomic_write(Path::new(html_path), &html_doc)?;
         written_outputs.push(html_path.to_string());
         root.insert("html_path".into(), JsonValue::String(html_path.to_string()));
-        root.insert("html_bytes".into(), JsonValue::Number(html_doc.len() as f64));
+        root.insert(
+            "html_bytes".into(),
+            JsonValue::Number(html_doc.len() as f64),
+        );
     }
 
     if let Some(pgf_path) = pgf_out {
         let spec_ref = parsed_spec_json.as_ref().ok_or_else(|| {
-            HeyHoError::InvalidFormat("`--pgfplots` requires a `--spec <json>` chart specification".into())
+            HeyHoError::InvalidFormat(
+                "`--pgfplots` requires a `--spec <json>` chart specification".into(),
+            )
         })?;
         let pgf_tex = render_pgfplots_from_json(spec_ref)?;
         atomic_write(Path::new(pgf_path), &pgf_tex)?;
         written_outputs.push(pgf_path.to_string());
-        root.insert("pgfplots_path".into(), JsonValue::String(pgf_path.to_string()));
-        root.insert("pgfplots_bytes".into(), JsonValue::Number(pgf_tex.len() as f64));
+        root.insert(
+            "pgfplots_path".into(),
+            JsonValue::String(pgf_path.to_string()),
+        );
+        root.insert(
+            "pgfplots_bytes".into(),
+            JsonValue::Number(pgf_tex.len() as f64),
+        );
     }
 
     root.insert(

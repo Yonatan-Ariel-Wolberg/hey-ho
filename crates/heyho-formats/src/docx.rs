@@ -1127,9 +1127,8 @@ pub(crate) fn base64_encode(input: &[u8]) -> String {
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     let mut i = 0usize;
     while i + 3 <= input.len() {
-        let n = (u32::from(input[i]) << 16)
-            | (u32::from(input[i + 1]) << 8)
-            | u32::from(input[i + 2]);
+        let n =
+            (u32::from(input[i]) << 16) | (u32::from(input[i + 1]) << 8) | u32::from(input[i + 2]);
         out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
         out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
         out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
@@ -1354,7 +1353,11 @@ fn resolve_media_asset(
     make_svg_asset_with_png(idx, next_rid, placeholder_svg(alt), None)
 }
 
-fn read_jailed_file_bytes(canon_root: &Path, cand: &str, max_bytes: usize) -> Option<(PathBuf, Vec<u8>)> {
+fn read_jailed_file_bytes(
+    canon_root: &Path,
+    cand: &str,
+    max_bytes: usize,
+) -> Option<(PathBuf, Vec<u8>)> {
     // Jail relative figure lookups strictly inside `canon_root` and block escaping symlinks (anti-LFI).
     let joined = safe_join(canon_root, cand).ok()?;
     let meta = fs::symlink_metadata(&joined).ok()?;
@@ -1470,7 +1473,9 @@ fn try_load_jailed_local_asset(
             .filter(|b| is_png_bytes(b));
 
         if let Some(valid_svg) = svg_loaded {
-            return Some(make_svg_asset_with_png(idx, next_rid, valid_svg, png_loaded));
+            return Some(make_svg_asset_with_png(
+                idx, next_rid, valid_svg, png_loaded,
+            ));
         }
         if let Some(bytes) = png_loaded {
             let (cx, cy) = png_dimensions(&bytes)
@@ -1716,7 +1721,10 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
     };
 
     let explicit_margins = doc.metadata.get("overleaf.margins_dxa").and_then(|s| {
-        let parts: Vec<u32> = s.split(',').filter_map(|p| p.trim().parse::<u32>().ok()).collect();
+        let parts: Vec<u32> = s
+            .split(',')
+            .filter_map(|p| p.trim().parse::<u32>().ok())
+            .collect();
         if parts.len() == 4 {
             Some((parts[0], parts[1], parts[2], parts[3]))
         } else {
@@ -1733,12 +1741,14 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
     let section_count = sections.len();
     for (sec_idx, (sec_state, blocks)) in sections.iter().enumerate() {
         let tbl_width_dxa: u32 = match (sec_state.orientation, explicit_margins) {
-            (SectionOrientation::Portrait, Some((_, r, _, l))) => {
-                11_906u32.saturating_sub(r).saturating_sub(l).clamp(6_000, 10_800)
-            }
-            (SectionOrientation::Landscape, Some((t, _, b, _))) => {
-                16_838u32.saturating_sub(t).saturating_sub(b).clamp(9_000, 15_200)
-            }
+            (SectionOrientation::Portrait, Some((_, r, _, l))) => 11_906u32
+                .saturating_sub(r)
+                .saturating_sub(l)
+                .clamp(6_000, 10_800),
+            (SectionOrientation::Landscape, Some((t, _, b, _))) => 16_838u32
+                .saturating_sub(t)
+                .saturating_sub(b)
+                .clamp(9_000, 15_200),
             (SectionOrientation::Portrait, None) => 9_360,
             (SectionOrientation::Landscape, None) => 12_960,
         };
@@ -2709,16 +2719,8 @@ fn write_toc_field(kind: TocFieldKind, index: &DocIndex, tab_pos_dxa: u32, out: 
             Some(r#" TOC \o "1-3" \h \z \u "#),
             "No headings in this section.",
         ),
-        TocFieldKind::ListOfFigures => (
-            "List of Figures",
-            None,
-            "No figures in this section.",
-        ),
-        TocFieldKind::ListOfTables => (
-            "List of Tables",
-            None,
-            "No tables in this section.",
-        ),
+        TocFieldKind::ListOfFigures => ("List of Figures", None, "No figures in this section."),
+        TocFieldKind::ListOfTables => ("List of Tables", None, "No tables in this section."),
     };
     out.push_str(&format!(
         r#"<w:p><w:pPr><w:pStyle w:val="TOCHeading"/><w:keepNext/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>"#,
@@ -4041,9 +4043,7 @@ fn parse_ooxml_paragraph_blocks(
                 let text = collect_tag_texts(chunk, "w:t");
                 if !text.is_empty() {
                     let rpr = extract_element(chunk, "<w:rPr", "</w:rPr>").unwrap_or("");
-                    if rpr.contains(r#"w:val="subscript""#)
-                        || rpr.contains("w:val='subscript'")
-                    {
+                    if rpr.contains(r#"w:val="subscript""#) || rpr.contains("w:val='subscript'") {
                         inlines.push(Inline::Subscript(text));
                     } else if rpr.contains(r#"w:val="superscript""#)
                         || rpr.contains("w:val='superscript'")
@@ -4464,8 +4464,14 @@ mod tests {
         // Genuine Word OOXML TOC + zero-reset PAGEREF-anchored LOF/LOT + auto-update setting
         assert!(settings_xml.contains(r#"<w:updateFields w:val="true"/>"#));
         assert!(doc_xml.contains(r#"TOC \o &quot;1-3&quot;"#));
-        assert!(!doc_xml.contains(r#"TOC \f F"#), "LOF must never use self-resetting TOC \\f F");
-        assert!(!doc_xml.contains(r#"TOC \f T"#), "LOT must never use self-resetting TOC \\f T");
+        assert!(
+            !doc_xml.contains(r#"TOC \f F"#),
+            "LOF must never use self-resetting TOC \\f F"
+        );
+        assert!(
+            !doc_xml.contains(r#"TOC \f T"#),
+            "LOT must never use self-resetting TOC \\f T"
+        );
         assert!(doc_xml.contains(r#"PAGEREF _Fig_1 \h"#));
         assert!(doc_xml.contains(r#"PAGEREF _Tbl_1 \h"#));
 

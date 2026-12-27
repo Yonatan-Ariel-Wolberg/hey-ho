@@ -324,7 +324,11 @@ pub fn audit_docx(docx_bytes: &[u8], reference_markdown: Option<&str>) -> AuditR
     }
     let unresolved_labels = find_unresolved_latex_labels(&prose_text);
     if !unresolved_labels.is_empty() {
-        let sample: Vec<&str> = unresolved_labels.iter().take(5).map(String::as_str).collect();
+        let sample: Vec<&str> = unresolved_labels
+            .iter()
+            .take(5)
+            .map(String::as_str)
+            .collect();
         issues.push(AuditIssue {
             severity: "ERROR".into(),
             code: "UNRESOLVED_LATEX_LABEL".into(),

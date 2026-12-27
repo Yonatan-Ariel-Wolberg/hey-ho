@@ -210,7 +210,12 @@ pub fn palette_colors(name: &str) -> &'static [&'static str] {
 pub fn journal_preset_px(preset: &str) -> Option<(f64, f64)> {
     // Convert physical mm to 96-DPI SVG viewBox px (1 mm = 3.77952756 px)
     let mm_to_px: f64 = 96.0 / 25.4;
-    let (w_mm, h_mm): (f64, f64) = match preset.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+    let (w_mm, h_mm): (f64, f64) = match preset
+        .trim()
+        .to_ascii_lowercase()
+        .replace('-', "_")
+        .as_str()
+    {
         "nature_single" => (89.0, 68.0),
         "nature_double" => (183.0, 128.0),
         "bioinformatics_single" => (86.0, 66.0),
@@ -373,10 +378,9 @@ fn j_f64(v: &JsonValue, key: &str, default: f64) -> Result<f64> {
 }
 
 fn j_f64_vec(v: &JsonValue, key: &str) -> Result<Vec<f64>> {
-    let arr = v
-        .get(key)
-        .and_then(JsonValue::as_array)
-        .ok_or_else(|| HeyHoError::InvalidFormat(format!("chart field '{key}' must be an array")))?;
+    let arr = v.get(key).and_then(JsonValue::as_array).ok_or_else(|| {
+        HeyHoError::InvalidFormat(format!("chart field '{key}' must be an array"))
+    })?;
     if arr.len() > MAX_POINTS {
         return Err(HeyHoError::SecurityViolation(format!(
             "chart field '{key}' exceeds max point limit ({MAX_POINTS})"
@@ -446,7 +450,11 @@ fn nice_range(lo_raw: f64, hi_raw: f64, ticks: usize) -> (f64, f64, f64) {
     let nhi = (hi / step).ceil() * step;
     (
         if nlo.abs() < 1e-12 { 0.0 } else { nlo },
-        if (nhi - nlo).abs() < 1e-12 { nlo + step } else { nhi },
+        if (nhi - nlo).abs() < 1e-12 {
+            nlo + step
+        } else {
+            nhi
+        },
         step,
     )
 }
@@ -511,7 +519,10 @@ fn parse_iso_date_days(s: &str) -> Option<f64> {
     }
     let y: i64 = parts[0].parse().ok()?;
     let m: i64 = parts[1].parse().ok()?;
-    let d: i64 = parts.get(2).and_then(|p| p.get(..2).unwrap_or(p).parse().ok()).unwrap_or(1);
+    let d: i64 = parts
+        .get(2)
+        .and_then(|p| p.get(..2).unwrap_or(p).parse().ok())
+        .unwrap_or(1);
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
     }
@@ -542,10 +553,9 @@ fn format_days_iso(days_f: f64) -> String {
 
 /// Parses an X array supporting numeric values OR ISO-8601 date strings.
 fn j_x_vec_flexible(v: &JsonValue, key: &str) -> Result<(Vec<f64>, bool)> {
-    let arr = v
-        .get(key)
-        .and_then(JsonValue::as_array)
-        .ok_or_else(|| HeyHoError::InvalidFormat(format!("chart field '{key}' must be an array")))?;
+    let arr = v.get(key).and_then(JsonValue::as_array).ok_or_else(|| {
+        HeyHoError::InvalidFormat(format!("chart field '{key}' must be an array"))
+    })?;
     if arr.len() > MAX_POINTS {
         return Err(HeyHoError::SecurityViolation(format!(
             "chart field '{key}' exceeds max point limit ({MAX_POINTS})"
@@ -556,7 +566,9 @@ fn j_x_vec_flexible(v: &JsonValue, key: &str) -> Result<(Vec<f64>, bool)> {
     for item in arr {
         if let Some(x) = item.as_f64() {
             if !x.is_finite() {
-                return Err(HeyHoError::InvalidFormat(format!("chart field '{key}' contains non-finite value")));
+                return Err(HeyHoError::InvalidFormat(format!(
+                    "chart field '{key}' contains non-finite value"
+                )));
             }
             out.push(x);
         } else if let Some(s) = item.as_str() {
@@ -564,10 +576,14 @@ fn j_x_vec_flexible(v: &JsonValue, key: &str) -> Result<(Vec<f64>, bool)> {
                 saw_date = true;
                 out.push(days);
             } else {
-                return Err(HeyHoError::InvalidFormat(format!("chart field '{key}' invalid entry '{s}'")));
+                return Err(HeyHoError::InvalidFormat(format!(
+                    "chart field '{key}' invalid entry '{s}'"
+                )));
             }
         } else {
-            return Err(HeyHoError::InvalidFormat(format!("chart field '{key}' contains non-numeric entry")));
+            return Err(HeyHoError::InvalidFormat(format!(
+                "chart field '{key}' contains non-numeric entry"
+            )));
         }
     }
     Ok((out, saw_date))
@@ -599,7 +615,11 @@ fn fmt_tick_with(val: f64, step: f64, fmt: TickFmt) -> String {
         TickFmt::Date => format_days_iso(v),
         TickFmt::Fixed(n) => format!("{v:.n$}"),
         TickFmt::Percent => {
-            let p = if step <= 0.5 && v.abs() <= 2.5 { v * 100.0 } else { v };
+            let p = if step <= 0.5 && v.abs() <= 2.5 {
+                v * 100.0
+            } else {
+                v
+            };
             if (p - p.round()).abs() < 1e-4 {
                 format!("{:.0}%", p.round())
             } else {
@@ -787,7 +807,15 @@ fn emit_hatch_defs(out: &mut String) {
     );
 }
 
-fn draw_marker_svg(out: &mut String, shape: &str, cx: f64, cy: f64, r: f64, fill: &str, stroke: &str) {
+fn draw_marker_svg(
+    out: &mut String,
+    shape: &str,
+    cx: f64,
+    cy: f64,
+    r: f64,
+    fill: &str,
+    stroke: &str,
+) {
     match shape.trim().to_ascii_lowercase().as_str() {
         "none" => {}
         "s" | "square" => {
@@ -896,7 +924,11 @@ fn map_y_px(
         ymax,
         y0,
         ph,
-        if log_y { AxisScale::Log10 } else { AxisScale::Linear },
+        if log_y {
+            AxisScale::Log10
+        } else {
+            AxisScale::Linear
+        },
         broken_y,
     )
 }
@@ -919,7 +951,11 @@ fn draw_std_axes_scaled(
     theme: &ThemeTokens,
     rotated_x: bool,
 ) {
-    if matches!(y_scale, AxisScale::Symlog(_) | AxisScale::Logit | AxisScale::Log2) && broken_y.is_none() {
+    if matches!(
+        y_scale,
+        AxisScale::Symlog(_) | AxisScale::Logit | AxisScale::Log2
+    ) && broken_y.is_none()
+    {
         let ticks: Vec<f64> = match y_scale {
             AxisScale::Logit => [0.01, 0.05, 0.2, 0.5, 0.8, 0.95, 0.99]
                 .into_iter()
@@ -928,7 +964,9 @@ fn draw_std_axes_scaled(
             AxisScale::Log2 => {
                 let e_lo = ymin.max(1e-9).log2().floor() as i32;
                 let e_hi = ymax.max(1e-8).log2().ceil() as i32;
-                (e_lo..=e_hi.min(e_lo + 10)).map(|e| 2.0_f64.powi(e)).collect()
+                (e_lo..=e_hi.min(e_lo + 10))
+                    .map(|e| 2.0_f64.powi(e))
+                    .collect()
             }
             AxisScale::Symlog(lt) => {
                 let mut ts = vec![0.0];
@@ -968,7 +1006,11 @@ fn draw_std_axes_scaled(
             y0 + ph, theme.spine, y0 + ph, x0 + pw, y0 + ph, theme.spine
         ));
         if !x_label.is_empty() {
-            let x_lbl_y = if rotated_x { y0 + ph + 56.0 } else { y0 + ph + 36.0 };
+            let x_lbl_y = if rotated_x {
+                y0 + ph + 56.0
+            } else {
+                y0 + ph + 36.0
+            };
             out.push_str(&format!(
                 r#"  <text x="{:.1}" y="{x_lbl_y:.1}" text-anchor="middle" font-size="11" font-weight="600" fill="{}">{}</text>"#,
                 x0 + pw / 2.0, theme.text, format_math_svg(x_label)
@@ -1013,7 +1055,11 @@ fn draw_std_axes_scaled(
             y0 + ph, theme.spine, y0 + ph, x0 + pw, y0 + ph, theme.spine
         ));
         if !x_label.is_empty() {
-            let x_lbl_y = if rotated_x { y0 + ph + 56.0 } else { y0 + ph + 36.0 };
+            let x_lbl_y = if rotated_x {
+                y0 + ph + 56.0
+            } else {
+                y0 + ph + 36.0
+            };
             out.push_str(&format!(
                 r#"  <text x="{:.1}" y="{x_lbl_y:.1}" text-anchor="middle" font-size="11" font-weight="600" fill="{}">{}</text>"#,
                 x0 + pw / 2.0, theme.text, format_math_svg(x_label)
@@ -1064,7 +1110,10 @@ fn draw_x_ticks_scaled(
         draw_x_ticks(out, x0, y_axis, pw, xmin, xmax, step, true, theme);
         return;
     }
-    if matches!(x_scale, AxisScale::Symlog(_) | AxisScale::Logit | AxisScale::Log2) {
+    if matches!(
+        x_scale,
+        AxisScale::Symlog(_) | AxisScale::Logit | AxisScale::Log2
+    ) {
         let ticks: Vec<f64> = match x_scale {
             AxisScale::Logit => [0.01, 0.1, 0.5, 0.9, 0.99]
                 .into_iter()
@@ -1073,14 +1122,20 @@ fn draw_x_ticks_scaled(
             AxisScale::Log2 => {
                 let e_lo = xmin.max(1e-9).log2().floor() as i32;
                 let e_hi = xmax.max(1e-8).log2().ceil() as i32;
-                (e_lo..=e_hi.min(e_lo + 8)).map(|e| 2.0_f64.powi(e)).collect()
+                (e_lo..=e_hi.min(e_lo + 8))
+                    .map(|e| 2.0_f64.powi(e))
+                    .collect()
             }
             AxisScale::Symlog(lt) => {
                 let mut ts = vec![0.0];
                 let mut p = lt;
                 for _ in 0..7 {
-                    if p <= xmax * 1.05 { ts.push(p); }
-                    if -p >= xmin * 1.05 { ts.push(-p); }
+                    if p <= xmax * 1.05 {
+                        ts.push(p);
+                    }
+                    if -p >= xmin * 1.05 {
+                        ts.push(-p);
+                    }
                     p *= 10.0;
                 }
                 ts.retain(|&v| v >= xmin - 1e-9 && v <= xmax + 1e-9);
@@ -1105,7 +1160,11 @@ fn draw_x_ticks_scaled(
     } else {
         ((span / step).round() as usize).clamp(1, 8)
     };
-    let eff_step = if x_fmt == TickFmt::Date { span / n_ticks as f64 } else { step };
+    let eff_step = if x_fmt == TickFmt::Date {
+        span / n_ticks as f64
+    } else {
+        step
+    };
     for k in 0..=n_ticks {
         let v = xmin + k as f64 * eff_step;
         if v > xmax + eff_step * 0.05 {
@@ -1206,7 +1265,15 @@ fn draw_std_axes(
         let e_hi = ymax.max(1e-11).log10().ceil() as i32;
         for exp in e_lo..=e_hi.min(e_lo + 10) {
             let v = 10.0_f64.powi(exp);
-            let y = map_y_px(v, 10.0_f64.powi(e_lo), 10.0_f64.powi(e_hi), y0, ph, true, None);
+            let y = map_y_px(
+                v,
+                10.0_f64.powi(e_lo),
+                10.0_f64.powi(e_hi),
+                y0,
+                ph,
+                true,
+                None,
+            );
             out.push_str(&format!(
                 r#"  <line x1="{x0:.1}" y1="{y:.1}" x2="{:.1}" y2="{y:.1}" stroke="{}" stroke-width="0.8" stroke-dasharray="3,3"/>"#,
                 x0 + pw, theme.grid
@@ -1255,7 +1322,11 @@ fn draw_std_axes(
     }
 
     if !x_label.is_empty() {
-        let x_lbl_y = if rotated_x { y0 + ph + 56.0 } else { y0 + ph + 36.0 };
+        let x_lbl_y = if rotated_x {
+            y0 + ph + 56.0
+        } else {
+            y0 + ph + 36.0
+        };
         out.push_str(&format!(
             r#"  <text x="{:.1}" y="{x_lbl_y:.1}" text-anchor="middle" font-size="11" font-weight="600" fill="{}">{}</text>"#,
             x0 + pw / 2.0, theme.text, format_math_svg(x_label)
@@ -1349,7 +1420,10 @@ fn draw_overlays(
             if !lo.is_finite() || !hi.is_finite() {
                 continue;
             }
-            let col = r.get("color").and_then(JsonValue::as_str).unwrap_or("#10B981");
+            let col = r
+                .get("color")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#10B981");
             let alpha = j_f64(r, "alpha", 0.14).unwrap_or(0.14).clamp(0.03, 0.6);
             let lbl = j_str(r, "label");
             if axis == "x" {
@@ -1402,7 +1476,10 @@ fn draw_overlays(
                 .ok()
                 .filter(|v| v.len() == ylo.len())
                 .unwrap_or_else(|| (0..ylo.len()).map(|i| i as f64).collect());
-            let col = b.get("color").and_then(JsonValue::as_str).unwrap_or(pal[bi % pal.len()]);
+            let col = b
+                .get("color")
+                .and_then(JsonValue::as_str)
+                .unwrap_or(pal[bi % pal.len()]);
             let alpha = j_f64(b, "alpha", 0.20).unwrap_or(0.20).clamp(0.04, 0.7);
             let mut poly: Vec<String> = xs
                 .iter()
@@ -1431,7 +1508,10 @@ fn draw_overlays(
             if !xv.is_finite() || !yv.is_finite() {
                 continue;
             }
-            let col = eb.get("color").and_then(JsonValue::as_str).unwrap_or(theme.text);
+            let col = eb
+                .get("color")
+                .and_then(JsonValue::as_str)
+                .unwrap_or(theme.text);
             let ysym = j_f64(eb, "yerr", 0.0).unwrap_or(0.0).abs();
             let ylo = j_f64(eb, "yerr_low", ysym).unwrap_or(ysym).abs();
             let yhi = j_f64(eb, "yerr_high", ysym).unwrap_or(ysym).abs();
@@ -1470,33 +1550,56 @@ fn draw_overlays(
     if let Some(trs) = val.get("trendlines").and_then(JsonValue::as_array) {
         let s_arr = val.get("series").and_then(JsonValue::as_array);
         for (ti, t) in trs.iter().enumerate() {
-            let resolved = if let (Ok((tx, _)), Ok(ty)) = (j_x_vec_flexible(t, "x"), j_f64_vec(t, "y")) {
-                Some((tx, ty))
-            } else if let Some(arr) = s_arr {
-                let sidx = t.get("series_index").and_then(JsonValue::as_f64).map(|v| v.max(0.0) as usize).unwrap_or(0);
-                arr.get(sidx).and_then(|s| {
-                    let ty = j_f64_vec(s, "y").or_else(|_| j_f64_vec(s, "values")).ok()?;
-                    let tx = j_x_vec_flexible(s, "x")
-                        .map(|(v, _)| v)
-                        .ok()
-                        .filter(|v| v.len() == ty.len())
-                        .unwrap_or_else(|| (0..ty.len()).map(|i| i as f64).collect());
+            let resolved =
+                if let (Ok((tx, _)), Ok(ty)) = (j_x_vec_flexible(t, "x"), j_f64_vec(t, "y")) {
                     Some((tx, ty))
-                })
-            } else {
-                None
-            };
+                } else if let Some(arr) = s_arr {
+                    let sidx = t
+                        .get("series_index")
+                        .and_then(JsonValue::as_f64)
+                        .map(|v| v.max(0.0) as usize)
+                        .unwrap_or(0);
+                    arr.get(sidx).and_then(|s| {
+                        let ty = j_f64_vec(s, "y").or_else(|_| j_f64_vec(s, "values")).ok()?;
+                        let tx = j_x_vec_flexible(s, "x")
+                            .map(|(v, _)| v)
+                            .ok()
+                            .filter(|v| v.len() == ty.len())
+                            .unwrap_or_else(|| (0..ty.len()).map(|i| i as f64).collect());
+                        Some((tx, ty))
+                    })
+                } else {
+                    None
+                };
             if let Some((tx, ty)) = resolved {
                 if tx.len() >= 2 && tx.len() == ty.len() {
-                    let col = t.get("color").and_then(JsonValue::as_str).unwrap_or(pal[(ti + 1) % pal.len()]).to_string();
-                    let show_eq = t.get("show_eq").and_then(JsonValue::as_bool).unwrap_or(true);
-                    let show_r2 = t.get("show_r2").and_then(JsonValue::as_bool).unwrap_or(true);
+                    let col = t
+                        .get("color")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or(pal[(ti + 1) % pal.len()])
+                        .to_string();
+                    let show_eq = t
+                        .get("show_eq")
+                        .and_then(JsonValue::as_bool)
+                        .unwrap_or(true);
+                    let show_r2 = t
+                        .get("show_r2")
+                        .and_then(JsonValue::as_bool)
+                        .unwrap_or(true);
                     trend_items.push((tx, ty, col, show_eq, show_r2));
                 }
             }
         }
-    } else if val.get("trendline").and_then(JsonValue::as_bool).unwrap_or(false) {
-        if let Some(s0) = val.get("series").and_then(JsonValue::as_array).and_then(|a| a.first()) {
+    } else if val
+        .get("trendline")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false)
+    {
+        if let Some(s0) = val
+            .get("series")
+            .and_then(JsonValue::as_array)
+            .and_then(|a| a.first())
+        {
             if let Ok(ty) = j_f64_vec(s0, "y").or_else(|_| j_f64_vec(s0, "values")) {
                 let tx = j_x_vec_flexible(s0, "x")
                     .map(|(v, _)| v)
@@ -1515,11 +1618,19 @@ fn draw_overlays(
         let my = ty.iter().sum::<f64>() / n;
         let sxx: f64 = tx.iter().map(|&x| (x - mx).powi(2)).sum();
         let syy: f64 = ty.iter().map(|&y| (y - my).powi(2)).sum();
-        let sxy: f64 = tx.iter().zip(ty.iter()).map(|(&x, &y)| (x - mx) * (y - my)).sum();
+        let sxy: f64 = tx
+            .iter()
+            .zip(ty.iter())
+            .map(|(&x, &y)| (x - mx) * (y - my))
+            .sum();
         if sxx > 1e-12 {
             let slope = sxy / sxx;
             let intercept = my - slope * mx;
-            let r2 = if syy > 1e-12 { (sxy * sxy) / (sxx * syy) } else { 1.0 };
+            let r2 = if syy > 1e-12 {
+                (sxy * sxy) / (sxx * syy)
+            } else {
+                1.0
+            };
             let x_a = tx.iter().copied().fold(f64::INFINITY, f64::min);
             let x_b = tx.iter().copied().fold(f64::NEG_INFINITY, f64::max);
             let px1 = map_x(x_a);
@@ -1623,10 +1734,17 @@ fn draw_overlays(
     if let Some(refs) = val.get("reference_lines").and_then(JsonValue::as_array) {
         for r in refs {
             let axis = j_str(r, "axis").to_ascii_lowercase();
-            let col = r.get("color").and_then(JsonValue::as_str).unwrap_or("#DC2626");
+            let col = r
+                .get("color")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#DC2626");
             let dash = {
                 let ls = j_str(r, "linestyle");
-                if ls.is_empty() { "5,4" } else { linestyle_dasharray(&ls) }
+                if ls.is_empty() {
+                    "5,4"
+                } else {
+                    linestyle_dasharray(&ls)
+                }
             };
             let dash_attr = if dash.is_empty() {
                 String::new()
@@ -1691,7 +1809,10 @@ fn draw_overlays(
     }
 
     // 3. Significance brackets (`significance_brackets: [{ x1, x2, y, label }]`)
-    if let Some(brs) = val.get("significance_brackets").and_then(JsonValue::as_array) {
+    if let Some(brs) = val
+        .get("significance_brackets")
+        .and_then(JsonValue::as_array)
+    {
         for (bi, b) in brs.iter().enumerate() {
             let x1v = j_f64(b, "x1", 0.0).unwrap_or(0.0);
             let x2v = j_f64(b, "x2", 1.0).unwrap_or(1.0);
@@ -1730,7 +1851,11 @@ fn draw_overlays(
                         .map(|n| format!("n={n}"))
                         .unwrap_or_default()
                 });
-                (map_x(xv), (map_y(yv) - 6.0).clamp(y0 + 10.0, y0 + ph - 4.0), lbl)
+                (
+                    map_x(xv),
+                    (map_y(yv) - 6.0).clamp(y0 + 10.0, y0 + ph - 4.0),
+                    lbl,
+                )
             };
             if txt.is_empty() {
                 continue;
@@ -1803,8 +1928,14 @@ fn draw_overlays(
             .filter(|a| a.len() == 2)
             .and_then(|a| Some((a[0].as_f64()?, a[1].as_f64()?)))
             .or_else(|| {
-                let x0v = iz.get("x_min").or_else(|| iz.get("xmin")).and_then(JsonValue::as_f64)?;
-                let x1v = iz.get("x_max").or_else(|| iz.get("xmax")).and_then(JsonValue::as_f64)?;
+                let x0v = iz
+                    .get("x_min")
+                    .or_else(|| iz.get("xmin"))
+                    .and_then(JsonValue::as_f64)?;
+                let x1v = iz
+                    .get("x_max")
+                    .or_else(|| iz.get("xmax"))
+                    .and_then(JsonValue::as_f64)?;
                 Some((x0v, x1v))
             });
         let yr_pair = iz
@@ -1813,8 +1944,14 @@ fn draw_overlays(
             .filter(|a| a.len() == 2)
             .and_then(|a| Some((a[0].as_f64()?, a[1].as_f64()?)))
             .or_else(|| {
-                let y0v = iz.get("y_min").or_else(|| iz.get("ymin")).and_then(JsonValue::as_f64)?;
-                let y1v = iz.get("y_max").or_else(|| iz.get("ymax")).and_then(JsonValue::as_f64)?;
+                let y0v = iz
+                    .get("y_min")
+                    .or_else(|| iz.get("ymin"))
+                    .and_then(JsonValue::as_f64)?;
+                let y1v = iz
+                    .get("y_max")
+                    .or_else(|| iz.get("ymax"))
+                    .and_then(JsonValue::as_f64)?;
                 Some((y0v, y1v))
             });
         if let (Some((zx0, zx1)), Some((zy0, zy1))) = (xr_pair, yr_pair) {
@@ -1823,15 +1960,23 @@ fn draw_overlays(
                     let (zxmin, zxmax) = (zx0.min(zx1), zx0.max(zx1));
                     let (zymin, zymax) = (zy0.min(zy1), zy0.max(zy1));
                     let bx_arr = iz.get("box").and_then(JsonValue::as_array);
-                    let pos_default = match iz.get("position").and_then(JsonValue::as_str).unwrap_or("") {
-                        "bottom_right" | "lower_right" => (0.56, 0.54, 0.40, 0.40),
-                        "bottom_left" | "lower_left" => (0.04, 0.54, 0.40, 0.40),
-                        "top_left" | "upper_left" => (0.04, 0.06, 0.40, 0.40),
-                        _ => (0.56, 0.06, 0.40, 0.40),
-                    };
+                    let pos_default =
+                        match iz.get("position").and_then(JsonValue::as_str).unwrap_or("") {
+                            "bottom_right" | "lower_right" => (0.56, 0.54, 0.40, 0.40),
+                            "bottom_left" | "lower_left" => (0.04, 0.54, 0.40, 0.40),
+                            "top_left" | "upper_left" => (0.04, 0.06, 0.40, 0.40),
+                            _ => (0.56, 0.06, 0.40, 0.40),
+                        };
                     let (bfx, bfy, bfw, bfh) = bx_arr
                         .filter(|a| a.len() == 4)
-                        .and_then(|a| Some((a[0].as_f64()?, a[1].as_f64()?, a[2].as_f64()?, a[3].as_f64()?)))
+                        .and_then(|a| {
+                            Some((
+                                a[0].as_f64()?,
+                                a[1].as_f64()?,
+                                a[2].as_f64()?,
+                                a[3].as_f64()?,
+                            ))
+                        })
                         .unwrap_or(pos_default);
                     let ix = x0 + bfx.clamp(0.02, 0.75) * pw;
                     let iy = y0 + bfy.clamp(0.02, 0.70) * ph;
@@ -1854,7 +1999,10 @@ fn draw_overlays(
                         hx2, hy1.max(hy2), iy + ih, theme.muted,
                         theme.bg, theme.spine
                     ));
-                    let iz_title = iz.get("title").and_then(JsonValue::as_str).unwrap_or("Zoom");
+                    let iz_title = iz
+                        .get("title")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("Zoom");
                     out.push_str(&format!(
                         r#"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="8" font-weight="700" fill="{}">{}</text>"#,
                         ix + iw * 0.5, iy + 10.0, theme.text, format_math_svg(iz_title)
@@ -1878,8 +2026,11 @@ fn draw_overlays(
                                 let mut zpts = Vec::new();
                                 for (&xv, &yv) in sx.iter().zip(sy.iter()) {
                                     if xv >= zxmin && xv <= zxmax && yv >= zymin && yv <= zymax {
-                                        let px = ix + pad_x + ((xv - zxmin) / (zxmax - zxmin).max(1e-9)) * ipw;
-                                        let py = iy + pad_t + iph - ((yv - zymin) / (zymax - zymin).max(1e-9)) * iph;
+                                        let px = ix
+                                            + pad_x
+                                            + ((xv - zxmin) / (zxmax - zxmin).max(1e-9)) * ipw;
+                                        let py = iy + pad_t + iph
+                                            - ((yv - zymin) / (zymax - zymin).max(1e-9)) * iph;
                                         zpts.push(format!("{px:.1},{py:.1}"));
                                         out.push_str(&format!(
                                             r#"  <circle cx="{px:.1}" cy="{py:.1}" r="2.2" fill="{col}"/>"#
@@ -1901,8 +2052,14 @@ fn draw_overlays(
                         r#"  <text x="{:.1}" y="{:.1}" font-size="7" fill="{}">{:.1}</text>
   <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="7" fill="{}">{:.1}</text>
 "#,
-                        ix + pad_x, iy + ih - 2.0, theme.muted, zxmin,
-                        ix + iw - pad_x, iy + ih - 2.0, theme.muted, zxmax
+                        ix + pad_x,
+                        iy + ih - 2.0,
+                        theme.muted,
+                        zxmin,
+                        ix + iw - pad_x,
+                        iy + ih - 2.0,
+                        theme.muted,
+                        zxmax
                     ));
                 }
             }
@@ -1927,20 +2084,30 @@ fn draw_universal_legend(
     }
     let p = pos.trim().to_ascii_lowercase();
     if p == "top" || p == "bottom" {
-        let ly = if p == "top" { (mt - 14.0).max(28.0) } else { (h - 22.0).max(mt + ph + 30.0) };
+        let ly = if p == "top" {
+            (mt - 14.0).max(28.0)
+        } else {
+            (h - 22.0).max(mt + ph + 30.0)
+        };
         let step_x = (pw / items.len().max(1) as f64).clamp(64.0, 140.0);
         let start_x = ml + ((pw - step_x * items.len() as f64) * 0.5).max(0.0);
         for (i, (name, col, ls, _mk)) in items.iter().enumerate() {
             let x = start_x + i as f64 * step_x;
             let dash = linestyle_dasharray(ls);
             if dash.is_empty() {
-                out.push_str(&format!(r#"  <rect x="{x:.1}" y="{:.1}" width="10" height="8" rx="1.5" fill="{col}"/>"#, ly - 6.0));
+                out.push_str(&format!(
+                    r#"  <rect x="{x:.1}" y="{:.1}" width="10" height="8" rx="1.5" fill="{col}"/>"#,
+                    ly - 6.0
+                ));
             } else {
                 out.push_str(&format!(r#"  <line x1="{x:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{col}" stroke-width="2.2" stroke-dasharray="{dash}"/>"#, ly - 2.0, x + 12.0, ly - 2.0));
             }
             out.push_str(&format!(
                 r#"  <text x="{:.1}" y="{:.1}" font-size="8.8" fill="{}">{}</text>"#,
-                x + 15.0, ly + 1.0, theme.text, format_math_svg(name)
+                x + 15.0,
+                ly + 1.0,
+                theme.text,
+                format_math_svg(name)
             ));
             out.push('\n');
         }
@@ -1963,14 +2130,26 @@ fn draw_universal_legend(
             }
             out.push_str(&format!(
                 r#"  <text x="{:.1}" y="{:.1}" font-size="8.8" fill="{}">{}</text>"#,
-                lx + 15.0, ly + 1.0, theme.text, format_math_svg(name)
+                lx + 15.0,
+                ly + 1.0,
+                theme.text,
+                format_math_svg(name)
             ));
             out.push('\n');
         }
     }
 }
 
-fn draw_colorbar(out: &mut String, x: f64, y0: f64, h: f64, vmin: f64, vmax: f64, label: &str, theme: &ThemeTokens) {
+fn draw_colorbar(
+    out: &mut String,
+    x: f64,
+    y0: f64,
+    h: f64,
+    vmin: f64,
+    vmax: f64,
+    label: &str,
+    theme: &ThemeTokens,
+) {
     let steps = 24usize;
     let cw = 12.0;
     let sh = h / steps as f64;
@@ -1995,7 +2174,10 @@ fn draw_colorbar(out: &mut String, x: f64, y0: f64, h: f64, vmin: f64, vmax: f64
         let y = y0 + frac * h;
         out.push_str(&format!(
             r#"  <text x="{:.1}" y="{:.1}" font-size="8.5" fill="{}">{:.2}</text>"#,
-            x + cw + 4.0, y + 3.0, theme.muted, v
+            x + cw + 4.0,
+            y + 3.0,
+            theme.muted,
+            v
         ));
         out.push('\n');
     }
@@ -2139,7 +2321,10 @@ pub fn render_extended_chart_value(val: &JsonValue) -> Result<String> {
         )));
     }
     let inner = render_extended_panel_inner(val, w, h, &theme)?;
-    let transparent = val.get("transparent").and_then(JsonValue::as_bool).unwrap_or(false);
+    let transparent = val
+        .get("transparent")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false);
     let a11y_title = j_str(val, "title").if_empty_then(|| format!("VectorPlot {kind_top} figure"));
     let a11y_desc = j_str(val, "alt")
         .if_empty_then(|| j_str(val, "description"))
@@ -2148,7 +2333,12 @@ pub fn render_extended_chart_value(val: &JsonValue) -> Result<String> {
     let bg_rect = if transparent {
         String::new()
     } else {
-        format!(r#"  <rect width="{wi}" height="{hi}" fill="{bg}"/>"#, wi = w.round() as i32, hi = h.round() as i32, bg = theme.bg)
+        format!(
+            r#"  <rect width="{wi}" height="{hi}" fill="{bg}"/>"#,
+            wi = w.round() as i32,
+            hi = h.round() as i32,
+            bg = theme.bg
+        )
     };
     let mut defs = String::new();
     if inner.contains("url(#hh-hatch-") || inner.contains("data-hatch=\"hh-hatch-") {
@@ -2203,8 +2393,17 @@ fn render_asymmetric_multipanel(val: &JsonValue, theme: &ThemeTokens) -> Result<
     let mut occupied: Vec<Vec<bool>> = Vec::new();
     let mut placements: Vec<(usize, usize, usize, usize)> = Vec::with_capacity(panels_arr.len());
     for p in panels_arr {
-        let rs = p.get("rowspan").and_then(JsonValue::as_u64).unwrap_or(1).max(1) as usize;
-        let cs = p.get("colspan").and_then(JsonValue::as_u64).unwrap_or(1).max(1).min(cols as u64) as usize;
+        let rs = p
+            .get("rowspan")
+            .and_then(JsonValue::as_u64)
+            .unwrap_or(1)
+            .max(1) as usize;
+        let cs = p
+            .get("colspan")
+            .and_then(JsonValue::as_u64)
+            .unwrap_or(1)
+            .max(1)
+            .min(cols as u64) as usize;
         let (r0, c0) = if let (Some(r), Some(c)) = (
             p.get("row").and_then(JsonValue::as_u64),
             p.get("col").and_then(JsonValue::as_u64),
@@ -2236,23 +2435,41 @@ fn render_asymmetric_multipanel(val: &JsonValue, theme: &ThemeTokens) -> Result<
         }
         placements.push((r0, c0, rs, cs));
     }
-    let nrows = placements.iter().map(|(r, _, rs, _)| r + rs).max().unwrap_or(1);
+    let nrows = placements
+        .iter()
+        .map(|(r, _, rs, _)| r + rs)
+        .max()
+        .unwrap_or(1);
 
     let width_ratios: Vec<f64> = val
         .get("width_ratios")
         .and_then(JsonValue::as_array)
-        .map(|a| a.iter().filter_map(JsonValue::as_f64).map(|x| x.max(0.2)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(JsonValue::as_f64)
+                .map(|x| x.max(0.2))
+                .collect()
+        })
         .filter(|v: &Vec<f64>| !v.is_empty())
         .unwrap_or_else(|| vec![1.0; cols]);
     let height_ratios: Vec<f64> = val
         .get("height_ratios")
         .and_then(JsonValue::as_array)
-        .map(|a| a.iter().filter_map(JsonValue::as_f64).map(|x| x.max(0.2)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(JsonValue::as_f64)
+                .map(|x| x.max(0.2))
+                .collect()
+        })
         .filter(|v: &Vec<f64>| !v.is_empty())
         .unwrap_or_else(|| vec![1.0; nrows]);
 
-    let w_rats: Vec<f64> = (0..cols).map(|i| *width_ratios.get(i).unwrap_or(&1.0)).collect();
-    let h_rats: Vec<f64> = (0..nrows).map(|i| *height_ratios.get(i).unwrap_or(&1.0)).collect();
+    let w_rats: Vec<f64> = (0..cols)
+        .map(|i| *width_ratios.get(i).unwrap_or(&1.0))
+        .collect();
+    let h_rats: Vec<f64> = (0..nrows)
+        .map(|i| *height_ratios.get(i).unwrap_or(&1.0))
+        .collect();
     let w_sum: f64 = w_rats.iter().sum();
     let h_sum: f64 = h_rats.iter().sum();
 
@@ -2307,16 +2524,31 @@ fn render_asymmetric_multipanel(val: &JsonValue, theme: &ThemeTokens) -> Result<
         body.push_str("  </g>\n");
     }
 
-    let transparent = val.get("transparent").and_then(JsonValue::as_bool).unwrap_or(false);
-    let a11y_title = title.clone().if_empty_then(|| "VectorPlot multi-panel figure".into());
+    let transparent = val
+        .get("transparent")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false);
+    let a11y_title = title
+        .clone()
+        .if_empty_then(|| "VectorPlot multi-panel figure".into());
     let a11y_desc = j_str(val, "alt")
         .if_empty_then(|| j_str(val, "description"))
         .if_empty_then(|| j_str(val, "subtitle"))
-        .if_empty_then(|| format!("Multi-panel scientific figure ({} panels): {a11y_title}", panels_arr.len()));
+        .if_empty_then(|| {
+            format!(
+                "Multi-panel scientific figure ({} panels): {a11y_title}",
+                panels_arr.len()
+            )
+        });
     let bg_rect = if transparent {
         String::new()
     } else {
-        format!(r#"  <rect width="{wi}" height="{hi}" fill="{bg}"/>"#, wi = total_w.round() as i32, hi = total_h.round() as i32, bg = theme.bg)
+        format!(
+            r#"  <rect width="{wi}" height="{hi}" fill="{bg}"/>"#,
+            wi = total_w.round() as i32,
+            hi = total_h.round() as i32,
+            bg = theme.bg
+        )
     };
     let mut defs = String::new();
     if body.contains("url(#hh-hatch-") || body.contains("data-hatch=\"hh-hatch-") {
@@ -2359,15 +2591,24 @@ fn render_extended_panel_inner(
     let legend_pos = j_str(val, "legend_position").if_empty_then(|| "auto".into());
     let x_label = j_str(val, "x_label").if_empty_then(|| j_str(val, "xlabel"));
     let y_label = j_str(val, "y_label").if_empty_then(|| j_str(val, "ylabel"));
-    let log_x = val.get("log_x").and_then(JsonValue::as_bool).unwrap_or(false);
-    let log_y = val.get("log_y").and_then(JsonValue::as_bool).unwrap_or(false);
-    let broken_y = val.get("broken_y").and_then(JsonValue::as_array).and_then(|a| {
-        if a.len() == 2 {
-            Some((a[0].as_f64()?, a[1].as_f64()?))
-        } else {
-            None
-        }
-    });
+    let log_x = val
+        .get("log_x")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false);
+    let log_y = val
+        .get("log_y")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false);
+    let broken_y = val
+        .get("broken_y")
+        .and_then(JsonValue::as_array)
+        .and_then(|a| {
+            if a.len() == 2 {
+                Some((a[0].as_f64()?, a[1].as_f64()?))
+            } else {
+                None
+            }
+        });
     let xlim = val.get("xlim").and_then(JsonValue::as_array).and_then(|a| {
         if a.len() == 2 {
             Some((a[0].as_f64()?, a[1].as_f64()?))
@@ -2438,12 +2679,28 @@ fn render_extended_panel_inner(
         }
         "area" | "stacked_area" => {
             render_area(
-                &mut out, val, ml, mt, pw, ph, &x_label, &y_label, kind == "stacked_area",
-                log_x, log_y, broken_y, xlim, ylim, &theme, pal,
+                &mut out,
+                val,
+                ml,
+                mt,
+                pw,
+                ph,
+                &x_label,
+                &y_label,
+                kind == "stacked_area",
+                log_x,
+                log_y,
+                broken_y,
+                xlim,
+                ylim,
+                &theme,
+                pal,
             )?;
         }
         "histogram" | "hist" => {
-            render_histogram(&mut out, val, ml, mt, pw, ph, &x_label, &y_label, &theme, pal)?;
+            render_histogram(
+                &mut out, val, ml, mt, pw, ph, &x_label, &y_label, &theme, pal,
+            )?;
         }
         "violin" | "box_jitter" | "raincloud" => {
             render_distribution(
@@ -2451,7 +2708,9 @@ fn render_extended_panel_inner(
             )?;
         }
         "lollipop" => {
-            render_lollipop(&mut out, val, ml, mt, pw, ph, &x_label, &y_label, &theme, pal)?;
+            render_lollipop(
+                &mut out, val, ml, mt, pw, ph, &x_label, &y_label, &theme, pal,
+            )?;
         }
         "dumbbell" => {
             render_dumbbell(&mut out, val, w, h, &x_label, &y_label, &theme, pal)?;
@@ -2460,10 +2719,14 @@ fn render_extended_panel_inner(
             render_pie_donut(&mut out, val, w, h, mt, kind == "donut", &theme, pal)?;
         }
         "kaplan_meier" | "km" => {
-            render_kaplan_meier(&mut out, val, ml, mt, pw, ph, &x_label, &y_label, &theme, pal)?;
+            render_kaplan_meier(
+                &mut out, val, ml, mt, pw, ph, &x_label, &y_label, &theme, pal,
+            )?;
         }
         "bland_altman" => {
-            render_bland_altman(&mut out, val, ml, mt, pw, ph, &x_label, &y_label, &theme, pal)?;
+            render_bland_altman(
+                &mut out, val, ml, mt, pw, ph, &x_label, &y_label, &theme, pal,
+            )?;
         }
         "upset" => {
             render_upset(&mut out, val, w, h, mt, &theme, pal)?;
@@ -2472,13 +2735,19 @@ fn render_extended_panel_inner(
             render_sankey(&mut out, val, w, h, mt, &theme, pal)?;
         }
         "manhattan" => {
-            render_manhattan(&mut out, val, ml, mt, pw, ph, &x_label, &y_label, &theme, pal)?;
+            render_manhattan(
+                &mut out, val, ml, mt, pw, ph, &x_label, &y_label, &theme, pal,
+            )?;
         }
         "qq" | "qq_plot" => {
-            render_qq(&mut out, val, ml, mt, pw, ph, &x_label, &y_label, &theme, pal)?;
+            render_qq(
+                &mut out, val, ml, mt, pw, ph, &x_label, &y_label, &theme, pal,
+            )?;
         }
         "waterfall" => {
-            render_waterfall(&mut out, val, ml, mt, pw, ph, &x_label, &y_label, &theme, pal)?;
+            render_waterfall(
+                &mut out, val, ml, mt, pw, ph, &x_label, &y_label, &theme, pal,
+            )?;
         }
         "radar" | "spider" => {
             render_radar(&mut out, val, w, h, mt, &theme, pal)?;
@@ -2487,22 +2756,46 @@ fn render_extended_panel_inner(
             render_treemap(&mut out, val, w, h, mt, &theme, pal)?;
         }
         "candlestick" | "ohlc" => {
-            render_candlestick(&mut out, val, ml, mt, pw, ph, &x_label, &y_label, &theme, pal)?;
+            render_candlestick(
+                &mut out, val, ml, mt, pw, ph, &x_label, &y_label, &theme, pal,
+            )?;
         }
         "faceted" => {
             render_faceted(&mut out, val, w, h, mt, &theme, pal)?;
         }
         "scatter3d" | "surface3d" | "wireframe3d" | "mesh3d" => {
-            render_3d(&mut out, val, &kind, w, h, mt, &x_label, &y_label, &theme, pal)?;
+            render_3d(
+                &mut out, val, &kind, w, h, mt, &x_label, &y_label, &theme, pal,
+            )?;
         }
         "choropleth" | "geo_scatter" | "geo_map" => {
             render_geo(&mut out, val, &kind, w, h, mt, &theme, pal)?;
         }
         "datashader" | "density2d" => {
-            render_datashader(&mut out, val, ml, mt, pw - 48.0, ph, &x_label, &y_label, &theme)?;
+            render_datashader(
+                &mut out,
+                val,
+                ml,
+                mt,
+                pw - 48.0,
+                ph,
+                &x_label,
+                &y_label,
+                &theme,
+            )?;
         }
         "hexbin" => {
-            render_hexbin(&mut out, val, ml, mt, pw - 48.0, ph, &x_label, &y_label, &theme)?;
+            render_hexbin(
+                &mut out,
+                val,
+                ml,
+                mt,
+                pw - 48.0,
+                ph,
+                &x_label,
+                &y_label,
+                &theme,
+            )?;
         }
         "network" | "force_graph" => {
             render_network(&mut out, val, w, h, mt, &theme, pal)?;
@@ -2519,8 +2812,8 @@ fn render_extended_panel_inner(
         // Core chart kinds enhanced with palettes, themes, log/broken axes, dual-Y, error bars, overlays!
         _ => {
             render_enhanced_core(
-                &mut out, val, &kind, w, h, ml, mt, pw, ph, &x_label, &y_label,
-                log_x, log_y, broken_y, xlim, ylim, &theme, pal,
+                &mut out, val, &kind, w, h, ml, mt, pw, ph, &x_label, &y_label, log_x, log_y,
+                broken_y, xlim, ylim, &theme, pal,
             )?;
         }
     }
@@ -2550,7 +2843,10 @@ fn render_enhanced_core(
 ) -> Result<()> {
     // Support enhanced bar/line/scatter/broken_axis directly with universal scales, formatters,
     // redundant encodings (hatch/linestyle/marker), asymmetric error bars, legends, and overlays
-    if matches!(kind, "bar" | "grouped_bar" | "broken_axis" | "broken_y" | "line" | "scatter") {
+    if matches!(
+        kind,
+        "bar" | "grouped_bar" | "broken_axis" | "broken_y" | "line" | "scatter"
+    ) {
         let is_bar_like = matches!(kind, "bar" | "grouped_bar" | "broken_axis" | "broken_y");
         let cats = j_str_vec(val, "categories");
         let top_hatches = j_str_vec(val, "hatches");
@@ -2561,7 +2857,16 @@ fn render_enhanced_core(
         let y_scale = parse_axis_scale(val, "y_scale", log_y);
         let series_arr = val.get("series").and_then(JsonValue::as_array);
         // (name, x, y, yerr_lo, yerr_hi, hatch, linestyle, marker)
-        let mut series: Vec<(String, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, String, String, String)> = Vec::new();
+        let mut series: Vec<(
+            String,
+            Vec<f64>,
+            Vec<f64>,
+            Vec<f64>,
+            Vec<f64>,
+            String,
+            String,
+            String,
+        )> = Vec::new();
         if let Some(arr) = series_arr {
             for (i, s) in arr.iter().enumerate() {
                 let name = j_str(s, "name").if_empty_then(|| format!("Series {}", i + 1));
@@ -2574,10 +2879,17 @@ fn render_enhanced_core(
                 if is_dt {
                     x_scale = AxisScale::Datetime;
                 }
-                let ysym = j_f64_vec(s, "y_err").or_else(|_| j_f64_vec(s, "errors")).unwrap_or_default();
+                let ysym = j_f64_vec(s, "y_err")
+                    .or_else(|_| j_f64_vec(s, "errors"))
+                    .unwrap_or_default();
                 let ylo = j_f64_vec(s, "yerr_low").unwrap_or_else(|_| ysym.clone());
                 let yhi = j_f64_vec(s, "yerr_high").unwrap_or(ysym);
-                let ht = j_str(s, "hatch").if_empty_then(|| top_hatches.get(i).cloned().unwrap_or_else(|| top_hatch.clone()));
+                let ht = j_str(s, "hatch").if_empty_then(|| {
+                    top_hatches
+                        .get(i)
+                        .cloned()
+                        .unwrap_or_else(|| top_hatch.clone())
+                });
                 let ls = j_str(s, "linestyle").if_empty_then(|| top_ls.clone());
                 let mk = j_str(s, "marker").if_empty_then(|| top_mk.clone());
                 series.push((name, x, y, ylo, yhi, ht, ls, mk));
@@ -2598,39 +2910,73 @@ fn render_enhanced_core(
         if !series.is_empty() {
             let x_fmt = parse_tick_fmt(val, "x_tick_format", x_scale);
             let y_fmt = parse_tick_fmt(val, "y_tick_format", y_scale);
-            let raw_xmin = series.iter().flat_map(|s| s.1.iter()).copied().fold(f64::INFINITY, f64::min);
-            let raw_xmax = series.iter().flat_map(|s| s.1.iter()).copied().fold(f64::NEG_INFINITY, f64::max);
+            let raw_xmin = series
+                .iter()
+                .flat_map(|s| s.1.iter())
+                .copied()
+                .fold(f64::INFINITY, f64::min);
+            let raw_xmax = series
+                .iter()
+                .flat_map(|s| s.1.iter())
+                .copied()
+                .fold(f64::NEG_INFINITY, f64::max);
             let raw_ymin = series.iter().flat_map(|s| s.2.iter()).copied().fold(
-                if is_bar_like && y_scale == AxisScale::Linear { 0.0 } else { f64::INFINITY },
+                if is_bar_like && y_scale == AxisScale::Linear {
+                    0.0
+                } else {
+                    f64::INFINITY
+                },
                 f64::min,
             );
-            let raw_ymax = series.iter().flat_map(|s| s.2.iter()).copied().fold(f64::NEG_INFINITY, f64::max);
+            let raw_ymax = series
+                .iter()
+                .flat_map(|s| s.2.iter())
+                .copied()
+                .fold(f64::NEG_INFINITY, f64::max);
             let (xmin, xmax, xstep) = match xlim {
                 Some((a, b)) => (a, b, ((b - a).abs() / 4.0).max(1e-6)),
-                None if x_scale == AxisScale::Datetime => {
-                    (raw_xmin, raw_xmax, ((raw_xmax - raw_xmin).abs() / 4.0).max(1.0))
-                }
+                None if x_scale == AxisScale::Datetime => (
+                    raw_xmin,
+                    raw_xmax,
+                    ((raw_xmax - raw_xmin).abs() / 4.0).max(1.0),
+                ),
                 None => nice_range(raw_xmin, raw_xmax, 5),
             };
             let (ymin, ymax, ystep) = match ylim {
                 Some((a, b)) => (a, b, ((b - a).abs() / 4.0).max(1e-6)),
                 None => {
                     if y_scale == AxisScale::Logit {
-                        (raw_ymin.min(0.01).max(0.001), raw_ymax.max(0.99).min(0.999), 0.2)
+                        (
+                            raw_ymin.min(0.01).max(0.001),
+                            raw_ymax.max(0.99).min(0.999),
+                            0.2,
+                        )
                     } else {
                         nice_range(raw_ymin, raw_ymax * 1.08, 5)
                     }
                 }
             };
-            draw_std_axes_scaled(out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, y_scale, y_fmt, broken_y, theme, false);
+            draw_std_axes_scaled(
+                out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, y_scale, y_fmt, broken_y,
+                theme, false,
+            );
             let mut legend_items: Vec<(String, &str, &str, &str)> = Vec::new();
             if is_bar_like {
                 let n_cats = cats.len().max(series[0].2.len()).max(1);
                 let gw = pw / n_cats as f64;
                 let bw = (gw * 0.78) / series.len().max(1) as f64;
                 let y_base = map_y_px_scaled(
-                    if matches!(y_scale, AxisScale::Log10 | AxisScale::Log2) { ymin.max(1e-12) } else { 0.0_f64.clamp(ymin, ymax) },
-                    ymin, ymax, mt, ph, y_scale, broken_y,
+                    if matches!(y_scale, AxisScale::Log10 | AxisScale::Log2) {
+                        ymin.max(1e-12)
+                    } else {
+                        0.0_f64.clamp(ymin, ymax)
+                    },
+                    ymin,
+                    ymax,
+                    mt,
+                    ph,
+                    y_scale,
+                    broken_y,
                 );
                 for (si, (nm, _xs, ys, ylo, yhi, ht, ls, mk)) in series.iter().enumerate() {
                     let col = pal[si % pal.len()];
@@ -2638,14 +2984,21 @@ fn render_enhanced_core(
                     for (ci, &yv) in ys.iter().enumerate() {
                         let bx = ml + ci as f64 * gw + gw * 0.11 + si as f64 * bw;
                         let py = map_y_px_scaled(yv, ymin, ymax, mt, ph, y_scale, broken_y);
-                        let (ry, rh) = if py <= y_base { (py, (y_base - py).max(1.0)) } else { (y_base, (py - y_base).max(1.0)) };
+                        let (ry, rh) = if py <= y_base {
+                            (py, (y_base - py).max(1.0))
+                        } else {
+                            (y_base, (py - y_base).max(1.0))
+                        };
                         let rbw = (bw - 1.5).max(2.0);
                         out.push_str(&format!(
                             r#"  <rect x="{bx:.1}" y="{ry:.1}" width="{rbw:.1}" height="{rh:.1}" rx="1.5" fill="{col}"/>"#
                         ));
                         out.push('\n');
                         let bar_h = if series.len() == 1 {
-                            top_hatches.get(ci).map(String::as_str).unwrap_or(ht.as_str())
+                            top_hatches
+                                .get(ci)
+                                .map(String::as_str)
+                                .unwrap_or(ht.as_str())
                         } else {
                             ht.as_str()
                         };
@@ -2656,8 +3009,10 @@ fn render_enhanced_core(
                         let eh = yhi.get(ci).copied().unwrap_or(0.0).abs();
                         if el > 0.0 || eh > 0.0 {
                             let cx = bx + bw * 0.5;
-                            let yt = map_y_px_scaled(yv + eh, ymin, ymax, mt, ph, y_scale, broken_y);
-                            let yb = map_y_px_scaled(yv - el, ymin, ymax, mt, ph, y_scale, broken_y);
+                            let yt =
+                                map_y_px_scaled(yv + eh, ymin, ymax, mt, ph, y_scale, broken_y);
+                            let yb =
+                                map_y_px_scaled(yv - el, ymin, ymax, mt, ph, y_scale, broken_y);
                             out.push_str(&format!(
                                 r#"  <line x1="{cx:.1}" y1="{yt:.1}" x2="{cx:.1}" y2="{yb:.1}" stroke="{}" stroke-width="1.3"/>
   <line x1="{:.1}" y1="{yt:.1}" x2="{:.1}" y2="{yt:.1}" stroke="{}" stroke-width="1.3"/>
@@ -2678,23 +3033,48 @@ fn render_enhanced_core(
                     out.push('\n');
                 }
             } else {
-                draw_x_ticks_scaled(out, ml, mt + ph, pw, xmin, xmax, xstep, x_scale, x_fmt, theme);
+                draw_x_ticks_scaled(
+                    out,
+                    ml,
+                    mt + ph,
+                    pw,
+                    xmin,
+                    xmax,
+                    xstep,
+                    x_scale,
+                    x_fmt,
+                    theme,
+                );
                 let default_shapes = ["circle", "square", "triangle", "diamond", "cross"];
                 for (si, (nm, xs, ys, ylo, yhi, _ht, ls, mk)) in series.iter().enumerate() {
                     let col = pal[si % pal.len()];
-                    let shape = if mk.is_empty() { default_shapes[si % default_shapes.len()] } else { mk.as_str() };
+                    let shape = if mk.is_empty() {
+                        default_shapes[si % default_shapes.len()]
+                    } else {
+                        mk.as_str()
+                    };
                     legend_items.push((nm.clone(), col, ls.as_str(), shape));
                     let mut pts = Vec::with_capacity(xs.len());
                     for (pi, (&xv, &yv)) in xs.iter().zip(ys.iter()).enumerate() {
                         let px = ml + map_val_scaled(xv, xmin, xmax, x_scale) * pw;
                         let py = map_y_px_scaled(yv, ymin, ymax, mt, ph, y_scale, broken_y);
                         pts.push(format!("{px:.1},{py:.1}"));
-                        draw_marker_svg(out, shape, px, py, if kind == "scatter" { 4.0 } else { 3.2 }, col, theme.bg);
+                        draw_marker_svg(
+                            out,
+                            shape,
+                            px,
+                            py,
+                            if kind == "scatter" { 4.0 } else { 3.2 },
+                            col,
+                            theme.bg,
+                        );
                         let el = ylo.get(pi).copied().unwrap_or(0.0).abs();
                         let eh = yhi.get(pi).copied().unwrap_or(0.0).abs();
                         if el > 0.0 || eh > 0.0 {
-                            let yt = map_y_px_scaled(yv + eh, ymin, ymax, mt, ph, y_scale, broken_y);
-                            let yb = map_y_px_scaled(yv - el, ymin, ymax, mt, ph, y_scale, broken_y);
+                            let yt =
+                                map_y_px_scaled(yv + eh, ymin, ymax, mt, ph, y_scale, broken_y);
+                            let yb =
+                                map_y_px_scaled(yv - el, ymin, ymax, mt, ph, y_scale, broken_y);
                             out.push_str(&format!(
                                 r#"  <line x1="{px:.1}" y1="{yt:.1}" x2="{px:.1}" y2="{yb:.1}" stroke="{col}" stroke-width="1.2"/>"#
                             ));
@@ -2703,7 +3083,11 @@ fn render_enhanced_core(
                     }
                     if kind == "line" && pts.len() >= 2 {
                         let dash = linestyle_dasharray(ls);
-                        let dash_attr = if dash.is_empty() { String::new() } else { format!(r#" stroke-dasharray="{dash}""#) };
+                        let dash_attr = if dash.is_empty() {
+                            String::new()
+                        } else {
+                            format!(r#" stroke-dasharray="{dash}""#)
+                        };
                         out.push_str(&format!(
                             r#"  <polyline fill="none" stroke="{col}" stroke-width="2.1"{dash_attr} points="{}"/>"#,
                             pts.join(" ")
@@ -2716,7 +3100,10 @@ fn render_enhanced_core(
                 let lpos = j_str(val, "legend_position").if_empty_then(|| "auto".into());
                 draw_universal_legend(out, &legend_items, &lpos, w, h, ml, mt, pw, ph, theme);
             }
-            draw_overlays(out, val, ml, mt, pw, ph, xmin, xmax, ymin, ymax, log_x, log_y, broken_y, theme, pal);
+            draw_overlays(
+                out, val, ml, mt, pw, ph, xmin, xmax, ymin, ymax, log_x, log_y, broken_y, theme,
+                pal,
+            );
             return Ok(());
         }
     }
@@ -2750,11 +3137,15 @@ fn render_horizontal_bar(
         val.get("series")
             .and_then(JsonValue::as_array)
             .and_then(|a| a.first())
-            .ok_or_else(|| HeyHoError::InvalidFormat("horizontal_bar needs 'values' or 'series'".into()))
+            .ok_or_else(|| {
+                HeyHoError::InvalidFormat("horizontal_bar needs 'values' or 'series'".into())
+            })
             .and_then(|s| j_f64_vec(s, "values").or_else(|_| j_f64_vec(s, "y")))
     })?;
     if vals.is_empty() {
-        return Err(HeyHoError::InvalidFormat("horizontal_bar has no values".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "horizontal_bar has no values".into(),
+        ));
     }
     let max_lbl = cats.iter().map(|c| c.chars().count()).max().unwrap_or(6);
     let ml = ((max_lbl as f64) * 6.2 + 18.0).clamp(72.0, w * 0.42);
@@ -2774,22 +3165,35 @@ fn render_horizontal_bar(
     for (i, &v) in vals.iter().enumerate() {
         let cy = mt + (i as f64 + 0.5) * row_h;
         let px = ml + map_val(v, xmin, xmax, false) * pw;
-        let (rx, rw) = if px >= zero_x { (zero_x, (px - zero_x).max(1.0)) } else { (px, (zero_x - px).max(1.0)) };
+        let (rx, rw) = if px >= zero_x {
+            (zero_x, (px - zero_x).max(1.0))
+        } else {
+            (px, (zero_x - px).max(1.0))
+        };
         let col = pal[i % pal.len()];
         out.push_str(&format!(
             r#"  <rect x="{rx:.1}" y="{:.1}" width="{rw:.1}" height="{bh:.1}" rx="2" fill="{col}"/>"#,
             cy - bh * 0.5
         ));
         out.push('\n');
-        let lbl = cats.get(i).cloned().unwrap_or_else(|| format!("Item {}", i + 1));
+        let lbl = cats
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| format!("Item {}", i + 1));
         out.push_str(&format!(
             r#"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="9.5" fill="{}">{}</text>"#,
-            ml - 6.0, cy + 3.5, theme.text, format_math_svg(&lbl)
+            ml - 6.0,
+            cy + 3.5,
+            theme.text,
+            format_math_svg(&lbl)
         ));
         out.push('\n');
         out.push_str(&format!(
             r#"  <text x="{:.1}" y="{:.1}" font-size="8.8" fill="{}">{:.2}</text>"#,
-            px + 4.0, cy + 3.2, theme.muted, v
+            px + 4.0,
+            cy + 3.2,
+            theme.muted,
+            v
         ));
         out.push('\n');
     }
@@ -2850,7 +3254,11 @@ fn render_area(
             .ok()
             .filter(|v| v.len() == y.len())
             .unwrap_or_else(|| (0..y.len()).map(|k| k as f64).collect());
-        series.push((j_str(s, "name").if_empty_then(|| format!("S{}", i + 1)), x, y));
+        series.push((
+            j_str(s, "name").if_empty_then(|| format!("S{}", i + 1)),
+            x,
+            y,
+        ));
     }
     if series.is_empty() || series[0].2.is_empty() {
         return Err(HeyHoError::InvalidFormat("area chart has no data".into()));
@@ -2878,14 +3286,20 @@ fn render_area(
         .unwrap_or_else(|| {
             nice_range(
                 series[0].1.iter().copied().fold(f64::INFINITY, f64::min),
-                series[0].1.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+                series[0]
+                    .1
+                    .iter()
+                    .copied()
+                    .fold(f64::NEG_INFINITY, f64::max),
                 5,
             )
         });
     let (ymin, ymax, ystep) = ylim
         .map(|(a, b)| (a, b, ((b - a) / 4.0).max(1e-6)))
         .unwrap_or_else(|| nice_range(0.0, max_y * 1.08, 5));
-    draw_std_axes(out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, log_y, broken_y, theme, false);
+    draw_std_axes(
+        out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, log_y, broken_y, theme, false,
+    );
     draw_x_ticks(out, ml, mt + ph, pw, xmin, xmax, xstep, log_x, theme);
     for (si, (_nm, xs, ys)) in series.iter().enumerate() {
         let col = pal[si % pal.len()];
@@ -2893,7 +3307,11 @@ fn render_area(
         let mut bot_pts = Vec::with_capacity(n);
         for i in 0..n.min(ys.len()).min(xs.len()) {
             let base = if stacked { cum_prev[i] } else { 0.0 };
-            let top = if stacked { base + ys[i].max(0.0) } else { ys[i] };
+            let top = if stacked {
+                base + ys[i].max(0.0)
+            } else {
+                ys[i]
+            };
             let px = ml + map_val(xs[i], xmin, xmax, log_x) * pw;
             let py_top = map_y_px(top, ymin, ymax, mt, ph, log_y, broken_y);
             let py_bot = map_y_px(base, ymin, ymax, mt, ph, log_y, broken_y);
@@ -2914,7 +3332,9 @@ fn render_area(
             top_pts.join(" ")
         ));
     }
-    draw_overlays(out, val, ml, mt, pw, ph, xmin, xmax, ymin, ymax, log_x, log_y, broken_y, theme, pal);
+    draw_overlays(
+        out, val, ml, mt, pw, ph, xmin, xmax, ymin, ymax, log_x, log_y, broken_y, theme, pal,
+    );
     Ok(())
 }
 
@@ -2936,7 +3356,9 @@ fn render_histogram(
 ) -> Result<()> {
     let vals = j_f64_vec(val, "values")?;
     if vals.is_empty() {
-        return Err(HeyHoError::InvalidFormat("histogram requires non-empty 'values'".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "histogram requires non-empty 'values'".into(),
+        ));
     }
     let vmin = vals.iter().copied().fold(f64::INFINITY, f64::min);
     let vmax = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -2956,9 +3378,20 @@ fn render_histogram(
     let (xmin, xmax, xstep) = nice_range(vmin, vmax, 5);
     let (ymin, ymax, ystep) = nice_range(0.0, max_c * 1.12, 5);
     draw_std_axes(
-        out, ml, mt, pw, ph, x_label,
+        out,
+        ml,
+        mt,
+        pw,
+        ph,
+        x_label,
         if y_label.is_empty() { "Count" } else { y_label },
-        ymin, ymax, ystep, false, None, theme, false,
+        ymin,
+        ymax,
+        ystep,
+        false,
+        None,
+        theme,
+        false,
     );
     draw_x_ticks(out, ml, mt + ph, pw, xmin, xmax, xstep, false, theme);
     for (bi, &c) in counts.iter().enumerate() {
@@ -2986,11 +3419,14 @@ fn render_histogram(
             .collect();
         out.push_str(&format!(
             r#"  <polyline fill="none" stroke="{}" stroke-width="2.1" points="{}"/>"#,
-            pal[1 % pal.len()], pts.join(" ")
+            pal[1 % pal.len()],
+            pts.join(" ")
         ));
         out.push('\n');
     }
-    draw_overlays(out, val, ml, mt, pw, ph, xmin, xmax, ymin, ymax, false, false, None, theme, pal);
+    draw_overlays(
+        out, val, ml, mt, pw, ph, xmin, xmax, ymin, ymax, false, false, None, theme, pal,
+    );
     Ok(())
 }
 
@@ -3027,12 +3463,24 @@ fn render_distribution(
         }
     }
     if groups.is_empty() {
-        return Err(HeyHoError::InvalidFormat(format!("{kind} has no group values")));
+        return Err(HeyHoError::InvalidFormat(format!(
+            "{kind} has no group values"
+        )));
     }
-    let raw_lo = groups.iter().flat_map(|g| g.1.iter()).copied().fold(f64::INFINITY, f64::min);
-    let raw_hi = groups.iter().flat_map(|g| g.1.iter()).copied().fold(f64::NEG_INFINITY, f64::max);
+    let raw_lo = groups
+        .iter()
+        .flat_map(|g| g.1.iter())
+        .copied()
+        .fold(f64::INFINITY, f64::min);
+    let raw_hi = groups
+        .iter()
+        .flat_map(|g| g.1.iter())
+        .copied()
+        .fold(f64::NEG_INFINITY, f64::max);
     let (ymin, ymax, ystep) = nice_range(raw_lo, raw_hi, 5);
-    draw_std_axes(out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, false, None, theme, false);
+    draw_std_axes(
+        out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, false, None, theme, false,
+    );
 
     let gw = pw / groups.len() as f64;
     let half_w = (gw * 0.36).min(38.0);
@@ -3060,7 +3508,11 @@ fn render_distribution(
             }
             for (&gv, &d) in grid.iter().zip(kde.iter()).rev() {
                 let py = map_y_px(gv, ymin, ymax, mt, ph, false, None);
-                let dx = if kind == "raincloud" { 0.0 } else { (d / max_d) * half_w };
+                let dx = if kind == "raincloud" {
+                    0.0
+                } else {
+                    (d / max_d) * half_w
+                };
                 poly.push(format!("{:.1},{py:.1}", cx + dx));
             }
             out.push_str(&format!(
@@ -3072,7 +3524,11 @@ fn render_distribution(
 
         // Inner box-and-whisker
         let bx = if kind == "raincloud" { cx + 4.0 } else { cx };
-        let bw = if kind == "box_jitter" { half_w * 0.9 } else { 8.0 };
+        let bw = if kind == "box_jitter" {
+            half_w * 0.9
+        } else {
+            8.0
+        };
         out.push_str(&format!(
             r#"  <line x1="{bx:.1}" y1="{y_min:.1}" x2="{bx:.1}" y2="{y_max:.1}" stroke="{}" stroke-width="1.2"/>
   <rect x="{:.1}" y="{y_q3:.1}" width="{bw:.1}" height="{:.1}" fill="{col}" fill-opacity="0.7" stroke="{}" stroke-width="1.1"/>
@@ -3106,7 +3562,23 @@ fn render_distribution(
         ));
         out.push('\n');
     }
-    draw_overlays(out, val, ml, mt, pw, ph, 0.0, (groups.len().saturating_sub(1)).max(1) as f64, ymin, ymax, false, false, None, theme, pal);
+    draw_overlays(
+        out,
+        val,
+        ml,
+        mt,
+        pw,
+        ph,
+        0.0,
+        (groups.len().saturating_sub(1)).max(1) as f64,
+        ymin,
+        ymax,
+        false,
+        false,
+        None,
+        theme,
+        pal,
+    );
     Ok(())
 }
 
@@ -3129,14 +3601,18 @@ fn render_lollipop(
     let cats = j_str_vec(val, "categories");
     let vals = j_f64_vec(val, "values")?;
     if vals.is_empty() {
-        return Err(HeyHoError::InvalidFormat("lollipop requires non-empty 'values'".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "lollipop requires non-empty 'values'".into(),
+        ));
     }
     let (ymin, ymax, ystep) = nice_range(
         vals.iter().copied().fold(0.0_f64, f64::min),
         vals.iter().copied().fold(0.0_f64, f64::max) * 1.12,
         5,
     );
-    draw_std_axes(out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, false, None, theme, false);
+    draw_std_axes(
+        out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, false, None, theme, false,
+    );
     let y0_px = map_y_px(0.0_f64.clamp(ymin, ymax), ymin, ymax, mt, ph, false, None);
     let step_x = pw / vals.len() as f64;
     for (i, &v) in vals.iter().enumerate() {
@@ -3152,7 +3628,23 @@ fn render_lollipop(
             format_math_svg(cats.get(i).map(String::as_str).unwrap_or(""))
         ));
     }
-    draw_overlays(out, val, ml, mt, pw, ph, 0.0, (vals.len().saturating_sub(1)).max(1) as f64, ymin, ymax, false, false, None, theme, pal);
+    draw_overlays(
+        out,
+        val,
+        ml,
+        mt,
+        pw,
+        ph,
+        0.0,
+        (vals.len().saturating_sub(1)).max(1) as f64,
+        ymin,
+        ymax,
+        false,
+        false,
+        None,
+        theme,
+        pal,
+    );
     Ok(())
 }
 
@@ -3170,7 +3662,9 @@ fn render_dumbbell(
     let rows = val
         .get("rows")
         .and_then(JsonValue::as_array)
-        .ok_or_else(|| HeyHoError::InvalidFormat("dumbbell requires 'rows' array [{label, start, end}]".into()))?;
+        .ok_or_else(|| {
+            HeyHoError::InvalidFormat("dumbbell requires 'rows' array [{label, start, end}]".into())
+        })?;
     let mut items = Vec::new();
     for r in rows {
         items.push((
@@ -3188,8 +3682,14 @@ fn render_dumbbell(
     let mb = 52.0;
     let pw = (w - ml - mr).max(80.0);
     let ph = (h - mt - mb).max(60.0);
-    let lo = items.iter().flat_map(|(_, a, b)| [*a, *b]).fold(f64::INFINITY, f64::min);
-    let hi = items.iter().flat_map(|(_, a, b)| [*a, *b]).fold(f64::NEG_INFINITY, f64::max);
+    let lo = items
+        .iter()
+        .flat_map(|(_, a, b)| [*a, *b])
+        .fold(f64::INFINITY, f64::min);
+    let hi = items
+        .iter()
+        .flat_map(|(_, a, b)| [*a, *b])
+        .fold(f64::NEG_INFINITY, f64::max);
     let (xmin, xmax, xstep) = nice_range(lo, hi, 5);
     let row_h = ph / items.len() as f64;
     for (i, (lbl, a, b)) in items.iter().enumerate() {
@@ -3207,7 +3707,10 @@ fn render_dumbbell(
     }
     out.push_str(&format!(
         r#"  <line x1="{ml:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{}" stroke-width="1.4"/>"#,
-        mt + ph, ml + pw, mt + ph, theme.spine
+        mt + ph,
+        ml + pw,
+        mt + ph,
+        theme.spine
     ));
     out.push('\n');
     draw_x_ticks(out, ml, mt + ph, pw, xmin, xmax, xstep, false, theme);
@@ -3236,11 +3739,17 @@ fn render_pie_donut(
     pal: &[&str],
 ) -> Result<()> {
     let labels = j_str_vec(val, "labels").into_iter().collect::<Vec<_>>();
-    let labels = if labels.is_empty() { j_str_vec(val, "categories") } else { labels };
+    let labels = if labels.is_empty() {
+        j_str_vec(val, "categories")
+    } else {
+        labels
+    };
     let vals = j_f64_vec(val, "values")?;
     let total: f64 = vals.iter().copied().filter(|v| *v > 0.0).sum();
     if total <= 0.0 {
-        return Err(HeyHoError::InvalidFormat("pie/donut requires positive values".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "pie/donut requires positive values".into(),
+        ));
     }
     let r_out = ((w * 0.58).min(h - mt - 24.0) * 0.44).max(32.0);
     let r_in = if donut { r_out * 0.52 } else { 0.0 };
@@ -3275,12 +3784,20 @@ fn render_pie_donut(
         // Legend entry on right
         let ly = mt + 24.0 + i as f64 * 20.0;
         let lx = cx + r_out + 28.0;
-        let name = labels.get(i).cloned().unwrap_or_else(|| format!("Slice {}", i + 1));
+        let name = labels
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| format!("Slice {}", i + 1));
         out.push_str(&format!(
             r#"  <rect x="{lx:.1}" y="{:.1}" width="10" height="10" rx="2" fill="{col}"/>
   <text x="{:.1}" y="{:.1}" font-size="9.5" fill="{}">{} ({:.1}%)</text>
 "#,
-            ly - 8.5, lx + 15.0, ly, theme.text, format_math_svg(&name), 100.0 * v / total
+            ly - 8.5,
+            lx + 15.0,
+            ly,
+            theme.text,
+            format_math_svg(&name),
+            100.0 * v / total
         ));
         ang = a2;
     }
@@ -3315,7 +3832,9 @@ fn render_kaplan_meier(
         let times = j_f64_vec(arm, "times").or_else(|_| j_f64_vec(arm, "time"))?;
         let events = j_f64_vec(arm, "events").or_else(|_| j_f64_vec(arm, "event"))?;
         if times.len() != events.len() || times.is_empty() {
-            return Err(HeyHoError::InvalidFormat("kaplan_meier times/events length mismatch".into()));
+            return Err(HeyHoError::InvalidFormat(
+                "kaplan_meier times/events length mismatch".into(),
+            ));
         }
         let mut pairs: Vec<(f64, bool)> = times
             .into_iter()
@@ -3332,7 +3851,11 @@ fn render_kaplan_meier(
             let mut d = 0.0;
             let mut c = 0.0;
             while i < pairs.len() && (pairs[i].0 - t).abs() < 1e-9 {
-                if pairs[i].1 { d += 1.0; } else { c += 1.0; }
+                if pairs[i].1 {
+                    d += 1.0;
+                } else {
+                    c += 1.0;
+                }
                 i += 1;
             }
             if d > 0.0 && n_risk > 0.0 {
@@ -3345,10 +3868,24 @@ fn render_kaplan_meier(
     }
     let (xmin, xmax, xstep) = nice_range(0.0, tmax, 5);
     draw_std_axes(
-        out, ml, mt, pw, ph,
+        out,
+        ml,
+        mt,
+        pw,
+        ph,
         if x_label.is_empty() { "Time" } else { x_label },
-        if y_label.is_empty() { "Survival Probability" } else { y_label },
-        0.0, 1.0, 0.25, false, None, theme, false,
+        if y_label.is_empty() {
+            "Survival Probability"
+        } else {
+            y_label
+        },
+        0.0,
+        1.0,
+        0.25,
+        false,
+        None,
+        theme,
+        false,
     );
     draw_x_ticks(out, ml, mt + ph, pw, xmin, xmax, xstep, false, theme);
     for (ci, (name, pts)) in curves.iter().enumerate() {
@@ -3376,11 +3913,17 @@ fn render_kaplan_meier(
   <rect x="{:.1}" y="{:.1}" width="10" height="3" fill="{col}"/>
   <text x="{:.1}" y="{:.1}" font-size="9" fill="{}">{}</text>
 "#,
-            ml + pw - 110.0, mt + 10.0 + ci as f64 * 14.0,
-            ml + pw - 96.0, mt + 14.0 + ci as f64 * 14.0, theme.text, format_math_svg(name)
+            ml + pw - 110.0,
+            mt + 10.0 + ci as f64 * 14.0,
+            ml + pw - 96.0,
+            mt + 14.0 + ci as f64 * 14.0,
+            theme.text,
+            format_math_svg(name)
         ));
     }
-    draw_overlays(out, val, ml, mt, pw, ph, xmin, xmax, 0.0, 1.0, false, false, None, theme, pal);
+    draw_overlays(
+        out, val, ml, mt, pw, ph, xmin, xmax, 0.0, 1.0, false, false, None, theme, pal,
+    );
     Ok(())
 }
 
@@ -3403,7 +3946,9 @@ fn render_bland_altman(
     let a = j_f64_vec(val, "method_a").or_else(|_| j_f64_vec(val, "x"))?;
     let b = j_f64_vec(val, "method_b").or_else(|_| j_f64_vec(val, "y"))?;
     if a.len() != b.len() || a.len() < 2 {
-        return Err(HeyHoError::InvalidFormat("bland_altman requires equal-length method_a/method_b (>=2)".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "bland_altman requires equal-length method_a/method_b (>=2)".into(),
+        ));
     }
     let means: Vec<f64> = a.iter().zip(b.iter()).map(|(x, y)| 0.5 * (x + y)).collect();
     let diffs: Vec<f64> = a.iter().zip(b.iter()).map(|(x, y)| x - y).collect();
@@ -3422,10 +3967,28 @@ fn render_bland_altman(
     let y_hi_raw = diffs.iter().copied().fold(loa_hi, f64::max);
     let (ymin, ymax, ystep) = nice_range(y_lo_raw - 0.1 * sd, y_hi_raw + 0.1 * sd, 5);
     draw_std_axes(
-        out, ml, mt, pw, ph,
-        if x_label.is_empty() { "Mean of Methods" } else { x_label },
-        if y_label.is_empty() { "Difference (A - B)" } else { y_label },
-        ymin, ymax, ystep, false, None, theme, false,
+        out,
+        ml,
+        mt,
+        pw,
+        ph,
+        if x_label.is_empty() {
+            "Mean of Methods"
+        } else {
+            x_label
+        },
+        if y_label.is_empty() {
+            "Difference (A - B)"
+        } else {
+            y_label
+        },
+        ymin,
+        ymax,
+        ystep,
+        false,
+        None,
+        theme,
+        false,
     );
     draw_x_ticks(out, ml, mt + ph, pw, xmin, xmax, xstep, false, theme);
     for (v, col, lbl) in [
@@ -3450,7 +4013,9 @@ fn render_bland_altman(
         ));
         out.push('\n');
     }
-    draw_overlays(out, val, ml, mt, pw, ph, xmin, xmax, ymin, ymax, false, false, None, theme, pal);
+    draw_overlays(
+        out, val, ml, mt, pw, ph, xmin, xmax, ymin, ymax, false, false, None, theme, pal,
+    );
     Ok(())
 }
 
@@ -3470,9 +4035,13 @@ fn render_upset(
     let inters = val
         .get("intersections")
         .and_then(JsonValue::as_array)
-        .ok_or_else(|| HeyHoError::InvalidFormat("upset requires 'sets' and 'intersections' arrays".into()))?;
+        .ok_or_else(|| {
+            HeyHoError::InvalidFormat("upset requires 'sets' and 'intersections' arrays".into())
+        })?;
     if sets.is_empty() || inters.is_empty() {
-        return Err(HeyHoError::InvalidFormat("upset requires non-empty sets & intersections".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "upset requires non-empty sets & intersections".into(),
+        ));
     }
     let mut parsed: Vec<(Vec<usize>, f64)> = Vec::new();
     let mut set_totals = vec![0.0_f64; sets.len()];
@@ -3535,8 +4104,14 @@ fn render_upset(
             r#"  <rect x="{:.1}" y="{:.1}" width="{bw:.1}" height="{:.1}" rx="2" fill="{}"/>
   <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="9" font-weight="600" fill="{}">{}</text>
 "#,
-            sidebar_w - 64.0 - bw, cy - (row_h * 0.3).min(7.0), (row_h * 0.6).min(14.0), pal[2 % pal.len()],
-            sidebar_w - 4.0, cy + 3.2, theme.text, format_math_svg(sname)
+            sidebar_w - 64.0 - bw,
+            cy - (row_h * 0.3).min(7.0),
+            (row_h * 0.6).min(14.0),
+            pal[2 % pal.len()],
+            sidebar_w - 4.0,
+            cy + 3.2,
+            theme.text,
+            format_math_svg(sname)
         ));
     }
 
@@ -3599,7 +4174,9 @@ fn render_sankey(
     let links_arr = val
         .get("links")
         .and_then(JsonValue::as_array)
-        .ok_or_else(|| HeyHoError::InvalidFormat("sankey requires 'links' [{source, target, value}]".into()))?;
+        .ok_or_else(|| {
+            HeyHoError::InvalidFormat("sankey requires 'links' [{source, target, value}]".into())
+        })?;
     let mut node_list: Vec<String> = Vec::new();
     let mut idx_map: HashMap<String, usize> = HashMap::new();
     let mut links: Vec<(usize, usize, f64)> = Vec::new();
@@ -3623,7 +4200,9 @@ fn render_sankey(
         links.push((si, ti, v));
     }
     if node_list.is_empty() || links.is_empty() {
-        return Err(HeyHoError::InvalidFormat("sankey requires positive links".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "sankey requires positive links".into(),
+        ));
     }
     // Topological depth layering
     let mut depth = vec![0usize; node_list.len()];
@@ -3641,7 +4220,9 @@ fn render_sankey(
         out_tot[s] += v;
         in_tot[t] += v;
     }
-    let node_val: Vec<f64> = (0..node_list.len()).map(|i| in_tot[i].max(out_tot[i]).max(1e-6)).collect();
+    let node_val: Vec<f64> = (0..node_list.len())
+        .map(|i| in_tot[i].max(out_tot[i]).max(1e-6))
+        .collect();
     let mut cols: Vec<Vec<usize>> = vec![Vec::new(); max_d + 1];
     for (i, &d) in depth.iter().enumerate() {
         cols[d].push(i);
@@ -3694,7 +4275,11 @@ fn render_sankey(
             r#"  <rect x="{x:.1}" y="{y:.1}" width="{node_w:.1}" height="{nh:.1}" rx="2" fill="{col}"/>"#
         ));
         out.push('\n');
-        let (lx, anchor) = if depth[ni] == 0 { (x - 6.0, "end") } else { (x + node_w + 6.0, "start") };
+        let (lx, anchor) = if depth[ni] == 0 {
+            (x - 6.0, "end")
+        } else {
+            (x + node_w + 6.0, "start")
+        };
         out.push_str(&format!(
             r#"  <text x="{lx:.1}" y="{:.1}" text-anchor="{anchor}" font-size="9.5" font-weight="600" fill="{}">{}</text>"#,
             y + nh * 0.5 + 3.2, theme.text, format_math_svg(name)
@@ -3723,7 +4308,11 @@ fn render_manhattan(
     let pts = val
         .get("points")
         .and_then(JsonValue::as_array)
-        .ok_or_else(|| HeyHoError::InvalidFormat("manhattan requires 'points' [{chr, pos, pval, label?}]".into()))?;
+        .ok_or_else(|| {
+            HeyHoError::InvalidFormat(
+                "manhattan requires 'points' [{chr, pos, pval, label?}]".into(),
+            )
+        })?;
     if pts.is_empty() {
         return Err(HeyHoError::InvalidFormat("manhattan has no points".into()));
     }
@@ -3737,13 +4326,20 @@ fn render_manhattan(
             let pv = j_f64(p, "pval", 1.0)?.clamp(1e-300, 1.0);
             -pv.log10()
         };
-        by_chr.entry(chr).or_default().push((pos, neg_log_p, j_str(p, "label")));
+        by_chr
+            .entry(chr)
+            .or_default()
+            .push((pos, neg_log_p, j_str(p, "label")));
     }
     let mut chrs: Vec<String> = by_chr.keys().cloned().collect();
     chrs.sort_by(|a, b| {
         let parse_c = |s: &str| -> u32 {
             let t = s.trim_start_matches("chr");
-            t.parse::<u32>().unwrap_or(match t { "X" => 23, "Y" => 24, _ => 25 })
+            t.parse::<u32>().unwrap_or(match t {
+                "X" => 23,
+                "Y" => 24,
+                _ => 25,
+            })
         };
         parse_c(a).cmp(&parse_c(b)).then_with(|| a.cmp(b))
     });
@@ -3764,10 +4360,28 @@ fn render_manhattan(
     let max_y = flat.iter().map(|x| x.2).fold(8.0_f64, f64::max);
     let (ymin, ymax, ystep) = nice_range(0.0, max_y * 1.1, 5);
     draw_std_axes(
-        out, ml, mt, pw, ph,
-        if x_label.is_empty() { "Chromosome" } else { x_label },
-        if y_label.is_empty() { "$-\\log_{10}(p)$" } else { y_label },
-        ymin, ymax, ystep, false, None, theme, false,
+        out,
+        ml,
+        mt,
+        pw,
+        ph,
+        if x_label.is_empty() {
+            "Chromosome"
+        } else {
+            x_label
+        },
+        if y_label.is_empty() {
+            "$-\\log_{10}(p)$"
+        } else {
+            y_label
+        },
+        ymin,
+        ymax,
+        ystep,
+        false,
+        None,
+        theme,
+        false,
     );
     // Genome-wide (7.301) and suggestive (5.0) lines
     for (thr, col) in [(7.30103, "#DC2626"), (5.0, "#3B82F6")] {
@@ -3784,7 +4398,9 @@ fn render_manhattan(
         let px = ml + (*x / offset.max(1.0)).clamp(0.0, 1.0) * pw;
         let py = map_y_px(*nlp, ymin, ymax, mt, ph, false, None);
         let col = pal[ci % 2];
-        out.push_str(&format!(r#"  <circle cx="{px:.1}" cy="{py:.1}" r="2.6" fill="{col}" fill-opacity="0.82"/>"#));
+        out.push_str(&format!(
+            r#"  <circle cx="{px:.1}" cy="{py:.1}" r="2.6" fill="{col}" fill-opacity="0.82"/>"#
+        ));
         out.push('\n');
         if !lbl.is_empty() && *nlp >= 5.0 {
             out.push_str(&format!(
@@ -3830,7 +4446,9 @@ fn render_qq(
         j_f64_vec(val, "observed").or_else(|_| j_f64_vec(val, "values"))?
     };
     if obs.len() < 2 {
-        return Err(HeyHoError::InvalidFormat("qq plot requires >= 2 values".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "qq plot requires >= 2 values".into(),
+        ));
     }
     obs.sort_by(|a, b| a.total_cmp(b));
     let n = obs.len();
@@ -3839,16 +4457,44 @@ fn render_qq(
         e.sort_by(|a, b| a.total_cmp(b));
         e
     } else {
-        (0..n).map(|i| -((n - i) as f64 / (n as f64 + 1.0)).log10()).collect()
+        (0..n)
+            .map(|i| -((n - i) as f64 / (n as f64 + 1.0)).log10())
+            .collect()
     };
-    let hi = obs.iter().chain(exp.iter()).copied().fold(1.0_f64, f64::max);
-    let lo = obs.iter().chain(exp.iter()).copied().fold(0.0_f64, f64::min);
+    let hi = obs
+        .iter()
+        .chain(exp.iter())
+        .copied()
+        .fold(1.0_f64, f64::max);
+    let lo = obs
+        .iter()
+        .chain(exp.iter())
+        .copied()
+        .fold(0.0_f64, f64::min);
     let (amin, amax, astep) = nice_range(lo, hi * 1.05, 5);
     draw_std_axes(
-        out, ml, mt, pw, ph,
-        if x_label.is_empty() { "Expected $-\\log_{10}(p)$" } else { x_label },
-        if y_label.is_empty() { "Observed $-\\log_{10}(p)$" } else { y_label },
-        amin, amax, astep, false, None, theme, false,
+        out,
+        ml,
+        mt,
+        pw,
+        ph,
+        if x_label.is_empty() {
+            "Expected $-\\log_{10}(p)$"
+        } else {
+            x_label
+        },
+        if y_label.is_empty() {
+            "Observed $-\\log_{10}(p)$"
+        } else {
+            y_label
+        },
+        amin,
+        amax,
+        astep,
+        false,
+        None,
+        theme,
+        false,
     );
     draw_x_ticks(out, ml, mt + ph, pw, amin, amax, astep, false, theme);
     out.push_str(&format!(
@@ -3859,10 +4505,15 @@ fn render_qq(
     for (&ex, &ob) in exp.iter().zip(obs.iter()) {
         let px = ml + map_val(ex, amin, amax, false) * pw;
         let py = map_y_px(ob, amin, amax, mt, ph, false, None);
-        out.push_str(&format!(r#"  <circle cx="{px:.1}" cy="{py:.1}" r="3.0" fill="{}" fill-opacity="0.82"/>"#, pal[0]));
+        out.push_str(&format!(
+            r#"  <circle cx="{px:.1}" cy="{py:.1}" r="3.0" fill="{}" fill-opacity="0.82"/>"#,
+            pal[0]
+        ));
         out.push('\n');
     }
-    draw_overlays(out, val, ml, mt, pw, ph, amin, amax, amin, amax, false, false, None, theme, pal);
+    draw_overlays(
+        out, val, ml, mt, pw, ph, amin, amax, amin, amax, false, false, None, theme, pal,
+    );
     Ok(())
 }
 
@@ -3886,12 +4537,19 @@ fn render_waterfall(
         .get("bars")
         .or_else(|| val.get("steps"))
         .and_then(JsonValue::as_array)
-        .ok_or_else(|| HeyHoError::InvalidFormat("waterfall requires 'bars' [{label, delta, is_total?}]".into()))?;
+        .ok_or_else(|| {
+            HeyHoError::InvalidFormat(
+                "waterfall requires 'bars' [{label, delta, is_total?}]".into(),
+            )
+        })?;
     let mut items: Vec<(String, f64, f64, bool)> = Vec::new();
     let mut cur = 0.0_f64;
     for b in bars {
         let lbl = j_str(b, "label");
-        let is_tot = b.get("is_total").and_then(JsonValue::as_bool).unwrap_or(false);
+        let is_tot = b
+            .get("is_total")
+            .and_then(JsonValue::as_bool)
+            .unwrap_or(false);
         let d = j_f64(b, "delta", j_f64(b, "value", 0.0)?)?;
         if is_tot {
             let end = if b.get("value").is_some() { d } else { cur };
@@ -3905,22 +4563,41 @@ fn render_waterfall(
     if items.is_empty() {
         return Err(HeyHoError::InvalidFormat("waterfall has no bars".into()));
     }
-    let lo = items.iter().flat_map(|(_, a, b, _)| [*a, *b]).fold(0.0_f64, f64::min);
-    let hi = items.iter().flat_map(|(_, a, b, _)| [*a, *b]).fold(0.0_f64, f64::max);
+    let lo = items
+        .iter()
+        .flat_map(|(_, a, b, _)| [*a, *b])
+        .fold(0.0_f64, f64::min);
+    let hi = items
+        .iter()
+        .flat_map(|(_, a, b, _)| [*a, *b])
+        .fold(0.0_f64, f64::max);
     let (ymin, ymax, ystep) = nice_range(lo, hi * 1.1, 5);
-    draw_std_axes(out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, false, None, theme, false);
+    draw_std_axes(
+        out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, false, None, theme, false,
+    );
     let gw = pw / items.len() as f64;
     let bw = (gw * 0.64).max(6.0);
     for (i, (lbl, s, e, is_tot)) in items.iter().enumerate() {
         let bx = ml + i as f64 * gw + (gw - bw) * 0.5;
         let ys = map_y_px(*s, ymin, ymax, mt, ph, false, None);
         let ye = map_y_px(*e, ymin, ymax, mt, ph, false, None);
-        let col = if *is_tot { pal[0] } else if e >= s { pal[2 % pal.len()] } else { pal[3 % pal.len()] };
+        let col = if *is_tot {
+            pal[0]
+        } else if e >= s {
+            pal[2 % pal.len()]
+        } else {
+            pal[3 % pal.len()]
+        };
         out.push_str(&format!(
             r#"  <rect x="{bx:.1}" y="{:.1}" width="{bw:.1}" height="{:.1}" rx="2" fill="{col}"/>
   <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="9" fill="{}">{}</text>
 "#,
-            ys.min(ye), (ys - ye).abs().max(2.0), bx + bw * 0.5, mt + ph + 15.0, theme.text, format_math_svg(lbl)
+            ys.min(ye),
+            (ys - ye).abs().max(2.0),
+            bx + bw * 0.5,
+            mt + ph + 15.0,
+            theme.text,
+            format_math_svg(lbl)
         ));
         if i + 1 < items.len() {
             let nx = ml + (i + 1) as f64 * gw + (gw - bw) * 0.5;
@@ -3947,23 +4624,31 @@ fn render_radar(
     pal: &[&str],
 ) -> Result<()> {
     let axes = j_str_vec(val, "axes");
-    let axes = if axes.is_empty() { j_str_vec(val, "categories") } else { axes };
+    let axes = if axes.is_empty() {
+        j_str_vec(val, "categories")
+    } else {
+        axes
+    };
     let arr = val
         .get("series")
         .and_then(JsonValue::as_array)
         .ok_or_else(|| HeyHoError::InvalidFormat("radar requires 'series' array".into()))?;
     if axes.len() < 3 || arr.is_empty() {
-        return Err(HeyHoError::InvalidFormat("radar requires >=3 axes and >=1 series".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "radar requires >=3 axes and >=1 series".into(),
+        ));
     }
     let cx = w * 0.5;
     let cy = mt + (h - mt) * 0.5;
-    let r = ((w.min(h - mt) * 0.36)).max(36.0);
+    let r = (w.min(h - mt) * 0.36).max(36.0);
     let max_v = j_f64(val, "max_value", 0.0)?;
     let mut series = Vec::new();
     let mut data_max = max_v;
     for (i, s) in arr.iter().enumerate() {
         let vs = j_f64_vec(s, "values").or_else(|_| j_f64_vec(s, "y"))?;
-        for &v in &vs { data_max = data_max.max(v); }
+        for &v in &vs {
+            data_max = data_max.max(v);
+        }
         series.push((j_str(s, "name").if_empty_then(|| format!("S{}", i + 1)), vs));
     }
     let vmax = data_max.max(1e-6);
@@ -3978,7 +4663,8 @@ fn render_radar(
             .collect();
         out.push_str(&format!(
             r#"  <polygon points="{}" fill="none" stroke="{}" stroke-width="0.9"/>"#,
-            pts.join(" "), theme.grid
+            pts.join(" "),
+            theme.grid
         ));
         out.push('\n');
     }
@@ -4026,7 +4712,9 @@ fn render_treemap(
     let items_arr = val
         .get("items")
         .and_then(JsonValue::as_array)
-        .ok_or_else(|| HeyHoError::InvalidFormat("treemap requires 'items' [{label, value}]".into()))?;
+        .ok_or_else(|| {
+            HeyHoError::InvalidFormat("treemap requires 'items' [{label, value}]".into())
+        })?;
     let mut items: Vec<(String, f64)> = Vec::new();
     for it in items_arr {
         let v = j_f64(it, "value", 0.0)?;
@@ -4035,7 +4723,9 @@ fn render_treemap(
         }
     }
     if items.is_empty() {
-        return Err(HeyHoError::InvalidFormat("treemap requires positive items".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "treemap requires positive items".into(),
+        ));
     }
     items.sort_by(|a, b| b.1.total_cmp(&a.1));
     let mut rx = 20.0;
@@ -4096,7 +4786,11 @@ fn render_candlestick(
         .get("candles")
         .or_else(|| val.get("rows"))
         .and_then(JsonValue::as_array)
-        .ok_or_else(|| HeyHoError::InvalidFormat("candlestick requires 'candles' [{label, open, high, low, close}]".into()))?;
+        .ok_or_else(|| {
+            HeyHoError::InvalidFormat(
+                "candlestick requires 'candles' [{label, open, high, low, close}]".into(),
+            )
+        })?;
     let mut rows = Vec::new();
     for c in candles {
         rows.push((
@@ -4108,12 +4802,16 @@ fn render_candlestick(
         ));
     }
     if rows.is_empty() {
-        return Err(HeyHoError::InvalidFormat("candlestick has no candles".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "candlestick has no candles".into(),
+        ));
     }
     let lo = rows.iter().map(|r| r.3).fold(f64::INFINITY, f64::min);
     let hi = rows.iter().map(|r| r.2).fold(f64::NEG_INFINITY, f64::max);
     let (ymin, ymax, ystep) = nice_range(lo, hi, 5);
-    draw_std_axes(out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, false, None, theme, false);
+    draw_std_axes(
+        out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, false, None, theme, false,
+    );
     let step = pw / rows.len() as f64;
     let bw = (step * 0.6).clamp(4.0, 22.0);
     for (i, (lbl, o, h_v, l_v, cl)) in rows.iter().enumerate() {
@@ -4122,7 +4820,11 @@ fn render_candlestick(
         let yh = map_y_px(*h_v, ymin, ymax, mt, ph, false, None);
         let yl = map_y_px(*l_v, ymin, ymax, mt, ph, false, None);
         let yc = map_y_px(*cl, ymin, ymax, mt, ph, false, None);
-        let col = if cl >= o { pal[2 % pal.len()] } else { pal[3 % pal.len()] };
+        let col = if cl >= o {
+            pal[2 % pal.len()]
+        } else {
+            pal[3 % pal.len()]
+        };
         out.push_str(&format!(
             r#"  <line x1="{cx:.1}" y1="{yh:.1}" x2="{cx:.1}" y2="{yl:.1}" stroke="{col}" stroke-width="1.4"/>
   <rect x="{:.1}" y="{:.1}" width="{bw:.1}" height="{:.1}" fill="{col}"/>
@@ -4149,11 +4851,17 @@ fn render_faceted(
     let facets = val
         .get("facets")
         .and_then(JsonValue::as_array)
-        .ok_or_else(|| HeyHoError::InvalidFormat("faceted requires 'facets' [{title, x, y}]".into()))?;
+        .ok_or_else(|| {
+            HeyHoError::InvalidFormat("faceted requires 'facets' [{title, x, y}]".into())
+        })?;
     if facets.is_empty() {
         return Err(HeyHoError::InvalidFormat("faceted has no facets".into()));
     }
-    let cols = val.get("cols").and_then(JsonValue::as_u64).unwrap_or(2).max(1) as usize;
+    let cols = val
+        .get("cols")
+        .and_then(JsonValue::as_u64)
+        .unwrap_or(2)
+        .max(1) as usize;
     let rows = facets.len().div_ceil(cols);
     let mut all_x = Vec::new();
     let mut all_y = Vec::new();
@@ -4189,7 +4897,9 @@ fn render_faceted(
             fx + fpw * 0.5, fy - 6.0, theme.text, format_math_svg(ftitle)
         ));
         out.push('\n');
-        draw_std_axes(out, fx, fy, fpw, fph, "", "", ymin, ymax, ystep, false, None, theme, false);
+        draw_std_axes(
+            out, fx, fy, fpw, fph, "", "", ymin, ymax, ystep, false, None, theme, false,
+        );
         draw_x_ticks(out, fx, fy + fph, fpw, xmin, xmax, xstep, false, theme);
         let col = pal[fi % pal.len()];
         let mut pts = Vec::new();
@@ -4197,7 +4907,9 @@ fn render_faceted(
             let px = fx + map_val(xv, xmin, xmax, false) * fpw;
             let py = map_y_px(yv, ymin, ymax, fy, fph, false, None);
             pts.push(format!("{px:.1},{py:.1}"));
-            out.push_str(&format!(r#"  <circle cx="{px:.1}" cy="{py:.1}" r="2.8" fill="{col}"/>"#));
+            out.push_str(&format!(
+                r#"  <circle cx="{px:.1}" cy="{py:.1}" r="2.8" fill="{col}"/>"#
+            ));
             out.push('\n');
         }
         if pts.len() >= 2 {
@@ -4289,11 +5001,22 @@ fn render_3d(
         let ys = j_f64_vec(val, "y")?;
         let zs = j_f64_vec(val, "z")?;
         if xs.len() != ys.len() || ys.len() != zs.len() || xs.is_empty() {
-            return Err(HeyHoError::InvalidFormat("scatter3d requires equal non-empty x, y, z arrays".into()));
+            return Err(HeyHoError::InvalidFormat(
+                "scatter3d requires equal non-empty x, y, z arrays".into(),
+            ));
         }
-        let (xlo, xhi) = (xs.iter().copied().fold(f64::INFINITY, f64::min), xs.iter().copied().fold(f64::NEG_INFINITY, f64::max));
-        let (ylo, yhi) = (ys.iter().copied().fold(f64::INFINITY, f64::min), ys.iter().copied().fold(f64::NEG_INFINITY, f64::max));
-        let (zlo, zhi) = (zs.iter().copied().fold(f64::INFINITY, f64::min), zs.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+        let (xlo, xhi) = (
+            xs.iter().copied().fold(f64::INFINITY, f64::min),
+            xs.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+        );
+        let (ylo, yhi) = (
+            ys.iter().copied().fold(f64::INFINITY, f64::min),
+            ys.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+        );
+        let (zlo, zhi) = (
+            zs.iter().copied().fold(f64::INFINITY, f64::min),
+            zs.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+        );
         let mut pts: Vec<(f64, f64, f64, f64)> = xs
             .iter()
             .zip(ys.iter())
@@ -4317,7 +5040,16 @@ fn render_3d(
             out.push('\n');
         }
         draw_3d_labels(out);
-        draw_colorbar(out, w - 58.0, mt + 14.0, (h - mt - 40.0).max(60.0), zlo, zhi, &z_label, theme);
+        draw_colorbar(
+            out,
+            w - 58.0,
+            mt + 14.0,
+            (h - mt - 40.0).max(60.0),
+            zlo,
+            zhi,
+            &z_label,
+            theme,
+        );
         return Ok(());
     }
 
@@ -4330,10 +5062,15 @@ fn render_3d(
     let mut grid: Vec<Vec<f64>> = Vec::new();
     let (mut zlo, mut zhi) = (f64::INFINITY, f64::NEG_INFINITY);
     for r in z_rows {
-        let row_arr = r.as_array().ok_or_else(|| HeyHoError::InvalidFormat("3D z row must be array".into()))?;
+        let row_arr = r
+            .as_array()
+            .ok_or_else(|| HeyHoError::InvalidFormat("3D z row must be array".into()))?;
         let mut rv = Vec::with_capacity(row_arr.len());
         for item in row_arr {
-            let v = item.as_f64().filter(|x| x.is_finite()).ok_or_else(|| HeyHoError::InvalidFormat("non-finite 3D z".into()))?;
+            let v = item
+                .as_f64()
+                .filter(|x| x.is_finite())
+                .ok_or_else(|| HeyHoError::InvalidFormat("non-finite 3D z".into()))?;
             zlo = zlo.min(v);
             zhi = zhi.max(v);
             rv.push(v);
@@ -4343,7 +5080,9 @@ fn render_3d(
     let nr = grid.len();
     let nc = grid.first().map(Vec::len).unwrap_or(0);
     if nr < 2 || nc < 2 {
-        return Err(HeyHoError::InvalidFormat(format!("{kind} requires at least 2x2 z matrix")));
+        return Err(HeyHoError::InvalidFormat(format!(
+            "{kind} requires at least 2x2 z matrix"
+        )));
     }
     let mut quads: Vec<(f64, String, f64)> = Vec::new();
     for r in 0..nr - 1 {
@@ -4368,7 +5107,10 @@ fn render_3d(
     for (_, pts, z_avg) in quads {
         let col = viridis_hex(z_avg);
         if kind == "wireframe3d" {
-            out.push_str(&format!(r#"  <polygon points="{pts}" fill="none" stroke="{}" stroke-width="1.0"/>"#, pal[0]));
+            out.push_str(&format!(
+                r#"  <polygon points="{pts}" fill="none" stroke="{}" stroke-width="1.0"/>"#,
+                pal[0]
+            ));
         } else {
             out.push_str(&format!(
                 r#"  <polygon points="{pts}" fill="{col}" fill-opacity="0.90" stroke="{}" stroke-width="0.55"/>"#,
@@ -4378,7 +5120,16 @@ fn render_3d(
         out.push('\n');
     }
     draw_3d_labels(out);
-    draw_colorbar(out, w - 58.0, mt + 14.0, (h - mt - 40.0).max(60.0), zlo, zhi, &z_label, theme);
+    draw_colorbar(
+        out,
+        w - 58.0,
+        mt + 14.0,
+        (h - mt - 40.0).max(60.0),
+        zlo,
+        zhi,
+        &z_label,
+        theme,
+    );
     Ok(())
 }
 
@@ -4388,19 +5139,150 @@ fn render_3d(
 fn builtin_geo_regions() -> Vec<(&'static str, &'static str, &'static [(f64, f64)])> {
     // Simplified offline Natural-Earth-style continent & key regional polygons (lon, lat)
     vec![
-        ("NA", "North America", &[(-165.,65.),(-135.,70.),(-95.,72.),(-60.,52.),(-75.,35.),(-82.,24.),(-97.,25.),(-105.,19.),(-84.,9.),(-112.,28.),(-125.,49.),(-150.,60.)]),
-        ("SA", "South America", &[(-79.,9.),(-62.,10.),(-35.,-6.),(-39.,-18.),(-53.,-34.),(-68.,-55.),(-74.,-46.),(-71.,-18.),(-81.,-5.)]),
-        ("EU", "Europe", &[(-9.,37.),(-9.,43.),(-4.,48.),(3.,51.),(10.,58.),(28.,70.),(42.,66.),(40.,45.),(28.,41.),(15.,38.),(2.,42.)]),
-        ("AF", "Africa", &[(-17.,15.),(-6.,36.),(11.,37.),(32.,31.),(43.,12.),(51.,11.),(41.,-2.),(39.,-15.),(33.,-26.),(20.,-35.),(15.,-26.),(12.,-6.),(9.,4.),(-8.,5.)]),
-        ("ZAF", "South Africa", &[(17.,-29.),(20.,-25.),(29.,-22.),(33.,-27.),(28.,-33.),(19.,-34.5)]),
-        ("KEN", "Kenya", &[(34.,4.5),(41.,4.0),(41.,-1.5),(39.,-4.5),(34.,-1.0)]),
-        ("NGA", "Nigeria", &[(3.,6.5),(3.,13.5),(14.,13.0),(12.,6.0),(7.,4.5)]),
-        ("AS", "Asia", &[(42.,42.),(55.,68.),(105.,74.),(170.,66.),(142.,53.),(130.,35.),(121.,23.),(105.,10.),(98.,16.),(88.,22.),(77.,8.),(67.,25.),(56.,26.),(45.,13.),(36.,31.)]),
-        ("AU", "Oceania", &[(114.,-22.),(130.,-12.),(143.,-11.),(153.,-28.),(148.,-38.),(137.,-35.),(115.,-34.)]),
+        (
+            "NA",
+            "North America",
+            &[
+                (-165., 65.),
+                (-135., 70.),
+                (-95., 72.),
+                (-60., 52.),
+                (-75., 35.),
+                (-82., 24.),
+                (-97., 25.),
+                (-105., 19.),
+                (-84., 9.),
+                (-112., 28.),
+                (-125., 49.),
+                (-150., 60.),
+            ],
+        ),
+        (
+            "SA",
+            "South America",
+            &[
+                (-79., 9.),
+                (-62., 10.),
+                (-35., -6.),
+                (-39., -18.),
+                (-53., -34.),
+                (-68., -55.),
+                (-74., -46.),
+                (-71., -18.),
+                (-81., -5.),
+            ],
+        ),
+        (
+            "EU",
+            "Europe",
+            &[
+                (-9., 37.),
+                (-9., 43.),
+                (-4., 48.),
+                (3., 51.),
+                (10., 58.),
+                (28., 70.),
+                (42., 66.),
+                (40., 45.),
+                (28., 41.),
+                (15., 38.),
+                (2., 42.),
+            ],
+        ),
+        (
+            "AF",
+            "Africa",
+            &[
+                (-17., 15.),
+                (-6., 36.),
+                (11., 37.),
+                (32., 31.),
+                (43., 12.),
+                (51., 11.),
+                (41., -2.),
+                (39., -15.),
+                (33., -26.),
+                (20., -35.),
+                (15., -26.),
+                (12., -6.),
+                (9., 4.),
+                (-8., 5.),
+            ],
+        ),
+        (
+            "ZAF",
+            "South Africa",
+            &[
+                (17., -29.),
+                (20., -25.),
+                (29., -22.),
+                (33., -27.),
+                (28., -33.),
+                (19., -34.5),
+            ],
+        ),
+        (
+            "KEN",
+            "Kenya",
+            &[
+                (34., 4.5),
+                (41., 4.0),
+                (41., -1.5),
+                (39., -4.5),
+                (34., -1.0),
+            ],
+        ),
+        (
+            "NGA",
+            "Nigeria",
+            &[(3., 6.5), (3., 13.5), (14., 13.0), (12., 6.0), (7., 4.5)],
+        ),
+        (
+            "AS",
+            "Asia",
+            &[
+                (42., 42.),
+                (55., 68.),
+                (105., 74.),
+                (170., 66.),
+                (142., 53.),
+                (130., 35.),
+                (121., 23.),
+                (105., 10.),
+                (98., 16.),
+                (88., 22.),
+                (77., 8.),
+                (67., 25.),
+                (56., 26.),
+                (45., 13.),
+                (36., 31.),
+            ],
+        ),
+        (
+            "AU",
+            "Oceania",
+            &[
+                (114., -22.),
+                (130., -12.),
+                (143., -11.),
+                (153., -28.),
+                (148., -38.),
+                (137., -35.),
+                (115., -34.),
+            ],
+        ),
     ]
 }
 
-fn project_geo(lon: f64, lat: f64, proj: &str, x0: f64, y0: f64, pw: f64, ph: f64) -> Option<(f64, f64)> {
+fn project_geo(
+    lon: f64,
+    lat: f64,
+    proj: &str,
+    x0: f64,
+    y0: f64,
+    pw: f64,
+    ph: f64,
+) -> Option<(f64, f64)> {
     match proj {
         "mercator" => {
             let lat_c = lat.clamp(-80.0, 80.0).to_radians();
@@ -4498,7 +5380,10 @@ fn render_geo(
     } else {
         (
             region_vals.values().copied().fold(f64::INFINITY, f64::min),
-            region_vals.values().copied().fold(f64::NEG_INFINITY, f64::max),
+            region_vals
+                .values()
+                .copied()
+                .fold(f64::NEG_INFINITY, f64::max),
         )
     };
 
@@ -4515,7 +5400,13 @@ fn render_geo(
         let val_opt = region_vals
             .get(code)
             .or_else(|| region_vals.get(name_up.as_str()))
-            .or_else(|| if code == "AU" { region_vals.get("AUSTRALIA") } else { None });
+            .or_else(|| {
+                if code == "AU" {
+                    region_vals.get("AUSTRALIA")
+                } else {
+                    None
+                }
+            });
         let fill = if let Some(&v) = val_opt {
             viridis_hex((v - vmin) / (vmax - vmin).max(1e-9))
         } else {
@@ -4523,7 +5414,8 @@ fn render_geo(
         };
         out.push_str(&format!(
             r#"  <polygon points="{}" fill="{fill}" stroke="{}" stroke-width="0.9"/>"#,
-            pts.join(" "), theme.spine
+            pts.join(" "),
+            theme.spine
         ));
         out.push('\n');
     }
@@ -4554,7 +5446,16 @@ fn render_geo(
     }
 
     if !region_vals.is_empty() {
-        draw_colorbar(out, x0 + pw + 10.0, y0 + 8.0, (ph - 16.0).max(60.0), vmin, vmax, &j_str(val, "value_label"), theme);
+        draw_colorbar(
+            out,
+            x0 + pw + 10.0,
+            y0 + 8.0,
+            (ph - 16.0).max(60.0),
+            vmin,
+            vmax,
+            &j_str(val, "value_label"),
+            theme,
+        );
     }
     Ok(())
 }
@@ -4577,10 +5478,20 @@ fn render_datashader(
     let xs = j_f64_vec(val, "x")?;
     let ys = j_f64_vec(val, "y")?;
     if xs.len() != ys.len() || xs.is_empty() {
-        return Err(HeyHoError::InvalidFormat("datashader requires equal non-empty x & y arrays".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "datashader requires equal non-empty x & y arrays".into(),
+        ));
     }
-    let gw = val.get("grid_w").and_then(JsonValue::as_u64).unwrap_or(160).clamp(16, 512) as usize;
-    let gh = val.get("grid_h").and_then(JsonValue::as_u64).unwrap_or(110).clamp(16, 512) as usize;
+    let gw = val
+        .get("grid_w")
+        .and_then(JsonValue::as_u64)
+        .unwrap_or(160)
+        .clamp(16, 512) as usize;
+    let gh = val
+        .get("grid_h")
+        .and_then(JsonValue::as_u64)
+        .unwrap_or(110)
+        .clamp(16, 512) as usize;
     let (xmin, xmax, xstep) = nice_range(
         xs.iter().copied().fold(f64::INFINITY, f64::min),
         xs.iter().copied().fold(f64::NEG_INFINITY, f64::max),
@@ -4595,8 +5506,12 @@ fn render_datashader(
     let xspan = (xmax - xmin).max(1e-9);
     let yspan = (ymax - ymin).max(1e-9);
     for (&x, &y) in xs.iter().zip(ys.iter()) {
-        let ix = (((x - xmin) / xspan) * gw as f64).floor().clamp(0.0, (gw - 1) as f64) as usize;
-        let iy = (((ymax - y) / yspan) * gh as f64).floor().clamp(0.0, (gh - 1) as f64) as usize;
+        let ix = (((x - xmin) / xspan) * gw as f64)
+            .floor()
+            .clamp(0.0, (gw - 1) as f64) as usize;
+        let iy = (((ymax - y) / yspan) * gh as f64)
+            .floor()
+            .clamp(0.0, (gh - 1) as f64) as usize;
         bins[iy * gw + ix] = bins[iy * gw + ix].saturating_add(1);
     }
     let max_c = bins.iter().copied().max().unwrap_or(1) as f64;
@@ -4612,7 +5527,9 @@ fn render_datashader(
         }
     }
     let b64 = encode_rgb_png_base64(&rgb, gw, gh);
-    draw_std_axes(out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, false, None, theme, false);
+    draw_std_axes(
+        out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, false, None, theme, false,
+    );
     draw_x_ticks(out, ml, mt + ph, pw, xmin, xmax, xstep, false, theme);
     // Pure-vector run-length merged fallback cells (renders crisply in native SVG->PDF/PNG engine!)
     let vgw = gw.min(96);
@@ -4675,7 +5592,23 @@ fn render_datashader(
     ));
     out.push('\n');
     draw_colorbar(out, ml + pw + 10.0, mt, ph, 0.0, max_c, "Density", theme);
-    draw_overlays(out, val, ml, mt, pw, ph, xmin, xmax, ymin, ymax, false, false, None, theme, &OKABE_ITO_PALETTE);
+    draw_overlays(
+        out,
+        val,
+        ml,
+        mt,
+        pw,
+        ph,
+        xmin,
+        xmax,
+        ymin,
+        ymax,
+        false,
+        false,
+        None,
+        theme,
+        &OKABE_ITO_PALETTE,
+    );
     Ok(())
 }
 
@@ -4694,9 +5627,15 @@ fn render_hexbin(
     let xs = j_f64_vec(val, "x")?;
     let ys = j_f64_vec(val, "y")?;
     if xs.len() != ys.len() || xs.is_empty() {
-        return Err(HeyHoError::InvalidFormat("hexbin requires equal non-empty x & y arrays".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "hexbin requires equal non-empty x & y arrays".into(),
+        ));
     }
-    let nx = val.get("gridsize").and_then(JsonValue::as_u64).unwrap_or(16).clamp(4, 48) as usize;
+    let nx = val
+        .get("gridsize")
+        .and_then(JsonValue::as_u64)
+        .unwrap_or(16)
+        .clamp(4, 48) as usize;
     let (xmin, xmax, xstep) = nice_range(
         xs.iter().copied().fold(f64::INFINITY, f64::min),
         xs.iter().copied().fold(f64::NEG_INFINITY, f64::max),
@@ -4715,14 +5654,28 @@ fn render_hexbin(
         let px = map_val(x, xmin, xmax, false) * pw;
         let py = (1.0 - map_val(y, ymin, ymax, false)) * ph;
         let row = (py / dy).round() as i32;
-        let col = ((px - if row.rem_euclid(2) == 1 { dx * 0.5 } else { 0.0 }) / dx).round() as i32;
+        let col =
+            ((px - if row.rem_euclid(2) == 1 {
+                dx * 0.5
+            } else {
+                0.0
+            }) / dx)
+                .round() as i32;
         *counts.entry((col, row)).or_insert(0) += 1;
     }
     let max_c = counts.values().copied().max().unwrap_or(1) as f64;
-    draw_std_axes(out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, false, None, theme, false);
+    draw_std_axes(
+        out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, false, None, theme, false,
+    );
     draw_x_ticks(out, ml, mt + ph, pw, xmin, xmax, xstep, false, theme);
     for ((col, row), cnt) in counts {
-        let cx = ml + col as f64 * dx + if row.rem_euclid(2) == 1 { dx * 0.5 } else { 0.0 };
+        let cx = ml
+            + col as f64 * dx
+            + if row.rem_euclid(2) == 1 {
+                dx * 0.5
+            } else {
+                0.0
+            };
         let cy = mt + row as f64 * dy;
         let pts: Vec<String> = (0..6)
             .map(|k| {
@@ -4733,12 +5686,29 @@ fn render_hexbin(
         let fill = viridis_hex((1.0 + cnt as f64).ln() / (1.0 + max_c).ln().max(1e-9));
         out.push_str(&format!(
             r#"  <polygon points="{}" fill="{fill}" stroke="{}" stroke-width="0.45"/>"#,
-            pts.join(" "), theme.bg
+            pts.join(" "),
+            theme.bg
         ));
         out.push('\n');
     }
     draw_colorbar(out, ml + pw + 10.0, mt, ph, 1.0, max_c, "Count", theme);
-    draw_overlays(out, val, ml, mt, pw, ph, xmin, xmax, ymin, ymax, false, false, None, theme, &OKABE_ITO_PALETTE);
+    draw_overlays(
+        out,
+        val,
+        ml,
+        mt,
+        pw,
+        ph,
+        xmin,
+        xmax,
+        ymin,
+        ymax,
+        false,
+        false,
+        None,
+        theme,
+        &OKABE_ITO_PALETTE,
+    );
     Ok(())
 }
 
@@ -4773,7 +5743,10 @@ fn render_network(
     for (i, nd) in nodes_arr.iter().take(n).enumerate() {
         let id = j_str(nd, "id").if_empty_then(|| format!("n{i}"));
         let lbl = j_str(nd, "label").if_empty_then(|| id.clone());
-        let grp = nd.get("group").and_then(JsonValue::as_u64).map(|g| g as usize);
+        let grp = nd
+            .get("group")
+            .and_then(JsonValue::as_u64)
+            .map(|g| g as usize);
         id_map.insert(id, i);
         labels.push(lbl);
         groups.push(grp);
@@ -4825,7 +5798,10 @@ fn render_network(
     let mut pos: Vec<(f64, f64)> = (0..n)
         .map(|i| {
             let a = 2.0 * PI * (i as f64 / n as f64);
-            (gw * 0.5 + gw * 0.35 * a.cos(), gh * 0.5 + gh * 0.35 * a.sin())
+            (
+                gw * 0.5 + gw * 0.35 * a.cos(),
+                gh * 0.5 + gh * 0.35 * a.sin(),
+            )
         })
         .collect();
     let k = (gw * gh / n as f64).sqrt().max(12.0);
@@ -4863,7 +5839,9 @@ fn render_network(
         for i in 0..n {
             disp[i].0 += (gw * 0.5 - pos[i].0) * 0.08;
             disp[i].1 += (gh * 0.5 - pos[i].1) * 0.08;
-            let d = (disp[i].0 * disp[i].0 + disp[i].1 * disp[i].1).sqrt().max(1e-6);
+            let d = (disp[i].0 * disp[i].0 + disp[i].1 * disp[i].1)
+                .sqrt()
+                .max(1e-6);
             let step = d.min(temp);
             pos[i].0 = (pos[i].0 + (disp[i].0 / d) * step).clamp(12.0, gw - 12.0);
             pos[i].1 = (pos[i].1 + (disp[i].1 / d) * step).clamp(12.0, gh - 12.0);
@@ -4907,7 +5885,9 @@ fn render_polar(
     let theta_deg = j_f64_vec(val, "theta")?;
     let radii = j_f64_vec(val, "r").or_else(|_| j_f64_vec(val, "values"))?;
     if theta_deg.len() != radii.len() || radii.is_empty() {
-        return Err(HeyHoError::InvalidFormat("polar requires equal non-empty 'theta' (deg) & 'r'".into()));
+        return Err(HeyHoError::InvalidFormat(
+            "polar requires equal non-empty 'theta' (deg) & 'r'".into(),
+        ));
     }
     let cx = w * 0.5;
     let cy = mt + (h - mt) * 0.5;
@@ -4925,7 +5905,10 @@ fn render_polar(
     for deg in (0..360).step_by(45) {
         let a = (deg as f64 - 90.0).to_radians();
         let (x2, y2) = (cx + r_max_px * a.cos(), cy + r_max_px * a.sin());
-        let (lx, ly) = (cx + (r_max_px + 14.0) * a.cos(), cy + (r_max_px + 14.0) * a.sin());
+        let (lx, ly) = (
+            cx + (r_max_px + 14.0) * a.cos(),
+            cy + (r_max_px + 14.0) * a.sin(),
+        );
         out.push_str(&format!(
             r#"  <line x1="{cx:.1}" y1="{cy:.1}" x2="{x2:.1}" y2="{y2:.1}" stroke="{}" stroke-width="0.7"/>
   <text x="{lx:.1}" y="{:.1}" text-anchor="middle" font-size="8.5" fill="{}">{deg}°</text>
@@ -4949,14 +5932,18 @@ fn render_polar(
             ));
             out.push('\n');
         } else {
-            out.push_str(&format!(r#"  <circle cx="{px:.1}" cy="{py:.1}" r="3.6" fill="{}"/>"#, pal[0]));
+            out.push_str(&format!(
+                r#"  <circle cx="{px:.1}" cy="{py:.1}" r="3.6" fill="{}"/>"#,
+                pal[0]
+            ));
             out.push('\n');
         }
     }
     if mode != "rose" && mode != "bar" && mode != "scatter" && pts.len() >= 2 {
         out.push_str(&format!(
             r#"  <polyline fill="none" stroke="{}" stroke-width="2.0" points="{}"/>"#,
-            pal[0], pts.join(" ")
+            pal[0],
+            pts.join(" ")
         ));
         out.push('\n');
     }
@@ -4988,12 +5975,30 @@ fn render_circos(
     }
     if chroms.is_empty() {
         chroms = vec![
-            ("chr1", 248.96), ("chr2", 242.19), ("chr3", 198.30), ("chr4", 190.21),
-            ("chr5", 181.54), ("chr6", 170.81), ("chr7", 159.35), ("chr8", 145.14),
-            ("chr9", 138.39), ("chr10", 133.80), ("chr11", 135.09), ("chr12", 133.28),
-            ("chr13", 114.36), ("chr14", 107.04), ("chr15", 101.99), ("chr16", 90.34),
-            ("chr17", 83.26), ("chr18", 80.37), ("chr19", 58.62), ("chr20", 64.44),
-            ("chr21", 46.71), ("chr22", 50.82), ("chrX", 156.04), ("chrY", 57.23),
+            ("chr1", 248.96),
+            ("chr2", 242.19),
+            ("chr3", 198.30),
+            ("chr4", 190.21),
+            ("chr5", 181.54),
+            ("chr6", 170.81),
+            ("chr7", 159.35),
+            ("chr8", 145.14),
+            ("chr9", 138.39),
+            ("chr10", 133.80),
+            ("chr11", 135.09),
+            ("chr12", 133.28),
+            ("chr13", 114.36),
+            ("chr14", 107.04),
+            ("chr15", 101.99),
+            ("chr16", 90.34),
+            ("chr17", 83.26),
+            ("chr18", 80.37),
+            ("chr19", 58.62),
+            ("chr20", 64.44),
+            ("chr21", 46.71),
+            ("chr22", 50.82),
+            ("chrX", 156.04),
+            ("chrY", 57.23),
         ]
         .into_iter()
         .map(|(n, l)| (n.to_string(), l))
@@ -5029,7 +6034,10 @@ fn render_circos(
         ));
         out.push('\n');
         let amid = (a1 + a2) * 0.5;
-        let (lx, ly) = (cx + (r_outer + 12.0) * amid.cos(), cy + (r_outer + 12.0) * amid.sin());
+        let (lx, ly) = (
+            cx + (r_outer + 12.0) * amid.cos(),
+            cy + (r_outer + 12.0) * amid.sin(),
+        );
         out.push_str(&format!(
             r#"  <text x="{lx:.1}" y="{:.1}" text-anchor="middle" font-size="8" font-weight="600" fill="{}">{}</text>"#,
             ly + 3.0, theme.text, xml_escape(name)
@@ -5061,7 +6069,8 @@ fn render_circos(
                 let col = if v >= 0.0 { pal[0] } else { pal[3 % pal.len()] };
                 out.push_str(&format!(
                     r#"  <circle cx="{:.1}" cy="{:.1}" r="2.6" fill="{col}"/>"#,
-                    cx + r_pt * a.cos(), cy + r_pt * a.sin()
+                    cx + r_pt * a.cos(),
+                    cy + r_pt * a.sin()
                 ));
                 out.push('\n');
             }
@@ -5075,12 +6084,17 @@ fn render_circos(
             let c2 = j_str(l, "chr2");
             let p1 = j_f64(l, "pos1", 0.0)?;
             let p2 = j_f64(l, "pos2", 0.0)?;
-            if let (Some(&(a1, s1, l1, _)), Some(&(a2, s2, l2, _))) = (chr_arc.get(&c1), chr_arc.get(&c2)) {
+            if let (Some(&(a1, s1, l1, _)), Some(&(a2, s2, l2, _))) =
+                (chr_arc.get(&c1), chr_arc.get(&c2))
+            {
                 let ang1 = a1 + (p1 / l1).clamp(0.0, 1.0) * s1;
                 let ang2 = a2 + (p2 / l2).clamp(0.0, 1.0) * s2;
                 let (x1, y1) = (cx + r_chord * ang1.cos(), cy + r_chord * ang1.sin());
                 let (x2, y2) = (cx + r_chord * ang2.cos(), cy + r_chord * ang2.sin());
-                let col = l.get("color").and_then(JsonValue::as_str).unwrap_or(pal[li % pal.len()]);
+                let col = l
+                    .get("color")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or(pal[li % pal.len()]);
                 out.push_str(&format!(
                     r#"  <path d="M {x1:.1} {y1:.1} Q {cx:.1} {cy:.1} {x2:.1} {y2:.1}" fill="none" stroke="{col}" stroke-opacity="0.65" stroke-width="1.7"/>"#
                 ));
@@ -5106,7 +6120,11 @@ fn render_ternary(
     let pts = val
         .get("points")
         .and_then(JsonValue::as_array)
-        .ok_or_else(|| HeyHoError::InvalidFormat("ternary requires 'points' [{a, b, c, group?, label?}]".into()))?;
+        .ok_or_else(|| {
+            HeyHoError::InvalidFormat(
+                "ternary requires 'points' [{a, b, c, group?, label?}]".into(),
+            )
+        })?;
     let a_lbl = j_str(val, "a_label").if_empty_then(|| "A".into());
     let b_lbl = j_str(val, "b_label").if_empty_then(|| "B".into());
     let c_lbl = j_str(val, "c_label").if_empty_then(|| "C".into());
@@ -5122,7 +6140,10 @@ fn render_ternary(
     let to_xy = |a: f64, b: f64, c: f64| -> (f64, f64) {
         let s = (a + b + c).max(1e-9);
         let (na, nb, nc) = (a / s, b / s, c / s);
-        (na * va.0 + nb * vb.0 + nc * vc.0, na * va.1 + nb * vb.1 + nc * vc.1)
+        (
+            na * va.0 + nb * vb.0 + nc * vc.0,
+            na * va.1 + nb * vb.1 + nc * vc.1,
+        )
     };
 
     // Internal 20% simplex gridlines
@@ -5185,7 +6206,11 @@ fn render_ternary(
                 r#"  <circle cx="{lx:.1}" cy="{ly:.1}" r="4.0" fill="{}"/>
   <text x="{:.1}" y="{:.1}" font-size="9.5" fill="{}">{}</text>
 "#,
-                pal[gi % pal.len()], lx + 9.0, ly + 3.2, theme.text, format_math_svg(gname)
+                pal[gi % pal.len()],
+                lx + 9.0,
+                ly + 3.2,
+                theme.text,
+                format_math_svg(gname)
             ));
         }
     }
@@ -5214,8 +6239,14 @@ pub fn render_pgfplots_from_json(val: &JsonValue) -> Result<String> {
     let title = tex_escape_pgf(&j_str(val, "title"));
     let xlabel = tex_escape_pgf(&j_str(val, "x_label").if_empty_then(|| j_str(val, "xlabel")));
     let ylabel = tex_escape_pgf(&j_str(val, "y_label").if_empty_then(|| j_str(val, "ylabel")));
-    let log_x = val.get("log_x").and_then(JsonValue::as_bool).unwrap_or(false);
-    let log_y = val.get("log_y").and_then(JsonValue::as_bool).unwrap_or(false);
+    let log_x = val
+        .get("log_x")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false);
+    let log_y = val
+        .get("log_y")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false);
     let pal = palette_colors(&j_str(val, "palette"));
 
     let mut out = String::new();
@@ -5238,7 +6269,11 @@ pub fn render_pgfplots_from_json(val: &JsonValue) -> Result<String> {
     }
     let cats = j_str_vec(val, "categories");
     if matches!(kind.as_str(), "bar" | "grouped_bar" | "stacked_bar") {
-        opts.push(if kind == "stacked_bar" { "ybar stacked".into() } else { "ybar".into() });
+        opts.push(if kind == "stacked_bar" {
+            "ybar stacked".into()
+        } else {
+            "ybar".into()
+        });
         if !cats.is_empty() {
             let sym: Vec<String> = cats.iter().map(|c| tex_escape_pgf(c)).collect();
             opts.push(format!("symbolic x coords={{{}}}", sym.join(",")));
@@ -5251,28 +6286,49 @@ pub fn render_pgfplots_from_json(val: &JsonValue) -> Result<String> {
         for (si, s) in arr.iter().enumerate() {
             let name = tex_escape_pgf(&j_str(s, "name"));
             let ys = j_f64_vec(s, "y").or_else(|_| j_f64_vec(s, "values"))?;
-            let xs = j_f64_vec(s, "x").unwrap_or_else(|_| (0..ys.len()).map(|i| i as f64).collect());
+            let xs =
+                j_f64_vec(s, "x").unwrap_or_else(|_| (0..ys.len()).map(|i| i as f64).collect());
             let hex = pal[si % pal.len()].trim_start_matches('#');
             let style = if kind == "scatter" {
-                format!("only marks, mark=*, color={{rgb,16:red,0x{};green,0x{};blue,0x{}}}", &hex[0..2], &hex[2..4], &hex[4..6])
+                format!(
+                    "only marks, mark=*, color={{rgb,16:red,0x{};green,0x{};blue,0x{}}}",
+                    &hex[0..2],
+                    &hex[2..4],
+                    &hex[4..6]
+                )
             } else if matches!(kind.as_str(), "bar" | "grouped_bar" | "stacked_bar") {
-                format!("fill={{rgb,16:red,0x{};green,0x{};blue,0x{}}}", &hex[0..2], &hex[2..4], &hex[4..6])
+                format!(
+                    "fill={{rgb,16:red,0x{};green,0x{};blue,0x{}}}",
+                    &hex[0..2],
+                    &hex[2..4],
+                    &hex[4..6]
+                )
             } else {
-                format!("thick, mark=*, color={{rgb,16:red,0x{};green,0x{};blue,0x{}}}", &hex[0..2], &hex[2..4], &hex[4..6])
+                format!(
+                    "thick, mark=*, color={{rgb,16:red,0x{};green,0x{};blue,0x{}}}",
+                    &hex[0..2],
+                    &hex[2..4],
+                    &hex[4..6]
+                )
             };
             let coords: Vec<String> = xs
                 .iter()
                 .zip(ys.iter())
                 .enumerate()
                 .map(|(i, (&x, &y))| {
-                    if matches!(kind.as_str(), "bar" | "grouped_bar" | "stacked_bar") && i < cats.len() {
+                    if matches!(kind.as_str(), "bar" | "grouped_bar" | "stacked_bar")
+                        && i < cats.len()
+                    {
                         format!("({},{y})", tex_escape_pgf(&cats[i]))
                     } else {
                         format!("({x},{y})")
                     }
                 })
                 .collect();
-            out.push_str(&format!("  \\addplot[{style}] coordinates {{{}}};\n", coords.join(" ")));
+            out.push_str(&format!(
+                "  \\addplot[{style}] coordinates {{{}}};\n",
+                coords.join(" ")
+            ));
             if !name.is_empty() {
                 out.push_str(&format!("  \\addlegendentry{{{name}}}\n"));
             }
@@ -5289,7 +6345,10 @@ pub fn render_pgfplots_from_json(val: &JsonValue) -> Result<String> {
                 }
             })
             .collect();
-        out.push_str(&format!("  \\addplot coordinates {{{}}};\n", coords.join(" ")));
+        out.push_str(&format!(
+            "  \\addplot coordinates {{{}}};\n",
+            coords.join(" ")
+        ));
     }
     out.push_str("\\end{axis}\n\\end{tikzpicture}\n");
     Ok(out)
@@ -5334,7 +6393,8 @@ mod tests {
         ];
         for (i, raw) in specs.iter().enumerate() {
             let parsed = parse_chart_spec_json(raw).unwrap_or_else(|e| panic!("parse #{i}: {e}"));
-            let svg = render_chart_input_spec(&parsed).unwrap_or_else(|e| panic!("render #{i}: {e}"));
+            let svg =
+                render_chart_input_spec(&parsed).unwrap_or_else(|e| panic!("render #{i}: {e}"));
             validate_well_formed_xml(&svg).unwrap_or_else(|e| panic!("xml #{i}: {e}"));
         }
     }
@@ -5349,8 +6409,12 @@ mod tests {
         let geo1 = r#"{"kind":"choropleth","title":"Cohort Coverage","projection":"robinson","values":{"ZAF":95,"KEN":72,"NGA":68,"EU":88,"NA":82},"points":[{"lon":28.04,"lat":-26.20,"label":"Wits"}]}"#;
         let geo2 = r#"{"kind":"geo_map","title":"Africa Globe","projection":"orthographic","values":{"AF":85,"ZAF":98}}"#;
         // 3. Big-data Datashader (50,000 points rasterized in pure Rust!) + Hexbin
-        let xs: Vec<String> = (0..50_000).map(|i| format!("{:.3}", ((i * 7919) % 1000) as f64 / 100.0)).collect();
-        let ys: Vec<String> = (0..50_000).map(|i| format!("{:.3}", ((i * 6271) % 1000) as f64 / 100.0)).collect();
+        let xs: Vec<String> = (0..50_000)
+            .map(|i| format!("{:.3}", ((i * 7919) % 1000) as f64 / 100.0))
+            .collect();
+        let ys: Vec<String> = (0..50_000)
+            .map(|i| format!("{:.3}", ((i * 6271) % 1000) as f64 / 100.0))
+            .collect();
         let ds_json = format!(
             r#"{{"kind":"datashader","title":"50k Probe Density","x":[{}],"y":[{}],"grid_w":80,"grid_h":60}}"#,
             xs.join(","),
@@ -5364,12 +6428,32 @@ mod tests {
         let circos = r#"{"kind":"circos","title":"GRCh38 CNV Circos","track":[{"chr":"chr1","pos":120,"value":0.8},{"chr":"chr22","pos":20,"value":-0.9}],"links":[{"chr1":"chr1","pos1":120,"chr2":"chr22","pos2":20}]}"#;
         let ternary = r#"{"kind":"ternary","title":"Ancestry Proportions","a_label":"AFR","b_label":"EUR","c_label":"SAS","points":[{"a":0.85,"b":0.10,"c":0.05,"group":"DDD-Africa"},{"a":0.05,"b":0.90,"c":0.05,"group":"DDD-UK"}]}"#;
 
-        for (i, raw) in [s3d, surf3d, wire3d, geo1, geo2, ds_json.as_str(), hex, net, polar, circos, ternary].iter().enumerate() {
-            let parsed = parse_chart_spec_json(raw).unwrap_or_else(|e| panic!("adv parse #{i}: {e}"));
-            let svg = render_chart_input_spec(&parsed).unwrap_or_else(|e| panic!("adv render #{i}: {e}"));
+        for (i, raw) in [
+            s3d,
+            surf3d,
+            wire3d,
+            geo1,
+            geo2,
+            ds_json.as_str(),
+            hex,
+            net,
+            polar,
+            circos,
+            ternary,
+        ]
+        .iter()
+        .enumerate()
+        {
+            let parsed =
+                parse_chart_spec_json(raw).unwrap_or_else(|e| panic!("adv parse #{i}: {e}"));
+            let svg =
+                render_chart_input_spec(&parsed).unwrap_or_else(|e| panic!("adv render #{i}: {e}"));
             validate_well_formed_xml(&svg).unwrap_or_else(|e| panic!("adv xml #{i}: {e}"));
             if i == 5 {
-                assert!(svg.contains("data:image/png;base64,"), "datashader must embed lossless PNG");
+                assert!(
+                    svg.contains("data:image/png;base64,"),
+                    "datashader must embed lossless PNG"
+                );
             }
         }
 
@@ -5387,8 +6471,14 @@ mod tests {
         assert!(html.contains("<!DOCTYPE html>"));
         assert!(html.contains("vp3dCanvas"));
         assert!(html.contains("frameSlider"));
-        assert!(!html.contains("<script>alert(1)</script>"), "XSS breakout blocked");
-        assert!(!html.contains("<script src=") && !html.contains("https://"), "strictly zero CDN");
+        assert!(
+            !html.contains("<script>alert(1)</script>"),
+            "XSS breakout blocked"
+        );
+        assert!(
+            !html.contains("<script src=") && !html.contains("https://"),
+            "strictly zero CDN"
+        );
     }
 
     #[test]
@@ -5425,9 +6515,21 @@ mod tests {
         let p1 = parse_chart_spec_json(spec_uni).unwrap();
         let svg1 = render_chart_input_spec(&p1).unwrap();
         validate_well_formed_xml(&svg1).unwrap();
-        assert!(svg1.contains(r#"role="img""#) && svg1.contains("<title id=\"vp-title\">") && svg1.contains("<desc id=\"vp-desc\">"));
-        assert!(!svg1.contains(r##"<rect width="620" height="380" fill="#FFFFFF"/>"##), "transparent must omit opaque backdrop");
-        assert!(svg1.contains("Target Zone") && svg1.contains("n=90") && svg1.contains("R² =") && svg1.contains("Zoom"));
+        assert!(
+            svg1.contains(r#"role="img""#)
+                && svg1.contains("<title id=\"vp-title\">")
+                && svg1.contains("<desc id=\"vp-desc\">")
+        );
+        assert!(
+            !svg1.contains(r##"<rect width="620" height="380" fill="#FFFFFF"/>"##),
+            "transparent must omit opaque backdrop"
+        );
+        assert!(
+            svg1.contains("Target Zone")
+                && svg1.contains("n=90")
+                && svg1.contains("R² =")
+                && svg1.contains("Zoom")
+        );
         assert!(svg1.contains("Inflection A") && svg1.contains("Inflection B"));
 
         // 2. Datetime + Logit + Hatch bars + Percent tick format + Violin with universal overlays
@@ -5454,7 +6556,10 @@ mod tests {
         }"#;
         let svg_h = render_chart_input_spec(&parse_chart_spec_json(spec_hatch).unwrap()).unwrap();
         validate_well_formed_xml(&svg_h).unwrap();
-        assert!(svg_h.contains(r#"data-hatch="hh-hatch-slash""#) && svg_h.contains("<pattern id=\"hh-hatch-slash\""));
+        assert!(
+            svg_h.contains(r#"data-hatch="hh-hatch-slash""#)
+                && svg_h.contains("<pattern id=\"hh-hatch-slash\"")
+        );
 
         let spec_violin_ov = r#"{
             "kind": "violin",
@@ -5464,8 +6569,13 @@ mod tests {
             "significance_brackets": [{"x1": 0, "x2": 1, "y": 0.97, "label": "p < 0.001 ***"}],
             "n_badges": ["n=59", "n=59"]
         }"#;
-        let svg_v = render_chart_input_spec(&parse_chart_spec_json(spec_violin_ov).unwrap()).unwrap();
+        let svg_v =
+            render_chart_input_spec(&parse_chart_spec_json(spec_violin_ov).unwrap()).unwrap();
         validate_well_formed_xml(&svg_v).unwrap();
-        assert!(svg_v.contains("Clinical Target") && svg_v.contains("p &lt; 0.001 ***") && svg_v.contains("n=59"));
+        assert!(
+            svg_v.contains("Clinical Target")
+                && svg_v.contains("p &lt; 0.001 ***")
+                && svg_v.contains("n=59")
+        );
     }
 }

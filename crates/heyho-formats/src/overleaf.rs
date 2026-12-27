@@ -1036,9 +1036,7 @@ pub fn stage_overleaf_readonly_with_overlays_and_texmf(
                         atomic_write_bytes(&dst, &data)?;
                     }
                     matched_paths.push(existing_portable);
-                } else if !fstem.is_empty()
-                    && ex_stem == Some(fstem)
-                    && is_figure_extension(ex_ext)
+                } else if !fstem.is_empty() && ex_stem == Some(fstem) && is_figure_extension(ex_ext)
                 {
                     let sib_rel = match existing.parent().filter(|p| !p.as_os_str().is_empty()) {
                         Some(parent) => parent.join(fname),
@@ -1971,9 +1969,7 @@ fn normalize_docx_captions(blocks: Vec<Block>) -> Vec<Block> {
             // standalone text lines (e.g. Front Matter List of Figures entries!).
             if let Some(cap_body) = parse_caption_paragraph(trimmed, "Figure") {
                 if let Some(Block::Image {
-                    alt,
-                    short_caption,
-                    ..
+                    alt, short_caption, ..
                 }) = out.last_mut()
                 {
                     *alt = cap_body.to_string();
@@ -2575,7 +2571,8 @@ fn build_latex_label_map(
             subsec_num += 1;
             subsub_num = 0;
             ctx = CounterCtx::Subsection;
-        } else if trimmed.starts_with("\\subsubsection{") || trimmed.starts_with("\\subsubsection[") {
+        } else if trimmed.starts_with("\\subsubsection{") || trimmed.starts_with("\\subsubsection[")
+        {
             subsub_num += 1;
             ctx = CounterCtx::Subsubsection;
         } else if trimmed.starts_with("\\begin{figure") {
@@ -4016,9 +4013,11 @@ fn extract_overleaf_layout_metadata(preamble: &str) -> BTreeMap<String, String> 
     for line in preamble.lines() {
         let clean = strip_tex_comment(line);
         let opts_str = if let Some(pos) = clean.find("{geometry}") {
-            clean[..pos]
-                .rfind('[')
-                .and_then(|lb| clean[lb + 1..pos].find(']').map(|rb| &clean[lb + 1..lb + 1 + rb]))
+            clean[..pos].rfind('[').and_then(|lb| {
+                clean[lb + 1..pos]
+                    .find(']')
+                    .map(|rb| &clean[lb + 1..lb + 1 + rb])
+            })
         } else if let Some(pos) = clean.find("\\geometry{") {
             read_balanced_braces(clean, pos + "\\geometry".len()).map(|(s, _)| {
                 // leaked temporary not needed; parse below directly
@@ -4044,11 +4043,29 @@ fn extract_overleaf_layout_metadata(preamble: &str) -> BTreeMap<String, String> 
                 if let Some((k, v)) = kv.split_once('=') {
                     if let Some(dxa) = parse_tex_len_dxa(v) {
                         match k.trim().to_ascii_lowercase().as_str() {
-                            "top" | "tmargin" => { top = dxa; found_geo = true; }
-                            "bottom" | "bmargin" => { bottom = dxa; found_geo = true; }
-                            "left" | "lmargin" | "inner" => { left = dxa; found_geo = true; }
-                            "right" | "rmargin" | "outer" => { right = dxa; found_geo = true; }
-                            "margin" => { top = dxa; right = dxa; bottom = dxa; left = dxa; found_geo = true; }
+                            "top" | "tmargin" => {
+                                top = dxa;
+                                found_geo = true;
+                            }
+                            "bottom" | "bmargin" => {
+                                bottom = dxa;
+                                found_geo = true;
+                            }
+                            "left" | "lmargin" | "inner" => {
+                                left = dxa;
+                                found_geo = true;
+                            }
+                            "right" | "rmargin" | "outer" => {
+                                right = dxa;
+                                found_geo = true;
+                            }
+                            "margin" => {
+                                top = dxa;
+                                right = dxa;
+                                bottom = dxa;
+                                left = dxa;
+                                found_geo = true;
+                            }
                             _ => {}
                         }
                     }
@@ -5108,7 +5125,11 @@ fn is_complex_inline_math(inner: &str) -> bool {
                 return true;
             }
             let after = pos + cmd.len();
-            if !inner.as_bytes().get(after).is_some_and(u8::is_ascii_alphabetic) {
+            if !inner
+                .as_bytes()
+                .get(after)
+                .is_some_and(u8::is_ascii_alphabetic)
+            {
                 return true;
             }
         }
@@ -5128,7 +5149,10 @@ fn is_complex_inline_math(inner: &str) -> bool {
                 // Leading unary sign (`-0.5`, `+1.2`) or sign after comparator (`= -1.4`, `< -2`, `^ -5`)
                 // is numeric notation; binary `+`/`-` between two algebraic terms is an inline equation.
                 if let Some(p) = prev_non_ws {
-                    if !matches!(p, b'=' | b'<' | b'>' | b'^' | b'_' | b'(' | b'[' | b',' | b'~') {
+                    if !matches!(
+                        p,
+                        b'=' | b'<' | b'>' | b'^' | b'_' | b'(' | b'[' | b',' | b'~'
+                    ) {
                         return true;
                     }
                 }
@@ -5137,10 +5161,11 @@ fn is_complex_inline_math(inner: &str) -> bool {
                 // `metric = 0.94` or `p = 10^{-5}` (numeric RHS) -> prose text;
                 // `E = mc^2` or `y = mx + b` (symbolic RHS) -> native OMML equation.
                 let rhs = inner[idx + 1..].trim();
-                let rhs_no_times = rhs.replace("\\times", " ").replace("\\cdot", " ").replace("\\%", "%");
-                let has_symbolic_var = rhs_no_times
-                    .chars()
-                    .any(|c| c.is_ascii_alphabetic());
+                let rhs_no_times = rhs
+                    .replace("\\times", " ")
+                    .replace("\\cdot", " ")
+                    .replace("\\%", "%");
+                let has_symbolic_var = rhs_no_times.chars().any(|c| c.is_ascii_alphabetic());
                 if has_symbolic_var {
                     return true;
                 }
@@ -5357,7 +5382,9 @@ fn format_simple_inline_math_to_markup(inner: &str) -> Option<String> {
         .collect::<Vec<_>>()
         .join(" ");
     // Tighten spaces around `<sub>`/`<sup>` tags (e.g. `F <sub>1</sub>` -> `F<sub>1</sub>`)
-    let tightened = collapsed.replace(" <sub>", "<sub>").replace(" <sup>", "<sup>");
+    let tightened = collapsed
+        .replace(" <sub>", "<sub>")
+        .replace(" <sup>", "<sup>");
     if tightened.is_empty() {
         None
     } else {
@@ -5382,17 +5409,41 @@ fn restore_inline_math_spans(input: &str, saved: &[String]) -> String {
 fn autoref_prefix_for_label(key: &str, capitalized: bool) -> &'static str {
     let lower = key.to_ascii_lowercase();
     if lower.starts_with("ch:") || lower.starts_with("chap:") {
-        if capitalized { "Chapter " } else { "chapter " }
+        if capitalized {
+            "Chapter "
+        } else {
+            "chapter "
+        }
     } else if lower.starts_with("sec:") || lower.starts_with("subsec:") {
-        if capitalized { "Section " } else { "section " }
+        if capitalized {
+            "Section "
+        } else {
+            "section "
+        }
     } else if lower.starts_with("tab:") || lower.starts_with("tbl:") {
-        if capitalized { "Table " } else { "table " }
+        if capitalized {
+            "Table "
+        } else {
+            "table "
+        }
     } else if lower.starts_with("fig:") {
-        if capitalized { "Figure " } else { "figure " }
+        if capitalized {
+            "Figure "
+        } else {
+            "figure "
+        }
     } else if lower.starts_with("eq:") {
-        if capitalized { "Equation " } else { "equation " }
+        if capitalized {
+            "Equation "
+        } else {
+            "equation "
+        }
     } else if lower.starts_with("app:") {
-        if capitalized { "Appendix " } else { "appendix " }
+        if capitalized {
+            "Appendix "
+        } else {
+            "appendix "
+        }
     } else if capitalized {
         "Section "
     } else {
