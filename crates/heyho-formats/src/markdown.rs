@@ -633,6 +633,16 @@ pub fn render_inlines(inlines: &[Inline]) -> String {
                 out.push_str(s);
                 out.push_str("~~");
             }
+            Inline::Subscript(s) => {
+                out.push_str("<sub>");
+                out.push_str(s);
+                out.push_str("</sub>");
+            }
+            Inline::Superscript(s) => {
+                out.push_str("<sup>");
+                out.push_str(s);
+                out.push_str("</sup>");
+            }
             Inline::Link { text, url } => out.push_str(&format!("[{text}]({url})")),
             Inline::Citation(keys) => {
                 let joined: Vec<String> = keys.iter().map(|k| format!("@{k}")).collect();
@@ -730,6 +740,8 @@ pub fn parse_inlines(input: &str) -> Vec<Inline> {
     let mut c_dollar = NextDelimiterCache::default();
     let mut c_star = NextDelimiterCache::default();
     let mut c_rbracket = NextDelimiterCache::default();
+    let mut c_sub_tag = NextDelimiterCache::default();
+    let mut c_sup_tag = NextDelimiterCache::default();
     // Lazily precomputed O(N) balanced `(` -> `)` map on the first `](` guarantees O(1) lookup
     // even on 50k unclosed `[a](x` or `[a](x...)[b](y)` chains.
     let mut paren_matches: Option<HashMap<usize, usize>> = None;
@@ -939,9 +951,32 @@ pub fn parse_inlines(input: &str) -> Vec<Inline> {
                 pos += 1;
             }
 
+            // Inline subscript/superscript (`<sub>...</sub>` / `<sup>...</sup>`) +
             // Angle-bracket autolink <https://...>, <http://...>, <mailto:...>, <ftp://...>
             // O(1)-prefix check + disjoint scan stopping on `<` or whitespace prevents O(N^2) blowups.
             b'<' => {
+                let rest = &input[pos..];
+                if rest.starts_with("<sub>") {
+                    if let Some(end) = c_sub_tag.find_str(input, pos + 5, "</sub>") {
+                        let span = &input[pos + 5..pos + 5 + end];
+                        if !span.is_empty() && !span.contains('\n') {
+                            flush(&mut plain, &mut out);
+                            out.push(Inline::Subscript(span.to_string()));
+                            pos += 5 + end + 6;
+                            continue;
+                        }
+                    }
+                } else if rest.starts_with("<sup>") {
+                    if let Some(end) = c_sup_tag.find_str(input, pos + 5, "</sup>") {
+                        let span = &input[pos + 5..pos + 5 + end];
+                        if !span.is_empty() && !span.contains('\n') {
+                            flush(&mut plain, &mut out);
+                            out.push(Inline::Superscript(span.to_string()));
+                            pos += 5 + end + 6;
+                            continue;
+                        }
+                    }
+                }
                 let b = &input[pos + 1..];
                 let trimmed_start = b.len() - b.trim_start().len();
                 let after_ws = &b[trimmed_start..];

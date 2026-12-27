@@ -4684,7 +4684,10 @@ pub fn normalize_latex_symbols(input: &str, aggressive_math: bool) -> String {
         s = replace_two_arg_keep_second(&s, wrapper_2);
     }
     s = replace_one_arg_transform(&s, "\\fittowidth", |inner| inner.to_string());
-    s = replace_one_arg_transform(&s, "\\textsuperscript", to_unicode_superscript);
+    if aggressive_math {
+        s = replace_one_arg_transform(&s, "\\textsuperscript", to_unicode_superscript);
+        s = replace_one_arg_transform(&s, "\\textsubscript", to_unicode_subscript);
+    }
     s = replace_one_arg_transform(&s, "\\text", |inner| inner.to_string());
     s = replace_one_arg_transform(&s, "\\mathrm", |inner| inner.to_string());
     s = replace_one_arg_transform(&s, "\\mathbf", |inner| inner.to_string());
@@ -5024,11 +5027,354 @@ fn protect_inline_math_spans(input: &str) -> (String, Vec<String>) {
     (out, saved)
 }
 
+fn to_unicode_subscript(s: &str) -> String {
+    let mut out = String::new();
+    for ch in s.trim().chars() {
+        match ch {
+            '0' => out.push('₀'),
+            '1' => out.push('₁'),
+            '2' => out.push('₂'),
+            '3' => out.push('₃'),
+            '4' => out.push('₄'),
+            '5' => out.push('₅'),
+            '6' => out.push('₆'),
+            '7' => out.push('₇'),
+            '8' => out.push('₈'),
+            '9' => out.push('₉'),
+            '+' => out.push('₊'),
+            '-' => out.push('₋'),
+            'a' => out.push('ₐ'),
+            'e' => out.push('ₑ'),
+            'i' => out.push('ᵢ'),
+            'j' => out.push('ⱼ'),
+            'n' => out.push('ₙ'),
+            'o' => out.push('ₒ'),
+            'r' => out.push('ᵣ'),
+            's' => out.push('ₛ'),
+            't' => out.push('ₜ'),
+            'u' => out.push('ᵤ'),
+            'v' => out.push('ᵥ'),
+            'x' => out.push('ₓ'),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn is_complex_inline_math(inner: &str) -> bool {
+    const COMPLEX_CMDS: &[&str] = &[
+        "\\frac",
+        "\\dfrac",
+        "\\tfrac",
+        "\\cfrac",
+        "\\sqrt",
+        "\\sum",
+        "\\prod",
+        "\\coprod",
+        "\\int",
+        "\\iint",
+        "\\iiint",
+        "\\oint",
+        "\\lim",
+        "\\limsup",
+        "\\liminf",
+        "\\binom",
+        "\\dbinom",
+        "\\tbinom",
+        "\\begin{",
+        "\\overbrace",
+        "\\underbrace",
+        "\\overline",
+        "\\underline",
+        "\\widehat",
+        "\\widetilde",
+        "\\vec",
+        "\\bar",
+        "\\hat",
+        "\\tilde",
+        "\\dot",
+        "\\ddot",
+        "\\stackrel",
+        "\\overset",
+        "\\underset",
+        "\\matrix",
+        "\\cases",
+        "\\left",
+        "\\right",
+    ];
+    for cmd in COMPLEX_CMDS {
+        if let Some(pos) = inner.find(cmd) {
+            if cmd.ends_with('{') {
+                return true;
+            }
+            let after = pos + cmd.len();
+            if !inner.as_bytes().get(after).is_some_and(u8::is_ascii_alphabetic) {
+                return true;
+            }
+        }
+    }
+
+    // Distinguish genuine inline algebraic equations (`E = mc^2`, `\alpha_i + \beta^2`,
+    // `x^2 + y^2 = r^2`) from prose subscript/superscript tokens & numeric statistics
+    // (`F_1`, `R^2`, `10^{-5}`, `\pi_{\text{EM}}`, `F_1 = 0.94`, `p < 10^{-5}`, `N = 505`).
+    let mut brace_depth = 0usize;
+    let bytes = inner.as_bytes();
+    let mut prev_non_ws: Option<u8> = None;
+    for (idx, &b) in bytes.iter().enumerate() {
+        match b {
+            b'{' => brace_depth += 1,
+            b'}' => brace_depth = brace_depth.saturating_sub(1),
+            b'+' | b'-' if brace_depth == 0 => {
+                // Leading unary sign (`-0.5`, `+1.2`) or sign after comparator (`= -1.4`, `< -2`, `^ -5`)
+                // is numeric notation; binary `+`/`-` between two algebraic terms is an inline equation.
+                if let Some(p) = prev_non_ws {
+                    if !matches!(p, b'=' | b'<' | b'>' | b'^' | b'_' | b'(' | b'[' | b',' | b'~') {
+                        return true;
+                    }
+                }
+            }
+            b'=' if brace_depth == 0 => {
+                // `metric = 0.94` or `p = 10^{-5}` (numeric RHS) -> prose text;
+                // `E = mc^2` or `y = mx + b` (symbolic RHS) -> native OMML equation.
+                let rhs = inner[idx + 1..].trim();
+                let rhs_no_times = rhs.replace("\\times", " ").replace("\\cdot", " ").replace("\\%", "%");
+                let has_symbolic_var = rhs_no_times
+                    .chars()
+                    .any(|c| c.is_ascii_alphabetic());
+                if has_symbolic_var {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        if !b.is_ascii_whitespace() {
+            prev_non_ws = Some(b);
+        }
+    }
+    false
+}
+
+fn replace_simple_math_symbols(input: &str) -> String {
+    let mut s = input.to_string();
+    for wrapper in [
+        "\\text",
+        "\\textrm",
+        "\\textbf",
+        "\\textit",
+        "\\texttt",
+        "\\mathrm",
+        "\\mathbf",
+        "\\mathit",
+        "\\mathsf",
+        "\\mathtt",
+        "\\mathcal",
+        "\\mathbb",
+        "\\operatorname",
+    ] {
+        s = replace_one_arg_transform(&s, wrapper, |inner| inner.to_string());
+    }
+    for (cmd, sym) in [
+        ("\\leqslant", "≤"),
+        ("\\leq", "≤"),
+        ("\\le", "≤"),
+        ("\\geqslant", "≥"),
+        ("\\geq", "≥"),
+        ("\\ge", "≥"),
+        ("\\pm", "±"),
+        ("\\mp", "∓"),
+        ("\\times", "×"),
+        ("\\approx", "≈"),
+        ("\\simeq", "≃"),
+        ("\\equiv", "≡"),
+        ("\\propto", "∝"),
+        ("\\neq", "≠"),
+        ("\\ne", "≠"),
+        ("\\sim", "∼"),
+        ("\\infty", "∞"),
+        ("\\cdot", "·"),
+        ("\\leftrightarrow", "↔"),
+        ("\\rightarrow", "→"),
+        ("\\leftarrow", "←"),
+        ("\\Leftrightarrow", "⇔"),
+        ("\\Rightarrow", "⇒"),
+        ("\\Leftarrow", "⇐"),
+        ("\\to", "→"),
+        ("\\in", "∈"),
+        ("\\notin", "∉"),
+        ("\\subseteq", "⊆"),
+        ("\\subset", "⊂"),
+        ("\\cup", "∪"),
+        ("\\cap", "∩"),
+        ("\\emptyset", "∅"),
+        ("\\forall", "∀"),
+        ("\\exists", "∃"),
+        ("\\partial", "∂"),
+        ("\\nabla", "∇"),
+        ("\\land", "∧"),
+        ("\\lor", "∨"),
+        ("\\neg", "¬"),
+        ("\\mid", "|"),
+        ("\\ldots", "…"),
+        ("\\cdots", "⋯"),
+        ("\\dots", "…"),
+        ("\\dagger", "†"),
+        ("\\ddagger", "‡"),
+        ("\\circ", "°"),
+        ("\\degree", "°"),
+        ("\\prime", "′"),
+        ("\\alpha", "α"),
+        ("\\beta", "β"),
+        ("\\gamma", "γ"),
+        ("\\delta", "δ"),
+        ("\\varepsilon", "ε"),
+        ("\\epsilon", "ε"),
+        ("\\zeta", "ζ"),
+        ("\\eta", "η"),
+        ("\\theta", "θ"),
+        ("\\vartheta", "θ"),
+        ("\\iota", "ι"),
+        ("\\kappa", "κ"),
+        ("\\lambda", "λ"),
+        ("\\mu", "μ"),
+        ("\\nu", "ν"),
+        ("\\xi", "ξ"),
+        ("\\pi", "π"),
+        ("\\rho", "ρ"),
+        ("\\sigma", "σ"),
+        ("\\tau", "τ"),
+        ("\\upsilon", "υ"),
+        ("\\varphi", "φ"),
+        ("\\phi", "φ"),
+        ("\\chi", "χ"),
+        ("\\psi", "ψ"),
+        ("\\omega", "ω"),
+        ("\\Gamma", "Γ"),
+        ("\\Delta", "Δ"),
+        ("\\Theta", "Θ"),
+        ("\\Lambda", "Λ"),
+        ("\\Xi", "Ξ"),
+        ("\\Pi", "Π"),
+        ("\\Sigma", "Σ"),
+        ("\\Phi", "Φ"),
+        ("\\Psi", "Ψ"),
+        ("\\Omega", "Ω"),
+        ("\\log", "log"),
+        ("\\ln", "ln"),
+        ("\\exp", "exp"),
+        ("\\min", "min"),
+        ("\\max", "max"),
+        ("\\arg", "arg"),
+        ("\\sin", "sin"),
+        ("\\cos", "cos"),
+        ("\\tan", "tan"),
+        ("\\Pr", "Pr"),
+        ("\\qquad", " "),
+        ("\\quad", " "),
+        ("\\enspace", " "),
+    ] {
+        s = replace_macro_boundary(&s, cmd, sym);
+    }
+    s.replace("\\%", "%")
+        .replace("\\_", "\u{E002}")
+        .replace("\\&", "&")
+        .replace("\\#", "#")
+        .replace("\\{", "{")
+        .replace("\\}", "}")
+        .replace("\\,", " ")
+        .replace("\\;", " ")
+        .replace("\\:", " ")
+        .replace("\\!", "")
+        .replace("\\ ", " ")
+}
+
+/// Converts simple inline math (`$F_1$`, `$R^2$`, `$10^{-5}$`, `$\pi_{\text{EM}}$`, `$p < 0.05$`)
+/// to native Calibri prose text with `<sub>`/`<sup>` tags (`<w:vertAlign>` in Word) instead of
+/// inline OMML equation boxes. Returns `None` if an unmapped LaTeX macro remains (failing safe
+/// back to native `<m:oMath>`).
+fn format_simple_inline_math_to_markup(inner: &str) -> Option<String> {
+    if is_complex_inline_math(inner) {
+        return None;
+    }
+    let sym = replace_simple_math_symbols(inner);
+    // Fail safe to native `<m:oMath>` if any unrecognized `\command` remains
+    let sym_bytes = sym.as_bytes();
+    for idx in 0..sym_bytes.len().saturating_sub(1) {
+        if sym_bytes[idx] == b'\\' && sym_bytes[idx + 1].is_ascii_alphabetic() {
+            return None;
+        }
+    }
+
+    let mut out = String::with_capacity(sym.len() + 16);
+    let bytes = sym.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'_' || bytes[i] == b'^' {
+            let tag = if bytes[i] == b'_' { "sub" } else { "sup" };
+            let (raw_arg, next_i) = if bytes.get(i + 1) == Some(&b'{') {
+                if let Some((arg, after)) = read_balanced_braces(&sym, i + 1) {
+                    (arg, after)
+                } else {
+                    out.push(bytes[i] as char);
+                    i += 1;
+                    continue;
+                }
+            } else if let Some(ch) = sym[i + 1..].chars().next() {
+                (ch.to_string(), i + 1 + ch.len_utf8())
+            } else {
+                out.push(bytes[i] as char);
+                i += 1;
+                continue;
+            };
+            // Nested sub/sup inside a sub/sup argument needs real OMML rather than nested tags
+            if raw_arg.contains('_') || raw_arg.contains('^') {
+                return None;
+            }
+            let cleaned_arg = raw_arg
+                .trim()
+                .replace(['{', '}'], "")
+                .replace('-', "−")
+                .replace('*', "\\*")
+                .replace('$', "\\$");
+            if !cleaned_arg.is_empty() {
+                out.push_str(&format!("<{tag}>{cleaned_arg}</{tag}>"));
+            }
+            i = next_i;
+            continue;
+        }
+        let ch = sym[i..].chars().next().unwrap();
+        match ch {
+            '{' | '}' => {}
+            '*' => out.push_str("\\*"),
+            '$' => out.push_str("\\$"),
+            '~' => out.push(' '),
+            _ => out.push(ch),
+        }
+        i += ch.len_utf8();
+    }
+    let collapsed = out
+        .replace('\u{E002}', "_")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    // Tighten spaces around `<sub>`/`<sup>` tags (e.g. `F <sub>1</sub>` -> `F<sub>1</sub>`)
+    let tightened = collapsed.replace(" <sub>", "<sub>").replace(" <sup>", "<sup>");
+    if tightened.is_empty() {
+        None
+    } else {
+        Some(tightened)
+    }
+}
+
 fn restore_inline_math_spans(input: &str, saved: &[String]) -> String {
     let mut s = input.to_string();
     for (idx, span) in saved.iter().enumerate() {
         let tok = format!("\u{E000}HHMATH{idx}\u{E001}");
-        s = s.replace(&tok, span);
+        let replacement = span
+            .strip_prefix('$')
+            .and_then(|r| r.strip_suffix('$'))
+            .and_then(format_simple_inline_math_to_markup)
+            .unwrap_or_else(|| span.clone());
+        s = s.replace(&tok, &replacement);
     }
     s
 }
@@ -6721,5 +7067,60 @@ y_2 = \gamma + \delta
         assert_eq!(gen_slugs, vec!["01_Chapter_1", "02_Chapter_2"]);
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn prose_subscripts_and_superscripts_emit_native_vertalign_not_inline_omml_equations() {
+        let mut zw = ZipWriter::new();
+        let tex = r"\documentclass[12pt,a4paper]{report}
+\title{Subscript and Superscript Parity}
+\author{Academic Researcher}
+\begin{document}
+\chapter{Results}
+Prose metrics $F_1 = 0.94$, $R^2 = 0.96$, $p < 10^{-5}$, $\pi_{\text{EM}}$, H\textsubscript{2}O, and Brand\textsuperscript{TM} stay native Word text runs, whereas $\frac{a}{b}$ and display math stay OMML:
+\begin{equation}
+E = m c^2
+\end{equation}
+\end{document}
+";
+        zw.add_deflated("main.tex", tex.as_bytes()).unwrap();
+        let zip_bytes = zw.finish().unwrap();
+        let proj = OverleafProject::from_zip_bytes(&zip_bytes).unwrap();
+        let docx = compile_overleaf_to_docx(&proj, &DocxOptions::default()).unwrap();
+        crate::validate_xml_archive_bytes(&docx).unwrap();
+        let zr = ZipReader::from_bytes(&docx).unwrap();
+        let xml = zr.read_text("word/document.xml").unwrap();
+
+        // Simple inline sub/sup + \textsubscript/\textsuperscript emit native Word <w:vertAlign>
+        assert!(xml.contains(r#"<w:vertAlign w:val="subscript"/>"#));
+        assert!(xml.contains(r#"<w:vertAlign w:val="superscript"/>"#));
+        assert!(xml.contains(">1</w:t>"));
+        assert!(xml.contains(">2</w:t>"));
+        assert!(xml.contains(">−5</w:t>"));
+        assert!(xml.contains(">EM</w:t>"));
+        assert!(xml.contains(">TM</w:t>"));
+
+        // Exactly ONE inline <m:oMath> (for \frac{a}{b}) + ONE display <m:oMathPara> (for E = mc^2)
+        let omath_para = xml.matches("<m:oMathPara").count();
+        let omath_all = xml.matches("<m:oMath>").count() + xml.matches("<m:oMath ").count();
+        assert_eq!(omath_para, 1, "expected 1 display equation");
+        assert_eq!(
+            omath_all - omath_para,
+            1,
+            "only stacked \\frac should be inline OMML; simple sub/sup must be vertAlign runs"
+        );
+
+        // Round-trip DOCX import preserves native Inline::Subscript and Inline::Superscript
+        let roundtrip = crate::docx::import_docx_bytes(&docx).unwrap();
+        let has_sub = roundtrip.blocks.iter().any(|b| match b {
+            Block::Paragraph(inls) => inls.iter().any(|i| matches!(i, Inline::Subscript(_))),
+            _ => false,
+        });
+        let has_sup = roundtrip.blocks.iter().any(|b| match b {
+            Block::Paragraph(inls) => inls.iter().any(|i| matches!(i, Inline::Superscript(_))),
+            _ => false,
+        });
+        assert!(has_sub, "DOCX round-trip must preserve Inline::Subscript");
+        assert!(has_sup, "DOCX round-trip must preserve Inline::Superscript");
     }
 }

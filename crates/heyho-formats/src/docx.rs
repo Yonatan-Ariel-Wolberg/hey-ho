@@ -2291,6 +2291,20 @@ fn write_inlines_ooxml(
                 out.push_str(&xml_escape(s));
                 out.push_str("</w:t></w:r>");
             }
+            Inline::Subscript(s) => {
+                out.push_str(
+                    r#"<w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t xml:space="preserve">"#,
+                );
+                out.push_str(&xml_escape(s));
+                out.push_str("</w:t></w:r>");
+            }
+            Inline::Superscript(s) => {
+                out.push_str(
+                    r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t xml:space="preserve">"#,
+                );
+                out.push_str(&xml_escape(s));
+                out.push_str("</w:t></w:r>");
+            }
             Inline::Link { text, url } => {
                 let trimmed = url.trim();
                 let lower = trimmed.to_ascii_lowercase();
@@ -4027,7 +4041,15 @@ fn parse_ooxml_paragraph_blocks(
                 let text = collect_tag_texts(chunk, "w:t");
                 if !text.is_empty() {
                     let rpr = extract_element(chunk, "<w:rPr", "</w:rPr>").unwrap_or("");
-                    if has_ooxml_bool_prop(rpr, "w:b") {
+                    if rpr.contains(r#"w:val="subscript""#)
+                        || rpr.contains("w:val='subscript'")
+                    {
+                        inlines.push(Inline::Subscript(text));
+                    } else if rpr.contains(r#"w:val="superscript""#)
+                        || rpr.contains("w:val='superscript'")
+                    {
+                        inlines.push(Inline::Superscript(text));
+                    } else if has_ooxml_bool_prop(rpr, "w:b") {
                         inlines.push(Inline::Bold(text));
                     } else if has_ooxml_bool_prop(rpr, "w:i") {
                         inlines.push(Inline::Italic(text));

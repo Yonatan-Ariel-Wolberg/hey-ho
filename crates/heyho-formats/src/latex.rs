@@ -740,6 +740,12 @@ fn inlines_to_latex(inlines: &[Inline]) -> String {
             Inline::Italic(s) => out.push_str(&format!("\\textit{{{}}}", latex_escape(s))),
             Inline::Code(s) => out.push_str(&format!("\\texttt{{{}}}", latex_escape(s))),
             Inline::Strike(s) => out.push_str(&format!("\\sout{{{}}}", latex_escape(s))),
+            Inline::Subscript(s) => {
+                out.push_str(&format!("\\textsubscript{{{}}}", latex_escape(s)))
+            }
+            Inline::Superscript(s) => {
+                out.push_str(&format!("\\textsuperscript{{{}}}", latex_escape(s)))
+            }
             Inline::Link { text, url } => {
                 let trimmed = url.trim();
                 if let Some(anchor) = trimmed.strip_prefix('#') {
@@ -1403,6 +1409,8 @@ pub(crate) fn convert_inline_latex(input: &str) -> String {
     s = replace_cmd_with_wrap(&s, "\\texttt", "`", "`");
     s = replace_cmd_with_wrap(&s, "\\code", "`", "`");
     s = replace_cmd_with_wrap(&s, "\\sout", "~~", "~~");
+    s = replace_cmd_with_wrap(&s, "\\textsubscript", "<sub>", "</sub>");
+    s = replace_cmd_with_wrap(&s, "\\textsuperscript", "<sup>", "</sup>");
     s = replace_cmd_with_wrap(&s, "\\enquote", "\"", "\"");
     s = replace_cmd_with_wrap(&s, "\\mbox", "", "");
     s = replace_citations(&s);

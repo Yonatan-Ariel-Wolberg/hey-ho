@@ -232,6 +232,8 @@ where
             }
             Inline::Code(s) => out.push_str(&format!("<code>{}</code>", xml_escape(s))),
             Inline::Strike(s) => out.push_str(&format!("<del>{}</del>", xml_escape(s))),
+            Inline::Subscript(s) => out.push_str(&format!("<sub>{}</sub>", xml_escape(s))),
+            Inline::Superscript(s) => out.push_str(&format!("<sup>{}</sup>", xml_escape(s))),
             Inline::Link { text, url } => {
                 let trimmed = url.trim();
                 let lower = trimmed.to_ascii_lowercase();

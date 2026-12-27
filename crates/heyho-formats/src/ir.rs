@@ -195,6 +195,8 @@ pub enum Inline {
     Italic(String),
     Code(String),
     Strike(String),
+    Subscript(String),
+    Superscript(String),
     Link { text: String, url: String },
     Citation(Vec<String>),
     Math(String),
@@ -215,6 +217,8 @@ impl Inline {
             | Self::Italic(s)
             | Self::Code(s)
             | Self::Strike(s)
+            | Self::Subscript(s)
+            | Self::Superscript(s)
             | Self::Math(s)
             | Self::CriticInsert(s)
             | Self::CriticHighlight(s) => s.clone(),

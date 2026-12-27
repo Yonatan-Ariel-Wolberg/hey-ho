@@ -349,6 +349,12 @@ fn inlines_to_typst(inlines: &[Inline], has_citations: &mut bool) -> String {
             Inline::Strike(s) => {
                 out.push_str(&format!("#strike[{}]", typst_escape(s)));
             }
+            Inline::Subscript(s) => {
+                out.push_str(&format!("#sub[{}]", typst_escape(s)));
+            }
+            Inline::Superscript(s) => {
+                out.push_str(&format!("#super[{}]", typst_escape(s)));
+            }
             Inline::Code(s) => {
                 if s.contains('`') {
                     out.push_str(&format!("#raw(\"{}\")", escape_typst_string(s)));

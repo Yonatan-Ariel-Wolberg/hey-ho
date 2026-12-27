@@ -626,6 +626,14 @@ fn write_odt_inlines(inlines: &[Inline], out: &mut String) {
                 r#"<text:span text:style-name="T_Strike">{}</text:span>"#,
                 xml_escape(s)
             )),
+            Inline::Subscript(s) => out.push_str(&format!(
+                r#"<text:span text:style-name="T_Sub">{}</text:span>"#,
+                xml_escape(s)
+            )),
+            Inline::Superscript(s) => out.push_str(&format!(
+                r#"<text:span text:style-name="T_Sup">{}</text:span>"#,
+                xml_escape(s)
+            )),
             Inline::Link { text, url } => {
                 if is_safe_odt_url(url) {
                     out.push_str(&format!(
@@ -669,6 +677,8 @@ fn build_content_xml(break_styles: &[OdtSectionBreakStyle], body_xml: &str) -> S
     <style:style style:name="T_Italic" style:family="text"><style:text-properties fo:font-style="italic"/></style:style>
     <style:style style:name="T_Code" style:family="text"><style:text-properties style:font-name="Courier New"/></style:style>
     <style:style style:name="T_Strike" style:family="text"><style:text-properties style:text-line-through-style="solid"/></style:style>
+    <style:style style:name="T_Sub" style:family="text"><style:text-properties style:text-position="sub 58%"/></style:style>
+    <style:style style:name="T_Sup" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style>
     <style:style style:name="T_Ins" style:family="text"><style:text-properties style:text-underline-style="solid" fo:color="#0072b2"/></style:style>
     <style:style style:name="TableBooktabs" style:family="table"><style:table-properties table:align="margins" table:border-model="collapsing"/></style:style>
     <style:style style:name="CellHeaderBooktabs" style:family="table-cell"><style:table-cell-properties fo:border-top="1.5pt solid #000000" fo:border-bottom="0.75pt solid #000000" fo:border-left="none" fo:border-right="none" fo:padding="0.1cm"/></style:style>

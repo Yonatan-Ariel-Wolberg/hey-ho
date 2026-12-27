@@ -1670,6 +1670,13 @@ fn tokenize_inlines(inlines: &[Inline], base_size: f64, default_italic: bool) ->
                 (0.45, 0.45, 0.48),
                 false,
             ),
+            Inline::Subscript(s) | Inline::Superscript(s) => (
+                s.as_str(),
+                default_font,
+                (base_size * 0.72).max(6.5),
+                (0.11, 0.14, 0.19),
+                false,
+            ),
             Inline::Link { text, .. } => (
                 text.as_str(),
                 default_font,

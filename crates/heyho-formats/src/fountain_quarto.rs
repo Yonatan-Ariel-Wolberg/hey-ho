@@ -749,6 +749,8 @@ fn render_inlines_html_local(inlines: &[Inline]) -> String {
             Inline::Italic(s) => out.push_str(&format!("<em>{}</em>", xml_escape(s))),
             Inline::Code(s) => out.push_str(&format!("<code>{}</code>", xml_escape(s))),
             Inline::Strike(s) => out.push_str(&format!("<del>{}</del>", xml_escape(s))),
+            Inline::Subscript(s) => out.push_str(&format!("<sub>{}</sub>", xml_escape(s))),
+            Inline::Superscript(s) => out.push_str(&format!("<sup>{}</sup>", xml_escape(s))),
             Inline::Math(m) => out.push_str(&format!(
                 "<span class=\"sc-inline-math\">{}</span>",
                 xml_escape(&pretty_offline_math(m))

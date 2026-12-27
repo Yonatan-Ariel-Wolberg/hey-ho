@@ -599,6 +599,16 @@ fn write_rtf_inlines(inlines: &[Inline], out: &mut String) {
                 out.push_str(&rtf_escape(s));
                 out.push('}');
             }
+            Inline::Subscript(s) => {
+                out.push_str(r"{\sub ");
+                out.push_str(&rtf_escape(s));
+                out.push('}');
+            }
+            Inline::Superscript(s) => {
+                out.push_str(r"{\super ");
+                out.push_str(&rtf_escape(s));
+                out.push('}');
+            }
             Inline::Link { text, .. } => out.push_str(&rtf_escape(text)),
             Inline::Citation(keys) => out.push_str(&rtf_escape(&format!("[{}]", keys.join("; ")))),
             Inline::CriticSub { new, .. } => out.push_str(&rtf_escape(new)),
