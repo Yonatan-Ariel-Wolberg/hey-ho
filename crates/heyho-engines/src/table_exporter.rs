@@ -68,6 +68,12 @@ pub struct TableFormatSpec {
     pub col_spans: Vec<ColSpanSpec>,
     pub row_spans: Vec<RowSpanSpec>,
     pub midrules_after: Vec<usize>,
+    /// Optional highlighted body rows as `(body_row_idx, latex_color_name)` (e.g. `"processfill"`).
+    pub highlight_rows: Vec<(usize, String)>,
+    /// Optional bold body cells as `(body_row_idx, col_idx)`.
+    pub bold_cells: Vec<(usize, usize)>,
+    /// Optional italic body cells as `(body_row_idx, col_idx)`.
+    pub italic_cells: Vec<(usize, usize)>,
     pub preserve_latex_refs: bool,
     /// Emit `\begin{threeparttable}` / `\begin{tablenotes}` wrapper when `tablenotes` is non-empty.
     /// Defaults to `false` so exported Booktabs `.tex` tables compile inside standard `main.tex`
@@ -88,6 +94,9 @@ impl Default for TableFormatSpec {
             col_spans: Vec::new(),
             row_spans: Vec::new(),
             midrules_after: Vec::new(),
+            highlight_rows: Vec::new(),
+            bold_cells: Vec::new(),
+            italic_cells: Vec::new(),
             preserve_latex_refs: true,
             use_threeparttable: false,
         }
@@ -789,15 +798,25 @@ fn render_latex_row(
             c += 1;
             continue;
         }
+        let cell_bold = bold
+            || (section == TableSection::Body && spec.bold_cells.contains(&(row_idx, c)));
+        let cell_italic =
+            section == TableSection::Body && spec.italic_cells.contains(&(row_idx, c));
+        let wrap_style = |esc: String| -> String {
+            let mut s = esc;
+            if cell_italic && !s.is_empty() {
+                s = format!("\\textit{{{s}}}");
+            }
+            if cell_bold && !s.is_empty() {
+                s = format!("\\textbf{{{s}}}");
+            }
+            s
+        };
         let raw = cells.get(c).map(String::as_str).unwrap_or("");
         if let Some(cs) = spans.col_spans.get(&(section, row_idx, c)) {
             let text = cs.text.as_deref().unwrap_or(raw);
             let esc = escape_latex_cell(text, spec.preserve_latex_refs);
-            let inner = if bold {
-                format!("\\textbf{{{esc}}}")
-            } else {
-                esc
-            };
+            let inner = wrap_style(esc);
             let align = cs.align.as_deref().map(str::trim).unwrap_or("c");
             parts.push(format!(
                 "\\multicolumn{{{}}}{{{}}}{{{}}}",
@@ -812,11 +831,7 @@ fn render_latex_row(
             continue;
         }
         let esc = escape_latex_cell(raw, spec.preserve_latex_refs);
-        let formatted = if bold {
-            format!("\\textbf{{{esc}}}")
-        } else {
-            esc
-        };
+        let formatted = wrap_style(esc);
         if let Some(rs) = spans.row_spans.get(&(section, row_idx, c)) {
             parts.push(format!("\\multirow{{{}}}{{*}}{{{}}}", rs.span, formatted));
         } else {
@@ -824,7 +839,24 @@ fn render_latex_row(
         }
         c += 1;
     }
-    format!("{} \\\\\n", parts.join(" & "))
+    let row_prefix = if section == TableSection::Body {
+        if let Some((_, color)) = spec.highlight_rows.iter().find(|(r, _)| *r == row_idx) {
+            let safe_col: String = color
+                .chars()
+                .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
+                .collect();
+            if safe_col.is_empty() {
+                String::new()
+            } else {
+                format!("\\rowcolor{{{safe_col}}} ")
+            }
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
+    format!("{row_prefix}{} \\\\\n", parts.join(" & "))
 }
 
 /// Exports a [`PublicationTable`] to publication-grade LaTeX Booktabs source.
@@ -1191,13 +1223,25 @@ pub fn to_ooxml_table_xml(table: &PublicationTable, spec: &TableFormatSpec) -> R
                 cells.get(c).map(String::as_str).unwrap_or("")
             };
 
-            let rpr = if is_header {
-                "<w:rPr><w:b/></w:rPr>"
+            let is_row_hl = section == TableSection::Body
+                && spec.highlight_rows.iter().any(|(r, _)| *r == r_idx);
+            let shd_xml = if is_row_hl {
+                r#"<w:shd w:val="clear" w:color="auto" w:fill="E8F5E9"/>"#
             } else {
                 ""
             };
+            let cell_bold = is_header
+                || (section == TableSection::Body && spec.bold_cells.contains(&(r_idx, c)));
+            let cell_italic =
+                section == TableSection::Body && spec.italic_cells.contains(&(r_idx, c));
+            let rpr = match (cell_bold, cell_italic) {
+                (true, true) => "<w:rPr><w:b/><w:i/></w:rPr>",
+                (true, false) => "<w:rPr><w:b/></w:rPr>",
+                (false, true) => "<w:rPr><w:i/></w:rPr>",
+                (false, false) => "",
+            };
             out.push_str(&format!(
-                r#"<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/>{gridspan_xml}{vmerge_xml}{borders_xml}</w:tcPr><w:p><w:r>{rpr}<w:t xml:space="preserve">{text}</w:t></w:r></w:p></w:tc>"#,
+                r#"<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/>{gridspan_xml}{vmerge_xml}{shd_xml}{borders_xml}</w:tcPr><w:p><w:r>{rpr}<w:t xml:space="preserve">{text}</w:t></w:r></w:p></w:tc>"#,
                 text = xml_escape(cell_text)
             ));
             c += grid_span;
@@ -1979,6 +2023,35 @@ fn split_tex_amp(line: &str) -> Vec<String> {
     parts
 }
 
+fn extract_tex_rowcolor(s: &str) -> (Option<String>, &str) {
+    let trimmed = s.trim_start();
+    let Some(rest) = trimmed.strip_prefix("\\rowcolor") else {
+        return (None, trimmed);
+    };
+    let rest = strip_tex_opt_bracket(rest);
+    if let Some((color, after)) = read_tex_balanced_braces(rest, 0) {
+        let safe: String = color
+            .trim()
+            .chars()
+            .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
+            .collect();
+        let chosen = if safe.is_empty() {
+            None
+        } else {
+            Some(safe)
+        };
+        return (chosen, rest[after..].trim_start());
+    }
+    (None, trimmed)
+}
+
+fn detect_tex_cell_style(raw: &str) -> (bool, bool) {
+    let is_bold = raw.contains("\\textbf{") || raw.contains("\\bfseries");
+    let is_italic =
+        raw.contains("\\textit{") || raw.contains("\\emph{") || raw.contains("\\itshape");
+    (is_bold, is_italic)
+}
+
 fn parse_tex_multicolumn(cell: &str) -> Option<(usize, String, String)> {
     let pos = cell.find("\\multicolumn{")?;
     let (n_str, p1) = read_tex_balanced_braces(cell, pos + "\\multicolumn".len())?;
@@ -2307,13 +2380,17 @@ fn parse_single_latex_table_chunk(
         Vec<String>,
         Vec<(usize, usize, Option<String>)>,
         Vec<(usize, usize)>,
+        Vec<usize>,
+        Vec<usize>,
+        Option<String>,
     );
     let mut raw_rows: Vec<ParsedLatexRow> = Vec::new();
     let mut header_row_count: Option<usize> = None;
     let mut row_accum = String::new();
+    let mut pending_row_color: Option<String> = None;
 
     for raw_line in body.lines() {
-        let t = raw_line.trim();
+        let mut t = raw_line.trim();
         if t.is_empty() {
             continue;
         }
@@ -2323,16 +2400,19 @@ fn parse_single_latex_table_chunk(
             }
             lt_zone = LtZone::SkipRepeatedHead;
             row_accum.clear();
+            pending_row_color = None;
             continue;
         }
         if t.starts_with("\\endhead") || t.starts_with("\\endfoot") {
             lt_zone = LtZone::SkipFoot;
             row_accum.clear();
+            pending_row_color = None;
             continue;
         }
         if t.starts_with("\\endlastfoot") {
             lt_zone = LtZone::Normal;
             row_accum.clear();
+            pending_row_color = None;
             continue;
         }
         match lt_zone {
@@ -2358,12 +2438,21 @@ fn parse_single_latex_table_chunk(
             }
             continue;
         }
+        if t.starts_with("\\rowcolor") {
+            let (col_opt, rem) = extract_tex_rowcolor(t);
+            if col_opt.is_some() {
+                pending_row_color = col_opt;
+            }
+            if rem.is_empty() {
+                continue;
+            }
+            t = rem;
+        }
         if matches!(t, "\\toprule" | "\\bottomrule" | "\\hline")
             || t.starts_with("\\caption")
             || t.starts_with("\\label{")
             || t.starts_with("\\cmidrule")
             || t.starts_with("\\addlinespace")
-            || t.starts_with("\\rowcolor")
             || (t.starts_with("\\multicolumn") && t.to_ascii_lowercase().contains("continued"))
         {
             continue;
@@ -2375,12 +2464,14 @@ fn parse_single_latex_table_chunk(
         row_accum.push_str(t);
 
         while let Some((row_text, rest)) = split_tex_row_break(&row_accum) {
-            let trimmed_row = row_text
+            let trimmed_init = row_text
                 .trim()
                 .trim_start_matches("\\toprule")
                 .trim_start_matches("\\midrule")
                 .trim_start_matches("\\hline")
                 .trim();
+            let (inline_col, trimmed_row) = extract_tex_rowcolor(trimmed_init);
+            let row_color = inline_col.or_else(|| pending_row_color.take());
             if !trimmed_row.is_empty()
                 && !trimmed_row.starts_with("\\caption")
                 && !trimmed_row.starts_with("\\label{")
@@ -2394,10 +2485,19 @@ fn parse_single_latex_table_chunk(
                 let mut cells = Vec::new();
                 let mut row_c_spans = Vec::new();
                 let mut row_r_spans = Vec::new();
+                let mut row_bold_cols = Vec::new();
+                let mut row_italic_cols = Vec::new();
                 let mut col_idx = 0usize;
                 for raw_cell in split_tex_amp(trimmed_row) {
                     let trimmed_cell = raw_cell.trim();
                     if let Some((span, align, inner)) = parse_tex_multicolumn(trimmed_cell) {
+                        let (b, it) = detect_tex_cell_style(&inner);
+                        if b {
+                            row_bold_cols.push(col_idx);
+                        }
+                        if it {
+                            row_italic_cols.push(col_idx);
+                        }
                         let text = clean_parsed_latex_text(&inner);
                         let valid_align = validate_multicolumn_align(&align).ok();
                         if span >= 2 {
@@ -2409,17 +2509,38 @@ fn parse_single_latex_table_chunk(
                         }
                         col_idx += span;
                     } else if let Some((rspan, inner)) = parse_tex_multirow(trimmed_cell) {
+                        let (b, it) = detect_tex_cell_style(&inner);
+                        if b {
+                            row_bold_cols.push(col_idx);
+                        }
+                        if it {
+                            row_italic_cols.push(col_idx);
+                        }
                         let text = clean_parsed_latex_text(&inner);
                         row_r_spans.push((col_idx, rspan));
                         cells.push(text);
                         col_idx += 1;
                     } else {
+                        let (b, it) = detect_tex_cell_style(trimmed_cell);
+                        if b {
+                            row_bold_cols.push(col_idx);
+                        }
+                        if it {
+                            row_italic_cols.push(col_idx);
+                        }
                         cells.push(clean_parsed_latex_text(trimmed_cell));
                         col_idx += 1;
                     }
                 }
                 if !cells.is_empty() {
-                    raw_rows.push((cells, row_c_spans, row_r_spans));
+                    raw_rows.push((
+                        cells,
+                        row_c_spans,
+                        row_r_spans,
+                        row_bold_cols,
+                        row_italic_cols,
+                        row_color,
+                    ));
                 }
             }
             row_accum = strip_tex_opt_bracket(rest).trim().to_string();
@@ -2432,14 +2553,14 @@ fn parse_single_latex_table_chunk(
         ));
     }
 
-    let col_count = raw_rows.iter().map(|(c, _, _)| c.len()).max().unwrap_or(0);
+    let col_count = raw_rows.iter().map(|r| r.0.len()).max().unwrap_or(0);
     if col_count == 0 {
         return Err(HeyHoError::InvalidFormat(
             "parsed LaTeX table contains zero columns".into(),
         ));
     }
-    for (cells, _, _) in &mut raw_rows {
-        cells.resize(col_count, String::new());
+    for row in &mut raw_rows {
+        row.0.resize(col_count, String::new());
     }
 
     let hdr_cnt = header_row_count
@@ -2452,7 +2573,7 @@ fn parse_single_latex_table_chunk(
     let mut candidate_c_spans = Vec::new();
     let mut candidate_r_spans = Vec::new();
 
-    for (h_idx, (cells, cs, rs)) in header_slice.into_iter().enumerate() {
+    for (h_idx, (cells, cs, rs, _, _, _)) in header_slice.into_iter().enumerate() {
         for (start_col, span, align) in cs {
             candidate_c_spans.push(ColSpanSpec {
                 section: TableSection::Header,
@@ -2478,7 +2599,9 @@ fn parse_single_latex_table_chunk(
         }
     }
 
-    for (r_idx, (cells, cs, rs)) in body_slice_rows.into_iter().enumerate() {
+    for (r_idx, (cells, cs, rs, bold_cols, italic_cols, row_color)) in
+        body_slice_rows.into_iter().enumerate()
+    {
         for (start_col, span, align) in cs {
             candidate_c_spans.push(ColSpanSpec {
                 section: TableSection::Body,
@@ -2496,6 +2619,15 @@ fn parse_single_latex_table_chunk(
                 col,
                 span,
             });
+        }
+        for bc in bold_cols {
+            spec.bold_cells.push((r_idx, bc));
+        }
+        for ic in italic_cols {
+            spec.italic_cells.push((r_idx, ic));
+        }
+        if let Some(color) = row_color {
+            spec.highlight_rows.push((r_idx, color));
         }
         table.rows.push(cells);
     }
@@ -2586,6 +2718,7 @@ mod tests {
             midrules_after: vec![1],
             preserve_latex_refs: true,
             use_threeparttable: true,
+            ..TableFormatSpec::default()
         };
 
         let latex = to_latex_booktabs(&table, &spec).expect("latex");

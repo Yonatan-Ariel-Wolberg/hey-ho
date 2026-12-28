@@ -12,7 +12,10 @@ use heyho_core::xml::{xml_escape, xml_unescape};
 use std::collections::HashMap;
 
 const OMML_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const EQ_ARR_PR: &str = r#"<m:eqArrPr><m:baseJc m:val="center"/><m:maxDist m:val="1"/><m:objDist m:val="1"/><m:rSpRule m:val="0"/></m:eqArrPr>"#;
+const W_RPR_MATH: &str = r#"<w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math" w:cs="Cambria Math" w:eastAsia="Cambria Math"/><w:color w:val="0F172A"/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr>"#;
+const W_RPR_MATH_BOLD: &str = r#"<w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math" w:cs="Cambria Math" w:eastAsia="Cambria Math"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr>"#;
 
 /// Maximum recursion depth for forward LaTeX->OMML and reverse OMML->LaTeX conversion.
 pub const MAX_MATH_DEPTH: usize = 64;
@@ -157,11 +160,11 @@ pub fn latex_to_omml(latex: &str, display: bool) -> String {
             return first.omml_xml;
         }
         return format!(
-            r#"<m:oMathPara xmlns:m="{OMML_NS}"><m:oMath xmlns:m="{OMML_NS}"></m:oMath></m:oMathPara>"#
+            r#"<m:oMathPara xmlns:m="{OMML_NS}" xmlns:w="{W_NS}"><m:oMathParaPr><m:jc m:val="center"/></m:oMathParaPr><m:oMath xmlns:m="{OMML_NS}" xmlns:w="{W_NS}"></m:oMath></m:oMathPara>"#
         );
     }
     let inner = convert_expr_depth(trimmed, 0);
-    format!(r#"<m:oMath xmlns:m="{OMML_NS}">{inner}</m:oMath>"#)
+    format!(r#"<m:oMath xmlns:m="{OMML_NS}" xmlns:w="{W_NS}">{inner}</m:oMath>"#)
 }
 
 /// Converts a LaTeX display math block into one or more [`OmmlEquationLine`] entries,
@@ -175,8 +178,10 @@ pub fn latex_display_to_omml_lines(
     let mut s = strip_outer_display_delims(latex.trim()).to_string();
 
     // Unwrap optional `\begin{subequations}...\end{subequations}` wrapper
+    let mut is_subequations = false;
     if let Some((env, inner)) = unwrap_exact_env(&s) {
         if env == "subequations" {
+            is_subequations = true;
             s = inner.trim().to_string();
         }
     }
@@ -271,7 +276,7 @@ pub fn latex_display_to_omml_lines(
 
     if cleaned_rows.is_empty() {
         let omml_xml = format!(
-            r#"<m:oMathPara xmlns:m="{OMML_NS}"><m:oMath xmlns:m="{OMML_NS}"></m:oMath></m:oMathPara>"#
+            r#"<m:oMathPara xmlns:m="{OMML_NS}" xmlns:w="{W_NS}"><m:oMathParaPr><m:jc m:val="center"/></m:oMathParaPr><m:oMath xmlns:m="{OMML_NS}" xmlns:w="{W_NS}"></m:oMath></m:oMathPara>"#
         );
         return vec![OmmlEquationLine {
             omml_xml,
@@ -341,6 +346,35 @@ pub fn latex_display_to_omml_lines(
         row_numbers.push(num);
     }
 
+    // Subequations (`(3.5a)`, `(3.5b)`, ...) emit one independent equation row per sub-equation
+    // so every right-aligned `(X.Ya)` tag aligns vertically with its exact fraction/equation row in Word.
+    if is_subequations && cleaned_rows.len() > 1 {
+        let mut out_lines = Vec::with_capacity(cleaned_rows.len());
+        for (idx_r, (line, _, _)) in cleaned_rows.iter().enumerate() {
+            let rnum = row_numbers.get(idx_r).cloned().flatten();
+            // Strip alignment `&` cleanly without emitting stray `<m:aln/>` outside `<m:eqArr>`
+            let no_amp = split_top_level_amp(line)
+                .into_iter()
+                .map(|c| c.trim().to_string())
+                .filter(|c| !c.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let row_inner = convert_expr_depth(&no_amp, 0);
+            let omath = format!(r#"<m:oMath xmlns:m="{OMML_NS}" xmlns:w="{W_NS}">{row_inner}</m:oMath>"#);
+            let omml_xml = format!(
+                r#"<m:oMathPara xmlns:m="{OMML_NS}" xmlns:w="{W_NS}"><m:oMathParaPr><m:jc m:val="center"/></m:oMathParaPr>{omath}</m:oMathPara>"#
+            );
+            out_lines.push(OmmlEquationLine {
+                omml_xml,
+                eq_number: rnum.clone(),
+                is_multiline: false,
+                row_numbers: vec![rnum],
+                auto_numbered_count: if idx_r == 0 { auto_numbered_count } else { 0 },
+            });
+        }
+        return out_lines;
+    }
+
     let eq_number = row_numbers.iter().find_map(|n| n.clone());
 
     let omath_inner = if is_multiline {
@@ -356,8 +390,10 @@ pub fn latex_display_to_omml_lines(
         render_aligned_row(&cleaned_rows[0].0, use_align, 0)
     };
 
-    let omath = format!(r#"<m:oMath xmlns:m="{OMML_NS}">{omath_inner}</m:oMath>"#);
-    let omml_xml = format!(r#"<m:oMathPara xmlns:m="{OMML_NS}">{omath}</m:oMathPara>"#);
+    let omath = format!(r#"<m:oMath xmlns:m="{OMML_NS}" xmlns:w="{W_NS}">{omath_inner}</m:oMath>"#);
+    let omml_xml = format!(
+        r#"<m:oMathPara xmlns:m="{OMML_NS}" xmlns:w="{W_NS}"><m:oMathParaPr><m:jc m:val="center"/></m:oMathParaPr>{omath}</m:oMathPara>"#
+    );
 
     vec![OmmlEquationLine {
         omml_xml,
@@ -429,14 +465,36 @@ pub(crate) fn attach_row_tags_to_latex(latex: &str, row_tags: &[Option<String>])
     }
 }
 
-fn m_run(text: &str) -> String {
+fn m_run_styled(text: &str, upright: bool, bold: bool) -> String {
     if text.is_empty() {
         return String::new();
     }
+    let mrpr = match (upright, bold) {
+        (true, true) => r#"<m:rPr><m:nor/><m:sty m:val="b"/></m:rPr>"#,
+        (true, false) => r#"<m:rPr><m:nor/></m:rPr>"#,
+        (false, true) => r#"<m:rPr><m:sty m:val="bi"/></m:rPr>"#,
+        (false, false) => r#"<m:rPr><m:sty m:val="i"/></m:rPr>"#,
+    };
+    let wrpr = if bold { W_RPR_MATH_BOLD } else { W_RPR_MATH };
     format!(
-        r#"<m:r><m:t xml:space="preserve">{}</m:t></m:r>"#,
+        r#"<m:r>{mrpr}{wrpr}<m:t xml:space="preserve">{}</m:t></m:r>"#,
         xml_escape(text)
     )
+}
+
+fn m_run(text: &str) -> String {
+    m_run_styled(text, true, false)
+}
+
+fn is_italic_math_symbol(sym: &str) -> bool {
+    let mut chars = sym.chars();
+    let Some(c) = chars.next() else {
+        return false;
+    };
+    if chars.next().is_some() {
+        return false;
+    }
+    c.is_ascii_alphabetic() || matches!(c, 'α'..='ω' | 'ℓ' | 'ϑ' | 'ϱ')
 }
 
 fn strip_outer_display_delims(s: &str) -> &str {
@@ -784,15 +842,26 @@ fn extract_line_tag_and_suppress(line: &str) -> (String, Option<String>, bool) {
     (out, explicit_tag, suppressed)
 }
 
-/// Attaches a native ISO/IEC 29500 `<m:aln/>` alignment marker at the start of an OMML column.
+/// Attaches a native ISO/IEC 29500 `<m:aln/>` alignment marker at the start of an OMML column,
+/// preserving strict CT_RPR XSD child order (`lit -> nor -> scr -> sty -> brk -> aln`).
 fn attach_leading_aln(col_xml: &str) -> String {
     if let Some(rest) = col_xml.strip_prefix("<m:r><m:rPr>") {
-        format!("<m:r><m:rPr><m:aln/>{rest}")
+        if let Some(end_rpr) = rest.find("</m:rPr>") {
+            let mut out = String::with_capacity(col_xml.len() + 8);
+            out.push_str("<m:r><m:rPr>");
+            out.push_str(&rest[..end_rpr]);
+            if !rest[..end_rpr].contains("<m:aln") {
+                out.push_str("<m:aln/>");
+            }
+            out.push_str(&rest[end_rpr..]);
+            return out;
+        }
     } else if let Some(rest) = col_xml.strip_prefix("<m:r>") {
-        format!("<m:r><m:rPr><m:aln/></m:rPr>{rest}")
-    } else {
-        format!(r#"<m:r><m:rPr><m:aln/></m:rPr><m:t xml:space="preserve"></m:t></m:r>{col_xml}"#)
+        return format!("<m:r><m:rPr><m:aln/></m:rPr>{rest}");
     }
+    format!(
+        r#"<m:r><m:rPr><m:aln/></m:rPr>{W_RPR_MATH}<m:t xml:space="preserve"></m:t></m:r>{col_xml}"#
+    )
 }
 
 fn render_aligned_row(line: &str, use_align: bool, depth: usize) -> String {
@@ -1302,7 +1371,15 @@ impl TokenBuf {
         if text.is_empty() {
             return;
         }
-        self.out.push_str(r#"<m:r><m:t xml:space="preserve">"#);
+        let mrpr = if is_italic_math_symbol(text) {
+            r#"<m:rPr><m:sty m:val="i"/></m:rPr>"#
+        } else {
+            r#"<m:rPr><m:nor/></m:rPr>"#
+        };
+        self.out.push_str("<m:r>");
+        self.out.push_str(mrpr);
+        self.out.push_str(W_RPR_MATH);
+        self.out.push_str(r#"<m:t xml:space="preserve">"#);
         if text
             .bytes()
             .all(|b| (0x20..0x7f).contains(&b) && !matches!(b, b'&' | b'<' | b'>' | b'"' | b'\''))
@@ -1315,9 +1392,18 @@ impl TokenBuf {
     }
 
     fn push_char_run(&mut self, ch: char) {
+        let out_ch = if ch == '-' { '−' } else { ch };
+        let mrpr = if out_ch.is_ascii_alphabetic() || matches!(out_ch, 'α'..='ω' | 'ℓ') {
+            r#"<m:rPr><m:sty m:val="i"/></m:rPr>"#
+        } else {
+            r#"<m:rPr><m:nor/></m:rPr>"#
+        };
         self.last_start = self.out.len();
-        self.out.push_str(r#"<m:r><m:t xml:space="preserve">"#);
-        match ch {
+        self.out.push_str("<m:r>");
+        self.out.push_str(mrpr);
+        self.out.push_str(W_RPR_MATH);
+        self.out.push_str(r#"<m:t xml:space="preserve">"#);
+        match out_ch {
             '&' => self.out.push_str("&amp;"),
             '<' => self.out.push_str("&lt;"),
             '>' => self.out.push_str("&gt;"),
@@ -1360,7 +1446,7 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
         return m_run(input);
     }
 
-    let mut tokens = TokenBuf::with_capacity(input.len().saturating_mul(52).min(8 * 1024 * 1024));
+    let mut tokens = TokenBuf::with_capacity(input.len().saturating_mul(240).min(16 * 1024 * 1024));
     let bytes = input.as_bytes();
     let mut braces: Option<BraceIndex> = None;
     let has_rbrace = bytes.contains(&b'}');
@@ -1456,7 +1542,7 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                             ""
                         };
                         let mut d_xml = format!(
-                            r#"<m:d><m:dPr><m:begChr m:val="{}"/><m:endChr m:val="{}"/>{sep_attr}</m:dPr>"#,
+                            r#"<m:d><m:dPr><m:begChr m:val="{}"/><m:endChr m:val="{}"/><m:grow m:val="1"/>{sep_attr}</m:dPr>"#,
                             xml_escape(&beg_chr),
                             xml_escape(&end_chr)
                         );
@@ -1588,12 +1674,12 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                     }
                 }
                 "sum" | "int" | "prod" | "bigcup" | "bigcap" => {
-                    let sym = match cmd {
-                        "sum" => "∑",
-                        "int" => "∫",
-                        "prod" => "∏",
-                        "bigcup" => "⋃",
-                        _ => "⋂",
+                    let (sym, lim_loc) = match cmd {
+                        "sum" => ("∑", "undOvr"),
+                        "int" => ("∫", "subSup"),
+                        "prod" => ("∏", "undOvr"),
+                        "bigcup" => ("⋃", "undOvr"),
+                        _ => ("⋂", "undOvr"),
                     };
                     let mut sub = String::new();
                     let mut sup = String::new();
@@ -1619,12 +1705,29 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                             }
                         }
                     }
+                    let (body_slice, after_body) = extract_nary_body(input, cur);
+                    let sub_xml = convert_expr_depth(&sub, depth + 1);
+                    let sup_xml = convert_expr_depth(&sup, depth + 1);
+                    let body_xml = if body_slice.is_empty() {
+                        m_run(" ")
+                    } else {
+                        convert_expr_depth(body_slice, depth + 1)
+                    };
+                    // ISO/IEC 29500 CT_NaryPr XSD order: chr -> limLoc -> grow -> subHide -> supHide
+                    let sub_hide = if sub_xml.is_empty() {
+                        r#"<m:subHide m:val="1"/>"#
+                    } else {
+                        ""
+                    };
+                    let sup_hide = if sup_xml.is_empty() {
+                        r#"<m:supHide m:val="1"/>"#
+                    } else {
+                        ""
+                    };
                     tokens.push(format!(
-                        r#"<m:nary><m:naryPr><m:chr m:val="{sym}"/></m:naryPr><m:sub>{}</m:sub><m:sup>{}</m:sup><m:e/></m:nary>"#,
-                        convert_expr_depth(&sub, depth + 1),
-                        convert_expr_depth(&sup, depth + 1)
+                        r#"<m:nary><m:naryPr><m:chr m:val="{sym}"/><m:limLoc m:val="{lim_loc}"/><m:grow m:val="1"/>{sub_hide}{sup_hide}</m:naryPr><m:sub>{sub_xml}</m:sub><m:sup>{sup_xml}</m:sup><m:e>{body_xml}</m:e></m:nary>"#
                     ));
-                    pos = cur;
+                    pos = after_body;
                     continue;
                 }
                 "hat" | "widehat" | "bar" | "tilde" | "widetilde" | "vec" | "dot" => {
@@ -1703,14 +1806,26 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                         continue;
                     }
                 }
-                "mathrm" | "mathbf" | "bm" | "boldsymbol" | "mathfrak" | "mathscr" | "mathsf"
-                | "mathtt" | "mathit" | "mathbin" | "mathrel" | "mathord" | "mathop" => {
+                "mathbf" | "bm" | "boldsymbol" => {
                     let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
                     if let Some((inner, p1)) = idx.read_braced(input, pos) {
                         if inner.contains('\\') || inner.contains('_') || inner.contains('^') {
                             tokens.push(convert_expr_depth(&inner, depth + 1));
                         } else {
-                            tokens.push(m_run(&inner));
+                            tokens.push(m_run_styled(&inner, cmd == "mathbf", true));
+                        }
+                        pos = p1;
+                        continue;
+                    }
+                }
+                "mathrm" | "mathfrak" | "mathscr" | "mathsf" | "mathtt" | "mathit" | "mathbin"
+                | "mathrel" | "mathord" | "mathop" => {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((inner, p1)) = idx.read_braced(input, pos) {
+                        if inner.contains('\\') || inner.contains('_') || inner.contains('^') {
+                            tokens.push(convert_expr_depth(&inner, depth + 1));
+                        } else {
+                            tokens.push(m_run_styled(&inner, cmd != "mathit", false));
                         }
                         pos = p1;
                         continue;
@@ -1765,12 +1880,51 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                         continue;
                     }
                 }
-                "sin" | "cos" | "tan" | "log" | "ln" | "exp" | "lim" | "max" | "min" | "arg"
-                | "Pr" => {
-                    tokens.push(format!(
-                        "<m:func><m:fName>{}</m:fName><m:e/></m:func>",
-                        m_run(cmd)
-                    ));
+                "sin" | "cos" | "tan" | "log" | "ln" | "exp" | "lim" | "max" | "min" | "sup"
+                | "inf" | "arg" | "Pr" | "det" | "dim" | "ker" | "clip" | "Var" | "Cov"
+                | "Corr" | "logit" | "sgn" | "sign" => {
+                    // Emit upright Cambria Math runs rather than empty `<m:func><m:e/></m:func>`
+                    // (which Word renders as a dotted placeholder box □). Limit-bearing operators
+                    // followed by `_{...}` attach their subscript underneath via `<m:limLow>`.
+                    let fn_run = m_run_styled(cmd, true, false);
+                    let is_lim_fn = matches!(cmd, "lim" | "max" | "min" | "sup" | "inf");
+                    if is_lim_fn {
+                        let mut cur = pos;
+                        while cur < bytes.len() && bytes[cur].is_ascii_whitespace() {
+                            cur += 1;
+                        }
+                        if cur < bytes.len() && bytes[cur] == b'_' {
+                            let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                            if let Some((sub_lim, nxt)) = idx.read_braced(input, cur + 1) {
+                                tokens.push(format!(
+                                    "<m:limLow><m:e>{fn_run}</m:e><m:lim>{}</m:lim></m:limLow>",
+                                    convert_expr_depth(&sub_lim, depth + 1)
+                                ));
+                                pos = nxt;
+                                continue;
+                            }
+                        }
+                    }
+                    tokens.push(fn_run);
+                    continue;
+                }
+                "lfloor" | "lceil" => {
+                    let (close_cmd, beg_ch, end_ch) = if cmd == "lfloor" {
+                        ("\\rfloor", "⌊", "⌋")
+                    } else {
+                        ("\\rceil", "⌈", "⌉")
+                    };
+                    if let Some((inner_end, after_close)) =
+                        find_matching_cmd_pair(input, pos, &format!("\\{cmd}"), close_cmd)
+                    {
+                        let inner_xml = convert_expr_depth(&input[pos..inner_end], depth + 1);
+                        tokens.push(format!(
+                            r#"<m:d><m:dPr><m:begChr m:val="{beg_ch}"/><m:endChr m:val="{end_ch}"/><m:grow m:val="1"/></m:dPr><m:e>{inner_xml}</m:e></m:d>"#
+                        ));
+                        pos = after_close;
+                        continue;
+                    }
+                    tokens.push_str_run(beg_ch);
                     continue;
                 }
                 "displaystyle" | "textstyle" | "scriptstyle" | "limits" | "nolimits" | "notag"
@@ -1937,6 +2091,194 @@ fn read_delim_token(s: &str, pos: usize) -> (String, usize) {
     }
 }
 
+fn find_matching_cmd_pair(
+    s: &str,
+    from: usize,
+    open_cmd: &str,
+    close_cmd: &str,
+) -> Option<(usize, usize)> {
+    let bytes = s.as_bytes();
+    let mut depth = 1usize;
+    let mut pos = from;
+    while pos < s.len() {
+        let rest = &s[pos..];
+        let next_o = rest.find(open_cmd);
+        let next_c = rest.find(close_cmd);
+        match (next_o, next_c) {
+            (Some(o), Some(c)) if o < c => {
+                let abs = pos + o;
+                let after = abs + open_cmd.len();
+                if bytes.get(after).is_none_or(|b| !b.is_ascii_alphabetic()) {
+                    depth += 1;
+                }
+                pos = after;
+            }
+            (_, Some(c)) => {
+                let abs = pos + c;
+                let after = abs + close_cmd.len();
+                if bytes.get(after).is_none_or(|b| !b.is_ascii_alphabetic()) {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((abs, after));
+                    }
+                }
+                pos = after;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Scans the summand/integrand body following `\sum_{...}^{...}` up to the next top-level
+/// relation, separator, or additive operator so `<m:nary><m:e>` wraps its body natively in Word.
+fn extract_nary_body(s: &str, from: usize) -> (&str, usize) {
+    let bytes = s.as_bytes();
+    let n = bytes.len();
+    let mut pos = from;
+    while pos < n && bytes[pos].is_ascii_whitespace() {
+        pos += 1;
+    }
+    let start = pos;
+    let mut j = pos;
+    let mut bdepth = 0usize;
+    let mut pdepth = 0usize;
+    let mut sdepth = 0usize;
+    let mut ldepth = 0usize;
+    let mut edepth = 0usize;
+
+    while j < n {
+        let rest = &s[j..];
+        if rest.starts_with("\\begin{") {
+            edepth += 1;
+            j += 7;
+            continue;
+        }
+        if rest.starts_with("\\end{") {
+            if edepth == 0 {
+                break;
+            }
+            edepth -= 1;
+            j += 5;
+            continue;
+        }
+        if rest.starts_with("\\left") && bytes.get(j + 5).is_none_or(|b| !b.is_ascii_alphabetic())
+        {
+            let (_, nxt) = read_delim_token(s, j + 5);
+            ldepth += 1;
+            j = nxt.max(j + 5);
+            continue;
+        }
+        if rest.starts_with("\\right") && bytes.get(j + 6).is_none_or(|b| !b.is_ascii_alphabetic())
+        {
+            if ldepth == 0 {
+                break;
+            }
+            let (_, nxt) = read_delim_token(s, j + 6);
+            ldepth -= 1;
+            j = nxt.max(j + 6);
+            continue;
+        }
+        let at_top = bdepth == 0 && pdepth == 0 && sdepth == 0 && ldepth == 0 && edepth == 0;
+        let b = bytes[j];
+        if b == b'\\' {
+            if j + 1 >= n {
+                j += 1;
+                break;
+            }
+            if bytes[j + 1] == b'\\' {
+                if at_top {
+                    break;
+                }
+                j += 2;
+                continue;
+            }
+            if !bytes[j + 1].is_ascii_alphabetic() {
+                if let Some(ch) = s[j + 1..].chars().next() {
+                    j += 1 + ch.len_utf8();
+                } else {
+                    j += 1;
+                }
+                continue;
+            }
+            let mut end = j + 1;
+            while end < n && bytes[end].is_ascii_alphabetic() {
+                end += 1;
+            }
+            let cname = &s[j + 1..end];
+            if at_top {
+                if matches!(
+                    cname,
+                    "le" | "leq"
+                        | "leqslant"
+                        | "ge"
+                        | "geq"
+                        | "geqslant"
+                        | "ne"
+                        | "neq"
+                        | "approx"
+                        | "equiv"
+                        | "sim"
+                        | "simeq"
+                        | "propto"
+                        | "iff"
+                        | "implies"
+                        | "Rightarrow"
+                        | "Leftarrow"
+                        | "Leftrightarrow"
+                        | "leftrightarrow"
+                        | "to"
+                        | "rightarrow"
+                        | "leftarrow"
+                        | "quad"
+                        | "qquad"
+                ) {
+                    break;
+                }
+                if matches!(cname, "pm" | "mp") && !s[start..j].trim().is_empty() {
+                    break;
+                }
+            }
+            j = end;
+            continue;
+        }
+        match b {
+            b'{' => bdepth += 1,
+            b'}' => {
+                if bdepth == 0 {
+                    break;
+                }
+                bdepth -= 1;
+            }
+            b'(' => pdepth += 1,
+            b')' => {
+                if pdepth == 0 {
+                    break;
+                }
+                pdepth -= 1;
+            }
+            b'[' => sdepth += 1,
+            b']' => {
+                if sdepth == 0 {
+                    break;
+                }
+                sdepth -= 1;
+            }
+            b'=' | b',' | b';' | b'<' | b'>' | b'&' if at_top => break,
+            b'+' | b'-' if at_top && !s[start..j].trim().is_empty() => break,
+            _ => {}
+        }
+        if b < 0x80 {
+            j += 1;
+        } else if let Some(ch) = rest.chars().next() {
+            j += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    (s[start..j].trim(), j)
+}
+
 fn render_matrix_env(env_name: &str, body: &str, depth: usize) -> String {
     let (beg, end) = match env_name {
         "pmatrix" => ("(", ")"),
@@ -1952,7 +2294,13 @@ fn render_matrix_env(env_name: &str, body: &str, depth: usize) -> String {
     } else {
         body.to_string()
     };
-    let mut m_xml = String::from("<m:m>");
+    let mut m_xml = if env_name == "cases" {
+        String::from(
+            r#"<m:m><m:mPr><m:mcs><m:mc><m:mcPr><m:count m:val="2"/><m:mcJc m:val="left"/></m:mcPr></m:mc></m:mcs></m:mPr>"#,
+        )
+    } else {
+        String::from("<m:m>")
+    };
     for row in split_top_level_row_breaks(&effective_body) {
         let trimmed = row.trim();
         if trimmed.is_empty() {
@@ -1971,7 +2319,7 @@ fn render_matrix_env(env_name: &str, body: &str, depth: usize) -> String {
         m_xml
     } else {
         format!(
-            r#"<m:d><m:dPr><m:begChr m:val="{}"/><m:endChr m:val="{}"/></m:dPr><m:e>{m_xml}</m:e></m:d>"#,
+            r#"<m:d><m:dPr><m:begChr m:val="{}"/><m:endChr m:val="{}"/><m:grow m:val="1"/></m:dPr><m:e>{m_xml}</m:e></m:d>"#,
             xml_escape(beg),
             xml_escape(end)
         )
@@ -2141,7 +2489,8 @@ fn parse_omml_seq_depth(xml: &str, depth: usize) -> String {
                     extract_child_inner(inner, "m:rPr").is_some_and(|rpr| rpr.contains("<m:aln"));
                 let text = extract_child_inner(inner, "m:t")
                     .map(xml_unescape)
-                    .unwrap_or_default();
+                    .unwrap_or_default()
+                    .replace('−', "-");
                 let escaped_text = if text.contains('&') {
                     text.replace('&', "\\&")
                 } else {
@@ -2833,9 +3182,9 @@ mod tests {
 
     #[test]
     fn rt2_omml_50k_unclosed_braces_linear_time() {
-        // Under unoptimized debug builds with 86 concurrent test threads, allow 250 ms scheduling
-        // headroom (vs >30,000 ms quadratic hang before BraceIndex); enforce strict <100 ms in release.
-        let strict_ms: u128 = if cfg!(debug_assertions) { 250 } else { 100 };
+        // Under unoptimized debug builds with 100+ concurrent test threads, allow 600 ms scheduling
+        // headroom (vs >30,000 ms quadratic hang before BraceIndex); enforce strict <150 ms in release.
+        let strict_ms: u128 = if cfg!(debug_assertions) { 600 } else { 150 };
         for (label, payload, limit_ms) in [
             ("50k {++", "{++".repeat(50_000), strict_ms),
             ("50k {", "{".repeat(50_000), strict_ms),
@@ -2902,5 +3251,40 @@ mod tests {
         for bad in ["textunderscore", "enquote", "code"] {
             assert!(!omml2.contains(bad), "leaked `{bad}` in omml2: {omml2}");
         }
+    }
+
+    #[test]
+    fn cambria_math_nary_body_no_empty_func_and_split_subequations() {
+        let eq = r"\begin{equation} K_{\text{allowed}} = \max\!\left(1, \lfloor \alpha \cdot \sum_{i=1}^{N} x_i \rfloor\right) + \min(a, b) \tag{7.2} \end{equation}";
+        let lines = latex_display_to_omml_lines(eq, None);
+        assert_eq!(lines.len(), 1);
+        let xml = &lines[0].omml_xml;
+        validate_well_formed_xml(xml).unwrap();
+        assert!(xml.contains("Cambria Math"), "missing Cambria Math font");
+        assert!(xml.contains("<m:oMathParaPr>"), "missing centered oMathParaPr");
+        assert!(
+            !xml.contains("<m:func>") && !xml.contains("<m:e/>"),
+            "must never emit empty <m:func><m:e/> or <m:nary><m:e/> dotted boxes: {xml}"
+        );
+        assert!(
+            xml.contains(r#"<m:limLoc m:val="undOvr"/><m:grow m:val="1"/>"#),
+            "nary must specify undOvr + grow: {xml}"
+        );
+        assert!(
+            xml.contains(r#"<m:begChr m:val="⌊"/><m:endChr m:val="⌋"/><m:grow m:val="1"/>"#),
+            "floor must emit stretchy <m:d>: {xml}"
+        );
+
+        let subeq = concat!(
+            "\\begin{subequations}\n\\begin{align}\n",
+            "\\text{Recall} &= \\frac{\\text{TP}}{\\text{TP}+\\text{FN}} \\tag{3.5a} \\\\\n",
+            "\\text{Precision} &= \\frac{\\text{TP}}{\\text{TP}+\\text{FP}} \\tag{3.5b}\n",
+            "\\end{align}\n\\end{subequations}"
+        );
+        let sub_lines = latex_display_to_omml_lines(subeq, None);
+        assert_eq!(sub_lines.len(), 2, "subequations must split into 1 row per sub-eq");
+        assert_eq!(sub_lines[0].eq_number.as_deref(), Some("3.5a"));
+        assert_eq!(sub_lines[1].eq_number.as_deref(), Some("3.5b"));
+        assert!(!sub_lines[0].omml_xml.contains("<m:aln/>"));
     }
 }

@@ -1205,20 +1205,57 @@ pub(crate) fn base64_decode(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+fn parse_img_width_hint(src: &str, max_w_emu: u64) -> Option<u64> {
+    // Supports optional `;wfrac=0.38` / `;win=2.40` inside data-URI params OR `#wfrac=0.38` / `#win=2.40` on paths.
+    let meta_slice = if let Some(comma) = src.find(',') {
+        if src.starts_with("data:") {
+            &src[..comma]
+        } else {
+            src
+        }
+    } else {
+        src
+    };
+    for tok in meta_slice.split([';', '#', '&']) {
+        if let Some(val) = tok.strip_prefix("wfrac=") {
+            if let Ok(frac) = val.trim().parse::<f64>() {
+                if frac.is_finite() && (0.05..=1.2).contains(&frac) {
+                    return Some(((max_w_emu as f64) * frac).round().max(457_200.0) as u64);
+                }
+            }
+        } else if let Some(val) = tok.strip_prefix("win=") {
+            if let Ok(inches) = val.trim().parse::<f64>() {
+                if inches.is_finite() && (0.3..=11.0).contains(&inches) {
+                    let target = (inches * 914_400.0).round() as u64;
+                    return Some(target.clamp(457_200, max_w_emu));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn strip_img_path_fragments(src: &str) -> &str {
+    if src.starts_with("data:") {
+        return src;
+    }
+    src.split('#').next().unwrap_or(src)
+}
+
 fn decode_data_uri_raster(src: &str) -> Option<(&'static str, Vec<u8>)> {
     let trimmed = src.trim();
-    if let Some(b64) = trimmed
-        .strip_prefix("data:image/png;base64,")
-        .or_else(|| trimmed.strip_prefix("data:image/PNG;base64,"))
-    {
+    if !trimmed.starts_with("data:") {
+        return None;
+    }
+    let (header, b64) = trimmed.split_once(";base64,")?;
+    let header_lower = header.to_ascii_lowercase();
+    if header_lower.starts_with("data:image/png") {
         let bytes = base64_decode(b64)?;
         if is_png_bytes(&bytes) && bytes.len() <= MAX_RASTER_BYTES {
             return Some(("png", bytes));
         }
-    }
-    if let Some(b64) = trimmed
-        .strip_prefix("data:image/jpeg;base64,")
-        .or_else(|| trimmed.strip_prefix("data:image/jpg;base64,"))
+    } else if header_lower.starts_with("data:image/jpeg")
+        || header_lower.starts_with("data:image/jpg")
     {
         let bytes = base64_decode(b64)?;
         if is_jpeg_bytes(&bytes) && bytes.len() <= MAX_RASTER_BYTES {
@@ -1292,7 +1329,10 @@ fn resolve_media_asset(
     base_dir: Option<&Path>,
     idx: usize,
     next_rid: &mut usize,
+    max_w_emu: u64,
+    max_h_emu: u64,
 ) -> MediaAsset {
+    let explicit_w_emu = parse_img_width_hint(src, max_w_emu);
     let inline_raster = decode_data_uri_raster(src);
     if let Some(raw_svg) = svg_data {
         let valid_svg = sanitize_and_validate_svg(raw_svg).unwrap_or_else(|| placeholder_svg(alt));
@@ -1300,13 +1340,30 @@ fn resolve_media_asset(
             Some(("png", bytes)) => Some(bytes),
             _ => None,
         };
-        return make_svg_asset_with_png(idx, next_rid, valid_svg, png_fallback);
+        let mut asset = make_svg_asset_with_png(idx, next_rid, valid_svg, png_fallback);
+        if let MediaPayload::SvgWithPngFallback {
+            ref svg_xml,
+            ref png_bytes,
+        } = asset.payload
+        {
+            if let Some((w, h)) = png_bytes.as_deref().and_then(png_dimensions) {
+                let (cx, cy) = fit_emu_box_in_bounds(w, h, max_w_emu, max_h_emu, explicit_w_emu);
+                asset.cx_emu = cx;
+                asset.cy_emu = cy;
+            } else {
+                let (cx, cy) =
+                    svg_aspect_emu_box_in_bounds(svg_xml, max_w_emu, max_h_emu, explicit_w_emu);
+                asset.cx_emu = cx;
+                asset.cy_emu = cy;
+            }
+        }
+        return asset;
     }
 
     if let Some((kind, bytes)) = inline_raster {
         if kind == "png" {
             let (cx, cy) = png_dimensions(&bytes)
-                .map(|(w, h)| fit_emu_box(w, h))
+                .map(|(w, h)| fit_emu_box_in_bounds(w, h, max_w_emu, max_h_emu, explicit_w_emu))
                 .unwrap_or((DEFAULT_IMG_CX_EMU, DEFAULT_IMG_CY_EMU));
             let r_id = format!("rId{}", *next_rid);
             *next_rid += 1;
@@ -1321,7 +1378,7 @@ fn resolve_media_asset(
             };
         }
         let (cx, cy) = jpeg_dimensions(&bytes)
-            .map(|(w, h)| fit_emu_box(w, h))
+            .map(|(w, h)| fit_emu_box_in_bounds(w, h, max_w_emu, max_h_emu, explicit_w_emu))
             .unwrap_or((DEFAULT_IMG_CX_EMU, DEFAULT_IMG_CY_EMU));
         let r_id = format!("rId{}", *next_rid);
         *next_rid += 1;
@@ -1337,14 +1394,29 @@ fn resolve_media_asset(
     }
 
     if let Some(root) = base_dir {
-        let trimmed = src.trim();
+        let trimmed = strip_img_path_fragments(src.trim());
         let lower_src = trimmed.to_ascii_lowercase();
         if !trimmed.is_empty()
             && !lower_src.starts_with("http://")
             && !lower_src.starts_with("https://")
             && !lower_src.starts_with("data:")
         {
-            if let Some(asset) = try_load_jailed_local_asset(root, trimmed, alt, idx, next_rid) {
+            if let Some(mut asset) =
+                try_load_jailed_local_asset(root, trimmed, alt, idx, next_rid)
+            {
+                let dims = match &asset.payload {
+                    MediaPayload::Png { bytes } => png_dimensions(bytes),
+                    MediaPayload::Jpeg { bytes } => jpeg_dimensions(bytes),
+                    MediaPayload::SvgWithPngFallback { png_bytes, .. } => {
+                        png_bytes.as_deref().and_then(png_dimensions)
+                    }
+                };
+                if let Some((w, h)) = dims {
+                    let (cx, cy) =
+                        fit_emu_box_in_bounds(w, h, max_w_emu, max_h_emu, explicit_w_emu);
+                    asset.cx_emu = cx;
+                    asset.cy_emu = cy;
+                }
                 return asset;
             }
         }
@@ -1652,14 +1724,58 @@ fn jpeg_dimensions(b: &[u8]) -> Option<(u32, u32)> {
 }
 
 fn fit_emu_box(px_w: u32, px_h: u32) -> (u64, u64) {
-    let raw_w = f64::from(px_w.max(1)) * 9525.0;
-    let raw_h = f64::from(px_h.max(1)) * 9525.0;
-    let scale = ((DEFAULT_IMG_CX_EMU as f64) / raw_w)
-        .min((MAX_IMG_CY_EMU as f64) / raw_h)
-        .min(1.0);
-    let final_w = (raw_w * scale).round().max(457_200.0) as u64;
-    let final_h = (raw_h * scale).round().max(457_200.0) as u64;
-    (final_w, final_h)
+    fit_emu_box_in_bounds(px_w, px_h, DEFAULT_IMG_CX_EMU, MAX_IMG_CY_EMU, None)
+}
+
+fn fit_emu_box_in_bounds(
+    px_w: u32,
+    px_h: u32,
+    max_w_emu: u64,
+    max_h_emu: u64,
+    explicit_w_emu: Option<u64>,
+) -> (u64, u64) {
+    let w = f64::from(px_w.max(1));
+    let h = f64::from(px_h.max(1));
+    let target_w = explicit_w_emu.unwrap_or(max_w_emu).min(max_w_emu) as f64;
+    let raw_w = w * 9525.0;
+    let scale_w = if explicit_w_emu.is_some() {
+        target_w / raw_w
+    } else {
+        (target_w / raw_w).min(1.0)
+    };
+    let mut final_w = raw_w * scale_w;
+    let mut final_h = (h * 9525.0) * scale_w;
+    if final_h > max_h_emu as f64 {
+        let s = (max_h_emu as f64) / final_h;
+        final_w *= s;
+        final_h *= s;
+    }
+    (
+        final_w.round().max(457_200.0) as u64,
+        final_h.round().max(457_200.0) as u64,
+    )
+}
+
+fn svg_aspect_emu_box_in_bounds(
+    svg_xml: &str,
+    max_w_emu: u64,
+    max_h_emu: u64,
+    explicit_w_emu: Option<u64>,
+) -> (u64, u64) {
+    let (base_cx, base_cy) = svg_aspect_emu_box(svg_xml);
+    let target_w = explicit_w_emu.unwrap_or(max_w_emu).min(max_w_emu) as f64;
+    let ar = (base_cy as f64) / (base_cx.max(1) as f64);
+    let mut final_w = target_w;
+    let mut final_h = final_w * ar;
+    if final_h > max_h_emu as f64 {
+        let s = (max_h_emu as f64) / final_h;
+        final_w *= s;
+        final_h *= s;
+    }
+    (
+        final_w.round().max(457_200.0) as u64,
+        final_h.round().max(457_200.0) as u64,
+    )
 }
 
 /// Exports Markdown directly to `.docx` bytes.
@@ -1881,16 +1997,24 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
                 }
                 Block::MathBlock(code) => {
                     let eq_lines = crate::omml::latex_display_to_omml_lines(code, Some(eq_counter));
-                    for eq in &eq_lines {
+                    let total_eq_lines = eq_lines.len();
+                    for (eq_idx, eq) in eq_lines.iter().enumerate() {
                         eq_counter += eq.auto_numbered_count;
                         let has_number =
                             eq.eq_number.is_some() || eq.row_numbers.iter().any(Option::is_some);
+                        let keep_next = eq_idx + 1 < total_eq_lines;
                         if has_number {
-                            write_numbered_equation_table(eq, tbl_width_dxa, &mut body_xml);
-                        } else {
-                            body_xml.push_str(
-                                r#"<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="120" w:after="120"/></w:pPr>"#,
+                            write_numbered_equation_table(
+                                eq,
+                                tbl_width_dxa,
+                                keep_next,
+                                &mut body_xml,
                             );
+                        } else {
+                            let kn_xml = if keep_next { "<w:keepNext/>" } else { "" };
+                            body_xml.push_str(&format!(
+                                r#"<w:p><w:pPr><w:widowControl/>{kn_xml}<w:keepLines/><w:jc w:val="center"/><w:spacing w:before="100" w:after="100"/></w:pPr>"#
+                            ));
                             body_xml.push_str(&eq.omml_xml);
                             body_xml.push_str("</w:p>\n");
                         }
@@ -1944,6 +2068,18 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
                     short_caption,
                 } => {
                     let idx = media.len() + 1;
+                    let is_land = sec_state.orientation == SectionOrientation::Landscape;
+                    let sec_w_emu = u64::from(tbl_width_dxa).saturating_mul(635);
+                    let max_w_emu = if is_land {
+                        sec_w_emu.min(8_595_360) // up to 9.40 in landscape
+                    } else {
+                        sec_w_emu.min(5_669_280) // up to 6.20 in portrait (Gold DOCX parity)
+                    };
+                    let max_h_emu = if is_land {
+                        5_120_640 // 5.60 in landscape (Gold DOCX parity)
+                    } else {
+                        7_132_320 // 7.80 in portrait (Gold DOCX parity)
+                    };
                     let asset = resolve_media_asset(
                         alt,
                         src,
@@ -1951,6 +2087,8 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
                         opts.base_dir.as_deref(),
                         idx,
                         &mut next_rid,
+                        max_w_emu,
+                        max_h_emu,
                     );
                     write_image_paragraph(idx, alt, &asset, &mut body_xml);
                     if let Some(short) = short_caption {
@@ -2739,16 +2877,42 @@ fn write_tc_caption_paragraph(
     } else {
         None
     };
+    let vis_trimmed = visible_caption.trim();
+    let vis_runs = if let Some(colon_idx) = vis_trimmed.find(':') {
+        let prefix = &vis_trimmed[..=colon_idx];
+        let lower_pre = prefix.to_ascii_lowercase();
+        if lower_pre.starts_with("figure ") || lower_pre.starts_with("table ") {
+            let rest = vis_trimmed[colon_idx + 1..].trim_start();
+            format!(
+                concat!(
+                    r#"<w:r><w:rPr><w:b/><w:color w:val="000000"/><w:sz w:val="19"/><w:szCs w:val="19"/></w:rPr><w:t xml:space="preserve">{pre} </w:t></w:r>"#,
+                    r#"<w:r><w:rPr><w:color w:val="000000"/><w:sz w:val="19"/><w:szCs w:val="19"/></w:rPr><w:t xml:space="preserve">{rst}</w:t></w:r>"#,
+                ),
+                pre = xml_escape(prefix),
+                rst = xml_escape(rest)
+            )
+        } else {
+            format!(
+                r#"<w:r><w:rPr><w:color w:val="000000"/><w:sz w:val="19"/><w:szCs w:val="19"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                xml_escape(vis_trimmed)
+            )
+        }
+    } else {
+        format!(
+            r#"<w:r><w:rPr><w:color w:val="000000"/><w:sz w:val="19"/><w:szCs w:val="19"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#,
+            xml_escape(vis_trimmed)
+        )
+    };
     out.push_str(&format!(
         concat!(
             r#"<w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r>"#,
             r#"<w:r><w:rPr><w:vanish/></w:rPr><w:instrText xml:space="preserve"> TC "{tc}" \f {flag} \l 1 </w:instrText></w:r>"#,
             r#"<w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>"#,
-            r#"<w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">{vis}</w:t></w:r>"#,
+            r#"{vis_runs}"#,
         ),
         tc = xml_escape(clean_tc.trim()),
         flag = flag,
-        vis = xml_escape(visible_caption.trim())
+        vis_runs = vis_runs
     ));
     if let Some(id) = bm_id {
         out.push_str(&format!(r#"<w:bookmarkEnd w:id="{id}"/>"#));
@@ -3028,7 +3192,7 @@ fn compute_proportional_col_widths(
         for (i, text) in cells.iter().enumerate() {
             let cs = spans.get(i).map(|s| s.col_span.max(1)).unwrap_or(1);
             if cs == 1 && grid_col < col_count {
-                let len = (text.chars().count() as f64).clamp(6.0, 48.0);
+                let len = (plain_cell_text(text).chars().count() as f64).clamp(6.0, 48.0);
                 if len > weights[grid_col] {
                     weights[grid_col] = len;
                 }
@@ -3075,6 +3239,125 @@ fn compute_proportional_col_widths(
     widths
 }
 
+fn plain_cell_text(cell: &str) -> String {
+    crate::markdown::parse_inlines(cell)
+        .iter()
+        .map(Inline::plain_text)
+        .collect::<String>()
+}
+
+fn is_numeric_table_token(raw: &str) -> bool {
+    let t = raw.trim();
+    if t.is_empty() || matches!(t, "—" | "-" | "–" | "n/a" | "N/A") {
+        return false;
+    }
+    let has_digit = t.chars().any(|c| c.is_ascii_digit());
+    if !has_digit {
+        return false;
+    }
+    let clean = t
+        .trim_start_matches(['+', '-', '−', '±', '<', '>', '≤', '≥', '~', '≈'])
+        .trim_end_matches(['%', '×', 'x', '†', '‡', '§', '∗', '*', 'ᵃ', 'ᵇ', 'ᶜ', '⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹']);
+    let alpha_cnt = clean.chars().filter(|c| c.is_ascii_alphabetic()).count();
+    alpha_cnt <= 2
+        && clean.chars().all(|c| {
+            c.is_ascii_digit()
+                || matches!(
+                    c,
+                    '.' | ',' | '/' | '-' | '–' | '−' | '+' | '±' | ' ' | '(' | ')' | '[' | ']'
+                        | '%' | '×' | 'x' | 'e' | 'E' | 'k' | 'b' | 'M' | 'G' | 's' | 'h' | 'm'
+                        | '†' | '‡' | '§' | '*' | '∗' | '⁰' | '¹' | '²' | '³' | '⁴' | '⁵' | '⁶'
+                        | '⁷' | '⁸' | '⁹' | '⁻' | '⁺'
+                )
+        })
+}
+
+fn detect_numeric_columns(table: &Table, col_count: usize) -> Vec<bool> {
+    let mut hits = vec![0usize; col_count];
+    let mut totals = vec![0usize; col_count];
+    for (r_idx, row) in table.rows.iter().enumerate() {
+        let sp = table.row_spans.get(r_idx).map(Vec::as_slice).unwrap_or(&[]);
+        let mut grid_col = 0usize;
+        for (i, raw) in row.iter().enumerate() {
+            let cs = sp.get(i).map(|s| s.col_span.max(1)).unwrap_or(1);
+            if cs == 1 && grid_col < col_count {
+                let p = plain_cell_text(raw);
+                let t = p.trim();
+                if !t.is_empty() && !matches!(t, "—" | "-" | "–" | "n/a" | "N/A") {
+                    totals[grid_col] += 1;
+                    if is_numeric_table_token(t) {
+                        hits[grid_col] += 1;
+                    }
+                }
+            }
+            grid_col += cs;
+        }
+    }
+    (0..col_count)
+        .map(|c| totals[c] > 0 && (hits[c] as f64) / (totals[c] as f64) >= 0.55)
+        .collect()
+}
+
+fn write_table_cell_inlines(text: &str, sz: u32, force_bold: bool, out: &mut String) {
+    let inlines = crate::markdown::parse_inlines(text);
+    let mono_sz = sz.saturating_sub(1).max(14);
+    for inl in &inlines {
+        match inl {
+            Inline::Text(s) => {
+                let b_xml = if force_bold { "<w:b/>" } else { "" };
+                out.push_str(&format!(
+                    r#"<w:r><w:rPr>{b_xml}<w:color w:val="000000"/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                    xml_escape(s)
+                ));
+            }
+            Inline::Bold(s) => {
+                out.push_str(&format!(
+                    r#"<w:r><w:rPr><w:b/><w:color w:val="000000"/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                    xml_escape(s)
+                ));
+            }
+            Inline::Italic(s) => {
+                let b_xml = if force_bold { "<w:b/>" } else { "" };
+                out.push_str(&format!(
+                    r#"<w:r><w:rPr>{b_xml}<w:i/><w:color w:val="000000"/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                    xml_escape(s)
+                ));
+            }
+            Inline::Code(s) => {
+                let b_xml = if force_bold { "<w:b/>" } else { "" };
+                out.push_str(&format!(
+                    r#"<w:r><w:rPr>{b_xml}<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/><w:color w:val="000000"/><w:sz w:val="{mono_sz}"/><w:szCs w:val="{mono_sz}"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                    xml_escape(s)
+                ));
+            }
+            Inline::Subscript(s) => {
+                let b_xml = if force_bold { "<w:b/>" } else { "" };
+                out.push_str(&format!(
+                    r#"<w:r><w:rPr>{b_xml}<w:vertAlign w:val="subscript"/><w:color w:val="000000"/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                    xml_escape(s)
+                ));
+            }
+            Inline::Superscript(s) => {
+                let b_xml = if force_bold { "<w:b/>" } else { "" };
+                out.push_str(&format!(
+                    r#"<w:r><w:rPr>{b_xml}<w:vertAlign w:val="superscript"/><w:color w:val="000000"/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                    xml_escape(s)
+                ));
+            }
+            Inline::Math(m) => {
+                out.push_str(&crate::omml::latex_to_omml(m, false));
+            }
+            other => {
+                let b_xml = if force_bold { "<w:b/>" } else { "" };
+                out.push_str(&format!(
+                    r#"<w:r><w:rPr>{b_xml}<w:color w:val="000000"/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                    xml_escape(&other.plain_text())
+                ));
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_booktabs_row(
     cells: &[String],
@@ -3083,6 +3366,8 @@ fn emit_booktabs_row(
     is_last_header: bool,
     col_count: usize,
     col_widths: &[u32],
+    col_is_num: &[bool],
+    sz: u32,
     out: &mut String,
 ) {
     out.push_str("<w:tr><w:trPr>");
@@ -3091,6 +3376,12 @@ fn emit_booktabs_row(
         out.push_str("<w:tblHeader/>");
     }
     out.push_str("<w:cantSplit/></w:trPr>");
+
+    let is_panel_row = !is_header
+        && cells.len() == 1
+        && col_count >= 2
+        && spans.first().is_some_and(|s| s.col_span >= col_count);
+    let pad_lr = if col_count >= 8 { 65 } else { 90 };
 
     let mut grid_col = 0usize;
     for (idx, text) in cells.iter().enumerate() {
@@ -3115,30 +3406,41 @@ fn emit_booktabs_row(
             out.push_str(
                 r#"<w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tcBorders>"#,
             );
+        } else if is_panel_row {
+            out.push_str(
+                r#"<w:tcBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tcBorders>"#,
+            );
         }
-        out.push_str(
-            r#"<w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tcMar>"#,
-        );
+        if span.highlighted && !is_header {
+            out.push_str(r#"<w:shd w:val="clear" w:fill="E8F5E9"/>"#);
+        }
+        out.push_str(&format!(
+            r#"<w:tcMar><w:top w:w="40" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:left w:w="{pad_lr}" w:type="dxa"/><w:right w:w="{pad_lr}" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/>"#
+        ));
         out.push_str("</w:tcPr>");
 
-        // Explicit 10 pt (w:sz=20) readable typography with zero minification
         if span.v_merge == VerticalMerge::Continue && text.trim().is_empty() {
             out.push_str("<w:p/>");
-        } else if is_header {
-            let align = if col_span > 1 {
-                r#"<w:pPr><w:jc w:val="center"/></w:pPr>"#
+        } else {
+            let is_num_col = col_span == 1 && col_is_num.get(grid_col).copied().unwrap_or(false);
+            let jc_val = if is_panel_row {
+                "left"
+            } else if is_header {
+                if col_span > 1 || is_num_col {
+                    "center"
+                } else {
+                    "left"
+                }
+            } else if is_num_col {
+                "right"
             } else {
-                ""
+                "left"
             };
             out.push_str(&format!(
-                r#"<w:p>{align}<w:r><w:rPr><w:b/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
-                xml_escape(text)
+                r#"<w:p><w:pPr><w:spacing w:before="20" w:after="20"/><w:jc w:val="{jc_val}"/></w:pPr>"#
             ));
-        } else {
-            out.push_str(&format!(
-                r#"<w:p><w:r><w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
-                xml_escape(text)
-            ));
+            write_table_cell_inlines(text, sz, is_header || is_panel_row, out);
+            out.push_str("</w:p>");
         }
         out.push_str("</w:tc>");
         grid_col += col_span;
@@ -3196,11 +3498,20 @@ fn write_booktabs_table(
     }
     col_count = col_count.max(1);
     let col_widths = compute_proportional_col_widths(table, col_count, total_width_dxa);
+    let col_is_num = detect_numeric_columns(table, col_count);
+    let sz: u32 = if col_count >= 10 {
+        15 // 7.5 pt
+    } else if col_count >= 7 {
+        16 // 8.0 pt
+    } else {
+        17 // 8.5 pt (exact Overleaf Booktabs / Gold DOCX parity)
+    };
 
     out.push_str("<w:tbl>\n<w:tblPr>");
     out.push_str(&format!(
         r#"<w:tblW w:w="{total_width_dxa}" w:type="dxa"/>"#
     ));
+    out.push_str(r#"<w:jc w:val="center"/>"#);
     out.push_str(r#"<w:tblLayout w:type="fixed"/>"#);
     out.push_str(
         r#"<w:tblBorders><w:top w:val="single" w:sz="12" w:space="0" w:color="000000"/><w:bottom w:val="single" w:sz="12" w:space="0" w:color="000000"/><w:left w:val="none"/><w:right w:val="none"/><w:insideV w:val="none"/><w:insideH w:val="none"/></w:tblBorders>"#,
@@ -3212,7 +3523,17 @@ fn write_booktabs_table(
     out.push_str("</w:tblGrid>\n");
 
     for (sh_cells, sh_spans) in &table.super_headers {
-        emit_booktabs_row(sh_cells, sh_spans, true, false, col_count, &col_widths, out);
+        emit_booktabs_row(
+            sh_cells,
+            sh_spans,
+            true,
+            false,
+            col_count,
+            &col_widths,
+            &col_is_num,
+            sz,
+            out,
+        );
     }
     emit_booktabs_row(
         &table.headers,
@@ -3221,11 +3542,23 @@ fn write_booktabs_table(
         true,
         col_count,
         &col_widths,
+        &col_is_num,
+        sz,
         out,
     );
     for (r_idx, row) in table.rows.iter().enumerate() {
         let sp = table.row_spans.get(r_idx).map(Vec::as_slice).unwrap_or(&[]);
-        emit_booktabs_row(row, sp, false, false, col_count, &col_widths, out);
+        emit_booktabs_row(
+            row,
+            sp,
+            false,
+            false,
+            col_count,
+            &col_widths,
+            &col_is_num,
+            sz,
+            out,
+        );
     }
     out.push_str("</w:tbl>\n");
 }
@@ -3522,8 +3855,21 @@ const APP_PROPS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="
 "#;
 
 const SETTINGS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
   <w:updateFields w:val="true"/>
+  <m:mathPr>
+    <m:mathFont m:val="Cambria Math"/>
+    <m:brkBin m:val="before"/>
+    <m:brkBinSub m:val="--"/>
+    <m:smallFrac m:val="0"/>
+    <m:dispDef/>
+    <m:lMargin m:val="0"/>
+    <m:rMargin m:val="0"/>
+    <m:defJc m:val="centerGroup"/>
+    <m:wrapIndent m:val="1440"/>
+    <m:intLim m:val="subSup"/>
+    <m:naryLim m:val="undOvr"/>
+  </m:mathPr>
 </w:settings>
 "#;
 
@@ -3703,15 +4049,19 @@ fn format_display_eq_tag(raw: &str) -> String {
     }
 }
 
-/// Emits a 3-column borderless OOXML layout table placing `<m:oMathPara>` centered in the
-/// middle column and right-aligned equation tag(s) `(tag)` in the right column.
+/// Emits a full-width 2-column borderless OOXML layout table (`avail - 1224 dxa`, `1224 dxa`)
+/// placing `<m:oMathPara>` centered in the main column and right-aligned equation tag(s) `(tag)`
+/// in the right column (matching Gold DOCX / Overleaf equation layout).
 fn write_numbered_equation_table(
     eq: &crate::omml::OmmlEquationLine,
     tbl_width_dxa: u32,
+    keep_with_next: bool,
     out: &mut String,
 ) {
-    let side_w = tbl_width_dxa / 8;
-    let center_w = tbl_width_dxa.saturating_sub(2 * side_w);
+    let num_w = 1224_u32.min(tbl_width_dxa / 4);
+    let eq_w = tbl_width_dxa.saturating_sub(num_w).max(3600);
+    let kn_xml = if keep_with_next { "<w:keepNext/>" } else { "" };
+    let after_sp = if keep_with_next { 20 } else { 80 };
 
     out.push_str("<w:tbl><w:tblPr>");
     out.push_str(&format!(r#"<w:tblW w:w="{tbl_width_dxa}" w:type="dxa"/>"#));
@@ -3722,37 +4072,33 @@ fn write_numbered_equation_table(
     out.push_str(r#"<w:tblDescription w:val="heyho-equation-layout"/>"#);
     out.push_str("</w:tblPr>");
     out.push_str(&format!(
-        r#"<w:tblGrid><w:gridCol w:w="{side_w}"/><w:gridCol w:w="{center_w}"/><w:gridCol w:w="{side_w}"/></w:tblGrid>"#
+        r#"<w:tblGrid><w:gridCol w:w="{eq_w}"/><w:gridCol w:w="{num_w}"/></w:tblGrid>"#
     ));
     out.push_str("<w:tr><w:trPr><w:cantSplit/></w:trPr>");
 
-    // Left spacer cell
+    // Left full-width equation cell with centered native `<m:oMathPara>`
     out.push_str(&format!(
-        r#"<w:tc><w:tcPr><w:tcW w:w="{side_w}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p/></w:tc>"#
-    ));
-
-    // Center equation cell with native `<m:oMathPara>` (and `<m:eqArr>` for multiline)
-    out.push_str(&format!(
-        r#"<w:tc><w:tcPr><w:tcW w:w="{center_w}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="80" w:after="80"/></w:pPr>{}</w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="{eq_w}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:widowControl/>{kn_xml}<w:keepLines/><w:jc w:val="center"/><w:spacing w:before="60" w:after="{after_sp}"/></w:pPr>{}</w:p></w:tc>"#,
         eq.omml_xml
     ));
 
-    // Right equation-number cell
+    // Right equation-number cell (Calibri 10 pt #475569 right-aligned)
     out.push_str(&format!(
-        r#"<w:tc><w:tcPr><w:tcW w:w="{side_w}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>"#
+        r#"<w:tc><w:tcPr><w:tcW w:w="{num_w}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>"#
     ));
+    let tag_rpr = r#"<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:color w:val="475569"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>"#;
     if eq.row_numbers.len() > 1 {
         for num_opt in &eq.row_numbers {
             if let Some(num) = num_opt {
                 let tag = format_display_eq_tag(num);
                 out.push_str(&format!(
-                    r#"<w:p><w:pPr><w:jc w:val="right"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+                    r#"<w:p><w:pPr><w:widowControl/>{kn_xml}<w:jc w:val="right"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r>{tag_rpr}<w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
                     xml_escape(&tag)
                 ));
             } else {
-                out.push_str(
-                    r#"<w:p><w:pPr><w:jc w:val="right"/><w:spacing w:before="40" w:after="40"/></w:pPr></w:p>"#,
-                );
+                out.push_str(&format!(
+                    r#"<w:p><w:pPr><w:widowControl/>{kn_xml}<w:jc w:val="right"/><w:spacing w:before="40" w:after="40"/></w:pPr></w:p>"#
+                ));
             }
         }
     } else if let Some(num) = eq
@@ -3762,7 +4108,7 @@ fn write_numbered_equation_table(
     {
         let tag = format_display_eq_tag(num);
         out.push_str(&format!(
-            r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:widowControl/>{kn_xml}<w:jc w:val="right"/><w:spacing w:before="60" w:after="{after_sp}"/></w:pPr><w:r>{tag_rpr}<w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
             xml_escape(&tag)
         ));
     } else {
@@ -4646,14 +4992,17 @@ mod tests {
                     TableCellSpan {
                         col_span: 1,
                         v_merge: VerticalMerge::Restart,
+                        ..TableCellSpan::default()
                     },
                     TableCellSpan {
                         col_span: 2,
                         v_merge: VerticalMerge::None,
+                        ..TableCellSpan::default()
                     },
                     TableCellSpan {
                         col_span: 2,
                         v_merge: VerticalMerge::None,
+                        ..TableCellSpan::default()
                     },
                 ],
             )],
@@ -4668,6 +5017,7 @@ mod tests {
                 TableCellSpan {
                     col_span: 1,
                     v_merge: VerticalMerge::Continue,
+                    ..TableCellSpan::default()
                 },
                 TableCellSpan::default(),
                 TableCellSpan::default(),
@@ -4695,6 +5045,7 @@ mod tests {
                     TableCellSpan {
                         col_span: 1,
                         v_merge: VerticalMerge::Restart,
+                        ..TableCellSpan::default()
                     },
                     TableCellSpan::default(),
                     TableCellSpan::default(),
@@ -4705,6 +5056,7 @@ mod tests {
                     TableCellSpan {
                         col_span: 1,
                         v_merge: VerticalMerge::Continue,
+                        ..TableCellSpan::default()
                     },
                     TableCellSpan::default(),
                     TableCellSpan::default(),
@@ -4729,8 +5081,8 @@ mod tests {
         assert!(doc_xml.contains(r#"<w:gridSpan w:val="2"/>"#));
         assert!(doc_xml.contains(r#"<w:vMerge w:val="restart"/>"#));
         assert!(doc_xml.contains("<w:vMerge/>"));
-        // Explicit 10 pt (sz=20) readable cells with zero minification
-        assert!(doc_xml.contains(r#"<w:sz w:val="20"/><w:szCs w:val="20"/>"#));
+        // Adaptive 8.5 pt (sz=17) readable Booktabs cells with zero minification (< 7.5 pt)
+        assert!(doc_xml.contains(r#"<w:sz w:val="17"/><w:szCs w:val="17"/>"#));
         assert!(doc_xml.contains("0.94 ± 0.01"));
         assert!(doc_xml.contains("≥ 0.92"));
         assert!(doc_xml.contains("≤ 0.05†"));
@@ -4796,11 +5148,17 @@ mod tests {
             .unwrap();
 
         // Inline equations emit `<m:oMath>` directly (no `<m:oMathPara>`), display emit `<m:oMathPara>`
-        assert_eq!(xml1.matches("<m:oMathPara").count(), 7);
+        assert_eq!(xml1.matches("</m:oMathPara>").count(), 7);
         assert_eq!(xml1.matches("<m:eqArr>").count(), 5);
         assert_eq!(xml1.matches("<m:aln/>").count(), 7); // 3 (align) + 2 (align*) + 2 (split)
-                                                         // Right-aligned equation tags inside 3-column borderless layout tables
+                                                         // Right-aligned equation tags inside 2-column borderless layout tables
         assert!(xml1.contains(r#"<w:tblDescription w:val="heyho-equation-layout"/>"#));
+        let settings_xml = ZipReader::from_bytes(&bytes1)
+            .unwrap()
+            .read_text("word/settings.xml")
+            .unwrap();
+        assert!(settings_xml.contains("<m:mathPr>"));
+        assert!(settings_xml.contains(r#"<m:mathFont m:val="Cambria Math"/>"#));
         assert!(xml1.contains("(4.1)"));
         assert!(xml1.contains("(4.2)"));
         assert!(xml1.contains("(1)")); // auto-numbered 3rd row of align
@@ -4856,7 +5214,7 @@ mod tests {
             .unwrap()
             .read_text("word/document.xml")
             .unwrap();
-        assert_eq!(xml2.matches("<m:oMathPara").count(), 7);
+        assert_eq!(xml2.matches("</m:oMathPara>").count(), 7);
         assert_eq!(xml2.matches("<m:eqArr>").count(), 5);
         assert_eq!(xml2.matches("<m:aln/>").count(), 7);
         assert!(xml2.contains("(4.1)"));

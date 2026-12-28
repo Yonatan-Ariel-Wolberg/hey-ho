@@ -3274,6 +3274,7 @@ fn latex_chunk_to_document(
     let mut local_fig_seq = 0isize;
     let mut local_tbl_seq = 0isize;
     let mut local_eq_seq = 0isize;
+    let mut in_landscape = false;
 
     let flush_para = |buf: &mut Vec<String>, blocks: &mut Vec<Block>| {
         if buf.is_empty() {
@@ -3470,6 +3471,7 @@ fn latex_chunk_to_document(
         // Landscape / Portrait orientation breaks (also handles `\end{landscape}}` from `\afterpage{...\end{landscape}}`)
         if trimmed == "\\begin{landscape}" {
             flush_para(&mut para_buf, &mut blocks);
+            in_landscape = true;
             blocks.push(Block::SectionBreak(SectionDirective {
                 orientation: Some(SectionOrientation::Landscape),
                 ..SectionDirective::default()
@@ -3483,6 +3485,7 @@ fn latex_chunk_to_document(
                 .is_some_and(|r| r.trim().chars().all(|c| c == '}'))
         {
             flush_para(&mut para_buf, &mut blocks);
+            in_landscape = false;
             blocks.push(Block::SectionBreak(SectionDirective {
                 orientation: Some(SectionOrientation::Portrait),
                 ..SectionDirective::default()
@@ -3754,10 +3757,7 @@ fn latex_chunk_to_document(
                 }
             }
             let src_path = extract_includegraphics_spec(&env_buf)
-                .map(|(p, page)| match page {
-                    Some(n) if n > 1 => format!("{p}#page={n}"),
-                    _ => p,
-                })
+                .map(|(p, page, whint)| format_image_src_with_hints(&p, page, whint.as_deref()))
                 .unwrap_or_default();
             let (short_cap, full_cap) =
                 extract_caption_short_and_full(&env_buf, bib_map, label_map);
@@ -3809,11 +3809,8 @@ fn latex_chunk_to_document(
         // Standalone \includegraphics outside figure (e.g., titlepage logo)
         if trimmed.contains("\\includegraphics") {
             flush_para(&mut para_buf, &mut blocks);
-            if let Some((path, page)) = extract_includegraphics_spec(&trimmed) {
-                let src_path = match page {
-                    Some(n) if n > 1 => format!("{path}#page={n}"),
-                    _ => path.clone(),
-                };
+            if let Some((path, page, whint)) = extract_includegraphics_spec(&trimmed) {
+                let src_path = format_image_src_with_hints(&path, page, whint.as_deref());
                 blocks.push(Block::Image {
                     alt: path,
                     src: src_path,
@@ -3890,7 +3887,26 @@ fn latex_chunk_to_document(
                 if let Some(note_txt) = extract_table_trailing_note(&env_buf, bib_map, label_map) {
                     extra_notes.push(note_txt);
                 }
-                if is_sideways {
+                let est_cols = tbl
+                    .headers
+                    .iter()
+                    .enumerate()
+                    .map(|(ci, _)| tbl.header_spans.get(ci).map_or(1, |s| s.col_span.max(1)))
+                    .sum::<usize>()
+                    .max(tbl.rows.first().map_or(0, Vec::len));
+                let avg_row_chars = if tbl.rows.is_empty() {
+                    0
+                } else {
+                    tbl.rows
+                        .iter()
+                        .take(8)
+                        .map(|r| r.iter().map(String::len).sum::<usize>())
+                        .max()
+                        .unwrap_or(0)
+                };
+                let auto_landscape =
+                    !in_landscape && (is_sideways || est_cols >= 7 || (est_cols >= 6 && avg_row_chars > 140));
+                if auto_landscape {
                     blocks.push(Block::SectionBreak(SectionDirective {
                         orientation: Some(SectionOrientation::Landscape),
                         ..SectionDirective::default()
@@ -3900,7 +3916,7 @@ fn latex_chunk_to_document(
                 for note_txt in extra_notes {
                     blocks.push(Block::Paragraph(vec![Inline::Italic(note_txt)]));
                 }
-                if is_sideways {
+                if auto_landscape {
                     blocks.push(Block::SectionBreak(SectionDirective {
                         orientation: Some(SectionOrientation::Portrait),
                         ..SectionDirective::default()
@@ -4469,11 +4485,64 @@ fn strip_inline_labels(s: &str) -> String {
     out
 }
 
-fn extract_includegraphics_spec(chunk: &str) -> Option<(String, Option<usize>)> {
+fn format_image_src_with_hints(
+    path: &str,
+    page: Option<usize>,
+    whint: Option<&str>,
+) -> String {
+    let mut frags: Vec<String> = Vec::new();
+    if let Some(n) = page.filter(|&n| n > 1) {
+        frags.push(format!("page={n}"));
+    }
+    if let Some(w) = whint {
+        frags.push(w.to_string());
+    }
+    if frags.is_empty() {
+        path.to_string()
+    } else {
+        format!("{path}#{}", frags.join("&"))
+    }
+}
+
+fn parse_includegraphics_width_hint(val: &str) -> Option<String> {
+    let v = val.trim();
+    for rel_cmd in ["\\textwidth", "\\linewidth", "\\columnwidth"] {
+        if let Some(num_s) = v.strip_suffix(rel_cmd) {
+            let f = if num_s.trim().is_empty() {
+                1.0
+            } else {
+                num_s.trim().parse::<f64>().ok()?
+            };
+            if f.is_finite() && (0.05..=1.2).contains(&f) {
+                return Some(format!("wfrac={f:.3}"));
+            }
+        }
+    }
+    let (num_s, mult_in) = if let Some(n) = v.strip_suffix("cm") {
+        (n, 1.0 / 2.54)
+    } else if let Some(n) = v.strip_suffix("mm") {
+        (n, 1.0 / 25.4)
+    } else if let Some(n) = v.strip_suffix("in") {
+        (n, 1.0)
+    } else if let Some(n) = v.strip_suffix("pt") {
+        (n, 1.0 / 72.27)
+    } else {
+        return None;
+    };
+    let n = num_s.trim().parse::<f64>().ok()?;
+    let inches = n * mult_in;
+    if inches.is_finite() && (0.3..=11.0).contains(&inches) {
+        return Some(format!("win={inches:.3}"));
+    }
+    None
+}
+
+fn extract_includegraphics_spec(chunk: &str) -> Option<(String, Option<usize>, Option<String>)> {
     let pos = chunk.find("\\includegraphics")?;
     let after = &chunk[pos + "\\includegraphics".len()..];
     let trimmed_after = after.trim_start();
     let mut page_num: Option<usize> = None;
+    let mut width_hint: Option<String> = None;
     let after_opt = if let Some(rest) = trimmed_after.strip_prefix('[') {
         let mut depth = 1usize;
         let mut end_idx = None;
@@ -4492,12 +4561,15 @@ fn extract_includegraphics_spec(chunk: &str) -> Option<(String, Option<usize>)> 
             let opt_str = &rest[..ei];
             for item in opt_str.split(',') {
                 if let Some((k, v)) = item.split_once('=') {
-                    if k.trim().eq_ignore_ascii_case("page") {
+                    let key = k.trim();
+                    if key.eq_ignore_ascii_case("page") {
                         if let Ok(n) = v.trim().parse::<usize>() {
                             if n >= 1 {
                                 page_num = Some(n);
                             }
                         }
+                    } else if key.eq_ignore_ascii_case("width") {
+                        width_hint = parse_includegraphics_width_hint(v);
                     }
                 }
             }
@@ -4508,7 +4580,7 @@ fn extract_includegraphics_spec(chunk: &str) -> Option<(String, Option<usize>)> 
     } else {
         trimmed_after
     };
-    read_balanced_braces(after_opt, 0).map(|(p, _)| (p.trim().to_string(), page_num))
+    read_balanced_braces(after_opt, 0).map(|(p, _)| (p.trim().to_string(), page_num, width_hint))
 }
 
 /// Partitions a front-matter LaTeX chunk into individually replicated front-matter sections
@@ -4901,14 +4973,18 @@ fn resolve_source_image_asset(
     if raw_src.is_empty() || raw_src.starts_with("data:") {
         return None;
     }
-    let (base_raw, page_num) = if let Some((p, pg)) = raw_src.rsplit_once("#page=") {
-        (
-            p.trim(),
-            pg.trim().parse::<usize>().ok().unwrap_or(1).max(1),
-        )
-    } else {
-        (raw_src.trim(), 1usize)
-    };
+    let (base_raw, frag_str) = raw_src
+        .split_once('#')
+        .map_or((raw_src.trim(), ""), |(p, f)| (p.trim(), f.trim()));
+    let mut page_num = 1usize;
+    let mut width_param = String::new();
+    for tok in frag_str.split('&') {
+        if let Some(pg) = tok.strip_prefix("page=") {
+            page_num = pg.trim().parse::<usize>().ok().unwrap_or(1).max(1);
+        } else if tok.starts_with("wfrac=") || tok.starts_with("win=") {
+            width_param = format!(";{tok}");
+        }
+    }
     let clean = base_raw.trim_start_matches("./");
     let has_ext = Path::new(clean).extension().is_some();
     let mut candidates: Vec<String> = Vec::new();
@@ -4933,64 +5009,72 @@ fn resolve_source_image_asset(
 
     let chosen = candidates.into_iter().find(|c| src.exists(c))?;
     let cache_key = (chosen.clone(), page_num);
-    if let Some(hit) = cache.get(&cache_key) {
-        return Some(hit.clone());
-    }
+    let base_resolved = if let Some(hit) = cache.get(&cache_key) {
+        hit.clone()
+    } else {
+        let bytes = src.read_bytes(&chosen).ok()?;
+        let ext = Path::new(&chosen)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
 
-    let bytes = src.read_bytes(&chosen).ok()?;
-    let ext = Path::new(&chosen)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-
-    let resolved = match ext.as_str() {
-        "png" => (
-            Some(format!(
-                "data:image/png;base64,{}",
-                crate::docx::base64_encode(&bytes)
-            )),
-            None,
-        ),
-        "jpg" | "jpeg" => (
-            Some(format!(
-                "data:image/jpeg;base64,{}",
-                crate::docx::base64_encode(&bytes)
-            )),
-            None,
-        ),
-        "svg" => {
-            let svg_str = String::from_utf8_lossy(&bytes).into_owned();
-            let sib_png = format!("{stem_no_ext}.png");
-            let png_uri = src
-                .read_bytes(&sib_png)
-                .ok()
-                .map(|pb| format!("data:image/png;base64,{}", crate::docx::base64_encode(&pb)));
-            (png_uri, Some(svg_str))
-        }
-        "pdf" => {
-            let svg_opt = convert_pdf_page_to_svg(&bytes, page_num);
-            if let Some(png_bytes) = rasterize_pdf_page_to_png(&bytes, page_num, render_dpi) {
-                (
-                    Some(format!(
-                        "data:image/png;base64,{}",
-                        crate::docx::base64_encode(&png_bytes)
-                    )),
-                    svg_opt,
-                )
-            } else {
+        let res = match ext.as_str() {
+            "png" => (
+                Some(format!(
+                    "data:image/png;base64,{}",
+                    crate::docx::base64_encode(&bytes)
+                )),
+                None,
+            ),
+            "jpg" | "jpeg" => (
+                Some(format!(
+                    "data:image/jpeg;base64,{}",
+                    crate::docx::base64_encode(&bytes)
+                )),
+                None,
+            ),
+            "svg" => {
+                let svg_str = String::from_utf8_lossy(&bytes).into_owned();
                 let sib_png = format!("{stem_no_ext}.png");
                 let png_uri = src
                     .read_bytes(&sib_png)
                     .ok()
                     .map(|pb| format!("data:image/png;base64,{}", crate::docx::base64_encode(&pb)));
-                (png_uri, svg_opt)
+                (png_uri, Some(svg_str))
             }
-        }
-        _ => (None, None),
+            "pdf" => {
+                let svg_opt = convert_pdf_page_to_svg(&bytes, page_num);
+                if let Some(png_bytes) = rasterize_pdf_page_to_png(&bytes, page_num, render_dpi) {
+                    (
+                        Some(format!(
+                            "data:image/png;base64,{}",
+                            crate::docx::base64_encode(&png_bytes)
+                        )),
+                        svg_opt,
+                    )
+                } else {
+                    let sib_png = format!("{stem_no_ext}.png");
+                    let png_uri = src.read_bytes(&sib_png).ok().map(|pb| {
+                        format!("data:image/png;base64,{}", crate::docx::base64_encode(&pb))
+                    });
+                    (png_uri, svg_opt)
+                }
+            }
+            _ => (None, None),
+        };
+        cache.insert(cache_key, res.clone());
+        res
     };
-    cache.insert(cache_key, resolved.clone());
-    Some(resolved)
+
+    if width_param.is_empty() {
+        Some(base_resolved)
+    } else {
+        let with_w = base_resolved
+            .0
+            .map(|uri| uri.replacen(";base64,", &format!("{width_param};base64,"), 1));
+        Some((with_w, base_resolved.1))
+    }
 }
 
 fn hydrate_document_images(
@@ -5294,6 +5378,7 @@ fn parse_rich_latex_table_with_notes(
     let mut pending_vmerge: Vec<usize> = Vec::new();
     let mut header_row_count: Option<usize> = None;
     let mut row_accum = String::new();
+    let mut row_accum_highlighted = false;
 
     let mut push_footnote_row = |raw_fn: &str| {
         let stripped = strip_leading_table_rules(raw_fn, &mut None, 0)
@@ -5404,6 +5489,9 @@ fn parse_rich_latex_table_with_notes(
             continue;
         }
 
+        if t.starts_with("\\rowcolor") {
+            row_accum_highlighted = true;
+        }
         let cleaned_line = strip_leading_table_rules(t, &mut header_row_count, parsed_rows.len());
         if t.starts_with("\\bottomrule") {
             saw_bottomrule = true;
@@ -5422,6 +5510,9 @@ fn parse_rich_latex_table_with_notes(
             if had_bottom {
                 saw_bottomrule = true;
             }
+            let row_highlighted =
+                row_accum_highlighted || row_text.trim_start().starts_with("\\rowcolor");
+            row_accum_highlighted = false;
             let trimmed_row = strip_leading_table_rules(
                 row_text.trim(),
                 &mut header_row_count,
@@ -5442,6 +5533,7 @@ fn parse_rich_latex_table_with_notes(
                 } else {
                     push_parsed_table_row(
                         trimmed_row,
+                        row_highlighted,
                         bib_map,
                         label_map,
                         &mut parsed_rows,
@@ -5450,21 +5542,31 @@ fn parse_rich_latex_table_with_notes(
                 }
             }
             let next_rest = strip_leading_opt_bracket(rest).trim().to_string();
+            if next_rest.starts_with("\\rowcolor") {
+                row_accum_highlighted = true;
+            }
             row_accum = next_rest;
         }
     }
 
-    let trailing = row_accum
-        .trim()
-        .trim_end_matches("\\bottomrule")
-        .trim_end_matches("\\hline")
-        .trim();
+    let trailing_highlighted =
+        row_accum_highlighted || row_accum.trim_start().starts_with("\\rowcolor");
+    let trailing = strip_leading_table_rules(
+        row_accum
+            .trim()
+            .trim_end_matches("\\bottomrule")
+            .trim_end_matches("\\hline")
+            .trim(),
+        &mut header_row_count,
+        parsed_rows.len(),
+    );
     if !trailing.is_empty() && (trailing.contains('&') || trailing.contains("\\multicolumn")) {
         if saw_bottomrule && trailing.starts_with("\\multicolumn{") {
             push_footnote_row(trailing);
         } else {
             push_parsed_table_row(
                 trailing,
+                trailing_highlighted,
                 bib_map,
                 label_map,
                 &mut parsed_rows,
@@ -5584,6 +5686,7 @@ fn split_first_unnested_row_break(s: &str) -> Option<(&str, &str)> {
 
 fn push_parsed_table_row(
     row_str: &str,
+    is_highlighted: bool,
     bib_map: &HashMap<String, BibEntry>,
     label_map: &HashMap<String, String>,
     parsed_rows: &mut Vec<(Vec<String>, Vec<TableCellSpan>)>,
@@ -5639,6 +5742,7 @@ fn push_parsed_table_row(
                 spans.push(TableCellSpan {
                     col_span: cs,
                     v_merge: VerticalMerge::Continue,
+                    highlighted: is_highlighted,
                 });
                 grid_col += cs;
                 continue;
@@ -5657,6 +5761,7 @@ fn push_parsed_table_row(
         spans.push(TableCellSpan {
             col_span: cs,
             v_merge,
+            highlighted: is_highlighted,
         });
         grid_col += cs;
     }
@@ -5704,7 +5809,7 @@ fn parse_latex_table_cell(
         break;
     }
 
-    let text = clean_table_cell_text(&content, bib_map, label_map);
+    let text = clean_table_cell_rich(&content, bib_map, label_map);
     ParsedCell {
         text,
         col_span,
@@ -6250,7 +6355,7 @@ fn convert_latex_quotes(input: &str) -> String {
     out
 }
 
-fn clean_table_cell_text(
+fn clean_table_cell_rich(
     raw: &str,
     bib_map: &HashMap<String, BibEntry>,
     label_map: &HashMap<String, String>,
@@ -6295,6 +6400,20 @@ fn clean_table_cell_text(
     }
     s = normalize_latex_symbols(&s, true);
     let rich = convert_rich_inline_latex(&s, bib_map, label_map);
+    strip_markdown_anchor_links(&rich)
+        .replace(['{', '}'], "")
+        .replace("\\$", "$")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn clean_table_cell_text(
+    raw: &str,
+    bib_map: &HashMap<String, BibEntry>,
+    label_map: &HashMap<String, String>,
+) -> String {
+    let rich = clean_table_cell_rich(raw, bib_map, label_map);
     clean_latex_plain(&rich).replace("\\$", "$")
 }
 
@@ -8148,7 +8267,7 @@ ExomeDepth & Beta-Binomial & BF $\ge$ 10 \\
         assert!(doc_xml.contains(r#"<w:gridSpan w:val="5"/>"#));
         assert!(doc_xml.contains(r#"<w:vMerge w:val="restart"/>"#));
         assert!(doc_xml.contains("<w:vMerge/>"));
-        assert!(doc_xml.contains(r#"<w:sz w:val="20"/><w:szCs w:val="20"/>"#));
+        assert!(doc_xml.contains(r#"<w:sz w:val="17"/><w:szCs w:val="17"/>"#));
         assert!(doc_xml.contains("0.94 ± 0.01"));
         assert!(doc_xml.contains("≥ 0.92"));
         assert!(doc_xml.contains("0.89 × 10⁻¹"));
@@ -8794,7 +8913,7 @@ E = m c^2
         assert!(xml.contains(">TM</w:t>"));
 
         // Exactly ONE inline <m:oMath> (for \frac{a}{b}) + ONE display <m:oMathPara> (for E = mc^2)
-        let omath_para = xml.matches("<m:oMathPara").count();
+        let omath_para = xml.matches("</m:oMathPara>").count();
         let omath_all = xml.matches("<m:oMath>").count() + xml.matches("<m:oMath ").count();
         assert_eq!(omath_para, 1, "expected 1 display equation");
         assert_eq!(
@@ -9086,10 +9205,15 @@ E = m c^2
         // Negative \setcounter{-1} -> Table A.0, Figure A.0 + resolved cross-refs
         assert!(xml.contains("Table A.0"), "missing Table A.0");
         assert!(xml.contains("Figure A.0"), "missing Figure A.0");
-        // \rowcolor row preserved + siunitx thousands separator + table footnote extracted
+        // \rowcolor row preserved + #E8F5E9 shading + bold cell + siunitx thousands separator + table footnote extracted
+        assert!(xml.contains("Combo 108"), "\\rowcolor row must be preserved");
         assert!(
-            xml.contains("Combo 108"),
-            "\\rowcolor row must be preserved"
+            xml.contains(r#"w:fill="E8F5E9""#),
+            "\\rowcolor row must emit #E8F5E9 processfill shading"
+        );
+        assert!(
+            xml.contains(r#"<w:b/>"#),
+            "table body bold cells must emit <w:b/>"
         );
         assert!(
             xml.contains("8,667"),

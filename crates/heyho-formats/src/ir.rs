@@ -248,6 +248,8 @@ pub struct TableCellSpan {
     pub col_span: usize,
     /// Vertical merge state (`\multirow` -> `<w:vMerge w:val="restart"/>` / `<w:vMerge/>`).
     pub v_merge: VerticalMerge,
+    /// True when the source LaTeX row carried `\rowcolor{...}` highlighting (rendered as `#E8F5E9`).
+    pub highlighted: bool,
 }
 
 impl Default for TableCellSpan {
@@ -255,6 +257,7 @@ impl Default for TableCellSpan {
         Self {
             col_span: 1,
             v_merge: VerticalMerge::None,
+            highlighted: false,
         }
     }
 }
