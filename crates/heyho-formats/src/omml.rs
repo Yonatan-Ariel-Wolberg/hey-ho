@@ -2876,10 +2876,21 @@ mod tests {
         assert_eq!(lines[0].eq_number.as_deref(), Some("B.12"));
         let xml = &lines[0].omml_xml;
         validate_well_formed_xml(xml).unwrap();
-        assert!(xml.contains("⌈") && xml.contains("⌉"), "missing ceiling delimiters: {xml}");
-        assert!(xml.contains("ℤ") && xml.contains("∖"), "missing blackboard/setminus: {xml}");
-        assert!(xml.contains("truth events"), "missing nested text inside mathbf: {xml}");
-        for bad in ["bigl", "bigr", "lceil", "rceil", "substack", "setminus", "\\text"] {
+        assert!(
+            xml.contains("⌈") && xml.contains("⌉"),
+            "missing ceiling delimiters: {xml}"
+        );
+        assert!(
+            xml.contains("ℤ") && xml.contains("∖"),
+            "missing blackboard/setminus: {xml}"
+        );
+        assert!(
+            xml.contains("truth events"),
+            "missing nested text inside mathbf: {xml}"
+        );
+        for bad in [
+            "bigl", "bigr", "lceil", "rceil", "substack", "setminus", "\\text",
+        ] {
             assert!(!xml.contains(bad), "leaked `{bad}` in OMML: {xml}");
         }
 

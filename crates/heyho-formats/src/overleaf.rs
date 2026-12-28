@@ -360,13 +360,7 @@ impl OverleafProject {
         let files = strip_single_zip_prefix(raw_files);
         let src = ProjectSource::Zip { files };
         let main_tex = detect_main_tex(&src)?;
-        Self::load_from_source(
-            &src,
-            None,
-            "overleaf_zip".to_string(),
-            main_tex,
-            render_dpi,
-        )
+        Self::load_from_source(&src, None, "overleaf_zip".to_string(), main_tex, render_dpi)
     }
 
     /// Loads a full thesis/book `.docx` strictly READ-ONLY from disk and partitions it into
@@ -4062,7 +4056,10 @@ fn split_math_top_level_rows_preserving_seps(body: &str) -> Vec<(String, String)
                     let after_opt = strip_leading_opt_bracket(&body[ws..]);
                     pos = body.len() - after_opt.len();
                 }
-                rows.push((body[start..row_end].to_string(), body[row_end..pos].to_string()));
+                rows.push((
+                    body[start..row_end].to_string(),
+                    body[row_end..pos].to_string(),
+                ));
                 start = pos;
                 continue;
             }
@@ -4119,7 +4116,10 @@ fn inject_display_equation_tags(
         let base_num = labels
             .iter()
             .find_map(|k| label_map.get(k))
-            .map(|v| v.trim_end_matches(|c: char| c.is_ascii_lowercase()).to_string())
+            .map(|v| {
+                v.trim_end_matches(|c: char| c.is_ascii_lowercase())
+                    .to_string()
+            })
             .filter(|v| !v.is_empty())
             .unwrap_or(fallback);
 
@@ -4151,10 +4151,7 @@ fn inject_display_equation_tags(
                         rebuilt.push_str(&sep);
                         continue;
                     }
-                    if rt.contains("\\tag")
-                        || rt.contains("\\nonumber")
-                        || rt.contains("\\notag")
-                    {
+                    if rt.contains("\\tag") || rt.contains("\\nonumber") || rt.contains("\\notag") {
                         rebuilt.push_str(rt);
                     } else {
                         let ch = (b'a' + (letter_idx % 26)) as char;
@@ -9059,9 +9056,15 @@ E = m c^2
         assert!(xml.contains("(1.1)"), "missing (1.1) eq tag");
         assert!(xml.contains("(1.2a)"), "missing (1.2a) subeq tag");
         assert!(xml.contains("(1.2b)"), "missing (1.2b) subeq tag");
-        assert!(xml.contains("scale_pos_weight"), "textunderscore must decode");
+        assert!(
+            xml.contains("scale_pos_weight"),
+            "textunderscore must decode"
+        );
         assert!(xml.contains("66"), "mathbf digits missing");
-        assert!(xml.contains("truth events"), "nested \\text inside \\mathbf must decode");
+        assert!(
+            xml.contains("truth events"),
+            "nested \\text inside \\mathbf must decode"
+        );
         for leaked in [
             "textunderscore",
             "enquote",
@@ -9084,10 +9087,22 @@ E = m c^2
         assert!(xml.contains("Table A.0"), "missing Table A.0");
         assert!(xml.contains("Figure A.0"), "missing Figure A.0");
         // \rowcolor row preserved + siunitx thousands separator + table footnote extracted
-        assert!(xml.contains("Combo 108"), "\\rowcolor row must be preserved");
-        assert!(xml.contains("8,667"), "\\num{{8667}} must format with thousands comma");
-        assert!(xml.contains("183,485"), "\\num{{183485}} must format with thousands comma");
+        assert!(
+            xml.contains("Combo 108"),
+            "\\rowcolor row must be preserved"
+        );
+        assert!(
+            xml.contains("8,667"),
+            "\\num{{8667}} must format with thousands comma"
+        );
+        assert!(
+            xml.contains("183,485"),
+            "\\num{{183485}} must format with thousands comma"
+        );
         assert!(xml.contains("§Caller sets"), "$^{{\\S}}$ must convert to §");
-        assert!(xml.contains("15.38 h"), "footnote bold/tilde must clean properly");
+        assert!(
+            xml.contains("15.38 h"),
+            "footnote bold/tilde must clean properly"
+        );
     }
 }
