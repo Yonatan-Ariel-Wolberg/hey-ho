@@ -1068,7 +1068,7 @@ pub fn to_latex_booktabs(table: &PublicationTable, spec: &TableFormatSpec) -> Re
             out.push_str("\\bottomrule\n");
             for note in &spec.tablenotes {
                 out.push_str(&format!(
-                    "\\multicolumn{{{col_count}}}{{l}}{{\\footnotesize {}}} \\\\\n",
+                    "\\multicolumn{{{col_count}}}{{>{{\\raggedright\\arraybackslash\\footnotesize}}p{{\\dimexpr\\linewidth-2\\tabcolsep\\relax}}}}{{{}}} \\\\\n",
                     escape_latex_cell(note, spec.preserve_latex_refs)
                 ));
             }
@@ -2370,6 +2370,7 @@ fn parse_single_latex_table_chunk(
         Normal,
         SkipRepeatedHead,
         SkipFoot,
+        LastFoot,
     }
     let mut lt_zone = LtZone::Normal;
     type ParsedLatexRow = (
@@ -2383,6 +2384,7 @@ fn parse_single_latex_table_chunk(
     let mut raw_rows: Vec<ParsedLatexRow> = Vec::new();
     let mut header_row_count: Option<usize> = None;
     let mut row_accum = String::new();
+    let mut lastfoot_accum = String::new();
     let mut pending_row_color: Option<String> = None;
 
     for raw_line in body.lines() {
@@ -2399,13 +2401,40 @@ fn parse_single_latex_table_chunk(
             pending_row_color = None;
             continue;
         }
-        if t.starts_with("\\endhead") || t.starts_with("\\endfoot") {
+        if t.starts_with("\\endhead") {
             lt_zone = LtZone::SkipFoot;
             row_accum.clear();
             pending_row_color = None;
             continue;
         }
+        if t.starts_with("\\endfoot") {
+            lt_zone = LtZone::LastFoot;
+            lastfoot_accum.clear();
+            row_accum.clear();
+            pending_row_color = None;
+            continue;
+        }
         if t.starts_with("\\endlastfoot") {
+            if !lastfoot_accum.is_empty() {
+                let foot_raw = lastfoot_accum
+                    .trim()
+                    .trim_end_matches("\\\\")
+                    .trim();
+                let extracted = if let Some((_, _, inner)) = parse_tex_multicolumn(foot_raw) {
+                    clean_parsed_latex_text(&inner)
+                } else {
+                    clean_parsed_latex_text(foot_raw)
+                };
+                let low = extracted.to_ascii_lowercase();
+                if !extracted.is_empty()
+                    && !low.contains("continued on next page")
+                    && !low.contains("continued from previous")
+                    && !spec.tablenotes.contains(&extracted)
+                {
+                    spec.tablenotes.push(extracted);
+                }
+                lastfoot_accum.clear();
+            }
             lt_zone = LtZone::Normal;
             row_accum.clear();
             pending_row_color = None;
@@ -2418,6 +2447,15 @@ fn parse_single_latex_table_chunk(
                     continue;
                 }
                 lt_zone = LtZone::Normal;
+            }
+            LtZone::LastFoot => {
+                if !matches!(t, "\\toprule" | "\\midrule" | "\\bottomrule" | "\\hline") {
+                    if !lastfoot_accum.is_empty() {
+                        lastfoot_accum.push(' ');
+                    }
+                    lastfoot_accum.push_str(t);
+                }
+                continue;
             }
             LtZone::Normal => {}
         }

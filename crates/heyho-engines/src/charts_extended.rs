@@ -478,6 +478,25 @@ fn nice_range(lo_raw: f64, hi_raw: f64, ticks: usize) -> (f64, f64, f64) {
     )
 }
 
+fn nice_tick_step(lo: f64, hi: f64, target_ticks: usize) -> f64 {
+    let range = (hi - lo).abs().max(1e-9);
+    let rough = range / (target_ticks.max(2) as f64);
+    let mag = 10.0_f64.powf(rough.log10().floor());
+    let norm = rough / mag;
+    let nice_norm = if norm <= 1.2 {
+        1.0
+    } else if norm <= 2.45 {
+        2.0
+    } else if norm <= 3.0 {
+        2.5
+    } else if norm <= 6.0 {
+        5.0
+    } else {
+        10.0
+    };
+    (nice_norm * mag).max(1e-9)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum AxisScale {
     Linear,
@@ -1336,14 +1355,18 @@ fn draw_std_axes(
         ));
     } else {
         let span = (ymax - ymin).max(1e-9);
-        let n_ticks = ((span / step).round() as usize).clamp(1, 8);
-        for k in 0..=n_ticks {
-            let v = ymin + k as f64 * step;
-            if v > ymax + step * 0.05 {
+        let t0 = ((ymin - step * 1e-6) / step).ceil() * step;
+        let mut k = 0usize;
+        loop {
+            let mut v = t0 + k as f64 * step;
+            if v.abs() < step * 1e-6 {
+                v = 0.0;
+            }
+            if v > ymax + step * 1e-4 || k > 12 {
                 break;
             }
             let y = y0 + ph - ((v - ymin) / span).clamp(0.0, 1.0) * ph;
-            if k > 0 {
+            if (y - (y0 + ph)).abs() > 1.5 {
                 out.push_str(&format!(
                     r#"  <line x1="{x0:.1}" y1="{y:.1}" x2="{:.1}" y2="{y:.1}" stroke="{}" stroke-width="0.8" stroke-dasharray="3,3"/>"#,
                     x0 + pw, theme.grid
@@ -1355,6 +1378,7 @@ fn draw_std_axes(
                 x0 - 6.0, y + 3.5, theme.muted, fmt_tick(v, step)
             ));
             out.push('\n');
+            k += 1;
         }
         out.push_str(&format!(
             r#"  <line x1="{x0:.1}" y1="{y0:.1}" x2="{x0:.1}" y2="{:.1}" stroke="{}" stroke-width="1.4"/>
@@ -1442,10 +1466,14 @@ fn draw_x_ticks(
         return;
     }
     let span = (xmax - xmin).max(1e-9);
-    let n_ticks = ((span / step).round() as usize).clamp(1, 8);
-    for k in 0..=n_ticks {
-        let v = xmin + k as f64 * step;
-        if v > xmax + step * 0.05 {
+    let t0 = ((xmin - step * 1e-6) / step).ceil() * step;
+    let mut k = 0usize;
+    loop {
+        let mut v = t0 + k as f64 * step;
+        if v.abs() < step * 1e-6 {
+            v = 0.0;
+        }
+        if v > xmax + step * 1e-4 || k > 12 {
             break;
         }
         let x = x0 + ((v - xmin) / span).clamp(0.0, 1.0) * pw;
@@ -1454,6 +1482,7 @@ fn draw_x_ticks(
             y_axis + 14.0, theme.muted, fmt_tick(v, step)
         ));
         out.push('\n');
+        k += 1;
     }
 }
 
@@ -2839,10 +2868,15 @@ fn render_asymmetric_multipanel(val: &JsonValue, theme: &ThemeTokens) -> Result<
     } else {
         0.0
     };
-    let foot_pad = if footnote.trim().is_empty() {
+    let foot_lines: Vec<&str> = if footnote.trim().is_empty() {
+        Vec::new()
+    } else {
+        footnote.trim().split('\n').collect()
+    };
+    let foot_pad = if foot_lines.is_empty() {
         0.0
     } else {
-        20.0
+        12.0 + (foot_lines.len() as f64) * 11.5
     };
     let grid_top = title_pad + top_leg_pad;
     let grid_h = j_f64(val, "height", def_h)?.clamp(160.0, 32_768.0);
@@ -2961,14 +2995,27 @@ fn render_asymmetric_multipanel(val: &JsonValue, theme: &ThemeTokens) -> Result<
         }
         body.push_str("  </g>\n");
     }
-    if !footnote.trim().is_empty() {
-        body.push_str(&format!(
-            r#"  <text x="16" y="{:.1}" font-size="8.6" font-style="italic" fill="{}">{}</text>
+    if !foot_lines.is_empty() {
+        let max_fl = foot_lines
+            .iter()
+            .map(|l| l.chars().count())
+            .max()
+            .unwrap_or(0);
+        let f_fs = if (max_fl as f64) * 4.4 > (total_w - 32.0) {
+            7.2
+        } else {
+            8.2
+        };
+        let y_start = total_h - 6.0 - ((foot_lines.len().saturating_sub(1)) as f64) * 11.5;
+        for (fi, fln) in foot_lines.iter().enumerate() {
+            body.push_str(&format!(
+                r#"  <text x="16" y="{:.1}" font-size="{f_fs:.1}" font-style="italic" fill="{}">{}</text>
 "#,
-            total_h - 6.0,
-            theme.muted,
-            format_math_svg(footnote.trim())
-        ));
+                y_start + (fi as f64) * 11.5,
+                theme.muted,
+                format_math_svg(fln)
+            ));
+        }
     }
 
     let transparent = val
@@ -3549,7 +3596,7 @@ fn render_enhanced_core(
                     .fold(f64::NEG_INFINITY, f64::max)
             };
             let (xmin, xmax, xstep) = match xlim {
-                Some((a, b)) => (a, b, ((b - a).abs() / 4.0).max(1e-6)),
+                Some((a, b)) => (a, b, nice_tick_step(a, b, 5)),
                 None if x_scale == AxisScale::Datetime => (
                     raw_xmin,
                     raw_xmax,
@@ -3558,7 +3605,7 @@ fn render_enhanced_core(
                 None => nice_range(raw_xmin, raw_xmax, 5),
             };
             let (ymin, ymax, ystep) = match ylim {
-                Some((a, b)) => (a, b, ((b - a).abs() / 4.0).max(1e-6)),
+                Some((a, b)) => (a, b, nice_tick_step(a, b, 5)),
                 None => {
                     if y_scale == AxisScale::Logit {
                         (
@@ -4109,7 +4156,7 @@ fn render_horizontal_bar(
         .copied()
         .fold(if log_x { 1.0_f64 } else { 0.0_f64 }, f64::max);
     let (xmin, xmax, xstep) = match xlim {
-        Some((a, b)) => (a, b, ((b - a).abs() / 4.0).max(1e-6)),
+        Some((a, b)) => (a, b, nice_tick_step(a, b, 6)),
         None if log_x => ((raw_min * 0.5).max(0.5), raw_max * 5.0, 1.0),
         None => nice_range(raw_min * 1.12, raw_max * 1.15, 5),
     };
@@ -4394,7 +4441,7 @@ fn render_range_bar(
         .map(|r| j_f64(r, "high", 1.0).unwrap_or(1.0))
         .fold(1.0_f64, f64::max);
     let (xmin, xmax, xstep) = xlim
-        .map(|(a, b)| (a, b, ((b - a).abs() / 6.0).max(0.5)))
+        .map(|(a, b)| (a, b, nice_tick_step(a, b, 6)))
         .unwrap_or_else(|| nice_range(0.0, max_hi * 1.55, 6));
     let n = rows.len();
     let row_h = ph / n as f64;
@@ -4554,7 +4601,7 @@ fn render_extended_forest(
         }
     });
     let (xmin, xmax, xstep) = xlim
-        .map(|(a, b)| (a, b, ((b - a).abs() / 5.0).max(1e-3)))
+        .map(|(a, b)| (a, b, nice_tick_step(a, b, 5)))
         .unwrap_or((0.0, 1.0, 0.2));
     let row_h = ph / n as f64;
 
