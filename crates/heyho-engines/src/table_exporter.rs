@@ -2416,10 +2416,7 @@ fn parse_single_latex_table_chunk(
         }
         if t.starts_with("\\endlastfoot") {
             if !lastfoot_accum.is_empty() {
-                let foot_raw = lastfoot_accum
-                    .trim()
-                    .trim_end_matches("\\\\")
-                    .trim();
+                let foot_raw = lastfoot_accum.trim().trim_end_matches("\\\\").trim();
                 let extracted = if let Some((_, _, inner)) = parse_tex_multicolumn(foot_raw) {
                     clean_parsed_latex_text(&inner)
                 } else {
