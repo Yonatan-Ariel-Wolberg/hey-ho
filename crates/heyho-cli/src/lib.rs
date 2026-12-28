@@ -130,7 +130,7 @@ use heyho_formats::omml::{latex_to_omml, omml_to_latex};
 use heyho_formats::overleaf::{
     compile_overleaf_to_native_pdf, compile_overleaf_to_pdf_with_overlays_and_texmf,
     stage_overleaf_readonly_with_overlays_and_texmf, write_overleaf_docx,
-    write_overleaf_split_docx, OverleafPartKind, OverleafProject,
+    write_overleaf_split_docx_with_frontmatter, OverleafPartKind, OverleafProject,
 };
 use heyho_formats::pdf_native::{
     markdown_to_native_pdf_bytes, svg_to_png_bytes, svg_to_vector_pdf_bytes,
@@ -616,7 +616,7 @@ fn input_format_name(fmt: InputFormat) -> &'static str {
 fn cmd_thesis(args: &[String]) -> Result<()> {
     let input = args.first().ok_or_else(|| {
         HeyHoError::InvalidFormat(
-            "usage: hey-ho thesis <input-dir-or-zip-or-tex-or-docx> --out-dir <dir> [--pdf] [--native-pdf] [--docx] [--split|--split-docx] [--figures-dir <dir>] [--tables-dir <dir>] [--texmf-dir <dir>] [--json]".into(),
+            "usage: hey-ho thesis <input-dir-or-zip-or-tex-or-docx> --out-dir <dir> [--pdf] [--native-pdf] [--docx] [--split|--split-docx] [--split-frontmatter] [--figures-dir <dir>] [--tables-dir <dir>] [--texmf-dir <dir>] [--json]".into(),
         )
     })?;
     let out_dir_str = flag_value(args, "--out-dir")
@@ -625,7 +625,11 @@ fn cmd_thesis(args: &[String]) -> Result<()> {
     let want_pdf = args.iter().any(|a| a == "--pdf");
     let force_native_pdf = args.iter().any(|a| a == "--native-pdf");
     let want_docx_flag = args.iter().any(|a| a == "--docx");
-    let want_split_flag = args.iter().any(|a| a == "--split-docx" || a == "--split");
+    let split_frontmatter = args
+        .iter()
+        .any(|a| a == "--split-frontmatter" || a == "--split-front-matter");
+    let want_split_flag =
+        args.iter().any(|a| a == "--split-docx" || a == "--split") || split_frontmatter;
     let figures_dir = flag_value(args, "--figures-dir").map(Path::new);
     let tables_dir = flag_value(args, "--tables-dir").map(Path::new);
     let texmf_dir = flag_value(args, "--texmf-dir").map(Path::new);
@@ -644,6 +648,7 @@ fn cmd_thesis(args: &[String]) -> Result<()> {
         Path::new(out_dir_str),
         want_docx,
         want_split,
+        split_frontmatter,
         want_pdf || force_native_pdf,
         force_native_pdf,
         figures_dir,
@@ -700,6 +705,7 @@ fn run_thesis_build(
     out_dir: &Path,
     want_docx: bool,
     want_split: bool,
+    split_frontmatter: bool,
     want_pdf: bool,
     force_native_pdf: bool,
     figures_dir: Option<&Path>,
@@ -830,7 +836,12 @@ fn run_thesis_build(
 
     if want_split {
         let split_dir = out_dir.join("split_docx");
-        let written = write_overleaf_split_docx(&project, &split_dir, &opts)?;
+        let written = write_overleaf_split_docx_with_frontmatter(
+            &project,
+            &split_dir,
+            &opts,
+            split_frontmatter,
+        )?;
         for p in written {
             outputs.push(p.display().to_string());
         }

@@ -159,6 +159,7 @@ pub struct OverleafProject {
     pub included_files: Vec<String>,
     pub bibliography: Vec<BibEntry>,
     pub parts: Vec<OverleafPart>,
+    pub frontmatter_parts: Vec<OverleafPart>,
     pub full_document: Document,
 }
 
@@ -208,6 +209,20 @@ impl ProjectSource<'_> {
                     .unwrap_or_else(|| String::from_utf8_lossy(raw).into_owned());
                 Ok(text)
             }
+        }
+    }
+
+    fn read_bytes(&self, rel: &str) -> Result<Vec<u8>> {
+        let norm = normalize_rel_path(rel)?;
+        match self {
+            Self::Dir(root) => {
+                let path = safe_join(root, &norm)?;
+                Ok(fs::read(&path)?)
+            }
+            Self::Zip { files } => files
+                .get(&norm)
+                .cloned()
+                .ok_or_else(|| HeyHoError::NotFound(format!("ZIP entry '{norm}' not found"))),
         }
     }
 
@@ -388,6 +403,7 @@ impl OverleafProject {
             included_files: vec![source_label],
             bibliography: Vec::new(),
             parts,
+            frontmatter_parts: Vec::new(),
             full_document: full_doc,
         })
     }
@@ -484,9 +500,21 @@ impl OverleafProject {
             &bib_map,
             &label_map,
         );
+        let mut frontmatter_parts = parts
+            .iter()
+            .find(|p| matches!(p.kind, OverleafPartKind::FrontMatter))
+            .map(|fm| {
+                partition_frontmatter_subparts(&fm.latex, &title, &author, &bib_map, &label_map)
+            })
+            .unwrap_or_default();
         for part in &mut parts {
             for (k, v) in &layout_meta {
                 part.document.metadata.insert(k.clone(), v.clone());
+            }
+        }
+        for fm_part in &mut frontmatter_parts {
+            for (k, v) in &layout_meta {
+                fm_part.document.metadata.insert(k.clone(), v.clone());
             }
         }
 
@@ -505,6 +533,10 @@ impl OverleafProject {
             full_doc.title = root_name.clone();
         }
 
+        // Hydrate every figure directly from the read-only source (ZIP or directory), rendering
+        // vector PDF figures at 300 DPI PNG with multi-page (`page=N`) fidelity and zero placeholders.
+        hydrate_project_images(src, &mut parts, &mut frontmatter_parts, &mut full_doc);
+
         Ok(Self {
             root_name,
             source_dir,
@@ -516,6 +548,7 @@ impl OverleafProject {
             included_files: inc_files,
             bibliography,
             parts,
+            frontmatter_parts,
             full_document: full_doc,
         })
     }
@@ -560,6 +593,20 @@ pub fn compile_overleaf_split_docx(
     project: &OverleafProject,
     opts: &DocxOptions,
 ) -> Result<SplitDocxOutput> {
+    compile_overleaf_split_docx_with_frontmatter(project, opts, false)
+}
+
+/// Compiles every logical part of an [`OverleafProject`] into individual `.docx` buffers.
+/// When `split_frontmatter` is `true`, Front Matter is additionally split into individual
+/// replicated `.docx` documents (`00a_Title_Page.docx`, `00b_Declaration.docx`,
+/// `00c_Publications_and_Presentations.docx`, `00d_Abstract.docx`, `00e_Acknowledgements.docx`,
+/// `00f_Table_of_Contents.docx`, `00g_List_of_Figures.docx`, `00h_List_of_Tables.docx`,
+/// `00i_Nomenclature.docx`, etc.) with full-thesis TOC/LOF/LOT indices and zero broken bookmarks.
+pub fn compile_overleaf_split_docx_with_frontmatter(
+    project: &OverleafProject,
+    opts: &DocxOptions,
+    split_frontmatter: bool,
+) -> Result<SplitDocxOutput> {
     let mut effective_opts = opts.clone();
     if effective_opts.author == "Hey-Ho Author" && !project.author.is_empty() {
         effective_opts.author = project.author.clone();
@@ -569,10 +616,43 @@ pub fn compile_overleaf_split_docx(
             effective_opts.base_dir = Some(dir.clone());
         }
     }
-    let mut files = Vec::with_capacity(project.parts.len());
+    let full_index_overrides = crate::docx::serialize_doc_index_overrides(&project.full_document);
+    let mut files = Vec::new();
+
+    if split_frontmatter && !project.frontmatter_parts.is_empty() {
+        for fm_part in &project.frontmatter_parts {
+            let filename = format!("{}.docx", fm_part.slug);
+            let mut fm_doc = fm_part.document.clone();
+            let has_toc_block = fm_doc
+                .blocks
+                .iter()
+                .any(|b| matches!(b, Block::TocField(_)));
+            if has_toc_block {
+                for (k, v) in &full_index_overrides {
+                    fm_doc.metadata.insert(k.clone(), v.clone());
+                }
+            }
+            let bytes = export_docx_bytes(&fm_doc, &effective_opts)?;
+            files.push((filename, bytes));
+        }
+    }
+
     for part in &project.parts {
+        if split_frontmatter
+            && !project.frontmatter_parts.is_empty()
+            && matches!(part.kind, OverleafPartKind::FrontMatter)
+        {
+            continue;
+        }
         let filename = format!("{}.docx", part.slug);
-        let scoped_doc = scope_split_part_document(part);
+        let mut scoped_doc = scope_split_part_document(part);
+        if matches!(part.kind, OverleafPartKind::FrontMatter) {
+            for key in ["hh_lof_override", "hh_lot_override"] {
+                if let Some(v) = full_index_overrides.get(key) {
+                    scoped_doc.metadata.insert(key.to_string(), v.clone());
+                }
+            }
+        }
         let bytes = export_docx_bytes(&scoped_doc, &effective_opts)?;
         files.push((filename, bytes));
     }
@@ -658,8 +738,19 @@ pub fn write_overleaf_split_docx(
     out_dir: &Path,
     opts: &DocxOptions,
 ) -> Result<Vec<PathBuf>> {
+    write_overleaf_split_docx_with_frontmatter(project, out_dir, opts, false)
+}
+
+/// Writes split `.docx` files into `out_dir`, optionally splitting Front Matter into individual
+/// per-section `.docx` files (`00a_Title_Page.docx` .. `00i_Nomenclature.docx`).
+pub fn write_overleaf_split_docx_with_frontmatter(
+    project: &OverleafProject,
+    out_dir: &Path,
+    opts: &DocxOptions,
+    split_frontmatter: bool,
+) -> Result<Vec<PathBuf>> {
     fs::create_dir_all(out_dir)?;
-    let split = compile_overleaf_split_docx(project, opts)?;
+    let split = compile_overleaf_split_docx_with_frontmatter(project, opts, split_frontmatter)?;
     let mut written = Vec::with_capacity(split.files.len());
     for (filename, bytes) in split.files {
         let target = safe_join(out_dir, &filename)?;
@@ -3111,6 +3202,7 @@ fn latex_chunk_to_document(
     chapter_prefix: Option<&str>,
 ) -> Document {
     let mut blocks: Vec<Block> = Vec::new();
+    let nom_entries = collect_nomenclature_entries(tex, bib_map, label_map);
     let lines: Vec<&str> = tex.lines().collect();
     let mut i = 0usize;
     let mut para_buf: Vec<String> = Vec::new();
@@ -3150,6 +3242,73 @@ fn latex_chunk_to_document(
             continue;
         }
 
+        // Multi-line or single-line `\begin{tcolorbox}[ ... ]` option block skip
+        if trimmed.starts_with("\\begin{tcolorbox}") {
+            flush_para(&mut para_buf, &mut blocks);
+            let after_begin = &trimmed["\\begin{tcolorbox}".len()..];
+            if let Some(open_pos) = after_begin.find('[') {
+                let mut depth = 0i32;
+                let mut scan_line = &after_begin[open_pos..];
+                loop {
+                    let mut closed_at: Option<usize> = None;
+                    for (idx, ch) in scan_line.char_indices() {
+                        if ch == '[' {
+                            depth += 1;
+                        } else if ch == ']' {
+                            depth -= 1;
+                            if depth == 0 {
+                                closed_at = Some(idx + 1);
+                                break;
+                            }
+                        }
+                    }
+                    if let Some(end_idx) = closed_at {
+                        let tail = scan_line[end_idx..].trim();
+                        if !tail.is_empty() {
+                            para_buf.push(tail.to_string());
+                        }
+                        break;
+                    }
+                    i += 1;
+                    if i >= lines.len() {
+                        break;
+                    }
+                    scan_line = strip_tex_comment(lines[i]);
+                }
+            }
+            i += 1;
+            continue;
+        }
+
+        // Nomenclature list emission at `\printnomenclature`
+        if trimmed.starts_with("\\printnomenclature") {
+            flush_para(&mut para_buf, &mut blocks);
+            blocks.push(Block::Heading {
+                level: 1,
+                inlines: vec![Inline::Text("Nomenclature".to_string())],
+            });
+            if !nom_entries.is_empty() {
+                let rows: Vec<Vec<String>> = nom_entries
+                    .iter()
+                    .map(|(sym, desc)| vec![sym.clone(), desc.clone()])
+                    .collect();
+                blocks.push(Block::Table(Table {
+                    headers: vec![
+                        "Symbol / Abbreviation".to_string(),
+                        "Definition".to_string(),
+                    ],
+                    rows,
+                    caption: None,
+                    short_caption: None,
+                    header_spans: Vec::new(),
+                    row_spans: Vec::new(),
+                    super_headers: Vec::new(),
+                }));
+            }
+            i += 1;
+            continue;
+        }
+
         // Skip layout/wrapper noise lines (including flushright/flushleft/center/minipage wrappers)
         if matches!(
             trimmed.as_str(),
@@ -3174,11 +3333,11 @@ fn latex_chunk_to_document(
                 | "\\end{titlepage}"
                 | "\\begin{refsegment}"
                 | "\\end{refsegment}"
-                | "\\begin{tcolorbox}"
                 | "\\end{tcolorbox}"
                 | "\\maketitle"
                 | "\\noindent"
                 | "\\par"
+                | "\\makenomenclature"
         ) || trimmed.starts_with("\\vspace")
             || trimmed.starts_with("\\hspace")
             || trimmed.starts_with("\\hypersetup")
@@ -3186,8 +3345,11 @@ fn latex_chunk_to_document(
             || trimmed.starts_with("\\setstretch")
             || trimmed.starts_with("\\label{")
             || trimmed.starts_with("\\ifdefined\\texlabdummy")
-            || trimmed.starts_with("\\begin{tcolorbox}[")
             || trimmed.starts_with("\\printbibliography")
+            || trimmed.starts_with("\\addcontentsline{")
+            || trimmed.starts_with("\\renewcommand")
+            || trimmed.starts_with("\\setlength")
+            || trimmed.starts_with("\\nomenclature")
         {
             flush_para(&mut para_buf, &mut blocks);
             i += 1;
@@ -3498,17 +3660,27 @@ fn latex_chunk_to_document(
             flush_para(&mut para_buf, &mut blocks);
             let env = extract_env_name(&trimmed).unwrap_or("figure");
             let end_tok = format!("\\end{{{env}}}");
-            i += 1;
             let mut env_buf = String::new();
-            while i < lines.len() && !lines[i].trim().contains(&end_tok) {
-                env_buf.push_str(strip_tex_comment(lines[i]));
-                env_buf.push('\n');
+            if trimmed.contains(&end_tok) {
+                env_buf.push_str(&trimmed);
                 i += 1;
-            }
-            if i < lines.len() {
+            } else {
                 i += 1;
+                while i < lines.len() && !lines[i].trim().contains(&end_tok) {
+                    env_buf.push_str(strip_tex_comment(lines[i]));
+                    env_buf.push('\n');
+                    i += 1;
+                }
+                if i < lines.len() {
+                    i += 1;
+                }
             }
-            let src_path = extract_includegraphics_path(&env_buf).unwrap_or_default();
+            let src_path = extract_includegraphics_spec(&env_buf)
+                .map(|(p, page)| match page {
+                    Some(n) if n > 1 => format!("{p}#page={n}"),
+                    _ => p,
+                })
+                .unwrap_or_default();
             let (short_cap, full_cap) =
                 extract_caption_short_and_full(&env_buf, bib_map, label_map);
             let has_cap = short_cap.is_some() || full_cap.is_some();
@@ -3559,9 +3731,13 @@ fn latex_chunk_to_document(
         // Standalone \includegraphics outside figure (e.g., titlepage logo)
         if trimmed.contains("\\includegraphics") {
             flush_para(&mut para_buf, &mut blocks);
-            if let Some(src_path) = extract_includegraphics_path(&trimmed) {
+            if let Some((path, page)) = extract_includegraphics_spec(&trimmed) {
+                let src_path = match page {
+                    Some(n) if n > 1 => format!("{path}#page={n}"),
+                    _ => path.clone(),
+                };
                 blocks.push(Block::Image {
-                    alt: src_path.clone(),
+                    alt: path,
                     src: src_path,
                     svg_data: None,
                     short_caption: None,
@@ -3976,11 +4152,467 @@ fn strip_inline_labels(s: &str) -> String {
     out
 }
 
-fn extract_includegraphics_path(chunk: &str) -> Option<String> {
+fn extract_includegraphics_spec(chunk: &str) -> Option<(String, Option<usize>)> {
     let pos = chunk.find("\\includegraphics")?;
     let after = &chunk[pos + "\\includegraphics".len()..];
-    let after_opt = strip_leading_opt_bracket(after);
-    read_balanced_braces(after_opt, 0).map(|(p, _)| p.trim().to_string())
+    let trimmed_after = after.trim_start();
+    let mut page_num: Option<usize> = None;
+    let after_opt = if let Some(rest) = trimmed_after.strip_prefix('[') {
+        let mut depth = 1usize;
+        let mut end_idx = None;
+        for (idx, ch) in rest.char_indices() {
+            if ch == '[' {
+                depth += 1;
+            } else if ch == ']' {
+                depth -= 1;
+                if depth == 0 {
+                    end_idx = Some(idx);
+                    break;
+                }
+            }
+        }
+        if let Some(ei) = end_idx {
+            let opt_str = &rest[..ei];
+            for item in opt_str.split(',') {
+                if let Some((k, v)) = item.split_once('=') {
+                    if k.trim().eq_ignore_ascii_case("page") {
+                        if let Ok(n) = v.trim().parse::<usize>() {
+                            if n >= 1 {
+                                page_num = Some(n);
+                            }
+                        }
+                    }
+                }
+            }
+            rest[ei + 1..].trim_start()
+        } else {
+            strip_leading_opt_bracket(after)
+        }
+    } else {
+        trimmed_after
+    };
+    read_balanced_braces(after_opt, 0).map(|(p, _)| (p.trim().to_string(), page_num))
+}
+
+/// Partitions a front-matter LaTeX chunk into individually replicated front-matter sections
+/// (`00a_Title_Page`, `00b_Declaration`, `00c_Publications_and_Presentations`, `00d_Abstract`,
+/// `00e_Acknowledgements`, `00f_Table_of_Contents`, `00g_List_of_Figures`, `00h_List_of_Tables`,
+/// `00i_Nomenclature`, etc.) in exact Overleaf document order.
+fn partition_frontmatter_subparts(
+    front_latex: &str,
+    proj_title: &str,
+    proj_author: &str,
+    bib_map: &HashMap<String, BibEntry>,
+    label_map: &HashMap<String, String>,
+) -> Vec<OverleafPart> {
+    let mut raw_sections: Vec<(String, String, bool)> = Vec::new();
+    let lines: Vec<&str> = front_latex.lines().collect();
+    let mut i = 0usize;
+
+    let mut cur_title: Option<String> = None;
+    let mut cur_buf = String::new();
+    let mut cur_is_titlepage = false;
+
+    let flush_sec = |title: &mut Option<String>,
+                     buf: &mut String,
+                     is_tp: &mut bool,
+                     out: &mut Vec<(String, String, bool)>| {
+        if let Some(t) = title.take() {
+            if !buf.trim().is_empty() {
+                out.push((t, std::mem::take(buf), *is_tp));
+            } else {
+                buf.clear();
+            }
+            *is_tp = false;
+        }
+    };
+
+    while i < lines.len() {
+        let raw_line = lines[i];
+        let trimmed = strip_tex_comment(raw_line).trim().to_string();
+
+        if trimmed.starts_with("\\begin{titlepage}") {
+            flush_sec(&mut cur_title, &mut cur_buf, &mut cur_is_titlepage, &mut raw_sections);
+            let mut tp_buf = String::new();
+            while i < lines.len() {
+                tp_buf.push_str(lines[i]);
+                tp_buf.push('\n');
+                if strip_tex_comment(lines[i]).trim().contains("\\end{titlepage}") {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            raw_sections.push(("Title Page".to_string(), tp_buf, true));
+            continue;
+        }
+
+        if let Some(after_ch) = trimmed.strip_prefix("\\chapter*") {
+            let after_opt = strip_leading_opt_bracket(after_ch);
+            if let Some((t_raw, _)) = read_balanced_braces(after_opt, 0) {
+                flush_sec(&mut cur_title, &mut cur_buf, &mut cur_is_titlepage, &mut raw_sections);
+                let clean_t = clean_latex_plain(&t_raw);
+                cur_title = Some(if clean_t.is_empty() {
+                    "Front Matter Section".to_string()
+                } else {
+                    clean_t
+                });
+                cur_buf.push_str(raw_line);
+                cur_buf.push('\n');
+                i += 1;
+                continue;
+            }
+        }
+
+        if trimmed == "\\tableofcontents" {
+            flush_sec(&mut cur_title, &mut cur_buf, &mut cur_is_titlepage, &mut raw_sections);
+            raw_sections.push((
+                "Table of Contents".to_string(),
+                "\\tableofcontents\n".to_string(),
+                false,
+            ));
+            i += 1;
+            continue;
+        }
+        if trimmed == "\\listoffigures" {
+            flush_sec(&mut cur_title, &mut cur_buf, &mut cur_is_titlepage, &mut raw_sections);
+            raw_sections.push((
+                "List of Figures".to_string(),
+                "\\listoffigures\n".to_string(),
+                false,
+            ));
+            i += 1;
+            continue;
+        }
+        if trimmed == "\\listoftables" {
+            flush_sec(&mut cur_title, &mut cur_buf, &mut cur_is_titlepage, &mut raw_sections);
+            raw_sections.push((
+                "List of Tables".to_string(),
+                "\\listoftables\n".to_string(),
+                false,
+            ));
+            i += 1;
+            continue;
+        }
+
+        if trimmed.starts_with("\\printnomenclature")
+            || (trimmed.starts_with("\\renewcommand{\\nomname}") && cur_title.as_deref() != Some("Nomenclature"))
+        {
+            if cur_title.as_deref() != Some("Nomenclature") {
+                flush_sec(&mut cur_title, &mut cur_buf, &mut cur_is_titlepage, &mut raw_sections);
+                cur_title = Some("Nomenclature".to_string());
+            }
+            cur_buf.push_str(raw_line);
+            cur_buf.push('\n');
+            i += 1;
+            continue;
+        }
+
+        if cur_title.is_some() {
+            cur_buf.push_str(raw_line);
+            cur_buf.push('\n');
+        }
+        i += 1;
+    }
+    flush_sec(&mut cur_title, &mut cur_buf, &mut cur_is_titlepage, &mut raw_sections);
+
+    let mut parts = Vec::new();
+    for (idx, (sec_title, sec_tex, is_tp)) in raw_sections.into_iter().enumerate() {
+        let mut doc = latex_chunk_to_document(
+            &sec_tex,
+            if is_tp && !proj_title.is_empty() {
+                proj_title
+            } else {
+                &sec_title
+            },
+            proj_author,
+            bib_map,
+            label_map,
+            None,
+        );
+        if doc.blocks.is_empty() {
+            continue;
+        }
+        doc.blocks.insert(
+            0,
+            Block::SectionBreak(SectionDirective {
+                orientation: Some(SectionOrientation::Portrait),
+                page_number: Some(if is_tp {
+                    PageNumberFormat::None
+                } else {
+                    PageNumberFormat::LowerRoman
+                }),
+                page_start: Some(1),
+                different_first_page: is_tp,
+            }),
+        );
+        let letter = (b'a' + (idx as u8 % 26)) as char;
+        let slug_tail: String = sec_title
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect::<String>()
+            .split('_')
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("_");
+        let slug = format!("00{letter}_{slug_tail}");
+        parts.push(OverleafPart {
+            slug,
+            title: sec_title,
+            kind: OverleafPartKind::FrontMatter,
+            source_files: Vec::new(),
+            latex: sec_tex,
+            document: doc,
+        });
+    }
+    parts
+}
+
+fn collect_nomenclature_entries(
+    tex: &str,
+    bib_map: &HashMap<String, BibEntry>,
+    label_map: &HashMap<String, String>,
+) -> Vec<(String, String)> {
+    let mut entries: Vec<(String, String)> = Vec::new();
+    let mut pos = 0usize;
+    while let Some(rel) = tex[pos..].find("\\nomenclature") {
+        let start = pos + rel + "\\nomenclature".len();
+        let after_opt = strip_leading_opt_bracket(&tex[start..]);
+        let opt_consumed = tex[start..].len() - after_opt.len();
+        if let Some((sym_raw, after_sym)) = read_balanced_braces(after_opt, 0) {
+            let rem = after_opt[after_sym..].trim_start();
+            let ws = after_opt[after_sym..].len() - rem.len();
+            if let Some((desc_raw, after_desc)) = read_balanced_braces(rem, 0) {
+                let sym = clean_table_cell_text(&sym_raw, bib_map, label_map);
+                let desc = clean_table_cell_text(&desc_raw, bib_map, label_map);
+                if !sym.is_empty() && !desc.is_empty() {
+                    entries.push((sym, desc));
+                }
+                pos = start + opt_consumed + after_sym + ws + after_desc;
+                continue;
+            }
+        }
+        pos = start;
+    }
+    entries.sort_by(|a, b| {
+        a.0.to_ascii_lowercase()
+            .cmp(&b.0.to_ascii_lowercase())
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    entries.dedup_by(|a, b| a.0.eq_ignore_ascii_case(&b.0) && a.1 == b.1);
+    entries
+}
+
+fn rasterize_pdf_page_to_png(pdf_bytes: &[u8], page_num: usize, dpi: u32) -> Option<Vec<u8>> {
+    static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let uid = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "heyho_pdf_img_{}_{uid}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&tmp_dir).ok()?;
+    let _guard = TempDirGuard(tmp_dir.clone());
+    let in_pdf = tmp_dir.join("in.pdf");
+    let out_png = tmp_dir.join("out.png");
+    fs::write(&in_pdf, pdf_bytes).ok()?;
+
+    let page_s = page_num.max(1).to_string();
+    let gs_bin = if cfg!(windows) { "gswin64c" } else { "gs" };
+    let gs_ok = std::process::Command::new(gs_bin)
+        .args([
+            "-q",
+            "-dNOPAUSE",
+            "-dBATCH",
+            "-dSAFER",
+            "-sDEVICE=png16m",
+            &format!("-r{dpi}"),
+            &format!("-dFirstPage={page_s}"),
+            &format!("-dLastPage={page_s}"),
+            &format!("-sOutputFile={}", out_png.display()),
+        ])
+        .arg(&in_pdf)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if gs_ok {
+        if let Ok(bytes) = fs::read(&out_png) {
+            if bytes.len() > 64 {
+                return Some(bytes);
+            }
+        }
+    }
+
+    let out_prefix = tmp_dir.join("pdftoppm_out");
+    let ppm_ok = std::process::Command::new("pdftoppm")
+        .args([
+            "-png",
+            "-r",
+            &dpi.to_string(),
+            "-f",
+            &page_s,
+            "-l",
+            &page_s,
+            "-singlefile",
+        ])
+        .arg(&in_pdf)
+        .arg(&out_prefix)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if ppm_ok {
+        let ppm_png = tmp_dir.join("pdftoppm_out.png");
+        if let Ok(bytes) = fs::read(&ppm_png) {
+            if bytes.len() > 64 {
+                return Some(bytes);
+            }
+        }
+    }
+    None
+}
+
+fn resolve_source_image_asset(
+    src: &ProjectSource<'_>,
+    raw_src: &str,
+    cache: &mut HashMap<(String, usize), (Option<String>, Option<String>)>,
+) -> Option<(Option<String>, Option<String>)> {
+    if raw_src.is_empty() || raw_src.starts_with("data:") {
+        return None;
+    }
+    let (base_raw, page_num) = if let Some((p, pg)) = raw_src.rsplit_once("#page=") {
+        (p.trim(), pg.trim().parse::<usize>().ok().unwrap_or(1).max(1))
+    } else {
+        (raw_src.trim(), 1usize)
+    };
+    let clean = base_raw.trim_start_matches("./");
+    let has_ext = Path::new(clean).extension().is_some();
+    let mut candidates: Vec<String> = Vec::new();
+    if has_ext {
+        candidates.push(clean.to_string());
+    }
+    let stem_no_ext = if has_ext {
+        let ext_len = Path::new(clean)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map_or(0, |e| e.len() + 1);
+        &clean[..clean.len().saturating_sub(ext_len)]
+    } else {
+        clean
+    };
+    for ext in ["pdf", "png", "jpg", "jpeg", "svg"] {
+        let cand = format!("{stem_no_ext}.{ext}");
+        if !candidates.contains(&cand) {
+            candidates.push(cand);
+        }
+    }
+
+    let chosen = candidates.into_iter().find(|c| src.exists(c))?;
+    let cache_key = (chosen.clone(), page_num);
+    if let Some(hit) = cache.get(&cache_key) {
+        return Some(hit.clone());
+    }
+
+    let bytes = src.read_bytes(&chosen).ok()?;
+    let ext = Path::new(&chosen)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let resolved = match ext.as_str() {
+        "png" => (
+            Some(format!(
+                "data:image/png;base64,{}",
+                crate::docx::base64_encode(&bytes)
+            )),
+            None,
+        ),
+        "jpg" | "jpeg" => (
+            Some(format!(
+                "data:image/jpeg;base64,{}",
+                crate::docx::base64_encode(&bytes)
+            )),
+            None,
+        ),
+        "svg" => {
+            let svg_str = String::from_utf8_lossy(&bytes).into_owned();
+            let sib_png = format!("{stem_no_ext}.png");
+            let png_uri = src.read_bytes(&sib_png).ok().map(|pb| {
+                format!(
+                    "data:image/png;base64,{}",
+                    crate::docx::base64_encode(&pb)
+                )
+            });
+            (png_uri, Some(svg_str))
+        }
+        "pdf" => {
+            if let Some(png_bytes) = rasterize_pdf_page_to_png(&bytes, page_num, 300) {
+                (
+                    Some(format!(
+                        "data:image/png;base64,{}",
+                        crate::docx::base64_encode(&png_bytes)
+                    )),
+                    None,
+                )
+            } else {
+                let sib_png = format!("{stem_no_ext}.png");
+                let png_uri = src.read_bytes(&sib_png).ok().map(|pb| {
+                    format!(
+                        "data:image/png;base64,{}",
+                        crate::docx::base64_encode(&pb)
+                    )
+                });
+                (png_uri, None)
+            }
+        }
+        _ => (None, None),
+    };
+    cache.insert(cache_key, resolved.clone());
+    Some(resolved)
+}
+
+fn hydrate_document_images(
+    src: &ProjectSource<'_>,
+    doc: &mut Document,
+    cache: &mut HashMap<(String, usize), (Option<String>, Option<String>)>,
+) {
+    for block in &mut doc.blocks {
+        if let Block::Image {
+            src: img_src,
+            svg_data,
+            ..
+        } = block
+        {
+            if svg_data.is_some() || img_src.starts_with("data:") {
+                continue;
+            }
+            if let Some((data_uri, svg_opt)) = resolve_source_image_asset(src, img_src, cache) {
+                if let Some(uri) = data_uri {
+                    *img_src = uri;
+                }
+                if let Some(svg) = svg_opt {
+                    *svg_data = Some(svg);
+                }
+            }
+        }
+    }
+}
+
+fn hydrate_project_images(
+    src: &ProjectSource<'_>,
+    parts: &mut [OverleafPart],
+    frontmatter_parts: &mut [OverleafPart],
+    full_doc: &mut Document,
+) {
+    let mut cache: HashMap<(String, usize), (Option<String>, Option<String>)> = HashMap::new();
+    hydrate_document_images(src, full_doc, &mut cache);
+    for part in parts {
+        hydrate_document_images(src, &mut part.document, &mut cache);
+    }
+    for fm_part in frontmatter_parts {
+        hydrate_document_images(src, &mut fm_part.document, &mut cache);
+    }
 }
 
 fn parse_tex_len_dxa(raw: &str) -> Option<u32> {
@@ -4700,12 +5332,23 @@ pub fn normalize_latex_symbols(input: &str, aggressive_math: bool) -> String {
     }
     s = replace_one_arg_transform(&s, "\\fittowidth", |inner| inner.to_string());
     if aggressive_math {
+        s = convert_inline_math_to_unicode(&s);
         s = replace_one_arg_transform(&s, "\\textsuperscript", to_unicode_superscript);
         s = replace_one_arg_transform(&s, "\\textsubscript", to_unicode_subscript);
     }
-    s = replace_one_arg_transform(&s, "\\text", |inner| inner.to_string());
-    s = replace_one_arg_transform(&s, "\\mathrm", |inner| inner.to_string());
-    s = replace_one_arg_transform(&s, "\\mathbf", |inner| inner.to_string());
+    let unwrap_spaced = |inner: &str| {
+        if inner.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            format!(" {inner}")
+        } else {
+            inner.to_string()
+        }
+    };
+    s = replace_one_arg_transform(&s, "\\bar", |x| format!("{}\u{0304}", x.trim()));
+    s = replace_one_arg_transform(&s, "\\hat", |x| format!("{}\u{0302}", x.trim()));
+    s = replace_one_arg_transform(&s, "\\text", unwrap_spaced);
+    s = replace_one_arg_transform(&s, "\\mathrm", unwrap_spaced);
+    s = replace_one_arg_transform(&s, "\\mathbf", unwrap_spaced);
+    s = replace_one_arg_transform(&s, "\\mathbin", |inner| inner.to_string());
 
     for (pat, rep) in [
         ("$^{\\dagger}$", "†"),
@@ -4749,7 +5392,6 @@ pub fn normalize_latex_symbols(input: &str, aggressive_math: bool) -> String {
     s = replace_macro_boundary(&s, "\\S", "§");
 
     if aggressive_math {
-        s = convert_inline_math_to_unicode(&s);
         for (cmd, sym) in [
             ("\\leqslant", "≤"),
             ("\\leq", "≤"),
@@ -4767,8 +5409,11 @@ pub fn normalize_latex_symbols(input: &str, aggressive_math: bool) -> String {
             ("\\infty", "∞"),
             ("\\cdot", "·"),
             ("\\leftrightarrow", "↔"),
+            ("\\xrightarrow", "→"),
             ("\\rightarrow", "→"),
             ("\\leftarrow", "←"),
+            ("\\uparrow", "↑"),
+            ("\\downarrow", "↓"),
             ("\\to", "→"),
             ("\\alpha", "α"),
             ("\\beta", "β"),
@@ -4787,6 +5432,9 @@ pub fn normalize_latex_symbols(input: &str, aggressive_math: bool) -> String {
             ("\\Sigma", "Σ"),
             ("\\Omega", "Ω"),
             ("\\circ", "°"),
+            ("\\ln", "ln"),
+            ("\\log", "log"),
+            ("\\P", "¶"),
             ("\\,", " "),
             ("\\;", " "),
             ("\\:", " "),
@@ -4864,28 +5512,94 @@ fn convert_inline_math_to_unicode(input: &str) -> String {
 }
 
 fn format_math_fragment_unicode(inner: &str) -> String {
-    let mut out = String::with_capacity(inner.len());
-    let bytes = inner.as_bytes();
+    let mut s = inner
+        .replace("\\text{--}", "–")
+        .replace("\\text{---}", "—");
+    // Unwrap `\frac{a}{b}` / `\dfrac{a}{b}` / `\tfrac{a}{b}` -> `a/b` for crisp table-cell prose
+    for frac_cmd in ["\\dfrac", "\\tfrac", "\\frac"] {
+        while let Some(pos) = s.find(frac_cmd) {
+            let after_cmd = pos + frac_cmd.len();
+            if s.as_bytes()
+                .get(after_cmd)
+                .is_some_and(u8::is_ascii_alphabetic)
+            {
+                break;
+            }
+            if let Some((num, p1)) = read_balanced_braces(&s, after_cmd) {
+                let rem = s[p1..].trim_start();
+                let ws = s[p1..].len() - rem.len();
+                if let Some((den, p2)) = read_balanced_braces(rem, 0) {
+                    s.replace_range(pos..p1 + ws + p2, &format!("{num}/{den}"));
+                    continue;
+                }
+            }
+            break;
+        }
+    }
+    // Combining accents and blackboard-bold letters before symbol normalization
+    s = replace_one_arg_transform(&s, "\\hat", |x| format!("{}\u{0302}", x.trim()));
+    s = replace_one_arg_transform(&s, "\\widehat", |x| format!("{}\u{0302}", x.trim()));
+    s = replace_one_arg_transform(&s, "\\bar", |x| format!("{}\u{0304}", x.trim()));
+    s = replace_one_arg_transform(&s, "\\overline", |x| format!("{}\u{0304}", x.trim()));
+    s = replace_one_arg_transform(&s, "\\tilde", |x| format!("{}\u{0303}", x.trim()));
+    s = replace_one_arg_transform(&s, "\\widetilde", |x| format!("{}\u{0303}", x.trim()));
+    s = replace_one_arg_transform(&s, "\\mathbb", |x| match x.trim() {
+        "I" => "𝕀".to_string(),
+        "R" => "ℝ".to_string(),
+        "Z" => "ℤ".to_string(),
+        "N" => "ℕ".to_string(),
+        "E" => "𝔼".to_string(),
+        "P" => "ℙ".to_string(),
+        other => other.to_string(),
+    });
+    s = replace_simple_math_symbols(&s);
+    for (cmd, sym) in [
+        ("\\sum", "∑"),
+        ("\\prod", "∏"),
+        ("\\ast", "∗"),
+        ("\\star", "★"),
+        ("\\sqrt", "√"),
+    ] {
+        s = replace_macro_boundary(&s, cmd, sym);
+    }
+
+    let mut out = String::with_capacity(s.len());
+    let bytes = s.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
         if bytes[i] == b'^' {
             if bytes.get(i + 1) == Some(&b'{') {
-                if let Some((arg, after)) = read_balanced_braces(inner, i + 1) {
+                if let Some((arg, after)) = read_balanced_braces(&s, i + 1) {
                     out.push_str(&to_unicode_superscript(&arg));
                     i = after;
                     continue;
                 }
-            } else if let Some(ch) = inner[i + 1..].chars().next() {
+            } else if let Some(ch) = s[i + 1..].chars().next() {
                 out.push_str(&to_unicode_superscript(&ch.to_string()));
                 i += 1 + ch.len_utf8();
                 continue;
             }
         }
-        let ch = inner[i..].chars().next().unwrap();
-        out.push(ch);
+        if bytes[i] == b'_' {
+            if bytes.get(i + 1) == Some(&b'{') {
+                if let Some((arg, after)) = read_balanced_braces(&s, i + 1) {
+                    out.push_str(&to_unicode_subscript(&arg));
+                    i = after;
+                    continue;
+                }
+            } else if let Some(ch) = s[i + 1..].chars().next() {
+                out.push_str(&to_unicode_subscript(&ch.to_string()));
+                i += 1 + ch.len_utf8();
+                continue;
+            }
+        }
+        let ch = s[i..].chars().next().unwrap();
+        if !matches!(ch, '{' | '}') {
+            out.push(ch);
+        }
         i += ch.len_utf8();
     }
-    out
+    out.replace('\u{E002}', "_")
 }
 
 fn to_unicode_superscript(s: &str) -> String {
@@ -5077,6 +5791,10 @@ fn to_unicode_subscript(s: &str) -> String {
 }
 
 fn is_complex_inline_math(inner: &str) -> bool {
+    let normalized = inner
+        .replace("\\text{---}", "—")
+        .replace("\\text{--}", "–");
+    let inner = normalized.as_str();
     const COMPLEX_CMDS: &[&str] = &[
         "\\frac",
         "\\dfrac",
@@ -5144,6 +5862,13 @@ fn is_complex_inline_math(inner: &str) -> bool {
             b'{' => brace_depth += 1,
             b'}' => brace_depth = brace_depth.saturating_sub(1),
             b'+' | b'-' if brace_depth == 0 => {
+                // Skip en-dash (`--`) and em-dash (`---`) ranges inside numeric inline math
+                if b == b'-'
+                    && (bytes.get(idx + 1) == Some(&b'-')
+                        || (idx > 0 && bytes[idx - 1] == b'-'))
+                {
+                    continue;
+                }
                 // Leading unary sign (`-0.5`, `+1.2`) or sign after comparator (`= -1.4`, `< -2`, `^ -5`)
                 // is numeric notation; binary `+`/`-` between two algebraic terms is an inline equation.
                 if let Some(p) = prev_non_ws {
@@ -5178,7 +5903,11 @@ fn is_complex_inline_math(inner: &str) -> bool {
 }
 
 fn replace_simple_math_symbols(input: &str) -> String {
-    let mut s = input.to_string();
+    let mut s = input
+        .replace("\\text{---}", "—")
+        .replace("\\text{--}", "–")
+        .replace("---", "—")
+        .replace("--", "–");
     for wrapper in [
         "\\text",
         "\\textrm",
@@ -5193,8 +5922,18 @@ fn replace_simple_math_symbols(input: &str) -> String {
         "\\mathcal",
         "\\mathbb",
         "\\operatorname",
+        "\\mathbin",
+        "\\num",
+        "\\si",
+        "\\unit",
     ] {
-        s = replace_one_arg_transform(&s, wrapper, |inner| inner.to_string());
+        s = replace_one_arg_transform(&s, wrapper, |inner| {
+            if inner.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                format!(" {inner}")
+            } else {
+                inner.to_string()
+            }
+        });
     }
     for (cmd, sym) in [
         ("\\leqslant", "≤"),
@@ -5216,8 +5955,11 @@ fn replace_simple_math_symbols(input: &str) -> String {
         ("\\infty", "∞"),
         ("\\cdot", "·"),
         ("\\leftrightarrow", "↔"),
+        ("\\xrightarrow", "→"),
         ("\\rightarrow", "→"),
         ("\\leftarrow", "←"),
+        ("\\uparrow", "↑"),
+        ("\\downarrow", "↓"),
         ("\\Leftrightarrow", "⇔"),
         ("\\Rightarrow", "⇒"),
         ("\\Leftarrow", "⇐"),
@@ -5610,6 +6352,99 @@ fn convert_rich_inline_latex(
     s = resolve_harvard_citations(&s, bib_map);
     // Resolve cross-references (\ref, \eqref, \autoref, \Cref, \cref, \nameref) against thesis label map
     s = resolve_latex_refs_with_map(&s, label_map);
+    // Strip inline LaTeX housekeeping macros (\addcontentsline, \renewcommand, \setlength, \allowbreak)
+    for cmd3 in ["\\addcontentsline"] {
+        while let Some(pos) = s.find(cmd3) {
+            let mut cur = pos + cmd3.len();
+            let mut ok = true;
+            for _ in 0..3 {
+                let ws = s[cur..].len() - s[cur..].trim_start().len();
+                if let Some((_, nxt)) = read_balanced_braces(&s, cur + ws) {
+                    cur = nxt;
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                s.replace_range(pos..cur, "");
+            } else {
+                s.replace_range(pos..pos + cmd3.len(), "");
+            }
+        }
+    }
+    for cmd2 in ["\\renewcommand", "\\setlength", "\\setcounter"] {
+        while let Some(pos) = s.find(cmd2) {
+            let mut cur = pos + cmd2.len();
+            let mut ok = true;
+            for _ in 0..2 {
+                let ws = s[cur..].len() - s[cur..].trim_start().len();
+                if let Some((_, nxt)) = read_balanced_braces(&s, cur + ws) {
+                    cur = nxt;
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                s.replace_range(pos..cur, "");
+            } else {
+                s.replace_range(pos..pos + cmd2.len(), "");
+            }
+        }
+    }
+    // Strip `\color[model]{name}` or `\color{name}` declarations
+    while let Some(pos) = s.find("\\color") {
+        let after_cmd = pos + "\\color".len();
+        if s.as_bytes()
+            .get(after_cmd)
+            .is_some_and(u8::is_ascii_alphabetic)
+        {
+            break;
+        }
+        let after_opt = strip_leading_opt_bracket(&s[after_cmd..]);
+        let opt_consumed = s[after_cmd..].len() - after_opt.len();
+        if let Some((_, after_arg)) = read_balanced_braces(after_opt, 0) {
+            s.replace_range(pos..after_cmd + opt_consumed + after_arg, "");
+        } else {
+            s.replace_range(pos..after_cmd, "");
+        }
+    }
+    s = replace_one_arg_transform(&s, "\\mathbin", |inner| inner.to_string());
+    for bare_strip in ["\\begingroup", "\\endgroup", "\\hfill", "\\allowbreak", "\\UrlFont"] {
+        s = replace_macro_boundary(&s, bare_strip, "");
+    }
+    s = replace_macro_boundary(&s, "\\S", "§");
+    s = replace_macro_boundary(&s, "\\P", "¶");
+    s = replace_macro_boundary(&s, "\\ln", "ln ");
+    s = replace_macro_boundary(&s, "\\uparrow", "↑");
+    s = replace_macro_boundary(&s, "\\downarrow", "↓");
+    s = replace_macro_boundary(&s, "\\xrightarrow", "→");
+    s = replace_macro_boundary(&s, "\\nomname", "Nomenclature");
+    s = replace_macro_boundary(&s, "\\newline", " ");
+    // Unwrap siunitx macros (\num{...}, \si{...}, \unit{...}, \SI{v}{u}, \qty{v}{u})
+    for u_cmd in ["\\num", "\\si", "\\unit"] {
+        s = replace_one_arg_transform(&s, u_cmd, |inner| inner.trim().to_string());
+    }
+    for pair_cmd in ["\\SI", "\\qty"] {
+        while let Some(pos) = s.find(pair_cmd) {
+            let after_cmd = pos + pair_cmd.len();
+            if s.as_bytes()
+                .get(after_cmd)
+                .is_some_and(u8::is_ascii_alphabetic)
+            {
+                break;
+            }
+            if let Some((val, p1)) = read_balanced_braces(&s, after_cmd) {
+                let ws = s[p1..].len() - s[p1..].trim_start().len();
+                if let Some((unit, p2)) = read_balanced_braces(&s, p1 + ws) {
+                    s.replace_range(pos..p2, &format!("{} {}", val.trim(), unit.trim()));
+                    continue;
+                }
+            }
+            break;
+        }
+    }
     // Strip formatting-only wrappers (`flushright`, `flushleft`, `center`, `minipage`, `landscape`, `\rule`, etc.)
     s = strip_layout_env_wrappers(&s);
     for decl in [
@@ -5628,22 +6463,180 @@ fn convert_rich_inline_latex(
         s = replace_macro_boundary(&s, decl, " ");
     }
     s = strip_redundant_grouping_braces(&s);
-    // Common LaTeX diacritics (e.g., Zan\'e -> Zané) and control space `\ `
-    s = s
-        .replace("\\'e", "é")
-        .replace("\\'{e}", "é")
-        .replace("\\'a", "á")
-        .replace("\\\"u", "ü")
-        .replace("\\\"o", "ö")
-        .replace("\\`e", "è")
+    // Common LaTeX diacritics (e.g., Zan\'e -> Zané), thin spaces, and control space `\ `
+    s = decode_latex_accents(&s)
         .replace("\\\\", " ")
+        .replace("\\,", " ")
+        .replace("\\;", " ")
+        .replace("\\:", " ")
+        .replace("\\!", "")
         .replace("\\ ", " ")
         .replace("---", "—")
         .replace("--", "–");
 
     // Delegate standard inline commands (\textbf, \textit, \code, \texttt, \href, \url, \hyperref, etc.)
     let converted = strip_redundant_grouping_braces(&crate::latex::convert_inline_latex(&s));
-    restore_inline_math_spans(&converted, &saved_math)
+    let flattened = flatten_markdown_links_inside_emphasis(&converted);
+    restore_inline_math_spans(&flattened, &saved_math)
+}
+
+/// Decodes common LaTeX / BibTeX diacritic macros (`\'e`, `\"O`, `\c{C}`, `\c{c}`, `\~n`, etc.)
+/// into UTF-8 Unicode characters BEFORE grouping braces `{}` are stripped.
+fn decode_latex_accents(input: &str) -> String {
+    let mut s = input.to_string();
+    for (pat, rep) in [
+        ("\\'{e}", "é"),
+        ("\\'e", "é"),
+        ("\\'{E}", "É"),
+        ("\\'E", "É"),
+        ("\\'{a}", "á"),
+        ("\\'a", "á"),
+        ("\\'{A}", "Á"),
+        ("\\'A", "Á"),
+        ("\\'{i}", "í"),
+        ("\\'{\\i}", "í"),
+        ("\\'i", "í"),
+        ("\\'{o}", "ó"),
+        ("\\'o", "ó"),
+        ("\\'{u}", "ú"),
+        ("\\'u", "ú"),
+        ("\\'{c}", "ć"),
+        ("\\'c", "ć"),
+        ("\\`{e}", "è"),
+        ("\\`e", "è"),
+        ("\\`{a}", "à"),
+        ("\\`a", "à"),
+        ("\\\"{o}", "ö"),
+        ("\\\"o", "ö"),
+        ("\\\"{O}", "Ö"),
+        ("\\\"O", "Ö"),
+        ("\\\"{u}", "ü"),
+        ("\\\"u", "ü"),
+        ("\\\"{U}", "Ü"),
+        ("\\\"U", "Ü"),
+        ("\\\"{a}", "ä"),
+        ("\\\"a", "ä"),
+        ("\\\"{A}", "Ä"),
+        ("\\\"A", "Ä"),
+        ("\\\"{e}", "ë"),
+        ("\\\"e", "ë"),
+        ("\\c{C}", "Ç"),
+        ("\\c{c}", "ç"),
+        ("\\c C", "Ç"),
+        ("\\c c", "ç"),
+        ("\\~{n}", "ñ"),
+        ("\\~n", "ñ"),
+        ("\\~{a}", "ã"),
+        ("\\~a", "ã"),
+        ("\\v{s}", "š"),
+        ("\\v{S}", "Š"),
+        ("\\v{c}", "č"),
+        ("\\v{C}", "Č"),
+        ("\\v{z}", "ž"),
+        ("\\v{Z}", "Ž"),
+        ("\\u{g}", "ğ"),
+        ("\\u{G}", "Ğ"),
+        ("\\^{e}", "ê"),
+        ("\\^e", "ê"),
+        ("\\^{o}", "ô"),
+        ("\\^o", "ô"),
+        ("\\^{a}", "â"),
+        ("\\^a", "â"),
+        ("\\l{}", "ł"),
+        ("\\L{}", "Ł"),
+        ("\\o{}", "ø"),
+        ("\\O{}", "Ø"),
+        ("\\aa{}", "å"),
+        ("\\AA{}", "Å"),
+        ("\\ss{}", "ß"),
+    ] {
+        s = s.replace(pat, rep);
+    }
+    s
+}
+
+fn strip_markdown_anchor_links(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    let mut pos = 0usize;
+    while let Some(rel) = segment[pos..].find('[') {
+        let start = pos + rel;
+        out.push_str(&segment[pos..start]);
+        if let Some(close_br) = segment[start + 1..].find("](#") {
+            let text_end = start + 1 + close_br;
+            let url_start = text_end + 2;
+            if let Some(close_par) = segment[url_start..].find(')') {
+                out.push_str(&segment[start + 1..text_end]);
+                pos = url_start + close_par + 1;
+                continue;
+            }
+        }
+        out.push('[');
+        pos = start + 1;
+    }
+    out.push_str(&segment[pos..]);
+    out
+}
+
+/// Flattens `[display](#anchor)` internal cross-reference links that sit inside `**...**` or `*...*`
+/// Markdown emphasis spans (where `parse_inlines` captures literal inner text) so raw `[3](#ch_x)`
+/// link syntax never leaks into rendered Word prose.
+fn flatten_markdown_links_inside_emphasis(input: &str) -> String {
+    let mut pass1 = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    while let Some(rel) = input[pos..].find("**") {
+        let start = pos + rel;
+        pass1.push_str(&input[pos..start]);
+        if let Some(end_rel) = input[start + 2..].find("**") {
+            let inner = &input[start + 2..start + 2 + end_rel];
+            pass1.push_str("**");
+            pass1.push_str(&strip_markdown_anchor_links(inner));
+            pass1.push_str("**");
+            pos = start + 2 + end_rel + 2;
+        } else {
+            pass1.push_str("**");
+            pos = start + 2;
+        }
+    }
+    pass1.push_str(&input[pos..]);
+
+    // Second pass: also flatten `[display](#anchor)` inside single-asterisk `*...*` italic spans
+    let mut out = String::with_capacity(pass1.len());
+    let bytes = pass1.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'*'
+            && bytes.get(i + 1) != Some(&b'*')
+            && (i == 0 || bytes[i - 1] != b'\\')
+        {
+            let mut j = i + 1;
+            let mut found_end = None;
+            while j < bytes.len() {
+                if bytes[j] == b'*'
+                    && bytes.get(j + 1) != Some(&b'*')
+                    && bytes[j - 1] != b'\\'
+                    && bytes[j - 1] != b'*'
+                {
+                    found_end = Some(j);
+                    break;
+                }
+                j += 1;
+            }
+            if let Some(end_j) = found_end {
+                let inner = &pass1[i + 1..end_j];
+                if inner.contains("](#") {
+                    out.push('*');
+                    out.push_str(&strip_markdown_anchor_links(inner));
+                    out.push('*');
+                    i = end_j + 1;
+                    continue;
+                }
+            }
+        }
+        let ch = pass1[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 fn resolve_harvard_citations(input: &str, bib_map: &HashMap<String, BibEntry>) -> String {
@@ -5776,7 +6769,7 @@ where
 fn clean_latex_plain(s: &str) -> String {
     let inl = parse_inlines(&crate::latex::convert_inline_latex(s));
     let plain: String = inl.iter().map(Inline::plain_text).collect();
-    plain
+    strip_markdown_anchor_links(&plain)
         .replace(['{', '}'], "")
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -5946,7 +6939,7 @@ fn parse_bib_field_map(body: &str) -> BTreeMap<String, String> {
             body[v_start..pos].trim().to_string()
         };
         if !key.is_empty() {
-            let cleaned = val
+            let cleaned = decode_latex_accents(&val)
                 .replace(['{', '}'], "")
                 .split_whitespace()
                 .collect::<Vec<_>>()
@@ -7171,5 +8164,138 @@ E = m c^2
         });
         assert!(has_sub, "DOCX round-trip must preserve Inline::Subscript");
         assert!(has_sup, "DOCX round-trip must preserve Inline::Superscript");
+    }
+
+    #[test]
+    fn granular_frontmatter_split_zero_leaks_and_zip_image_hydration() {
+        let mut zw = heyho_core::zip::ZipWriter::new();
+        // Minimal valid 1x1 PNG (69 bytes, real PNG signature + IHDR + IDAT + IEND)
+        let png_1x1: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08,
+            0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D,
+            0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        zw.add_stored("images/logo.png", png_1x1).unwrap();
+        zw.add_stored(
+            "references.bib",
+            br#"@article{ozden2022,
+  author = {{\"O}zden, F. and {\c{C}}i{\c{c}}ek, A.E.},
+  year = {2022},
+  title = {Deep CNV calling},
+  journal = {Genome Research}
+}
+"#,
+        )
+        .unwrap();
+        let main_tex = concat!(
+            "\\documentclass[11pt,a4paper]{report}\n",
+            "\\addbibresource{references.bib}\n",
+            "\\begin{document}\n",
+            "\\begin{titlepage}\n",
+            "\\includegraphics[width=0.4\\textwidth]{images/logo.png}\n",
+            "\\textbf{\\MakeUppercase{Doctoral Thesis Title}}\n",
+            "\\end{titlepage}\n",
+            "\\pagenumbering{roman}\n",
+            "\\chapter*{Declaration}\n",
+            "\\addcontentsline{toc}{chapter}{Declaration}\n",
+            "\\begin{tcolorbox}[\n",
+            "  colback=blue!4!white,\n",
+            "  colframe=NavyBlue,\n",
+            "  boxrule=0.8pt\n",
+            "]\n",
+            "Declaration body citing \\parencite{ozden2022}.\n",
+            "\\end{tcolorbox}\n",
+            "\\chapter*{Abstract}\n",
+            "\\addcontentsline{toc}{chapter}{Abstract}\n",
+            "\\textbf{Derived from Chapter~\\ref{ch:intro}:} Range $0.6931\\text{--}0.7346$ MCC in $15.38$\\,h.\n",
+            "\\tableofcontents\n",
+            "\\listoffigures\n",
+            "\\listoftables\n",
+            "\\renewcommand{\\nomname}{Nomenclature}\n",
+            "\\printnomenclature\n",
+            "\\nomenclature{CNV}{Copy Number Variation}\n",
+            "\\nomenclature{ES}{Exome Sequencing}\n",
+            "\\pagenumbering{arabic}\n",
+            "\\chapter{Introduction}\\label{ch:intro}\n",
+            "\\begin{figure}\\includegraphics{images/logo.png}\\caption[Logo short]{Logo full.}\\label{fig:logo}\\end{figure}\n",
+            "\\begin{table}\\caption[Summary short]{Summary full.}\\label{tab:sum}\n",
+            "\\begin{tabular}{ll}\\toprule Metric & Value \\\\\\midrule $\\hat{p} \\in [0,1]$ & $\\num{90}$ \\newline samples \\\\\\bottomrule\\end{tabular}\n",
+            "\\end{table}\n",
+            "\\printbibliography[title={Consolidated References}]\n",
+            "\\appendix\n",
+            "\\chapter{Governance}\\label{app:gov}\n",
+            "Ethics text.\n",
+            "\\end{document}\n",
+        );
+        zw.add_stored("main.tex", main_tex.as_bytes()).unwrap();
+        let zip_bytes = zw.finish().unwrap();
+
+        let proj = OverleafProject::from_zip_bytes(&zip_bytes).unwrap();
+        let full_docx = compile_overleaf_to_docx(&proj, &DocxOptions::default()).unwrap();
+        let full_zr = ZipReader::from_bytes(&full_docx).unwrap();
+        let full_xml = full_zr.read_text("word/document.xml").unwrap();
+
+        // Zero raw TeX / tcolorbox / nomenclature / bold-link / BibTeX accent leaks
+        assert!(!full_xml.contains("colback="), "tcolorbox options must not leak");
+        assert!(!full_xml.contains("\\addcontentsline"), "addcontentsline must not leak");
+        assert!(!full_xml.contains("\\nomenclature"), "raw nomenclature macro must not leak");
+        assert!(!full_xml.contains("\\newline"), "raw newline macro must not leak");
+        assert!(!full_xml.contains("\\,"), "raw thin space macro must not leak");
+        assert!(!full_xml.contains("\\num"), "raw siunitx num macro must not leak");
+        assert!(!full_xml.contains("](#ch_intro)"), "markdown link inside bold must not leak");
+        assert!(full_xml.contains("0.6931–0.7346"), "numeric range must convert to en-dash prose");
+        assert!(full_xml.contains("Copy Number Variation"), "nomenclature table must be emitted");
+        assert!(full_xml.contains("Özden"), "BibTeX umlaut must decode");
+        assert!(full_xml.contains("Çiçek"), "BibTeX cedilla must decode");
+        assert!(
+            full_zr
+                .get("word/media/image1.png")
+                .is_some_and(|e| e.data.len() == png_1x1.len()),
+            "ZIP PNG must be hydrated directly instead of placeholder SVG"
+        );
+
+        // Granular per-front-matter split emits individual front-matter DOCXs + full-thesis LOF/LOT
+        let split =
+            compile_overleaf_split_docx_with_frontmatter(&proj, &DocxOptions::default(), true)
+                .unwrap();
+        let names: Vec<&str> = split.files.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(names.contains(&"00a_Title_Page.docx"), "got {names:?}");
+        assert!(names.contains(&"00b_Declaration.docx"), "got {names:?}");
+        assert!(names.contains(&"00c_Abstract.docx"), "got {names:?}");
+        assert!(names.contains(&"00d_Table_of_Contents.docx"), "got {names:?}");
+        assert!(names.contains(&"00e_List_of_Figures.docx"), "got {names:?}");
+        assert!(names.contains(&"00f_List_of_Tables.docx"), "got {names:?}");
+        assert!(names.contains(&"00g_Nomenclature.docx"), "got {names:?}");
+        assert!(names.contains(&"01_Chapter_1.docx"), "got {names:?}");
+        assert!(names.contains(&"02_Consolidated_References.docx"), "got {names:?}");
+        assert!(names.contains(&"03_Appendix_A.docx"), "got {names:?}");
+
+        let lof_bytes = &split
+            .files
+            .iter()
+            .find(|(n, _)| n == "00e_List_of_Figures.docx")
+            .unwrap()
+            .1;
+        let lof_xml = ZipReader::from_bytes(lof_bytes)
+            .unwrap()
+            .read_text("word/document.xml")
+            .unwrap();
+        assert!(lof_xml.contains("Logo short"), "standalone LOF must contain thesis figures");
+        assert!(!lof_xml.contains("PAGEREF"), "standalone LOF must not emit broken cross-file PAGEREF");
+
+        let lot_bytes = &split
+            .files
+            .iter()
+            .find(|(n, _)| n == "00f_List_of_Tables.docx")
+            .unwrap()
+            .1;
+        let lot_xml = ZipReader::from_bytes(lot_bytes)
+            .unwrap()
+            .read_text("word/document.xml")
+            .unwrap();
+        assert!(lot_xml.contains("Summary short"), "standalone LOT must contain thesis tables");
+        assert!(!lot_xml.contains("PAGEREF"), "standalone LOT must not emit broken cross-file PAGEREF");
     }
 }

@@ -1668,11 +1668,10 @@ pub fn markdown_to_docx_bytes(md: &str, opts: &DocxOptions) -> Result<Vec<u8>> {
     export_docx_bytes(&doc, opts)
 }
 
-/// Exports a [`Document`] to valid native OOXML `.docx` bytes.
-pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> {
-    let mut sections: Vec<(SectionState, Vec<&Block>)> = Vec::new();
+fn split_doc_sections<'a>(doc: &'a Document) -> Vec<(SectionState, Vec<&'a Block>)> {
+    let mut sections: Vec<(SectionState, Vec<&'a Block>)> = Vec::new();
     let mut cur_state = SectionState::default();
-    let mut cur_blocks: Vec<&Block> = Vec::new();
+    let mut cur_blocks: Vec<&'a Block> = Vec::new();
     let mut has_started_content = false;
 
     for block in &doc.blocks {
@@ -1700,7 +1699,47 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
         }
     }
     sections.push((cur_state, cur_blocks));
+    sections
+}
 
+/// Computes full-document TOC, LOF, and LOT overrides (`hh_toc_override`, `hh_lof_override`,
+/// `hh_lot_override`) so split front-matter `.docx` files display the complete thesis indices
+/// without broken cross-file `PAGEREF` bookmarks or Microsoft Word auto-reset fields.
+pub(crate) fn serialize_doc_index_overrides(doc: &Document) -> BTreeMap<String, String> {
+    let sections = split_doc_sections(doc);
+    let idx = collect_doc_index(&sections);
+    let sanitize = |s: &str| s.replace(['\t', '\r', '\n'], " ");
+    let mut meta = BTreeMap::new();
+    if !idx.headings.is_empty() {
+        let lines: Vec<String> = idx
+            .headings
+            .iter()
+            .map(|h| format!("{}\t{}\t{}", h.level, sanitize(&h.title), sanitize(&h.page_label)))
+            .collect();
+        meta.insert("hh_toc_override".to_string(), lines.join("\n"));
+    }
+    if !idx.figures.is_empty() {
+        let lines: Vec<String> = idx
+            .figures
+            .iter()
+            .map(|f| format!("0\t{}\t{}", sanitize(&f.label), sanitize(&f.page_label)))
+            .collect();
+        meta.insert("hh_lof_override".to_string(), lines.join("\n"));
+    }
+    if !idx.tables.is_empty() {
+        let lines: Vec<String> = idx
+            .tables
+            .iter()
+            .map(|t| format!("0\t{}\t{}", sanitize(&t.label), sanitize(&t.page_label)))
+            .collect();
+        meta.insert("hh_lot_override".to_string(), lines.join("\n"));
+    }
+    meta
+}
+
+/// Exports a [`Document`] to valid native OOXML `.docx` bytes.
+pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> {
+    let sections = split_doc_sections(doc);
     let doc_index = collect_doc_index(&sections);
 
     let mut body_xml = String::new();
@@ -1938,7 +1977,13 @@ pub fn export_docx_bytes(doc: &Document, opts: &DocxOptions) -> Result<Vec<u8>> 
                     media.push(asset);
                 }
                 Block::TocField(kind) => {
-                    write_toc_field(*kind, &doc_index, tbl_width_dxa, &mut body_xml);
+                    write_toc_field(
+                        *kind,
+                        &doc_index,
+                        tbl_width_dxa,
+                        &doc.metadata,
+                        &mut body_xml,
+                    );
                 }
                 Block::SectionBreak(_) => {}
             }
@@ -2712,21 +2757,112 @@ fn write_tc_caption_paragraph(
 /// fields on open (replacing entries with Heading 1-3 or "No table of contents entries found.").
 /// Emitting standalone `hyperlink + dot-leader tab + PAGEREF` paragraphs guarantees Microsoft Word
 /// updates every live page number automatically on open while NEVER resetting LOF or LOT entries.
-fn write_toc_field(kind: TocFieldKind, index: &DocIndex, tab_pos_dxa: u32, out: &mut String) {
-    let (heading, toc_instr, empty_msg) = match kind {
+fn write_toc_field(
+    kind: TocFieldKind,
+    index: &DocIndex,
+    tab_pos_dxa: u32,
+    metadata: &BTreeMap<String, String>,
+    out: &mut String,
+) {
+    let (heading, default_toc_instr, empty_msg, override_key) = match kind {
         TocFieldKind::TableOfContents => (
             "Table of Contents",
             Some(r#" TOC \o "1-3" \h \z \u "#),
             "No headings in this section.",
+            "hh_toc_override",
         ),
-        TocFieldKind::ListOfFigures => ("List of Figures", None, "No figures in this section."),
-        TocFieldKind::ListOfTables => ("List of Tables", None, "No tables in this section."),
+        TocFieldKind::ListOfFigures => (
+            "List of Figures",
+            None,
+            "No figures in this section.",
+            "hh_lof_override",
+        ),
+        TocFieldKind::ListOfTables => (
+            "List of Tables",
+            None,
+            "No tables in this section.",
+            "hh_lot_override",
+        ),
     };
     out.push_str(&format!(
         r#"<w:p><w:pPr><w:pStyle w:val="TOCHeading"/><w:keepNext/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>"#,
         xml_escape(heading)
     ));
     out.push('\n');
+
+    // When a split front-matter document carries full-thesis index overrides (`hh_*_override`),
+    // render static formatted right-aligned dot-leader rows with zero cross-file broken bookmarks
+    // and no auto-resetting `TOC` field instruction.
+    if let Some(raw_override) = metadata.get(override_key) {
+        let parsed: Vec<(u8, &str, &str)> = raw_override
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.splitn(3, '\t');
+                let lvl = parts.next()?.trim().parse::<u8>().ok()?;
+                let label = parts.next()?.trim();
+                let page = parts.next().unwrap_or("").trim();
+                if label.is_empty() {
+                    None
+                } else {
+                    Some((lvl, label, page))
+                }
+            })
+            .collect();
+        if !parsed.is_empty() {
+            let is_float_list = !matches!(kind, TocFieldKind::TableOfContents);
+            for (lvl, label, page) in parsed {
+                let (style, indent) = if is_float_list {
+                    ("TableofFigures", 0u32)
+                } else {
+                    match lvl {
+                        1 => ("TOC1", 0u32),
+                        2 => ("TOC2", 240u32),
+                        _ => ("TOC3", 480u32),
+                    }
+                };
+                out.push_str(&format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/>"#));
+                if indent > 0 {
+                    out.push_str(&format!(r#"<w:ind w:left="{indent}"/>"#));
+                } else if is_float_list {
+                    out.push_str(r#"<w:ind w:left="1152" w:hanging="1152"/>"#);
+                }
+                out.push_str(&format!(
+                    r#"<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="{tab_pos_dxa}"/></w:tabs><w:spacing w:before="20" w:after="20"/></w:pPr>"#
+                ));
+                if is_float_list {
+                    if let Some(colon_idx) = label.find(':') {
+                        let prefix = &label[..=colon_idx];
+                        let rest = label[colon_idx + 1..].trim_start();
+                        out.push_str(&format!(
+                            concat!(
+                                r#"<w:r><w:rPr><w:b/><w:color w:val="1E3A8A"/></w:rPr><w:t xml:space="preserve">{pre} </w:t></w:r>"#,
+                                r#"<w:r><w:rPr><w:color w:val="1F2937"/></w:rPr><w:t xml:space="preserve">{rst}</w:t></w:r>"#,
+                            ),
+                            pre = xml_escape(prefix),
+                            rst = xml_escape(rest)
+                        ));
+                    } else {
+                        out.push_str(&format!(
+                            r#"<w:r><w:rPr><w:color w:val="1F2937"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                            xml_escape(label)
+                        ));
+                    }
+                } else {
+                    out.push_str(&format!(
+                        r#"<w:r><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                        xml_escape(label)
+                    ));
+                }
+                out.push_str(&format!(
+                    r#"<w:r><w:tab/></w:r><w:r><w:t>{}</w:t></w:r></w:p>"#,
+                    xml_escape(page)
+                ));
+                out.push('\n');
+            }
+            return;
+        }
+    }
+    let toc_instr = default_toc_instr;
 
     // Collect pre-populated display rows: (style_id, indent_dxa, title, bookmark, page_label)
     let mut rows: Vec<(&'static str, u32, &str, &str, &str)> = Vec::new();
