@@ -1068,11 +1068,7 @@ fn draw_std_axes_scaled(
             out.push('\n');
         }
         if !y_label.is_empty() {
-            out.push_str(&format!(
-                r#"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="11" font-weight="600" fill="{}" transform="rotate(-90 {:.1} {:.1})">{}</text>"#,
-                x0 - 46.0, y0 + ph / 2.0, theme.text, x0 - 46.0, y0 + ph / 2.0, format_math_svg(y_label)
-            ));
-            out.push('\n');
+            draw_rotated_y_label(out, x0, y0, ph, y_label, theme);
         }
         return;
     }
@@ -1117,11 +1113,7 @@ fn draw_std_axes_scaled(
             out.push('\n');
         }
         if !y_label.is_empty() {
-            out.push_str(&format!(
-                r#"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="11" font-weight="600" fill="{}" transform="rotate(-90 {:.1} {:.1})">{}</text>"#,
-                x0 - 46.0, y0 + ph / 2.0, theme.text, x0 - 46.0, y0 + ph / 2.0, format_math_svg(y_label)
-            ));
-            out.push('\n');
+            draw_rotated_y_label(out, x0, y0, ph, y_label, theme);
         }
         return;
     }
@@ -1331,7 +1323,7 @@ fn draw_std_axes(
             ));
             out.push('\n');
             out.push_str(&format!(
-                r#"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="9.5" fill="{}">10<tspan baseline-shift="super" font-size="72%">{exp}</tspan></text>"#,
+                r#"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="9.0" fill="{}">10^{exp}</text>"#,
                 x0 - 6.0, y + 3.5, theme.muted
             ));
             out.push('\n');
@@ -1385,11 +1377,40 @@ fn draw_std_axes(
         out.push('\n');
     }
     if !y_label.is_empty() {
+        draw_rotated_y_label(out, x0, y0, ph, y_label, theme);
+    }
+}
+
+fn draw_rotated_y_label(
+    out: &mut String,
+    x0: f64,
+    y0: f64,
+    ph: f64,
+    y_label: &str,
+    theme: &ThemeTokens,
+) {
+    let lines: Vec<&str> = y_label.split('\n').collect();
+    let cy = y0 + ph / 2.0;
+    if lines.len() <= 1 {
+        let lx = x0 - 46.0;
         out.push_str(&format!(
-            r#"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="11" font-weight="600" fill="{}" transform="rotate(-90 {:.1} {:.1})">{}</text>"#,
-            x0 - 46.0, y0 + ph / 2.0, theme.text, x0 - 46.0, y0 + ph / 2.0, format_math_svg(y_label)
+            r#"  <text x="{lx:.1}" y="{cy:.1}" text-anchor="middle" font-size="10.5" font-weight="600" fill="{}" transform="rotate(-90 {lx:.1} {cy:.1})">{}</text>"#,
+            theme.text,
+            format_math_svg(y_label)
         ));
         out.push('\n');
+    } else {
+        let step = 12.0;
+        let base_x = (x0 - 46.0) - (lines.len() as f64 - 1.0) * step * 0.5;
+        for (li, ln) in lines.iter().enumerate() {
+            let lx = (base_x + li as f64 * step).max(11.0);
+            out.push_str(&format!(
+                r#"  <text x="{lx:.1}" y="{cy:.1}" text-anchor="middle" font-size="9.6" font-weight="600" fill="{}" transform="rotate(-90 {lx:.1} {cy:.1})">{}</text>"#,
+                theme.text,
+                format_math_svg(ln)
+            ));
+            out.push('\n');
+        }
     }
 }
 
@@ -1413,7 +1434,7 @@ fn draw_x_ticks(
             let f = map_val(v, 10.0_f64.powi(e_lo), 10.0_f64.powi(e_hi), true);
             let x = x0 + f * pw;
             out.push_str(&format!(
-                r#"  <text x="{x:.1}" y="{:.1}" text-anchor="middle" font-size="9.5" fill="{}">10<tspan baseline-shift="super" font-size="72%">{exp}</tspan></text>"#,
+                r#"  <text x="{x:.1}" y="{:.1}" text-anchor="middle" font-size="9.0" fill="{}">10^{exp}</text>"#,
                 y_axis + 14.0, theme.muted
             ));
             out.push('\n');
@@ -1530,10 +1551,25 @@ fn draw_overlays(
             if !lo.is_finite() || !hi.is_finite() {
                 continue;
             }
-            let col = r
-                .get("color")
-                .and_then(JsonValue::as_str)
-                .unwrap_or("#10B981");
+            let col = if let Some(lc) = r.get("label_color").and_then(JsonValue::as_str) {
+                lc
+            } else {
+                let raw = r
+                    .get("color")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("#10B981");
+                // Guard against near-white pastel fill colors being reused as invisible text
+                let is_pale = raw.len() == 7
+                    && raw.starts_with('#')
+                    && u8::from_str_radix(&raw[1..3], 16).unwrap_or(0) > 205
+                    && u8::from_str_radix(&raw[3..5], 16).unwrap_or(0) > 205
+                    && u8::from_str_radix(&raw[5..7], 16).unwrap_or(0) > 205;
+                if is_pale {
+                    "#334155"
+                } else {
+                    raw
+                }
+            };
             if axis == "x" {
                 let px1 = map_x(lo).min(map_x(hi));
                 let px2 = map_x(lo).max(map_x(hi));
@@ -1878,9 +1914,17 @@ fn draw_overlays(
                 ));
                 out.push('\n');
                 if !lbl.is_empty() {
+                    let lw_est = lbl.chars().count() as f64 * 5.2 + 8.0;
+                    let lx = (px + 4.0).min(x0 + pw - lw_est - 2.0);
+                    let ly = y0 + 13.0;
                     out.push_str(&format!(
-                        r#"  <text x="{:.1}" y="{:.1}" font-size="9" font-weight="600" fill="{col}">{}</text>"#,
-                        px + 4.0, y0 + 12.0, format_math_svg(&lbl)
+                        r#"  <rect x="{:.1}" y="{:.1}" width="{lw_est:.1}" height="13.0" rx="2.5" fill="{}" fill-opacity="0.90"/>"#,
+                        lx - 3.0, ly - 10.0, theme.bg
+                    ));
+                    out.push('\n');
+                    out.push_str(&format!(
+                        r#"  <text x="{lx:.1}" y="{ly:.1}" font-size="8.8" font-weight="600" fill="{col}">{}</text>"#,
+                        format_math_svg(&lbl)
                     ));
                     out.push('\n');
                 }
@@ -1892,9 +1936,17 @@ fn draw_overlays(
                 ));
                 out.push('\n');
                 if !lbl.is_empty() {
+                    let lw_est = lbl.chars().count() as f64 * 5.2 + 8.0;
+                    let rx = x0 + pw - 4.0;
+                    let ly = (py - 4.0).max(y0 + 12.0);
                     out.push_str(&format!(
-                        r#"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="9" font-weight="600" fill="{col}">{}</text>"#,
-                        x0 + pw - 4.0, py - 4.0, format_math_svg(&lbl)
+                        r#"  <rect x="{:.1}" y="{:.1}" width="{lw_est:.1}" height="13.0" rx="2.5" fill="{}" fill-opacity="0.90"/>"#,
+                        rx - lw_est + 3.0, ly - 10.0, theme.bg
+                    ));
+                    out.push('\n');
+                    out.push_str(&format!(
+                        r#"  <text x="{rx:.1}" y="{ly:.1}" text-anchor="end" font-size="8.8" font-weight="600" fill="{col}">{}</text>"#,
+                        format_math_svg(&lbl)
                     ));
                     out.push('\n');
                 }
@@ -2042,12 +2094,14 @@ fn draw_overlays(
             let lh = fs * 1.28;
             let bw = (max_ch as f64 * fs * 0.56 + 12.0).max(24.0);
             let bh = lines_a.len() as f64 * lh + 8.0;
-            let bx = match anchor {
+            let raw_bx = match anchor {
                 "middle" => tx - bw * 0.5,
                 "end" => tx - bw,
                 _ => tx,
             };
-            let by = ty - bh * 0.5;
+            let max_bx = (x0 + pw + 18.0 - bw).max(4.0);
+            let bx = raw_bx.clamp(4.0, max_bx);
+            let by = (ty - bh * 0.5).clamp(4.0, (y0 + ph + 10.0 - bh).max(4.0));
             let want_arrow = a
                 .get("arrow")
                 .and_then(JsonValue::as_bool)
@@ -2312,32 +2366,66 @@ fn draw_universal_legend(
     }
     let p = pos.trim().to_ascii_lowercase();
     if p == "top" || p == "bottom" {
-        let ly = if p == "top" {
-            (mt - 14.0).max(28.0)
-        } else {
-            (h - 22.0).max(mt + ph + 30.0)
-        };
-        let step_x = (pw / items.len().max(1) as f64).clamp(64.0, 140.0);
-        let start_x = ml + ((pw - step_x * items.len() as f64) * 0.5).max(0.0);
-        for (i, (name, col, ls, _mk)) in items.iter().enumerate() {
-            let x = start_x + i as f64 * step_x;
-            let dash = linestyle_dasharray(ls);
-            if dash.is_empty() {
-                out.push_str(&format!(
-                    r#"  <rect x="{x:.1}" y="{:.1}" width="10" height="8" rx="1.5" fill="{col}"/>"#,
-                    ly - 6.0
-                ));
+        let item_ws: Vec<f64> = items
+            .iter()
+            .map(|(n, _, _, _)| (n.chars().count() as f64 * 5.4 + 28.0).max(58.0))
+            .collect();
+        let max_row_w = (w - 24.0).max(200.0);
+        let mut rows: Vec<Vec<usize>> = Vec::new();
+        let mut cur_row: Vec<usize> = Vec::new();
+        let mut cur_w = 0.0_f64;
+        for (i, &iw) in item_ws.iter().enumerate() {
+            if !cur_row.is_empty() && cur_w + iw > max_row_w {
+                rows.push(cur_row);
+                cur_row = vec![i];
+                cur_w = iw;
             } else {
-                out.push_str(&format!(r#"  <line x1="{x:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{col}" stroke-width="2.2" stroke-dasharray="{dash}"/>"#, ly - 2.0, x + 12.0, ly - 2.0));
+                cur_row.push(i);
+                cur_w += iw;
             }
-            out.push_str(&format!(
-                r#"  <text x="{:.1}" y="{:.1}" font-size="8.8" fill="{}">{}</text>"#,
-                x + 15.0,
-                ly + 1.0,
-                theme.text,
-                format_math_svg(name)
-            ));
-            out.push('\n');
+        }
+        if !cur_row.is_empty() {
+            rows.push(cur_row);
+        }
+        let n_rows = rows.len();
+        for (ri, r_idxs) in rows.iter().enumerate() {
+            let row_w: f64 = r_idxs.iter().map(|&idx| item_ws[idx]).sum();
+            let ly = if p == "top" {
+                let bottom_leg_y = (mt - 10.0).max(28.0);
+                bottom_leg_y - ((n_rows - 1 - ri) as f64) * 14.5
+            } else {
+                (h - 20.0).max(mt + ph + 30.0) + ri as f64 * 14.0
+            };
+            let mut x = ((w - row_w) * 0.5).max(12.0);
+            for &idx in r_idxs {
+                let (name, col, ls, mk) = &items[idx];
+                let dash = linestyle_dasharray(ls);
+                if !dash.is_empty() {
+                    out.push_str(&format!(
+                        r#"  <line x1="{x:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{col}" stroke-width="2.2" stroke-dasharray="{dash}"/>"#,
+                        ly - 2.0, x + 13.0, ly - 2.0
+                    ));
+                    if !mk.is_empty() && !mk.eq_ignore_ascii_case("none") {
+                        draw_marker_svg(out, mk, x + 6.5, ly - 2.0, 3.2, col, theme.bg);
+                    }
+                } else if !mk.is_empty() && !mk.eq_ignore_ascii_case("none") {
+                    draw_marker_svg(out, mk, x + 6.0, ly - 2.0, 3.8, col, theme.bg);
+                } else {
+                    out.push_str(&format!(
+                        r#"  <rect x="{x:.1}" y="{:.1}" width="10" height="8" rx="1.5" fill="{col}"/>"#,
+                        ly - 6.0
+                    ));
+                }
+                out.push_str(&format!(
+                    r#"  <text x="{:.1}" y="{:.1}" font-size="8.6" fill="{}">{}</text>"#,
+                    x + 16.0,
+                    ly + 1.0,
+                    theme.text,
+                    format_math_svg(name)
+                ));
+                out.push('\n');
+                x += item_ws[idx];
+            }
         }
     } else {
         let max_ch = items
@@ -2364,13 +2452,24 @@ fn draw_universal_legend(
 "#,
             lx - 4.0, ly0 - 4.0, theme.bg, theme.grid
         ));
-        for (i, (name, col, ls, _mk)) in items.iter().enumerate() {
+        for (i, (name, col, ls, mk)) in items.iter().enumerate() {
             let ly = ly0 + 8.0 + i as f64 * 14.5;
             let dash = linestyle_dasharray(ls);
-            if dash.is_empty() {
-                out.push_str(&format!(r#"  <rect x="{lx:.1}" y="{:.1}" width="10" height="8" rx="1.5" fill="{col}"/>"#, ly - 6.0));
+            if !dash.is_empty() {
+                out.push_str(&format!(
+                    r#"  <line x1="{lx:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{col}" stroke-width="2.2" stroke-dasharray="{dash}"/>"#,
+                    ly - 2.0, lx + 12.0, ly - 2.0
+                ));
+                if !mk.is_empty() && !mk.eq_ignore_ascii_case("none") {
+                    draw_marker_svg(out, mk, lx + 6.0, ly - 2.0, 3.0, col, theme.bg);
+                }
+            } else if !mk.is_empty() && !mk.eq_ignore_ascii_case("none") {
+                draw_marker_svg(out, mk, lx + 6.0, ly - 2.0, 3.6, col, theme.bg);
             } else {
-                out.push_str(&format!(r#"  <line x1="{lx:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{col}" stroke-width="2.2" stroke-dasharray="{dash}"/>"#, ly - 2.0, lx + 12.0, ly - 2.0));
+                out.push_str(&format!(
+                    r#"  <rect x="{lx:.1}" y="{:.1}" width="10" height="8" rx="1.5" fill="{col}"/>"#,
+                    ly - 6.0
+                ));
             }
             out.push_str(&format!(
                 r#"  <text x="{:.1}" y="{:.1}" font-size="8.4" fill="{}">{}</text>"#,
@@ -2997,15 +3096,34 @@ fn render_extended_panel_inner_with_pal(
     });
 
     let mut out = String::new();
-    if !title.is_empty() {
+    let title_lines: Vec<&str> = if title.is_empty() {
+        Vec::new()
+    } else {
+        title.split('\n').collect()
+    };
+    for (ti, tline) in title_lines.iter().enumerate() {
+        let base_fs = if ti == 0 { 12.5 } else { 9.8 };
+        let fit_fs = if tline.chars().count() as f64 * base_fs * 0.54 > (w - 20.0) {
+            ((w - 20.0) / (tline.chars().count().max(1) as f64 * 0.54)).clamp(8.4, base_fs)
+        } else {
+            base_fs
+        };
+        let ty = 19.0 + ti as f64 * 14.0;
+        let fw = if ti == 0 { "700" } else { "600" };
         out.push_str(&format!(
-            r#"  <text x="{:.1}" y="22" text-anchor="middle" font-size="13.5" font-weight="700" fill="{}">{}</text>"#,
-            w / 2.0, theme.text, format_math_svg(&title)
+            r#"  <text x="{:.1}" y="{ty:.1}" text-anchor="middle" font-size="{fit_fs:.1}" font-weight="{fw}" fill="{}">{}</text>"#,
+            w / 2.0,
+            theme.text,
+            format_math_svg(tline)
         ));
         out.push('\n');
     }
     if !subtitle.is_empty() {
-        let sub_y = if title.is_empty() { 20.0 } else { 37.0 };
+        let sub_y = if title_lines.is_empty() {
+            20.0
+        } else {
+            21.0 + title_lines.len() as f64 * 14.0
+        };
         out.push_str(&format!(
             r#"  <text x="{:.1}" y="{sub_y:.1}" text-anchor="middle" font-size="10.2" fill="{}">{}</text>"#,
             w / 2.0, theme.muted, format_math_svg(&subtitle)
@@ -3028,12 +3146,26 @@ fn render_extended_panel_inner_with_pal(
     } else {
         26.0
     };
-    let mut mt = if title.is_empty() { 26.0 } else { 42.0 };
+    let mut mt = if title_lines.is_empty() {
+        26.0
+    } else {
+        26.0 + title_lines.len() as f64 * 14.5
+    };
     if !subtitle.is_empty() {
         mt += 15.0;
     }
     if legend_pos.eq_ignore_ascii_case("top") {
-        mt += 16.0;
+        // Reserve 1 row (18px) or 2 rows (33px) when series labels exceed available width
+        let est_leg_w: f64 = val
+            .get("series")
+            .and_then(JsonValue::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .map(|s| j_str(s, "name").chars().count() as f64 * 5.4 + 28.0)
+                    .sum()
+            })
+            .unwrap_or(0.0);
+        mt += if est_leg_w > (w - 24.0) { 33.0 } else { 19.0 };
     }
     let mut mb = 58.0;
     if j_f64(val, "x_tick_rotation", 0.0).unwrap_or(0.0).abs() >= 15.0 {
@@ -3441,8 +3573,14 @@ fn render_enhanced_core(
                     }
                 }
             };
+            let (ov_xmin, ov_xmax) = if is_bar_like && xlim.is_none() {
+                let n_cats = cats.len().max(series[0].y.len()).max(1);
+                (-0.5_f64, n_cats as f64 - 0.5)
+            } else {
+                (xmin, xmax)
+            };
             draw_shaded_regions_background(
-                out, val, ml, mt, pw, ph, xmin, xmax, ymin, ymax, log_x, log_y, broken_y,
+                out, val, ml, mt, pw, ph, ov_xmin, ov_xmax, ymin, ymax, log_x, log_y, broken_y,
             );
             draw_std_axes_scaled(
                 out, ml, mt, pw, ph, x_label, y_label, ymin, ymax, ystep, y_scale, y_fmt, broken_y,
@@ -3502,7 +3640,7 @@ fn render_enhanced_core(
                             let py = map_y_px_scaled(tv, rymin, rymax, mt, ph, r_scale, None);
                             out.push_str(&format!(
                                 r#"  <line x1="{rx:.1}" y1="{py:.1}" x2="{:.1}" y2="{py:.1}" stroke="{rcol}" stroke-width="1"/>
-  <text x="{:.1}" y="{:.1}" font-size="8.2" fill="{rcol}">10<tspan baseline-shift="super" font-size="6.4">{p}</tspan></text>
+  <text x="{:.1}" y="{:.1}" font-size="8.0" fill="{rcol}">10^{p}</text>
 "#,
                                 rx + 4.0, rx + 7.0, py + 3.0
                             ));
@@ -3533,6 +3671,12 @@ fn render_enhanced_core(
             }
 
             let mut legend_items: Vec<(String, String, String, String)> = Vec::new();
+            let mut deferred_vlabels = String::new();
+            let has_ref_lines = val
+                .get("reference_lines")
+                .and_then(JsonValue::as_array)
+                .map(|a| !a.is_empty())
+                .unwrap_or(false);
             if is_bar_like {
                 let n_cats = cats.len().max(series[0].y.len()).max(1);
                 let gw = pw / n_cats as f64;
@@ -3640,11 +3784,31 @@ fn render_enhanced_core(
                                     s.value_label_color.as_str()
                                 };
                                 let cx = bx + rbw * 0.5;
+                                let v_fs = if series.len() >= 2 && n_cats >= 3 {
+                                    6.6
+                                } else {
+                                    7.4
+                                };
                                 let vlines: Vec<&str> = vtxt.split('\n').collect();
+                                if has_ref_lines {
+                                    let max_c = vlines
+                                        .iter()
+                                        .map(|l| l.chars().count())
+                                        .max()
+                                        .unwrap_or(1);
+                                    let pw_b = (max_c as f64) * (v_fs * 0.58) + 5.0;
+                                    let ph_b = (vlines.len() as f64) * (v_fs + 2.0) + 2.5;
+                                    let by_b = label_top_y - ph_b - 2.0;
+                                    deferred_vlabels.push_str(&format!(
+                                        r##"  <rect x="{:.1}" y="{by_b:.1}" width="{pw_b:.1}" height="{ph_b:.1}" rx="2" fill="#FFFFFF" fill-opacity="0.88"/>
+"##,
+                                        cx - pw_b * 0.5
+                                    ));
+                                }
                                 for (li, vln) in vlines.iter().rev().enumerate() {
-                                    let vy = label_top_y - 4.0 - li as f64 * 9.5;
-                                    out.push_str(&format!(
-                                        r#"  <text x="{cx:.1}" y="{vy:.1}" text-anchor="middle" font-size="7.6" font-weight="700" fill="{vcol}">{}</text>
+                                    let vy = label_top_y - 4.0 - li as f64 * (v_fs + 2.0);
+                                    deferred_vlabels.push_str(&format!(
+                                        r#"  <text x="{cx:.1}" y="{vy:.1}" text-anchor="middle" font-size="{v_fs:.1}" font-weight="700" fill="{vcol}">{}</text>
 "#,
                                         format_math_svg(vln)
                                     ));
@@ -3819,9 +3983,12 @@ fn render_enhanced_core(
                 draw_universal_legend(out, &leg_refs, &lpos, w, h, ml, mt, pw, ph, theme);
             }
             draw_overlays(
-                out, val, ml, mt, pw, ph, xmin, xmax, ymin, ymax, log_x, log_y, broken_y, theme,
-                pal,
+                out, val, ml, mt, pw, ph, ov_xmin, ov_xmax, ymin, ymax, log_x, log_y, broken_y,
+                theme, pal,
             );
+            if !deferred_vlabels.is_empty() {
+                out.push_str(&deferred_vlabels);
+            }
             return Ok(());
         }
     }
@@ -3896,8 +4063,17 @@ fn render_horizontal_bar(
         .unwrap_or(6);
     let ml = ((max_lbl as f64) * 5.2 + 20.0).clamp(80.0, w * 0.40);
     let lpos = j_str(val, "legend_position").if_empty_then(|| "auto".into());
+    let est_hleg_w: f64 = series
+        .iter()
+        .filter(|s| !s.name.is_empty() && (series.len() > 1 || s.name != "Value"))
+        .map(|s| s.name.chars().count() as f64 * 5.4 + 28.0)
+        .sum();
     let mt = if lpos.eq_ignore_ascii_case("top") {
-        56.0
+        if est_hleg_w > (w - 24.0) {
+            68.0
+        } else {
+            56.0
+        }
     } else {
         40.0
     };
@@ -3998,6 +4174,12 @@ fn render_horizontal_bar(
     }
 
     let mut legend_items: Vec<(String, String, String, String)> = Vec::new();
+    let mut deferred_vlabels = String::new();
+    let has_ref_lines = val
+        .get("reference_lines")
+        .and_then(JsonValue::as_array)
+        .map(|a| !a.is_empty())
+        .unwrap_or(false);
     for (si, s) in series.iter().enumerate() {
         if !s.name.is_empty() && (n_s > 1 || s.name != "Value") {
             legend_items.push((
@@ -4045,7 +4227,20 @@ fn render_horizontal_bar(
                     } else {
                         (px + 4.0, "start")
                     };
-                    out.push_str(&format!(
+                    if has_ref_lines {
+                        let pw_b = (vtxt.chars().count() as f64) * 4.5 + 5.0;
+                        let bx_b = if anchor == "end" {
+                            tx - pw_b + 2.0
+                        } else {
+                            tx - 2.0
+                        };
+                        deferred_vlabels.push_str(&format!(
+                            r##"  <rect x="{bx_b:.1}" y="{:.1}" width="{pw_b:.1}" height="10.5" rx="2" fill="#FFFFFF" fill-opacity="0.88"/>
+"##,
+                            bar_cy - 5.2
+                        ));
+                    }
+                    deferred_vlabels.push_str(&format!(
                         r#"  <text x="{tx:.1}" y="{:.1}" text-anchor="{anchor}" font-size="7.6" font-weight="700" fill="{vcol}">{}</text>
 "#,
                         bar_cy + 2.6, format_math_svg(vtxt)
@@ -4148,6 +4343,9 @@ fn render_horizontal_bar(
         theme,
         pal,
     );
+    if !deferred_vlabels.is_empty() {
+        out.push_str(&deferred_vlabels);
+    }
     Ok(())
 }
 
@@ -4639,24 +4837,78 @@ fn render_extended_heatmap(
             }
         }
     }
-    for (ri, rl) in row_labels.iter().enumerate().take(nrows) {
-        let cy = mt + (ri as f64 + 0.5) * ch;
-        out.push_str(&format!(
-            r#"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="8.0" fill="{}">{}</text>
+    if !row_labels.is_empty() {
+        for (ri, rl) in row_labels.iter().enumerate().take(nrows) {
+            let cy = mt + (ri as f64 + 0.5) * ch;
+            out.push_str(&format!(
+                r#"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="8.0" fill="{}">{}</text>
 "#,
-            ml - 6.0,
-            cy + 2.8,
-            theme.text,
-            format_math_svg(rl)
-        ));
+                ml - 6.0,
+                cy + 2.8,
+                theme.text,
+                format_math_svg(rl)
+            ));
+        }
+    } else if let Some(yt_arr) = val.get("y_ticks").and_then(JsonValue::as_array) {
+        let ytl = j_str_vec(val, "y_ticklabels");
+        for (ti, tv) in yt_arr.iter().enumerate() {
+            if let Some(rv) = tv.as_f64() {
+                let cy = mt + (rv + 0.5) * ch;
+                let lbl = ytl.get(ti).cloned().unwrap_or_else(|| format!("{:.0}", rv));
+                out.push_str(&format!(
+                    r#"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="8.0" fill="{}">{}</text>
+"#,
+                    ml - 6.0, cy + 2.8, theme.muted, format_math_svg(&lbl)
+                ));
+            }
+        }
+    } else if nrows >= 15 {
+        let step = if nrows >= 60 { 20 } else { 10 };
+        let mut r = 0usize;
+        while r < nrows {
+            let cy = mt + (r as f64 + 0.5) * ch;
+            out.push_str(&format!(
+                r#"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="8.0" fill="{}">{r}</text>
+"#,
+                ml - 6.0, cy + 2.8, theme.muted
+            ));
+            r += step;
+        }
     }
-    for (ci, cl) in col_labels.iter().enumerate().take(ncols) {
-        let cx = ml + (ci as f64 + 0.5) * cw;
-        out.push_str(&format!(
-            r#"  <text x="{cx:.1}" y="{:.1}" text-anchor="middle" font-size="8.2" font-weight="600" fill="{}">{}</text>
+    if !col_labels.is_empty() {
+        for (ci, cl) in col_labels.iter().enumerate().take(ncols) {
+            let cx = ml + (ci as f64 + 0.5) * cw;
+            out.push_str(&format!(
+                r#"  <text x="{cx:.1}" y="{:.1}" text-anchor="middle" font-size="8.2" font-weight="600" fill="{}">{}</text>
 "#,
-            mt + ph + 14.0, theme.text, format_math_svg(cl)
-        ));
+                mt + ph + 14.0, theme.text, format_math_svg(cl)
+            ));
+        }
+    } else if let Some(xt_arr) = val.get("x_ticks").and_then(JsonValue::as_array) {
+        let xtl = j_str_vec(val, "x_ticklabels");
+        for (ti, tv) in xt_arr.iter().enumerate() {
+            if let Some(cv) = tv.as_f64() {
+                let cx = ml + (cv + 0.5) * cw;
+                let lbl = xtl.get(ti).cloned().unwrap_or_else(|| format!("{:.0}", cv));
+                out.push_str(&format!(
+                    r#"  <text x="{cx:.1}" y="{:.1}" text-anchor="middle" font-size="8.0" fill="{}">{}</text>
+"#,
+                    mt + ph + 13.0, theme.muted, format_math_svg(&lbl)
+                ));
+            }
+        }
+    } else if ncols >= 15 {
+        let step = if ncols >= 60 { 20 } else { 10 };
+        let mut c = 0usize;
+        while c < ncols {
+            let cx = ml + (c as f64 + 0.5) * cw;
+            out.push_str(&format!(
+                r#"  <text x="{cx:.1}" y="{:.1}" text-anchor="middle" font-size="8.0" fill="{}">{c}</text>
+"#,
+                mt + ph + 13.0, theme.muted
+            ));
+            c += step;
+        }
     }
     out.push_str(&format!(
         r#"  <rect x="{ml:.1}" y="{mt:.1}" width="{pw:.1}" height="{ph:.1}" fill="none" stroke="{}" stroke-width="1.0"/>
