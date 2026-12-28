@@ -3791,11 +3791,8 @@ fn render_enhanced_core(
                                 };
                                 let vlines: Vec<&str> = vtxt.split('\n').collect();
                                 if has_ref_lines {
-                                    let max_c = vlines
-                                        .iter()
-                                        .map(|l| l.chars().count())
-                                        .max()
-                                        .unwrap_or(1);
+                                    let max_c =
+                                        vlines.iter().map(|l| l.chars().count()).max().unwrap_or(1);
                                     let pw_b = (max_c as f64) * (v_fs * 0.58) + 5.0;
                                     let ph_b = (vlines.len() as f64) * (v_fs + 2.0) + 2.5;
                                     let by_b = label_top_y - ph_b - 2.0;
