@@ -3243,9 +3243,8 @@ fn latex_chunk_to_document(
         }
 
         // Multi-line or single-line `\begin{tcolorbox}[ ... ]` option block skip
-        if trimmed.starts_with("\\begin{tcolorbox}") {
+        if let Some(after_begin) = trimmed.strip_prefix("\\begin{tcolorbox}") {
             flush_para(&mut para_buf, &mut blocks);
-            let after_begin = &trimmed["\\begin{tcolorbox}".len()..];
             if let Some(open_pos) = after_begin.find('[') {
                 let mut depth = 0i32;
                 let mut scan_line = &after_begin[open_pos..];
@@ -4508,11 +4507,14 @@ fn rasterize_pdf_page_to_png(pdf_bytes: &[u8], page_num: usize, dpi: u32) -> Opt
     None
 }
 
+type ImageHydrationEntry = (Option<String>, Option<String>);
+type ImageHydrationCache = HashMap<(String, usize), ImageHydrationEntry>;
+
 fn resolve_source_image_asset(
     src: &ProjectSource<'_>,
     raw_src: &str,
-    cache: &mut HashMap<(String, usize), (Option<String>, Option<String>)>,
-) -> Option<(Option<String>, Option<String>)> {
+    cache: &mut ImageHydrationCache,
+) -> Option<ImageHydrationEntry> {
     if raw_src.is_empty() || raw_src.starts_with("data:") {
         return None;
     }
@@ -4610,7 +4612,7 @@ fn resolve_source_image_asset(
 fn hydrate_document_images(
     src: &ProjectSource<'_>,
     doc: &mut Document,
-    cache: &mut HashMap<(String, usize), (Option<String>, Option<String>)>,
+    cache: &mut ImageHydrationCache,
 ) {
     for block in &mut doc.blocks {
         if let Block::Image {
@@ -4640,7 +4642,7 @@ fn hydrate_project_images(
     frontmatter_parts: &mut [OverleafPart],
     full_doc: &mut Document,
 ) {
-    let mut cache: HashMap<(String, usize), (Option<String>, Option<String>)> = HashMap::new();
+    let mut cache: ImageHydrationCache = HashMap::new();
     hydrate_document_images(src, full_doc, &mut cache);
     for part in parts {
         hydrate_document_images(src, &mut part.document, &mut cache);
