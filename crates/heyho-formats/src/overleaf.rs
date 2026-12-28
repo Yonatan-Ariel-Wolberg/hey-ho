@@ -4232,12 +4232,20 @@ fn partition_frontmatter_subparts(
         let trimmed = strip_tex_comment(raw_line).trim().to_string();
 
         if trimmed.starts_with("\\begin{titlepage}") {
-            flush_sec(&mut cur_title, &mut cur_buf, &mut cur_is_titlepage, &mut raw_sections);
+            flush_sec(
+                &mut cur_title,
+                &mut cur_buf,
+                &mut cur_is_titlepage,
+                &mut raw_sections,
+            );
             let mut tp_buf = String::new();
             while i < lines.len() {
                 tp_buf.push_str(lines[i]);
                 tp_buf.push('\n');
-                if strip_tex_comment(lines[i]).trim().contains("\\end{titlepage}") {
+                if strip_tex_comment(lines[i])
+                    .trim()
+                    .contains("\\end{titlepage}")
+                {
                     i += 1;
                     break;
                 }
@@ -4250,7 +4258,12 @@ fn partition_frontmatter_subparts(
         if let Some(after_ch) = trimmed.strip_prefix("\\chapter*") {
             let after_opt = strip_leading_opt_bracket(after_ch);
             if let Some((t_raw, _)) = read_balanced_braces(after_opt, 0) {
-                flush_sec(&mut cur_title, &mut cur_buf, &mut cur_is_titlepage, &mut raw_sections);
+                flush_sec(
+                    &mut cur_title,
+                    &mut cur_buf,
+                    &mut cur_is_titlepage,
+                    &mut raw_sections,
+                );
                 let clean_t = clean_latex_plain(&t_raw);
                 cur_title = Some(if clean_t.is_empty() {
                     "Front Matter Section".to_string()
@@ -4265,7 +4278,12 @@ fn partition_frontmatter_subparts(
         }
 
         if trimmed == "\\tableofcontents" {
-            flush_sec(&mut cur_title, &mut cur_buf, &mut cur_is_titlepage, &mut raw_sections);
+            flush_sec(
+                &mut cur_title,
+                &mut cur_buf,
+                &mut cur_is_titlepage,
+                &mut raw_sections,
+            );
             raw_sections.push((
                 "Table of Contents".to_string(),
                 "\\tableofcontents\n".to_string(),
@@ -4275,7 +4293,12 @@ fn partition_frontmatter_subparts(
             continue;
         }
         if trimmed == "\\listoffigures" {
-            flush_sec(&mut cur_title, &mut cur_buf, &mut cur_is_titlepage, &mut raw_sections);
+            flush_sec(
+                &mut cur_title,
+                &mut cur_buf,
+                &mut cur_is_titlepage,
+                &mut raw_sections,
+            );
             raw_sections.push((
                 "List of Figures".to_string(),
                 "\\listoffigures\n".to_string(),
@@ -4285,7 +4308,12 @@ fn partition_frontmatter_subparts(
             continue;
         }
         if trimmed == "\\listoftables" {
-            flush_sec(&mut cur_title, &mut cur_buf, &mut cur_is_titlepage, &mut raw_sections);
+            flush_sec(
+                &mut cur_title,
+                &mut cur_buf,
+                &mut cur_is_titlepage,
+                &mut raw_sections,
+            );
             raw_sections.push((
                 "List of Tables".to_string(),
                 "\\listoftables\n".to_string(),
@@ -4296,10 +4324,16 @@ fn partition_frontmatter_subparts(
         }
 
         if trimmed.starts_with("\\printnomenclature")
-            || (trimmed.starts_with("\\renewcommand{\\nomname}") && cur_title.as_deref() != Some("Nomenclature"))
+            || (trimmed.starts_with("\\renewcommand{\\nomname}")
+                && cur_title.as_deref() != Some("Nomenclature"))
         {
             if cur_title.as_deref() != Some("Nomenclature") {
-                flush_sec(&mut cur_title, &mut cur_buf, &mut cur_is_titlepage, &mut raw_sections);
+                flush_sec(
+                    &mut cur_title,
+                    &mut cur_buf,
+                    &mut cur_is_titlepage,
+                    &mut raw_sections,
+                );
                 cur_title = Some("Nomenclature".to_string());
             }
             cur_buf.push_str(raw_line);
@@ -4314,7 +4348,12 @@ fn partition_frontmatter_subparts(
         }
         i += 1;
     }
-    flush_sec(&mut cur_title, &mut cur_buf, &mut cur_is_titlepage, &mut raw_sections);
+    flush_sec(
+        &mut cur_title,
+        &mut cur_buf,
+        &mut cur_is_titlepage,
+        &mut raw_sections,
+    );
 
     let mut parts = Vec::new();
     for (idx, (sec_title, sec_tex, is_tp)) in raw_sections.into_iter().enumerate() {
@@ -4406,10 +4445,7 @@ fn collect_nomenclature_entries(
 fn rasterize_pdf_page_to_png(pdf_bytes: &[u8], page_num: usize, dpi: u32) -> Option<Vec<u8>> {
     static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let uid = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp_dir = std::env::temp_dir().join(format!(
-        "heyho_pdf_img_{}_{uid}",
-        std::process::id()
-    ));
+    let tmp_dir = std::env::temp_dir().join(format!("heyho_pdf_img_{}_{uid}", std::process::id()));
     fs::create_dir_all(&tmp_dir).ok()?;
     let _guard = TempDirGuard(tmp_dir.clone());
     let in_pdf = tmp_dir.join("in.pdf");
@@ -4481,7 +4517,10 @@ fn resolve_source_image_asset(
         return None;
     }
     let (base_raw, page_num) = if let Some((p, pg)) = raw_src.rsplit_once("#page=") {
-        (p.trim(), pg.trim().parse::<usize>().ok().unwrap_or(1).max(1))
+        (
+            p.trim(),
+            pg.trim().parse::<usize>().ok().unwrap_or(1).max(1),
+        )
     } else {
         (raw_src.trim(), 1usize)
     };
@@ -4538,12 +4577,10 @@ fn resolve_source_image_asset(
         "svg" => {
             let svg_str = String::from_utf8_lossy(&bytes).into_owned();
             let sib_png = format!("{stem_no_ext}.png");
-            let png_uri = src.read_bytes(&sib_png).ok().map(|pb| {
-                format!(
-                    "data:image/png;base64,{}",
-                    crate::docx::base64_encode(&pb)
-                )
-            });
+            let png_uri = src
+                .read_bytes(&sib_png)
+                .ok()
+                .map(|pb| format!("data:image/png;base64,{}", crate::docx::base64_encode(&pb)));
             (png_uri, Some(svg_str))
         }
         "pdf" => {
@@ -4557,12 +4594,10 @@ fn resolve_source_image_asset(
                 )
             } else {
                 let sib_png = format!("{stem_no_ext}.png");
-                let png_uri = src.read_bytes(&sib_png).ok().map(|pb| {
-                    format!(
-                        "data:image/png;base64,{}",
-                        crate::docx::base64_encode(&pb)
-                    )
-                });
+                let png_uri = src
+                    .read_bytes(&sib_png)
+                    .ok()
+                    .map(|pb| format!("data:image/png;base64,{}", crate::docx::base64_encode(&pb)));
                 (png_uri, None)
             }
         }
@@ -5512,9 +5547,7 @@ fn convert_inline_math_to_unicode(input: &str) -> String {
 }
 
 fn format_math_fragment_unicode(inner: &str) -> String {
-    let mut s = inner
-        .replace("\\text{--}", "–")
-        .replace("\\text{---}", "—");
+    let mut s = inner.replace("\\text{--}", "–").replace("\\text{---}", "—");
     // Unwrap `\frac{a}{b}` / `\dfrac{a}{b}` / `\tfrac{a}{b}` -> `a/b` for crisp table-cell prose
     for frac_cmd in ["\\dfrac", "\\tfrac", "\\frac"] {
         while let Some(pos) = s.find(frac_cmd) {
@@ -5791,9 +5824,7 @@ fn to_unicode_subscript(s: &str) -> String {
 }
 
 fn is_complex_inline_math(inner: &str) -> bool {
-    let normalized = inner
-        .replace("\\text{---}", "—")
-        .replace("\\text{--}", "–");
+    let normalized = inner.replace("\\text{---}", "—").replace("\\text{--}", "–");
     let inner = normalized.as_str();
     const COMPLEX_CMDS: &[&str] = &[
         "\\frac",
@@ -5864,8 +5895,7 @@ fn is_complex_inline_math(inner: &str) -> bool {
             b'+' | b'-' if brace_depth == 0 => {
                 // Skip en-dash (`--`) and em-dash (`---`) ranges inside numeric inline math
                 if b == b'-'
-                    && (bytes.get(idx + 1) == Some(&b'-')
-                        || (idx > 0 && bytes[idx - 1] == b'-'))
+                    && (bytes.get(idx + 1) == Some(&b'-') || (idx > 0 && bytes[idx - 1] == b'-'))
                 {
                     continue;
                 }
@@ -6411,7 +6441,13 @@ fn convert_rich_inline_latex(
         }
     }
     s = replace_one_arg_transform(&s, "\\mathbin", |inner| inner.to_string());
-    for bare_strip in ["\\begingroup", "\\endgroup", "\\hfill", "\\allowbreak", "\\UrlFont"] {
+    for bare_strip in [
+        "\\begingroup",
+        "\\endgroup",
+        "\\hfill",
+        "\\allowbreak",
+        "\\UrlFont",
+    ] {
         s = replace_macro_boundary(&s, bare_strip, "");
     }
     s = replace_macro_boundary(&s, "\\S", "§");
@@ -6604,9 +6640,7 @@ fn flatten_markdown_links_inside_emphasis(input: &str) -> String {
     let bytes = pass1.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
-        if bytes[i] == b'*'
-            && bytes.get(i + 1) != Some(&b'*')
-            && (i == 0 || bytes[i - 1] != b'\\')
+        if bytes[i] == b'*' && bytes.get(i + 1) != Some(&b'*') && (i == 0 || bytes[i - 1] != b'\\')
         {
             let mut j = i + 1;
             let mut found_end = None;
@@ -8238,15 +8272,42 @@ E = m c^2
         let full_xml = full_zr.read_text("word/document.xml").unwrap();
 
         // Zero raw TeX / tcolorbox / nomenclature / bold-link / BibTeX accent leaks
-        assert!(!full_xml.contains("colback="), "tcolorbox options must not leak");
-        assert!(!full_xml.contains("\\addcontentsline"), "addcontentsline must not leak");
-        assert!(!full_xml.contains("\\nomenclature"), "raw nomenclature macro must not leak");
-        assert!(!full_xml.contains("\\newline"), "raw newline macro must not leak");
-        assert!(!full_xml.contains("\\,"), "raw thin space macro must not leak");
-        assert!(!full_xml.contains("\\num"), "raw siunitx num macro must not leak");
-        assert!(!full_xml.contains("](#ch_intro)"), "markdown link inside bold must not leak");
-        assert!(full_xml.contains("0.6931–0.7346"), "numeric range must convert to en-dash prose");
-        assert!(full_xml.contains("Copy Number Variation"), "nomenclature table must be emitted");
+        assert!(
+            !full_xml.contains("colback="),
+            "tcolorbox options must not leak"
+        );
+        assert!(
+            !full_xml.contains("\\addcontentsline"),
+            "addcontentsline must not leak"
+        );
+        assert!(
+            !full_xml.contains("\\nomenclature"),
+            "raw nomenclature macro must not leak"
+        );
+        assert!(
+            !full_xml.contains("\\newline"),
+            "raw newline macro must not leak"
+        );
+        assert!(
+            !full_xml.contains("\\,"),
+            "raw thin space macro must not leak"
+        );
+        assert!(
+            !full_xml.contains("\\num"),
+            "raw siunitx num macro must not leak"
+        );
+        assert!(
+            !full_xml.contains("](#ch_intro)"),
+            "markdown link inside bold must not leak"
+        );
+        assert!(
+            full_xml.contains("0.6931–0.7346"),
+            "numeric range must convert to en-dash prose"
+        );
+        assert!(
+            full_xml.contains("Copy Number Variation"),
+            "nomenclature table must be emitted"
+        );
         assert!(full_xml.contains("Özden"), "BibTeX umlaut must decode");
         assert!(full_xml.contains("Çiçek"), "BibTeX cedilla must decode");
         assert!(
@@ -8264,12 +8325,18 @@ E = m c^2
         assert!(names.contains(&"00a_Title_Page.docx"), "got {names:?}");
         assert!(names.contains(&"00b_Declaration.docx"), "got {names:?}");
         assert!(names.contains(&"00c_Abstract.docx"), "got {names:?}");
-        assert!(names.contains(&"00d_Table_of_Contents.docx"), "got {names:?}");
+        assert!(
+            names.contains(&"00d_Table_of_Contents.docx"),
+            "got {names:?}"
+        );
         assert!(names.contains(&"00e_List_of_Figures.docx"), "got {names:?}");
         assert!(names.contains(&"00f_List_of_Tables.docx"), "got {names:?}");
         assert!(names.contains(&"00g_Nomenclature.docx"), "got {names:?}");
         assert!(names.contains(&"01_Chapter_1.docx"), "got {names:?}");
-        assert!(names.contains(&"02_Consolidated_References.docx"), "got {names:?}");
+        assert!(
+            names.contains(&"02_Consolidated_References.docx"),
+            "got {names:?}"
+        );
         assert!(names.contains(&"03_Appendix_A.docx"), "got {names:?}");
 
         let lof_bytes = &split
@@ -8282,8 +8349,14 @@ E = m c^2
             .unwrap()
             .read_text("word/document.xml")
             .unwrap();
-        assert!(lof_xml.contains("Logo short"), "standalone LOF must contain thesis figures");
-        assert!(!lof_xml.contains("PAGEREF"), "standalone LOF must not emit broken cross-file PAGEREF");
+        assert!(
+            lof_xml.contains("Logo short"),
+            "standalone LOF must contain thesis figures"
+        );
+        assert!(
+            !lof_xml.contains("PAGEREF"),
+            "standalone LOF must not emit broken cross-file PAGEREF"
+        );
 
         let lot_bytes = &split
             .files
@@ -8295,7 +8368,13 @@ E = m c^2
             .unwrap()
             .read_text("word/document.xml")
             .unwrap();
-        assert!(lot_xml.contains("Summary short"), "standalone LOT must contain thesis tables");
-        assert!(!lot_xml.contains("PAGEREF"), "standalone LOT must not emit broken cross-file PAGEREF");
+        assert!(
+            lot_xml.contains("Summary short"),
+            "standalone LOT must contain thesis tables"
+        );
+        assert!(
+            !lot_xml.contains("PAGEREF"),
+            "standalone LOT must not emit broken cross-file PAGEREF"
+        );
     }
 }
