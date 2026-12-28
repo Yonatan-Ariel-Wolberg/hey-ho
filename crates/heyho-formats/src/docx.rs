@@ -1714,7 +1714,14 @@ pub(crate) fn serialize_doc_index_overrides(doc: &Document) -> BTreeMap<String, 
         let lines: Vec<String> = idx
             .headings
             .iter()
-            .map(|h| format!("{}\t{}\t{}", h.level, sanitize(&h.title), sanitize(&h.page_label)))
+            .map(|h| {
+                format!(
+                    "{}\t{}\t{}",
+                    h.level,
+                    sanitize(&h.title),
+                    sanitize(&h.page_label)
+                )
+            })
             .collect();
         meta.insert("hh_toc_override".to_string(), lines.join("\n"));
     }
