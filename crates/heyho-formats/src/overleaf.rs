@@ -6197,7 +6197,7 @@ fn format_siunitx_num(raw: &str) -> String {
         let mut grouped = String::with_capacity(digits_part.len() + digits_part.len() / 3);
         let len = digits_part.len();
         for (idx, ch) in digits_part.chars().enumerate() {
-            if idx > 0 && (len - idx).is_multiple_of(3) {
+            if idx > 0 && (len - idx) % 3 == 0 {
                 grouped.push(',');
             }
             grouped.push(ch);
