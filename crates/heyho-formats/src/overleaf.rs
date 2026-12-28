@@ -4520,10 +4520,8 @@ fn parse_includegraphics_width_hint(val: &str) -> Option<String> {
         (n, 1.0 / 25.4)
     } else if let Some(n) = v.strip_suffix("in") {
         (n, 1.0)
-    } else if let Some(n) = v.strip_suffix("pt") {
-        (n, 1.0 / 72.27)
     } else {
-        return None;
+        (v.strip_suffix("pt")?, 1.0 / 72.27)
     };
     let n = num_s.trim().parse::<f64>().ok()?;
     let inches = n * mult_in;

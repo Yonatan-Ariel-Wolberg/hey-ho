@@ -1322,6 +1322,7 @@ fn svg_aspect_emu_box(svg_xml: &str) -> (u64, u64) {
 
 /// Resolves an image block strictly within `base_dir` (never escaping `base_dir`, never
 /// following symlinks outside `base_dir`, and never reading the filesystem when `base_dir` is `None`).
+#[allow(clippy::too_many_arguments)]
 fn resolve_media_asset(
     alt: &str,
     src: &str,

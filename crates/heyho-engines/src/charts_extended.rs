@@ -4106,7 +4106,7 @@ fn render_horizontal_bar(
         xmax,
         xstep,
         x_scale,
-        if log_x { TickFmt::Auto } else { TickFmt::Auto },
+        TickFmt::Auto,
         theme,
     );
     if !x_label.is_empty() {
@@ -4425,15 +4425,15 @@ fn render_extended_forest(
             if !nm.is_empty() {
                 legend_items.push((nm, col.clone(), String::new(), mk.clone()));
             }
-            for ri in 0..ests.len().min(n) {
+            for (ri, &est) in ests.iter().enumerate().take(n) {
                 let cy = mt
                     + (ri as f64 + 0.5) * row_h
                     + (si as f64 - (n_s as f64 - 1.0) * 0.5) * (row_h * 0.22);
                 let x_lo =
-                    ml + map_val(clos.get(ri).copied().unwrap_or(ests[ri]), xmin, xmax, false) * pw;
+                    ml + map_val(clos.get(ri).copied().unwrap_or(est), xmin, xmax, false) * pw;
                 let x_hi =
-                    ml + map_val(chis.get(ri).copied().unwrap_or(ests[ri]), xmin, xmax, false) * pw;
-                let x_e = ml + map_val(ests[ri], xmin, xmax, false) * pw;
+                    ml + map_val(chis.get(ri).copied().unwrap_or(est), xmin, xmax, false) * pw;
+                let x_e = ml + map_val(est, xmin, xmax, false) * pw;
                 out.push_str(&format!(
                     r#"  <line x1="{x_lo:.1}" y1="{cy:.1}" x2="{x_hi:.1}" y2="{cy:.1}" stroke="{col}" stroke-width="1.8"/>
   <line x1="{x_lo:.1}" y1="{:.1}" x2="{x_lo:.1}" y2="{:.1}" stroke="{col}" stroke-width="1.4"/>
