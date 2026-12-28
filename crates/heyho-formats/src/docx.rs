@@ -1401,8 +1401,7 @@ fn resolve_media_asset(
             && !lower_src.starts_with("https://")
             && !lower_src.starts_with("data:")
         {
-            if let Some(mut asset) =
-                try_load_jailed_local_asset(root, trimmed, alt, idx, next_rid)
+            if let Some(mut asset) = try_load_jailed_local_asset(root, trimmed, alt, idx, next_rid)
             {
                 let dims = match &asset.payload {
                     MediaPayload::Png { bytes } => png_dimensions(bytes),
@@ -3257,17 +3256,57 @@ fn is_numeric_table_token(raw: &str) -> bool {
     }
     let clean = t
         .trim_start_matches(['+', '-', '−', '±', '<', '>', '≤', '≥', '~', '≈'])
-        .trim_end_matches(['%', '×', 'x', '†', '‡', '§', '∗', '*', 'ᵃ', 'ᵇ', 'ᶜ', '⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹']);
+        .trim_end_matches([
+            '%', '×', 'x', '†', '‡', '§', '∗', '*', 'ᵃ', 'ᵇ', 'ᶜ', '⁰', '¹', '²', '³', '⁴', '⁵',
+            '⁶', '⁷', '⁸', '⁹',
+        ]);
     let alpha_cnt = clean.chars().filter(|c| c.is_ascii_alphabetic()).count();
     alpha_cnt <= 2
         && clean.chars().all(|c| {
             c.is_ascii_digit()
                 || matches!(
                     c,
-                    '.' | ',' | '/' | '-' | '–' | '−' | '+' | '±' | ' ' | '(' | ')' | '[' | ']'
-                        | '%' | '×' | 'x' | 'e' | 'E' | 'k' | 'b' | 'M' | 'G' | 's' | 'h' | 'm'
-                        | '†' | '‡' | '§' | '*' | '∗' | '⁰' | '¹' | '²' | '³' | '⁴' | '⁵' | '⁶'
-                        | '⁷' | '⁸' | '⁹' | '⁻' | '⁺'
+                    '.' | ','
+                        | '/'
+                        | '-'
+                        | '–'
+                        | '−'
+                        | '+'
+                        | '±'
+                        | ' '
+                        | '('
+                        | ')'
+                        | '['
+                        | ']'
+                        | '%'
+                        | '×'
+                        | 'x'
+                        | 'e'
+                        | 'E'
+                        | 'k'
+                        | 'b'
+                        | 'M'
+                        | 'G'
+                        | 's'
+                        | 'h'
+                        | 'm'
+                        | '†'
+                        | '‡'
+                        | '§'
+                        | '*'
+                        | '∗'
+                        | '⁰'
+                        | '¹'
+                        | '²'
+                        | '³'
+                        | '⁴'
+                        | '⁵'
+                        | '⁶'
+                        | '⁷'
+                        | '⁸'
+                        | '⁹'
+                        | '⁻'
+                        | '⁺'
                 )
         })
 }

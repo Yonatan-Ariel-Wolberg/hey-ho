@@ -3904,8 +3904,8 @@ fn latex_chunk_to_document(
                         .max()
                         .unwrap_or(0)
                 };
-                let auto_landscape =
-                    !in_landscape && (is_sideways || est_cols >= 7 || (est_cols >= 6 && avg_row_chars > 140));
+                let auto_landscape = !in_landscape
+                    && (is_sideways || est_cols >= 7 || (est_cols >= 6 && avg_row_chars > 140));
                 if auto_landscape {
                     blocks.push(Block::SectionBreak(SectionDirective {
                         orientation: Some(SectionOrientation::Landscape),
@@ -4485,11 +4485,7 @@ fn strip_inline_labels(s: &str) -> String {
     out
 }
 
-fn format_image_src_with_hints(
-    path: &str,
-    page: Option<usize>,
-    whint: Option<&str>,
-) -> String {
+fn format_image_src_with_hints(path: &str, page: Option<usize>, whint: Option<&str>) -> String {
     let mut frags: Vec<String> = Vec::new();
     if let Some(n) = page.filter(|&n| n > 1) {
         frags.push(format!("page={n}"));
@@ -9206,7 +9202,10 @@ E = m c^2
         assert!(xml.contains("Table A.0"), "missing Table A.0");
         assert!(xml.contains("Figure A.0"), "missing Figure A.0");
         // \rowcolor row preserved + #E8F5E9 shading + bold cell + siunitx thousands separator + table footnote extracted
-        assert!(xml.contains("Combo 108"), "\\rowcolor row must be preserved");
+        assert!(
+            xml.contains("Combo 108"),
+            "\\rowcolor row must be preserved"
+        );
         assert!(
             xml.contains(r#"w:fill="E8F5E9""#),
             "\\rowcolor row must emit #E8F5E9 processfill shading"

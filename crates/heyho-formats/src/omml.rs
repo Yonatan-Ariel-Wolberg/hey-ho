@@ -360,7 +360,8 @@ pub fn latex_display_to_omml_lines(
                 .collect::<Vec<_>>()
                 .join(" ");
             let row_inner = convert_expr_depth(&no_amp, 0);
-            let omath = format!(r#"<m:oMath xmlns:m="{OMML_NS}" xmlns:w="{W_NS}">{row_inner}</m:oMath>"#);
+            let omath =
+                format!(r#"<m:oMath xmlns:m="{OMML_NS}" xmlns:w="{W_NS}">{row_inner}</m:oMath>"#);
             let omml_xml = format!(
                 r#"<m:oMathPara xmlns:m="{OMML_NS}" xmlns:w="{W_NS}"><m:oMathParaPr><m:jc m:val="center"/></m:oMathParaPr>{omath}</m:oMathPara>"#
             );
@@ -2162,8 +2163,7 @@ fn extract_nary_body(s: &str, from: usize) -> (&str, usize) {
             j += 5;
             continue;
         }
-        if rest.starts_with("\\left") && bytes.get(j + 5).is_none_or(|b| !b.is_ascii_alphabetic())
-        {
+        if rest.starts_with("\\left") && bytes.get(j + 5).is_none_or(|b| !b.is_ascii_alphabetic()) {
             let (_, nxt) = read_delim_token(s, j + 5);
             ldepth += 1;
             j = nxt.max(j + 5);
@@ -3261,7 +3261,10 @@ mod tests {
         let xml = &lines[0].omml_xml;
         validate_well_formed_xml(xml).unwrap();
         assert!(xml.contains("Cambria Math"), "missing Cambria Math font");
-        assert!(xml.contains("<m:oMathParaPr>"), "missing centered oMathParaPr");
+        assert!(
+            xml.contains("<m:oMathParaPr>"),
+            "missing centered oMathParaPr"
+        );
         assert!(
             !xml.contains("<m:func>") && !xml.contains("<m:e/>"),
             "must never emit empty <m:func><m:e/> or <m:nary><m:e/> dotted boxes: {xml}"
@@ -3282,7 +3285,11 @@ mod tests {
             "\\end{align}\n\\end{subequations}"
         );
         let sub_lines = latex_display_to_omml_lines(subeq, None);
-        assert_eq!(sub_lines.len(), 2, "subequations must split into 1 row per sub-eq");
+        assert_eq!(
+            sub_lines.len(),
+            2,
+            "subequations must split into 1 row per sub-eq"
+        );
         assert_eq!(sub_lines[0].eq_number.as_deref(), Some("3.5a"));
         assert_eq!(sub_lines[1].eq_number.as_deref(), Some("3.5b"));
         assert!(!sub_lines[0].omml_xml.contains("<m:aln/>"));

@@ -798,8 +798,8 @@ fn render_latex_row(
             c += 1;
             continue;
         }
-        let cell_bold = bold
-            || (section == TableSection::Body && spec.bold_cells.contains(&(row_idx, c)));
+        let cell_bold =
+            bold || (section == TableSection::Body && spec.bold_cells.contains(&(row_idx, c)));
         let cell_italic =
             section == TableSection::Body && spec.italic_cells.contains(&(row_idx, c));
         let wrap_style = |esc: String| -> String {
@@ -2035,11 +2035,7 @@ fn extract_tex_rowcolor(s: &str) -> (Option<String>, &str) {
             .chars()
             .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
             .collect();
-        let chosen = if safe.is_empty() {
-            None
-        } else {
-            Some(safe)
-        };
+        let chosen = if safe.is_empty() { None } else { Some(safe) };
         return (chosen, rest[after..].trim_start());
     }
     (None, trimmed)

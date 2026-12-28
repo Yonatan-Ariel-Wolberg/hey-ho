@@ -870,7 +870,11 @@ fn draw_marker_svg(
             for k in 0..10 {
                 let ang = -PI * 0.5 + (k as f64) * PI / 5.0;
                 let rk = if k % 2 == 0 { r * 1.45 } else { r * 0.62 };
-                pts.push(format!("{:.1},{:.1}", cx + rk * ang.cos(), cy + rk * ang.sin()));
+                pts.push(format!(
+                    "{:.1},{:.1}",
+                    cx + rk * ang.cos(),
+                    cy + rk * ang.sin()
+                ));
             }
             out.push_str(&format!(
                 r#"  <polygon points="{}" fill="{fill}" fill-opacity="0.95" stroke="{stroke}" stroke-width="0.7"/>"#,
@@ -2019,7 +2023,10 @@ fn draw_overlays(
                 if arr.len() == 2 {
                     let fx = arr[0].as_f64().unwrap_or(0.5);
                     let fy = arr[1].as_f64().unwrap_or(0.5);
-                    if a.get("xytext_data").and_then(JsonValue::as_bool).unwrap_or(false) {
+                    if a.get("xytext_data")
+                        .and_then(JsonValue::as_bool)
+                        .unwrap_or(false)
+                    {
                         (map_x(fx), map_y(fy))
                     } else {
                         (x0 + fx * pw, y0 + (1.0 - fy) * ph)
@@ -2031,11 +2038,7 @@ fn draw_overlays(
                 xy_data.unwrap_or((x0 + pw * 0.5, y0 + ph * 0.5))
             };
             let lines_a: Vec<&str> = txt.split('\n').collect();
-            let max_ch = lines_a
-                .iter()
-                .map(|l| l.chars().count())
-                .max()
-                .unwrap_or(1);
+            let max_ch = lines_a.iter().map(|l| l.chars().count()).max().unwrap_or(1);
             let lh = fs * 1.28;
             let bw = (max_ch as f64 * fs * 0.56 + 12.0).max(24.0);
             let bh = lines_a.len() as f64 * lh + 8.0;
@@ -2093,7 +2096,11 @@ fn draw_overlays(
             } else {
                 "400"
             };
-            let fst = if a.get("italic").and_then(JsonValue::as_bool).unwrap_or(false) {
+            let fst = if a
+                .get("italic")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false)
+            {
                 r#" font-style="italic""#
             } else {
                 ""
@@ -2733,7 +2740,11 @@ fn render_asymmetric_multipanel(val: &JsonValue, theme: &ThemeTokens) -> Result<
     } else {
         0.0
     };
-    let foot_pad = if footnote.trim().is_empty() { 0.0 } else { 20.0 };
+    let foot_pad = if footnote.trim().is_empty() {
+        0.0
+    } else {
+        20.0
+    };
     let grid_top = title_pad + top_leg_pad;
     let grid_h = j_f64(val, "height", def_h)?.clamp(160.0, 32_768.0);
     let total_h = grid_top + grid_h + bot_leg_pad + foot_pad;
@@ -2774,12 +2785,19 @@ fn render_asymmetric_multipanel(val: &JsonValue, theme: &ThemeTokens) -> Result<
             ));
             for (si, item) in sleg.iter().enumerate() {
                 let x = sx0 + si as f64 * item_w;
-                let col = item.get("color").and_then(JsonValue::as_str).unwrap_or("#0B3C5D");
+                let col = item
+                    .get("color")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("#0B3C5D");
                 let nm = j_str(item, "name");
                 let ls = j_str(item, "linestyle");
                 if !ls.is_empty() {
                     let dash = linestyle_dasharray(&ls);
-                    let da = if dash.is_empty() { String::new() } else { format!(r#" stroke-dasharray="{dash}""#) };
+                    let da = if dash.is_empty() {
+                        String::new()
+                    } else {
+                        format!(r#" stroke-dasharray="{dash}""#)
+                    };
                     body.push_str(&format!(
                         r#"  <line x1="{x:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{col}" stroke-width="2.4"{da}/>"#,
                         ly - 2.0, x + 16.0, ly - 2.0
@@ -2793,7 +2811,10 @@ fn render_asymmetric_multipanel(val: &JsonValue, theme: &ThemeTokens) -> Result<
                 body.push_str(&format!(
                     r#"  <text x="{:.1}" y="{:.1}" font-size="9.0" fill="{}">{}</text>
 "#,
-                    x + 20.0, ly + 1.0, theme.text, format_math_svg(&nm)
+                    x + 20.0,
+                    ly + 1.0,
+                    theme.text,
+                    format_math_svg(&nm)
                 ));
             }
         }
@@ -2808,7 +2829,13 @@ fn render_asymmetric_multipanel(val: &JsonValue, theme: &ThemeTokens) -> Result<
         let ph = row_y[r0 + rs] - py;
         body.push_str(&format!(r#"  <g transform="translate({px:.1},{py:.1})">"#));
         body.push('\n');
-        body.push_str(&render_extended_panel_inner_with_pal(p, pw, ph, theme, Some(parent_pal))?);
+        body.push_str(&render_extended_panel_inner_with_pal(
+            p,
+            pw,
+            ph,
+            theme,
+            Some(parent_pal),
+        )?);
         let explicit_lbl = p.get("panel_label").and_then(JsonValue::as_str);
         let plbl = if let Some(el) = explicit_lbl {
             el.trim().to_string()
@@ -2839,7 +2866,9 @@ fn render_asymmetric_multipanel(val: &JsonValue, theme: &ThemeTokens) -> Result<
         body.push_str(&format!(
             r#"  <text x="16" y="{:.1}" font-size="8.6" font-style="italic" fill="{}">{}</text>
 "#,
-            total_h - 6.0, theme.muted, format_math_svg(footnote.trim())
+            total_h - 6.0,
+            theme.muted,
+            format_math_svg(footnote.trim())
         ));
     }
 
@@ -3278,7 +3307,10 @@ fn render_enhanced_core(
                 let ms = j_f64(s, "markersize", if kind == "scatter" { 4.2 } else { 3.4 })
                     .unwrap_or(3.6);
                 let lw = j_f64(s, "linewidth", 2.0).unwrap_or(2.0);
-                let hollow = s.get("hollow").and_then(JsonValue::as_bool).unwrap_or(false);
+                let hollow = s
+                    .get("hollow")
+                    .and_then(JsonValue::as_bool)
+                    .unwrap_or(false);
                 let s_kind = j_str(s, "kind").if_empty_then(|| kind.to_string());
                 series.push(EnhSeries {
                     name,
@@ -3366,7 +3398,12 @@ fn render_enhanced_core(
             let raw_ymax = if is_stacked {
                 let n_c = series.iter().map(|s| s.y.len()).max().unwrap_or(0);
                 (0..n_c)
-                    .map(|ci| series.iter().map(|s| s.y.get(ci).copied().unwrap_or(0.0)).sum::<f64>())
+                    .map(|ci| {
+                        series
+                            .iter()
+                            .map(|s| s.y.get(ci).copied().unwrap_or(0.0))
+                            .sum::<f64>()
+                    })
                     .fold(0.0_f64, f64::max)
             } else {
                 series
@@ -3499,7 +3536,12 @@ fn render_enhanced_core(
             if is_bar_like {
                 let n_cats = cats.len().max(series[0].y.len()).max(1);
                 let gw = pw / n_cats as f64;
-                let bw = (gw * 0.78) / if is_stacked { 1.0 } else { series.len().max(1) as f64 };
+                let bw = (gw * 0.78)
+                    / if is_stacked {
+                        1.0
+                    } else {
+                        series.len().max(1) as f64
+                    };
                 let y_base = map_y_px_scaled(
                     if matches!(y_scale, AxisScale::Log10 | AxisScale::Log2) {
                         ymin.max(1e-12)
@@ -3537,7 +3579,8 @@ fn render_enhanced_core(
                         };
                         let y_lo_val = if is_stacked { bottoms[ci] } else { 0.0 };
                         let y_hi_val = if is_stacked { bottoms[ci] + yv } else { yv };
-                        let py_top = map_y_px_scaled(y_hi_val, ymin, ymax, mt, ph, y_scale, broken_y);
+                        let py_top =
+                            map_y_px_scaled(y_hi_val, ymin, ymax, mt, ph, y_scale, broken_y);
                         let py_bot = if is_stacked {
                             map_y_px_scaled(y_lo_val, ymin, ymax, mt, ph, y_scale, broken_y)
                         } else {
@@ -3619,10 +3662,7 @@ fn render_enhanced_core(
                     for (ti, tv) in xt_arr.iter().enumerate() {
                         if let Some(xv) = tv.as_f64() {
                             let cx = ml + ((xv + 0.5) / n_cats as f64).clamp(0.0, 1.0) * pw;
-                            let lbl = xtl
-                                .get(ti)
-                                .cloned()
-                                .unwrap_or_else(|| format!("{:.0}", xv));
+                            let lbl = xtl.get(ti).cloned().unwrap_or_else(|| format!("{:.0}", xv));
                             out.push_str(&format!(
                                 r#"  <text x="{cx:.1}" y="{:.1}" text-anchor="middle" font-size="8.6" fill="{}">{}</text>
 "#,
@@ -3659,10 +3699,7 @@ fn render_enhanced_core(
                     for (ti, tv) in xt_arr.iter().enumerate() {
                         if let Some(xv) = tv.as_f64() {
                             let px = ml + map_val_scaled(xv, xmin, xmax, x_scale) * pw;
-                            let lbl = xtl
-                                .get(ti)
-                                .cloned()
-                                .unwrap_or_else(|| fmt_tick(xv, xstep));
+                            let lbl = xtl.get(ti).cloned().unwrap_or_else(|| fmt_tick(xv, xstep));
                             out.push_str(&format!(
                                 r#"  <line x1="{px:.1}" y1="{:.1}" x2="{px:.1}" y2="{:.1}" stroke="{}" stroke-width="1"/>
 "#,
@@ -3872,7 +3909,10 @@ fn render_horizontal_bar(
         .get("log_x")
         .and_then(JsonValue::as_bool)
         .unwrap_or(false)
-        || matches!(j_str(val, "x_scale").to_ascii_lowercase().as_str(), "log" | "log10");
+        || matches!(
+            j_str(val, "x_scale").to_ascii_lowercase().as_str(),
+            "log" | "log10"
+        );
     let x_scale = if log_x {
         AxisScale::Log10
     } else {
@@ -3932,7 +3972,10 @@ fn render_horizontal_bar(
             if !lo.is_finite() || !hi.is_finite() {
                 continue;
             }
-            let col = r.get("color").and_then(JsonValue::as_str).unwrap_or("#10B981");
+            let col = r
+                .get("color")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#10B981");
             let alpha = j_f64(r, "alpha", 0.14).unwrap_or(0.14).clamp(0.03, 0.6);
             if axis == "x" {
                 let x1 = ml + map_val_scaled(lo, xmin, xmax, x_scale) * pw;
@@ -3957,7 +4000,12 @@ fn render_horizontal_bar(
     let mut legend_items: Vec<(String, String, String, String)> = Vec::new();
     for (si, s) in series.iter().enumerate() {
         if !s.name.is_empty() && (n_s > 1 || s.name != "Value") {
-            legend_items.push((s.name.clone(), s.color.clone(), String::new(), String::new()));
+            legend_items.push((
+                s.name.clone(),
+                s.color.clone(),
+                String::new(),
+                String::new(),
+            ));
         }
         for (i, &v) in s.vals.iter().enumerate() {
             let group_cy = mt + (i as f64 + 0.5) * row_h;
@@ -3973,11 +4021,13 @@ fn render_horizontal_bar(
                 .get(i)
                 .filter(|c| !c.is_empty())
                 .map(String::as_str)
-                .unwrap_or(if n_s == 1 && val.get("color").is_none() && s.bar_colors.is_empty() {
-                    pal[i % pal.len()]
-                } else {
-                    s.color.as_str()
-                });
+                .unwrap_or(
+                    if n_s == 1 && val.get("color").is_none() && s.bar_colors.is_empty() {
+                        pal[i % pal.len()]
+                    } else {
+                        s.color.as_str()
+                    },
+                );
             out.push_str(&format!(
                 r##"  <rect x="{rx:.1}" y="{:.1}" width="{rw:.1}" height="{bh:.1}" rx="1.4" fill="{col}" stroke="#1E293B" stroke-width="0.4"/>
 "##,
@@ -4005,7 +4055,10 @@ fn render_horizontal_bar(
                 out.push_str(&format!(
                     r#"  <text x="{:.1}" y="{:.1}" font-size="8.2" fill="{}">{:.2}</text>
 "#,
-                    px + 4.0, bar_cy + 2.8, theme.muted, v
+                    px + 4.0,
+                    bar_cy + 2.8,
+                    theme.muted,
+                    v
                 ));
             }
         }
@@ -4120,7 +4173,12 @@ fn render_range_bar(
     }
     let max_lbl = rows
         .iter()
-        .flat_map(|r| j_str(r, "label").split('\n').map(|s| s.chars().count()).collect::<Vec<_>>())
+        .flat_map(|r| {
+            j_str(r, "label")
+                .split('\n')
+                .map(|s| s.chars().count())
+                .collect::<Vec<_>>()
+        })
         .max()
         .unwrap_or(10);
     let ml = ((max_lbl as f64) * 5.2 + 22.0).clamp(96.0, w * 0.36);
@@ -4152,7 +4210,10 @@ fn render_range_bar(
         for r in regs {
             let lo = j_f64(r, "min", 0.0).unwrap_or(0.0);
             let hi = j_f64(r, "max", 1.0).unwrap_or(1.0);
-            let col = r.get("color").and_then(JsonValue::as_str).unwrap_or("#10B981");
+            let col = r
+                .get("color")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#10B981");
             let alpha = j_f64(r, "alpha", 0.12).unwrap_or(0.12);
             let y1 = mt + ((lo + 0.5) / n as f64).clamp(0.0, 1.0) * ph;
             let y2 = mt + ((hi + 0.5) / n as f64).clamp(0.0, 1.0) * ph;
@@ -4194,12 +4255,18 @@ fn render_range_bar(
             out.push_str(&format!(
                 r#"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="8.2" fill="{}">{}</text>
 "#,
-                ml - 7.0, y0_t + li as f64 * 9.5, theme.text, format_math_svg(ln)
+                ml - 7.0,
+                y0_t + li as f64 * 9.5,
+                theme.text,
+                format_math_svg(ln)
             ));
         }
         let rtxt = j_str(r, "text");
         if !rtxt.is_empty() {
-            let tcol = r.get("text_color").and_then(JsonValue::as_str).unwrap_or(col);
+            let tcol = r
+                .get("text_color")
+                .and_then(JsonValue::as_str)
+                .unwrap_or(col);
             let rlns: Vec<&str> = rtxt.split('\n').collect();
             let ry0 = cy - (rlns.len() as f64 - 1.0) * 4.5 + 3.0;
             for (li, rln) in rlns.iter().enumerate() {
@@ -4301,7 +4368,10 @@ fn render_extended_forest(
         for r in regs {
             let lo = j_f64(r, "min", 0.0).unwrap_or(0.0);
             let hi = j_f64(r, "max", 1.0).unwrap_or(1.0);
-            let col = r.get("color").and_then(JsonValue::as_str).unwrap_or("#10B981");
+            let col = r
+                .get("color")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#10B981");
             let alpha = j_f64(r, "alpha", 0.10).unwrap_or(0.10);
             let y1 = mt + ((lo + 0.5) / n as f64).clamp(0.0, 1.0) * ph;
             let y2 = mt + ((hi + 0.5) / n as f64).clamp(0.0, 1.0) * ph;
@@ -4318,7 +4388,10 @@ fn render_extended_forest(
         for r in refs {
             let ax = j_str(r, "axis").to_ascii_lowercase();
             let v = j_f64(r, "value", 0.0).unwrap_or(0.0);
-            let col = r.get("color").and_then(JsonValue::as_str).unwrap_or("#94A3B8");
+            let col = r
+                .get("color")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#94A3B8");
             if ax == "y" {
                 let py = mt + ((v + 0.5) / n as f64).clamp(0.0, 1.0) * ph;
                 out.push_str(&format!(
@@ -4346,7 +4419,8 @@ fn render_extended_forest(
             let clos = j_f64_vec(s, "ci_low").unwrap_or_else(|_| ests.clone());
             let chis = j_f64_vec(s, "ci_high").unwrap_or_else(|_| ests.clone());
             let col = j_str(s, "color").if_empty_then(|| pal[si % pal.len()].to_string());
-            let mk = j_str(s, "marker").if_empty_then(|| default_mks[si % default_mks.len()].to_string());
+            let mk = j_str(s, "marker")
+                .if_empty_then(|| default_mks[si % default_mks.len()].to_string());
             let nm = j_str(s, "name");
             if !nm.is_empty() {
                 legend_items.push((nm, col.clone(), String::new(), mk.clone()));
@@ -4355,8 +4429,10 @@ fn render_extended_forest(
                 let cy = mt
                     + (ri as f64 + 0.5) * row_h
                     + (si as f64 - (n_s as f64 - 1.0) * 0.5) * (row_h * 0.22);
-                let x_lo = ml + map_val(clos.get(ri).copied().unwrap_or(ests[ri]), xmin, xmax, false) * pw;
-                let x_hi = ml + map_val(chis.get(ri).copied().unwrap_or(ests[ri]), xmin, xmax, false) * pw;
+                let x_lo =
+                    ml + map_val(clos.get(ri).copied().unwrap_or(ests[ri]), xmin, xmax, false) * pw;
+                let x_hi =
+                    ml + map_val(chis.get(ri).copied().unwrap_or(ests[ri]), xmin, xmax, false) * pw;
                 let x_e = ml + map_val(ests[ri], xmin, xmax, false) * pw;
                 out.push_str(&format!(
                     r#"  <line x1="{x_lo:.1}" y1="{cy:.1}" x2="{x_hi:.1}" y2="{cy:.1}" stroke="{col}" stroke-width="1.8"/>
@@ -4389,7 +4465,10 @@ fn render_extended_forest(
             draw_marker_svg(out, &mk, x_e, cy, 4.4, col, theme.bg);
             let tlbl = j_str(r, "text_label");
             if !tlbl.is_empty() {
-                let tcol = r.get("text_color").and_then(JsonValue::as_str).unwrap_or(col);
+                let tcol = r
+                    .get("text_color")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or(col);
                 out.push_str(&format!(
                     r#"  <text x="{x_e:.1}" y="{:.1}" text-anchor="middle" font-size="7.6" font-weight="700" fill="{tcol}">{}</text>
 "#,
@@ -4405,7 +4484,10 @@ fn render_extended_forest(
             out.push_str(&format!(
                 r#"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="8.4" fill="{}">{}</text>
 "#,
-                ml - 7.0, cy + 3.0, theme.text, format_math_svg(lbl)
+                ml - 7.0,
+                cy + 3.0,
+                theme.text,
+                format_math_svg(lbl)
             ));
         }
     }
@@ -4495,13 +4577,20 @@ fn render_extended_heatmap(
     let ncols = mat.iter().map(Vec::len).max().unwrap_or(1).max(1);
     let row_labels = j_str_vec(val, "row_labels");
     let col_labels = j_str_vec(val, "col_labels");
-    let max_rl = row_labels.iter().map(|s| s.chars().count()).max().unwrap_or(4);
+    let max_rl = row_labels
+        .iter()
+        .map(|s| s.chars().count())
+        .max()
+        .unwrap_or(4);
     let ml = if row_labels.is_empty() {
         56.0
     } else {
         ((max_rl as f64) * 5.0 + 16.0).clamp(64.0, w * 0.48)
     };
-    let show_cb = val.get("colorbar").and_then(JsonValue::as_bool).unwrap_or(true);
+    let show_cb = val
+        .get("colorbar")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(true);
     let mr = if show_cb { 62.0 } else { 18.0 };
     let mt = 40.0;
     let mb = 48.0;
@@ -4514,7 +4603,12 @@ fn render_extended_heatmap(
     let vmax = val
         .get("vmax")
         .and_then(JsonValue::as_f64)
-        .unwrap_or_else(|| mat.iter().flatten().copied().fold(f64::NEG_INFINITY, f64::max));
+        .unwrap_or_else(|| {
+            mat.iter()
+                .flatten()
+                .copied()
+                .fold(f64::NEG_INFINITY, f64::max)
+        });
     let span = (vmax - vmin).abs().max(1e-9);
     let cmap = j_str(val, "colormap").if_empty_then(|| "viridis".into());
     let annotate = val
@@ -4532,7 +4626,8 @@ fn render_extended_heatmap(
             out.push_str(&format!(
                 r#"  <rect x="{rx:.1}" y="{ry:.1}" width="{:.2}" height="{:.2}" fill="{col}"/>
 "#,
-                cw + 0.3, ch + 0.3
+                cw + 0.3,
+                ch + 0.3
             ));
             if annotate {
                 let txt_c = if t >= 0.52 { "#FFFFFF" } else { "#0F172A" };
@@ -4549,7 +4644,10 @@ fn render_extended_heatmap(
         out.push_str(&format!(
             r#"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="8.0" fill="{}">{}</text>
 "#,
-            ml - 6.0, cy + 2.8, theme.text, format_math_svg(rl)
+            ml - 6.0,
+            cy + 2.8,
+            theme.text,
+            format_math_svg(rl)
         ));
     }
     for (ci, cl) in col_labels.iter().enumerate().take(ncols) {
@@ -4575,7 +4673,8 @@ fn render_extended_heatmap(
             out.push_str(&format!(
                 r#"  <rect x="{cbx:.1}" y="{:.1}" width="11" height="{:.2}" fill="{col}"/>
 "#,
-                mt + s as f64 * sh, sh + 0.5
+                mt + s as f64 * sh,
+                sh + 0.5
             ));
         }
         out.push_str(&format!(
@@ -4590,7 +4689,9 @@ fn render_extended_heatmap(
             out.push_str(&format!(
                 r#"  <text x="{:.1}" y="{:.1}" font-size="7.6" fill="{}">{v:.1}</text>
 "#,
-                cbx + 15.0, y + 3.0, theme.muted
+                cbx + 15.0,
+                y + 3.0,
+                theme.muted
             ));
         }
         let cbl = j_str(val, "colorbar_label");
@@ -4655,8 +4756,14 @@ fn render_kpi_cards(
         let cw = (cw_tot - gap * (n.saturating_sub(1)) as f64) / n as f64;
         for (ci, c) in cards.iter().enumerate() {
             let cx = pad + ci as f64 * (cw + gap);
-            let acc = c.get("accent").and_then(JsonValue::as_str).unwrap_or(pal[ci % pal.len()]);
-            let vcol = c.get("value_color").and_then(JsonValue::as_str).unwrap_or(acc);
+            let acc = c
+                .get("accent")
+                .and_then(JsonValue::as_str)
+                .unwrap_or(pal[ci % pal.len()]);
+            let vcol = c
+                .get("value_color")
+                .and_then(JsonValue::as_str)
+                .unwrap_or(acc);
             out.push_str(&format!(
                 r#"  <rect x="{cx:.1}" y="{top_y:.1}" width="{cw:.1}" height="{card_h:.1}" rx="4" fill="{}" stroke="{acc}" stroke-width="1.3"/>
   <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="12.0" font-weight="700" fill="{vcol}">{}</text>
@@ -4680,7 +4787,10 @@ fn render_kpi_cards(
         out.push_str(&format!(
             r#"  <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="7.8" fill="{}">{}</text>
 "#,
-            w * 0.5, h - 7.0, theme.muted, format_math_svg(&foot)
+            w * 0.5,
+            h - 7.0,
+            theme.muted,
+            format_math_svg(&foot)
         ));
     }
 }
@@ -4689,8 +4799,12 @@ fn render_kpi_cards(
 // 1f. Declarative Publication Schematic / Architecture / Genomic Track Canvas
 // ============================================================================
 fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result<()> {
-    let vw = j_f64(val, "view_width", j_f64(val, "width", w).unwrap_or(w)).unwrap_or(w).max(1.0);
-    let vh = j_f64(val, "view_height", j_f64(val, "height", h).unwrap_or(h)).unwrap_or(h).max(1.0);
+    let vw = j_f64(val, "view_width", j_f64(val, "width", w).unwrap_or(w))
+        .unwrap_or(w)
+        .max(1.0);
+    let vh = j_f64(val, "view_height", j_f64(val, "height", h).unwrap_or(h))
+        .unwrap_or(h)
+        .max(1.0);
     let sx = w / vw;
     let sy = h / vh;
     let sc = sx.min(sy);
@@ -4709,10 +4823,20 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
             let zw = j_f64(z, "w", 100.0).unwrap_or(100.0);
             let zh = j_f64(z, "h", 60.0).unwrap_or(60.0);
             let rx = j_f64(z, "rx", 6.0).unwrap_or(6.0);
-            let fill = z.get("fill").and_then(JsonValue::as_str).unwrap_or("#F4F8FB");
-            let border = z.get("border").and_then(JsonValue::as_str).unwrap_or("#94A3B8");
+            let fill = z
+                .get("fill")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#F4F8FB");
+            let border = z
+                .get("border")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#94A3B8");
             let bw = j_f64(z, "border_width", 1.1).unwrap_or(1.1);
-            let dash = if z.get("dashed").and_then(JsonValue::as_bool).unwrap_or(false) {
+            let dash = if z
+                .get("dashed")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false)
+            {
                 r#" stroke-dasharray="5,3""#
             } else {
                 ""
@@ -4724,10 +4848,19 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
             let ztitle = j_str(z, "title");
             if !ztitle.is_empty() {
                 let ts = j_f64(z, "title_size", 10.5).unwrap_or(10.5);
-                if z.get("header_bar").and_then(JsonValue::as_bool).unwrap_or(false) {
+                if z.get("header_bar")
+                    .and_then(JsonValue::as_bool)
+                    .unwrap_or(false)
+                {
                     let hbh = j_f64(z, "header_h", 24.0).unwrap_or(24.0);
-                    let hbf = z.get("header_fill").and_then(JsonValue::as_str).unwrap_or("#0B3C5D");
-                    let tcol = z.get("title_color").and_then(JsonValue::as_str).unwrap_or("#FFFFFF");
+                    let hbf = z
+                        .get("header_fill")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("#0B3C5D");
+                    let tcol = z
+                        .get("title_color")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("#FFFFFF");
                     out.push_str(&format!(
                         r#"  <rect x="{zx:.1}" y="{zy:.1}" width="{zw:.1}" height="{hbh:.1}" rx="4" fill="{hbf}"/>
   <text x="{:.1}" y="{:.1}" font-size="{ts:.1}" font-weight="700" fill="{tcol}">{}</text>
@@ -4735,7 +4868,10 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
                         zx + 10.0, zy + hbh * 0.5 + ts * 0.35, format_math_svg(&ztitle)
                     ));
                 } else {
-                    let tcol = z.get("title_color").and_then(JsonValue::as_str).unwrap_or("#0B3C5D");
+                    let tcol = z
+                        .get("title_color")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("#0B3C5D");
                     out.push_str(&format!(
                         r#"  <text x="{:.1}" y="{:.1}" font-size="{ts:.1}" font-weight="700" fill="{tcol}">{}</text>
 "#,
@@ -4753,7 +4889,10 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
             let y1 = j_f64(d, "y1", 0.0).unwrap_or(0.0);
             let x2 = j_f64(d, "x2", vw).unwrap_or(vw);
             let y2 = j_f64(d, "y2", y1).unwrap_or(y1);
-            let col = d.get("color").and_then(JsonValue::as_str).unwrap_or("#94A3B8");
+            let col = d
+                .get("color")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#94A3B8");
             let lw = j_f64(d, "width", 1.5).unwrap_or(1.5);
             let dash = if d.get("dashed").and_then(JsonValue::as_bool).unwrap_or(true) {
                 r#" stroke-dasharray="6,4""#
@@ -4769,8 +4908,14 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
                 let mx = j_f64(d, "label_x", (x1 + x2) * 0.5).unwrap_or((x1 + x2) * 0.5);
                 let my = j_f64(d, "label_y", (y1 + y2) * 0.5).unwrap_or((y1 + y2) * 0.5);
                 let fs = j_f64(d, "fontsize", 9.0).unwrap_or(9.0);
-                let lbg = d.get("label_bg").and_then(JsonValue::as_str).unwrap_or("#FFFFFF");
-                let lcol = d.get("label_color").and_then(JsonValue::as_str).unwrap_or(col);
+                let lbg = d
+                    .get("label_bg")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("#FFFFFF");
+                let lcol = d
+                    .get("label_color")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or(col);
                 let bw = dlbl.chars().count() as f64 * fs * 0.56 + 14.0;
                 out.push_str(&format!(
                     r#"  <rect x="{:.1}" y="{:.1}" width="{bw:.1}" height="{:.1}" rx="3" fill="{lbg}"/>
@@ -4789,9 +4934,16 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
             let y1 = j_f64(tr, "y1", 0.0).unwrap_or(0.0);
             let x2 = j_f64(tr, "x2", 100.0).unwrap_or(100.0);
             let y2 = j_f64(tr, "y2", y1).unwrap_or(y1);
-            let col = tr.get("color").and_then(JsonValue::as_str).unwrap_or("#475569");
+            let col = tr
+                .get("color")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#475569");
             let lw = j_f64(tr, "width", 2.4).unwrap_or(2.4);
-            let dash = if tr.get("dashed").and_then(JsonValue::as_bool).unwrap_or(false) {
+            let dash = if tr
+                .get("dashed")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false)
+            {
                 r#" stroke-dasharray="5,3""#
             } else {
                 ""
@@ -4822,10 +4974,20 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
             let bw = j_f64(b, "w", 60.0).unwrap_or(60.0);
             let bh = j_f64(b, "h", 20.0).unwrap_or(20.0);
             let rx = j_f64(b, "rx", 2.5).unwrap_or(2.5);
-            let fill = b.get("fill").and_then(JsonValue::as_str).unwrap_or("#EBF3FA");
-            let border = b.get("border").and_then(JsonValue::as_str).unwrap_or("#0B3C5D");
+            let fill = b
+                .get("fill")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#EBF3FA");
+            let border = b
+                .get("border")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#0B3C5D");
             let bdw = j_f64(b, "border_width", 1.3).unwrap_or(1.3);
-            let dash = if b.get("dashed").and_then(JsonValue::as_bool).unwrap_or(false) {
+            let dash = if b
+                .get("dashed")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false)
+            {
                 r#" stroke-dasharray="5,3""#
             } else {
                 ""
@@ -4842,7 +5004,10 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
                 } else {
                     "400"
                 };
-                let tcol = b.get("text_color").and_then(JsonValue::as_str).unwrap_or("#0F172A");
+                let tcol = b
+                    .get("text_color")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("#0F172A");
                 let lns: Vec<&str> = blbl.split('\n').collect();
                 let y0_t = by + bh * 0.5 - (lns.len() as f64 - 1.0) * fs * 0.6 + fs * 0.34;
                 for (li, ln) in lns.iter().enumerate() {
@@ -4864,10 +5029,20 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
             let bw = j_f64(bx_v, "w", 120.0).unwrap_or(120.0);
             let bh = j_f64(bx_v, "h", 50.0).unwrap_or(50.0);
             let rx = j_f64(bx_v, "rx", 4.5).unwrap_or(4.5);
-            let fill = bx_v.get("fill").and_then(JsonValue::as_str).unwrap_or("#FFFFFF");
-            let border = bx_v.get("border").and_then(JsonValue::as_str).unwrap_or("#0B3C5D");
+            let fill = bx_v
+                .get("fill")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#FFFFFF");
+            let border = bx_v
+                .get("border")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#0B3C5D");
             let bdw = j_f64(bx_v, "border_width", 1.3).unwrap_or(1.3);
-            let dash = if bx_v.get("dashed").and_then(JsonValue::as_bool).unwrap_or(false) {
+            let dash = if bx_v
+                .get("dashed")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false)
+            {
                 r#" stroke-dasharray="5,3""#
             } else {
                 ""
@@ -4889,8 +5064,14 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
             let hdr = j_str(bx_v, "header");
             if !hdr.is_empty() {
                 let hh = j_f64(bx_v, "header_h", 22.0).unwrap_or(22.0);
-                let hfill = bx_v.get("header_fill").and_then(JsonValue::as_str).unwrap_or("#0B3C5D");
-                let hcol = bx_v.get("header_color").and_then(JsonValue::as_str).unwrap_or("#FFFFFF");
+                let hfill = bx_v
+                    .get("header_fill")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("#0B3C5D");
+                let hcol = bx_v
+                    .get("header_color")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("#FFFFFF");
                 let ts = j_f64(bx_v, "title_size", 9.6).unwrap_or(9.6);
                 out.push_str(&format!(
                     r#"  <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{hh:.1}" rx="3" fill="{hfill}"/>
@@ -4904,7 +5085,10 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
             let badge = j_str(bx_v, "badge");
             if !badge.is_empty() {
                 let bgw = (badge.chars().count() as f64 * 6.0 + 12.0).max(52.0);
-                let bgf = bx_v.get("badge_fill").and_then(JsonValue::as_str).unwrap_or("#0B3C5D");
+                let bgf = bx_v
+                    .get("badge_fill")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("#0B3C5D");
                 out.push_str(&format!(
                     r##"  <rect x="{:.1}" y="{:.1}" width="{bgw:.1}" height="16" rx="3" fill="{bgf}"/>
   <text x="{:.1}" y="{:.1}" text-anchor="middle" font-size="8.0" font-weight="700" fill="#FFFFFF">{}</text>
@@ -4941,7 +5125,8 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
                     content_top + avail_h * 0.28 + ts * 0.34, format_math_svg(&title_b)
                 ));
                 let lh = bs * 1.32;
-                let y0_b = content_top + avail_h * 0.68 - (lines_b.len() as f64 - 1.0) * lh * 0.5 + bs * 0.34;
+                let y0_b = content_top + avail_h * 0.68 - (lines_b.len() as f64 - 1.0) * lh * 0.5
+                    + bs * 0.34;
                 for (li, ln) in lines_b.iter().enumerate() {
                     out.push_str(&format!(
                         r#"  <text x="{tx:.1}" y="{:.1}" text-anchor="{anchor}" font-size="{bs:.1}" fill="{bcol}">{}</text>
@@ -4952,7 +5137,8 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
             } else if !title_b.is_empty() {
                 let tlns: Vec<&str> = title_b.split('\n').collect();
                 let lh = ts * 1.28;
-                let y0_t = content_top + avail_h * 0.5 - (tlns.len() as f64 - 1.0) * lh * 0.5 + ts * 0.34;
+                let y0_t =
+                    content_top + avail_h * 0.5 - (tlns.len() as f64 - 1.0) * lh * 0.5 + ts * 0.34;
                 for (li, ln) in tlns.iter().enumerate() {
                     out.push_str(&format!(
                         r#"  <text x="{tx:.1}" y="{:.1}" text-anchor="{anchor}" font-size="{ts:.1}" font-weight="700" fill="{tcol}">{}</text>
@@ -4962,7 +5148,8 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
                 }
             } else if !lines_b.is_empty() {
                 let lh = bs * 1.32;
-                let y0_b = content_top + avail_h * 0.5 - (lines_b.len() as f64 - 1.0) * lh * 0.5 + bs * 0.34;
+                let y0_b = content_top + avail_h * 0.5 - (lines_b.len() as f64 - 1.0) * lh * 0.5
+                    + bs * 0.34;
                 for (li, ln) in lines_b.iter().enumerate() {
                     out.push_str(&format!(
                         r#"  <text x="{tx:.1}" y="{:.1}" text-anchor="{anchor}" font-size="{bs:.1}" fill="{bcol}">{}</text>
@@ -4994,9 +5181,16 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
             if pts.len() < 2 {
                 continue;
             }
-            let col = ar.get("color").and_then(JsonValue::as_str).unwrap_or("#0B3C5D");
+            let col = ar
+                .get("color")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#0B3C5D");
             let lw = j_f64(ar, "width", 1.7).unwrap_or(1.7);
-            let dash = if ar.get("dashed").and_then(JsonValue::as_bool).unwrap_or(false) {
+            let dash = if ar
+                .get("dashed")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false)
+            {
                 r#" stroke-dasharray="5,3""#
             } else {
                 ""
@@ -5026,12 +5220,23 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
             }
             let albl = j_str(ar, "label");
             if !albl.is_empty() {
-                let lx = j_f64(ar, "label_x", (pts[0].0 + pts[pts.len() - 1].0) * 0.5).unwrap_or(0.0);
-                let ly = j_f64(ar, "label_y", (pts[0].1 + pts[pts.len() - 1].1) * 0.5).unwrap_or(0.0);
+                let lx =
+                    j_f64(ar, "label_x", (pts[0].0 + pts[pts.len() - 1].0) * 0.5).unwrap_or(0.0);
+                let ly =
+                    j_f64(ar, "label_y", (pts[0].1 + pts[pts.len() - 1].1) * 0.5).unwrap_or(0.0);
                 let fs = j_f64(ar, "fontsize", 8.6).unwrap_or(8.6);
-                let lbg = ar.get("label_bg").and_then(JsonValue::as_str).unwrap_or("#FFFFFF");
-                let lbd = ar.get("label_border").and_then(JsonValue::as_str).unwrap_or(col);
-                let lcol = ar.get("label_color").and_then(JsonValue::as_str).unwrap_or(col);
+                let lbg = ar
+                    .get("label_bg")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("#FFFFFF");
+                let lbd = ar
+                    .get("label_border")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or(col);
+                let lcol = ar
+                    .get("label_color")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or(col);
                 let lns: Vec<&str> = albl.split('\n').collect();
                 let mch = lns.iter().map(|s| s.chars().count()).max().unwrap_or(4);
                 let bw = (mch as f64 * fs * 0.56 + 12.0).max(28.0);
@@ -5059,8 +5264,14 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
         let ty = mt.get("y").and_then(JsonValue::as_f64).unwrap_or(0.0);
         let tw = mt.get("w").and_then(JsonValue::as_f64).unwrap_or(300.0);
         let th = mt.get("h").and_then(JsonValue::as_f64).unwrap_or(110.0);
-        let bd = mt.get("border").and_then(JsonValue::as_str).unwrap_or("#94A3B8");
-        let hfill = mt.get("header_fill").and_then(JsonValue::as_str).unwrap_or("#EBF3FA");
+        let bd = mt
+            .get("border")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("#94A3B8");
+        let hfill = mt
+            .get("header_fill")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("#EBF3FA");
         out.push_str(&format!(
             r##"  <rect x="{tx:.1}" y="{ty:.1}" width="{tw:.1}" height="{th:.1}" rx="3" fill="#FFFFFF" stroke="{bd}" stroke-width="0.9"/>
 "##
@@ -5068,7 +5279,12 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
         let headers: Vec<String> = mt
             .get("headers")
             .and_then(JsonValue::as_array)
-            .map(|a| a.iter().filter_map(JsonValue::as_str).map(String::from).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(JsonValue::as_str)
+                    .map(String::from)
+                    .collect()
+            })
             .unwrap_or_default();
         let rows: Vec<Vec<String>> = mt
             .get("rows")
@@ -5076,7 +5292,12 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
             .map(|a| {
                 a.iter()
                     .filter_map(JsonValue::as_array)
-                    .map(|r| r.iter().filter_map(JsonValue::as_str).map(String::from).collect())
+                    .map(|r| {
+                        r.iter()
+                            .filter_map(JsonValue::as_str)
+                            .map(String::from)
+                            .collect()
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -5102,12 +5323,14 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
             ));
             cur_y += 20.0;
         }
-        let rh = ((ty + th) - cur_y) / (rows.len() + usize::from(!headers.is_empty())).max(1) as f64;
+        let rh =
+            ((ty + th) - cur_y) / (rows.len() + usize::from(!headers.is_empty())).max(1) as f64;
         if !headers.is_empty() {
             out.push_str(&format!(
                 r#"  <rect x="{:.1}" y="{cur_y:.1}" width="{:.1}" height="{rh:.1}" fill="{hfill}"/>
 "#,
-                tx + 0.5, (tw - 1.0).max(1.0)
+                tx + 0.5,
+                (tw - 1.0).max(1.0)
             ));
             for (ci, htxt) in headers.iter().enumerate() {
                 out.push_str(&format!(
@@ -5147,17 +5370,28 @@ fn render_schematic(out: &mut String, val: &JsonValue, w: f64, h: f64) -> Result
             let y = j_f64(tx_v, "y", 0.0).unwrap_or(0.0);
             let txt = j_str(tx_v, "text");
             let sz = j_f64(tx_v, "size", 9.6).unwrap_or(9.6);
-            let fw = if tx_v.get("bold").and_then(JsonValue::as_bool).unwrap_or(false) {
+            let fw = if tx_v
+                .get("bold")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false)
+            {
                 "700"
             } else {
                 "400"
             };
-            let fst = if tx_v.get("italic").and_then(JsonValue::as_bool).unwrap_or(false) {
+            let fst = if tx_v
+                .get("italic")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false)
+            {
                 r#" font-style="italic""#
             } else {
                 ""
             };
-            let col = tx_v.get("color").and_then(JsonValue::as_str).unwrap_or("#0F172A");
+            let col = tx_v
+                .get("color")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#0F172A");
             let anchor = match j_str(tx_v, "align").as_str() {
                 "left" => "start",
                 "right" => "end",
