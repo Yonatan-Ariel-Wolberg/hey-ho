@@ -1168,6 +1168,113 @@ fn latex_symbol(cmd: &str) -> Option<&'static str> {
         "lor" | "vee" => Some("∨"),
         "dots" | "ldots" | "cdots" => Some("…"),
         "quad" | "qquad" => Some(" "),
+        "setminus" => Some("∖"),
+        "lceil" => Some("⌈"),
+        "rceil" => Some("⌉"),
+        "lfloor" => Some("⌊"),
+        "rfloor" => Some("⌋"),
+        "langle" => Some("⟨"),
+        "rangle" => Some("⟩"),
+        "lvert" | "rvert" => Some("|"),
+        "lVert" | "rVert" => Some("‖"),
+        "ast" => Some("∗"),
+        "star" => Some("★"),
+        "textunderscore" => Some("_"),
+        _ => None,
+    }
+}
+
+fn clean_omml_text_arg(raw: &str) -> String {
+    let mut s = raw
+        .replace("\\textunderscore{}", "_")
+        .replace("\\textunderscore", "_")
+        .replace("\\_", "_")
+        .replace("\\%", "%")
+        .replace("\\&", "&")
+        .replace("\\{", "{")
+        .replace("\\}", "}")
+        .replace("\\,", " ")
+        .replace("\\;", " ")
+        .replace("\\:", " ")
+        .replace("\\!", "")
+        .replace("\\ ", " ")
+        .replace('~', " ")
+        .replace("---", "—")
+        .replace("--", "–");
+
+    // Unwrap nested text/code/enquote wrappers inside `\text{...}` (e.g. `\text{missing (VCF \enquote{\code{.}})}`)
+    for _ in 0..4 {
+        let before = s.clone();
+        while let Some(pos) = s.find("\\enquote{") {
+            if let Some((inner, after)) = read_braced(&s, pos + "\\enquote".len()) {
+                s.replace_range(pos..after, &format!("“{inner}”"));
+            } else {
+                break;
+            }
+        }
+        for cmd in [
+            "\\code", "\\texttt", "\\text", "\\textrm", "\\textup", "\\textbf", "\\textit",
+            "\\textsf", "\\mathrm", "\\mathbf",
+        ] {
+            let needle = format!("{cmd}{{");
+            while let Some(pos) = s.find(&needle) {
+                if let Some((inner, after)) = read_braced(&s, pos + cmd.len()) {
+                    s.replace_range(pos..after, &inner);
+                } else {
+                    break;
+                }
+            }
+        }
+        if s == before {
+            break;
+        }
+    }
+    s
+}
+
+fn map_blackboard_bold(s: &str) -> Option<&'static str> {
+    match s.trim() {
+        "C" => Some("ℂ"),
+        "E" => Some("𝔼"),
+        "H" => Some("ℍ"),
+        "I" => Some("𝕀"),
+        "N" => Some("ℕ"),
+        "P" => Some("ℙ"),
+        "Q" => Some("ℚ"),
+        "R" => Some("ℝ"),
+        "Z" => Some("ℤ"),
+        _ => None,
+    }
+}
+
+fn map_calligraphic(s: &str) -> Option<&'static str> {
+    match s.trim() {
+        "A" => Some("𝒜"),
+        "B" => Some("ℬ"),
+        "C" => Some("𝒞"),
+        "D" => Some("𝒟"),
+        "E" => Some("ℰ"),
+        "F" => Some("ℱ"),
+        "G" => Some("𝒢"),
+        "H" => Some("ℋ"),
+        "I" => Some("ℐ"),
+        "J" => Some("𝒥"),
+        "K" => Some("𝒦"),
+        "L" => Some("ℒ"),
+        "M" => Some("ℳ"),
+        "N" => Some("𝒩"),
+        "O" => Some("𝒪"),
+        "P" => Some("𝒫"),
+        "Q" => Some("𝒬"),
+        "R" => Some("ℛ"),
+        "S" => Some("𝒮"),
+        "T" => Some("𝒯"),
+        "U" => Some("𝒰"),
+        "V" => Some("𝒱"),
+        "W" => Some("𝒲"),
+        "X" => Some("𝒳"),
+        "Y" => Some("𝒴"),
+        "Z" => Some("𝒵"),
         _ => None,
     }
 }
@@ -1549,14 +1656,92 @@ fn convert_expr_depth(input: &str, depth: usize) -> String {
                         continue;
                     }
                 }
-                "text" | "mathrm" | "mathbf" | "bm" | "boldsymbol" | "mathbb" | "mathcal"
-                | "mathfrak" | "mathscr" | "operatorname" | "mathsf" | "mathtt" | "mathit" => {
+                "text" | "textrm" | "textup" | "textit" | "textbf" | "texttt" | "textsf"
+                | "operatorname" | "code" => {
                     let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
                     if let Some((inner, p1)) = idx.read_braced(input, pos) {
-                        tokens.push(m_run(&inner));
+                        tokens.push(m_run(&clean_omml_text_arg(&inner)));
                         pos = p1;
                         continue;
                     }
+                }
+                "enquote" => {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((inner, p1)) = idx.read_braced(input, pos) {
+                        tokens.push(m_run(&format!("“{}”", clean_omml_text_arg(&inner))));
+                        pos = p1;
+                        continue;
+                    }
+                }
+                "mathbb" => {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((inner, p1)) = idx.read_braced(input, pos) {
+                        if let Some(bb) = map_blackboard_bold(&inner) {
+                            tokens.push(m_run(bb));
+                        } else if inner.contains('\\') || inner.contains('_') || inner.contains('^')
+                        {
+                            tokens.push(convert_expr_depth(&inner, depth + 1));
+                        } else {
+                            tokens.push(m_run(&inner));
+                        }
+                        pos = p1;
+                        continue;
+                    }
+                }
+                "mathcal" => {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((inner, p1)) = idx.read_braced(input, pos) {
+                        if let Some(cal) = map_calligraphic(&inner) {
+                            tokens.push(m_run(cal));
+                        } else if inner.contains('\\') || inner.contains('_') || inner.contains('^')
+                        {
+                            tokens.push(convert_expr_depth(&inner, depth + 1));
+                        } else {
+                            tokens.push(m_run(&inner));
+                        }
+                        pos = p1;
+                        continue;
+                    }
+                }
+                "mathrm" | "mathbf" | "bm" | "boldsymbol" | "mathfrak" | "mathscr" | "mathsf"
+                | "mathtt" | "mathit" | "mathbin" | "mathrel" | "mathord" | "mathop" => {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((inner, p1)) = idx.read_braced(input, pos) {
+                        if inner.contains('\\') || inner.contains('_') || inner.contains('^') {
+                            tokens.push(convert_expr_depth(&inner, depth + 1));
+                        } else {
+                            tokens.push(m_run(&inner));
+                        }
+                        pos = p1;
+                        continue;
+                    }
+                }
+                "substack" => {
+                    let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
+                    if let Some((inner, p1)) = idx.read_braced(input, pos) {
+                        let rows = split_top_level_row_breaks(&inner);
+                        if rows.len() > 1 {
+                            let mut arr = format!("<m:eqArr>{EQ_ARR_PR}");
+                            for r in rows {
+                                let rt = r.trim();
+                                if !rt.is_empty() {
+                                    arr.push_str("<m:e>");
+                                    arr.push_str(&convert_expr_depth(rt, depth + 1));
+                                    arr.push_str("</m:e>");
+                                }
+                            }
+                            arr.push_str("</m:eqArr>");
+                            tokens.push(arr);
+                        } else {
+                            tokens.push(convert_expr_depth(inner.trim(), depth + 1));
+                        }
+                        pos = p1;
+                        continue;
+                    }
+                }
+                "big" | "Big" | "bigg" | "Bigg" | "bigl" | "bigr" | "Bigl" | "Bigr" | "biggl"
+                | "biggr" | "Biggl" | "Biggr" | "bigm" | "Bigm" | "biggm" | "Biggm" => {
+                    continue;
                 }
                 "bra" => {
                     let idx = braces.get_or_insert_with(|| BraceIndex::build(input));
@@ -1728,6 +1913,22 @@ fn read_delim_token(s: &str, pos: usize) -> (String, usize) {
         ("⟨".into(), pos + "\\langle".len())
     } else if s[pos..].starts_with("\\rangle") {
         ("⟩".into(), pos + "\\rangle".len())
+    } else if s[pos..].starts_with("\\lceil") {
+        ("⌈".into(), pos + "\\lceil".len())
+    } else if s[pos..].starts_with("\\rceil") {
+        ("⌉".into(), pos + "\\rceil".len())
+    } else if s[pos..].starts_with("\\lfloor") {
+        ("⌊".into(), pos + "\\lfloor".len())
+    } else if s[pos..].starts_with("\\rfloor") {
+        ("⌋".into(), pos + "\\rfloor".len())
+    } else if s[pos..].starts_with("\\lvert") {
+        ("|".into(), pos + "\\lvert".len())
+    } else if s[pos..].starts_with("\\rvert") {
+        ("|".into(), pos + "\\rvert".len())
+    } else if s[pos..].starts_with("\\lVert") {
+        ("‖".into(), pos + "\\lVert".len())
+    } else if s[pos..].starts_with("\\rVert") {
+        ("‖".into(), pos + "\\rVert".len())
     } else if s[pos..].starts_with('.') {
         (String::new(), pos + 1)
     } else {
@@ -2331,6 +2532,10 @@ fn reverse_delim_to_latex(d: &str) -> String {
         "‖" => "\\|".to_string(),
         "⟨" => "\\langle".to_string(),
         "⟩" => "\\rangle".to_string(),
+        "⌈" => "\\lceil".to_string(),
+        "⌉" => "\\rceil".to_string(),
+        "⌊" => "\\lfloor".to_string(),
+        "⌋" => "\\rfloor".to_string(),
         other => other.to_string(),
     }
 }
@@ -2661,5 +2866,30 @@ mod tests {
             "omml display 50k `{{++` took {elapsed_ms} ms (expected < {strict_ms} ms)"
         );
         assert!(disp.contains("<m:oMathPara"));
+    }
+
+    #[test]
+    fn converts_thesis_delimiters_substack_text_macros_and_mathbb_cleanly() {
+        let eq = r"\begin{equation} N_{\text{events}} = \left\lceil \frac{\bigl(a + b\bigr)^2}{c} \right\rceil + \max_{\substack{1 \le j \le k \\ k < n}} \mathbb{Z} \setminus \{0\} = \mathbf{66\text{ truth events}} \tag{B.12} \end{equation}";
+        let lines = latex_display_to_omml_lines(eq, None);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].eq_number.as_deref(), Some("B.12"));
+        let xml = &lines[0].omml_xml;
+        validate_well_formed_xml(xml).unwrap();
+        assert!(xml.contains("⌈") && xml.contains("⌉"), "missing ceiling delimiters: {xml}");
+        assert!(xml.contains("ℤ") && xml.contains("∖"), "missing blackboard/setminus: {xml}");
+        assert!(xml.contains("truth events"), "missing nested text inside mathbf: {xml}");
+        for bad in ["bigl", "bigr", "lceil", "rceil", "substack", "setminus", "\\text"] {
+            assert!(!xml.contains(bad), "leaked `{bad}` in OMML: {xml}");
+        }
+
+        let eq2 = r"\text{scale\textunderscore{}pos\textunderscore{}weight} + \text{missing (VCF \enquote{\code{.}})}";
+        let omml2 = latex_to_omml(eq2, false);
+        validate_well_formed_xml(&omml2).unwrap();
+        assert!(omml2.contains("scale_pos_weight"), "omml2: {omml2}");
+        assert!(omml2.contains("“.”"), "omml2: {omml2}");
+        for bad in ["textunderscore", "enquote", "code"] {
+            assert!(!omml2.contains(bad), "leaked `{bad}` in omml2: {omml2}");
+        }
     }
 }

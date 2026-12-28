@@ -616,7 +616,7 @@ fn input_format_name(fmt: InputFormat) -> &'static str {
 fn cmd_thesis(args: &[String]) -> Result<()> {
     let input = args.first().ok_or_else(|| {
         HeyHoError::InvalidFormat(
-            "usage: hey-ho thesis <input-dir-or-zip-or-tex-or-docx> --out-dir <dir> [--pdf] [--native-pdf] [--docx] [--split|--split-docx] [--split-frontmatter] [--figures-dir <dir>] [--tables-dir <dir>] [--texmf-dir <dir>] [--json]".into(),
+            "usage: hey-ho thesis <input-dir-or-zip-or-tex-or-docx> --out-dir <dir> [--pdf] [--native-pdf] [--docx] [--split|--split-docx] [--split-frontmatter] [--dpi <N>] [--figures-dir <dir>] [--tables-dir <dir>] [--texmf-dir <dir>] [--json]".into(),
         )
     })?;
     let out_dir_str = flag_value(args, "--out-dir")
@@ -630,6 +630,10 @@ fn cmd_thesis(args: &[String]) -> Result<()> {
         .any(|a| a == "--split-frontmatter" || a == "--split-front-matter");
     let want_split_flag =
         args.iter().any(|a| a == "--split-docx" || a == "--split") || split_frontmatter;
+    let render_dpi: u32 = flag_value(args, "--dpi")
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(300)
+        .clamp(72, 1200);
     let figures_dir = flag_value(args, "--figures-dir").map(Path::new);
     let tables_dir = flag_value(args, "--tables-dir").map(Path::new);
     let texmf_dir = flag_value(args, "--texmf-dir").map(Path::new);
@@ -651,6 +655,7 @@ fn cmd_thesis(args: &[String]) -> Result<()> {
         split_frontmatter,
         want_pdf || force_native_pdf,
         force_native_pdf,
+        render_dpi,
         figures_dir,
         tables_dir,
         texmf_dir,
@@ -708,6 +713,7 @@ fn run_thesis_build(
     split_frontmatter: bool,
     want_pdf: bool,
     force_native_pdf: bool,
+    render_dpi: u32,
     figures_dir: Option<&Path>,
     tables_dir: Option<&Path>,
     texmf_dir: Option<&Path>,
@@ -782,12 +788,12 @@ fn run_thesis_build(
                 .unwrap_or("main.tex");
             let cand = staged.stage_dir.join(fname);
             if cand.is_file() {
-                OverleafProject::from_tex_file(&cand)?
+                OverleafProject::from_tex_file_with_dpi(&cand, render_dpi)?
             } else {
-                OverleafProject::from_dir(&staged.stage_dir)?
+                OverleafProject::from_dir_with_dpi(&staged.stage_dir, render_dpi)?
             }
         } else {
-            OverleafProject::from_dir(&staged.stage_dir)?
+            OverleafProject::from_dir_with_dpi(&staged.stage_dir, render_dpi)?
         };
         // Preserve canonical logical root_name from user input rather than temp stage name
         if let Some(name) = if in_path.is_dir() {
@@ -805,11 +811,11 @@ fn run_thesis_build(
         staged_guard = Some(staged);
         proj
     } else if in_path.is_dir() {
-        OverleafProject::from_dir(in_path)?
+        OverleafProject::from_dir_with_dpi(in_path, render_dpi)?
     } else if input_kind == "zip" {
-        OverleafProject::from_zip_file(in_path)?
+        OverleafProject::from_zip_file_with_dpi(in_path, render_dpi)?
     } else {
-        OverleafProject::from_tex_file(in_path)?
+        OverleafProject::from_tex_file_with_dpi(in_path, render_dpi)?
     };
 
     let mut opts = DocxOptions::default();

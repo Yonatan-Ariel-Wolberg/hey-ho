@@ -266,6 +266,11 @@ impl ProjectSource<'_> {
 impl OverleafProject {
     /// Loads an Overleaf project strictly READ-ONLY from a directory.
     pub fn from_dir(root: &Path) -> Result<Self> {
+        Self::from_dir_with_dpi(root, 300)
+    }
+
+    /// Loads an Overleaf project strictly READ-ONLY from a directory with a custom PDF-figure render DPI.
+    pub fn from_dir_with_dpi(root: &Path, render_dpi: u32) -> Result<Self> {
         if !root.is_dir() {
             return Err(HeyHoError::NotFound(format!(
                 "Overleaf project directory not found: {}",
@@ -280,11 +285,16 @@ impl OverleafProject {
             .to_string();
         let src = ProjectSource::Dir(&canon);
         let main_tex = detect_main_tex(&src)?;
-        Self::load_from_source(&src, Some(canon.clone()), root_name, main_tex)
+        Self::load_from_source(&src, Some(canon.clone()), root_name, main_tex, render_dpi)
     }
 
     /// Loads an Overleaf project starting from a specific `.tex` file (using its parent as project root).
     pub fn from_tex_file(tex_path: &Path) -> Result<Self> {
+        Self::from_tex_file_with_dpi(tex_path, 300)
+    }
+
+    /// Loads an Overleaf project starting from a `.tex` file with a custom PDF-figure render DPI.
+    pub fn from_tex_file_with_dpi(tex_path: &Path, render_dpi: u32) -> Result<Self> {
         if !tex_path.is_file() {
             return Err(HeyHoError::NotFound(format!(
                 "LaTeX file not found: {}",
@@ -306,13 +316,24 @@ impl OverleafProject {
             .unwrap_or("latex_project")
             .to_string();
         let src = ProjectSource::Dir(parent);
-        Self::load_from_source(&src, Some(parent.to_path_buf()), root_name, file_name)
+        Self::load_from_source(
+            &src,
+            Some(parent.to_path_buf()),
+            root_name,
+            file_name,
+            render_dpi,
+        )
     }
 
     /// Loads an Overleaf project strictly READ-ONLY from a `.zip` file on disk.
     pub fn from_zip_file(zip_path: &Path) -> Result<Self> {
+        Self::from_zip_file_with_dpi(zip_path, 300)
+    }
+
+    /// Loads an Overleaf project strictly READ-ONLY from a `.zip` file on disk with a custom PDF-figure render DPI.
+    pub fn from_zip_file_with_dpi(zip_path: &Path, render_dpi: u32) -> Result<Self> {
         let bytes = fs::read(zip_path)?;
-        let mut proj = Self::from_zip_bytes(&bytes)?;
+        let mut proj = Self::from_zip_bytes_with_dpi(&bytes, render_dpi)?;
         if let Some(stem) = zip_path.file_stem().and_then(|s| s.to_str()) {
             proj.root_name = stem.to_string();
         }
@@ -321,6 +342,11 @@ impl OverleafProject {
 
     /// Loads an Overleaf project from hardened ZIP bytes (blocking Zip-Slip & Zip-Bomb).
     pub fn from_zip_bytes(zip_bytes: &[u8]) -> Result<Self> {
+        Self::from_zip_bytes_with_dpi(zip_bytes, 300)
+    }
+
+    /// Loads an Overleaf project from hardened ZIP bytes with a custom PDF-figure render DPI.
+    pub fn from_zip_bytes_with_dpi(zip_bytes: &[u8], render_dpi: u32) -> Result<Self> {
         let zr = ZipReader::from_bytes(zip_bytes)?;
         let mut raw_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         for entry in zr.entries() {
@@ -334,7 +360,13 @@ impl OverleafProject {
         let files = strip_single_zip_prefix(raw_files);
         let src = ProjectSource::Zip { files };
         let main_tex = detect_main_tex(&src)?;
-        Self::load_from_source(&src, None, "overleaf_zip".to_string(), main_tex)
+        Self::load_from_source(
+            &src,
+            None,
+            "overleaf_zip".to_string(),
+            main_tex,
+            render_dpi,
+        )
     }
 
     /// Loads a full thesis/book `.docx` strictly READ-ONLY from disk and partitions it into
@@ -419,6 +451,7 @@ impl OverleafProject {
         source_dir: Option<PathBuf>,
         root_name: String,
         main_tex_path: String,
+        render_dpi: u32,
     ) -> Result<Self> {
         let raw_main = src.read_text(&main_tex_path)?;
         let (preamble, body) = split_preamble_and_body(&raw_main);
@@ -534,8 +567,16 @@ impl OverleafProject {
         }
 
         // Hydrate every figure directly from the read-only source (ZIP or directory), rendering
-        // vector PDF figures at 300 DPI PNG with multi-page (`page=N`) fidelity and zero placeholders.
-        hydrate_project_images(src, &mut parts, &mut frontmatter_parts, &mut full_doc);
+        // vector PDF figures at `render_dpi` PNG (plus optional native SVG vector upgrade) with
+        // multi-page (`page=N`) fidelity and zero placeholders.
+        let effective_dpi = render_dpi.clamp(72, 1200);
+        hydrate_project_images(
+            src,
+            &mut parts,
+            &mut frontmatter_parts,
+            &mut full_doc,
+            effective_dpi,
+        );
 
         Ok(Self {
             root_name,
@@ -2596,14 +2637,15 @@ fn build_latex_label_map(
 
     // 2. Fallback sequential counter pass across `expanded_body`
     let mut in_appendix = false;
+    let mut in_subequations = false;
     let mut ch_num = 0usize;
     let mut app_num = 0usize;
     let mut sec_num = 0usize;
     let mut subsec_num = 0usize;
     let mut subsub_num = 0usize;
-    let mut fig_num = 0usize;
-    let mut tbl_num = 0usize;
-    let mut eq_num = 0usize;
+    let mut fig_num = 0isize;
+    let mut tbl_num = 0isize;
+    let mut eq_num = 0isize;
 
     enum CounterCtx {
         None,
@@ -2640,6 +2682,26 @@ fn build_latex_label_map(
             subsub_num = 0;
             continue;
         }
+        if let Some((cnt_name, cnt_val)) = parse_setcounter_line(trimmed) {
+            match cnt_name.as_str() {
+                "figure" => fig_num = cnt_val,
+                "table" => tbl_num = cnt_val,
+                "equation" => eq_num = cnt_val,
+                "chapter" => {
+                    let v = cnt_val.max(0) as usize;
+                    if in_appendix {
+                        app_num = v;
+                    } else {
+                        ch_num = v;
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        if trimmed.contains("\\end{subequations}") {
+            in_subequations = false;
+        }
         if trimmed.starts_with("\\chapter{") || trimmed.starts_with("\\chapter[") {
             if in_appendix {
                 app_num += 1;
@@ -2652,6 +2714,7 @@ fn build_latex_label_map(
             fig_num = 0;
             tbl_num = 0;
             eq_num = 0;
+            in_subequations = false;
             ctx = CounterCtx::Chapter;
         } else if trimmed.starts_with("\\section{") || trimmed.starts_with("\\section[") {
             sec_num += 1;
@@ -2676,10 +2739,18 @@ fn build_latex_label_map(
         {
             tbl_num += 1;
             ctx = CounterCtx::Table;
-        } else if trimmed.starts_with("\\begin{equation}")
-            || trimmed.starts_with("\\begin{align}")
-            || trimmed.starts_with("\\begin{gather}")
-            || trimmed.starts_with("\\begin{multline}")
+        } else if trimmed.starts_with("\\begin{subequations}") {
+            eq_num += 1;
+            in_subequations = true;
+            ctx = CounterCtx::Equation;
+        } else if !in_subequations
+            && (trimmed.starts_with("\\begin{equation}")
+                || trimmed.starts_with("\\begin{align}")
+                || trimmed.starts_with("\\begin{gather}")
+                || trimmed.starts_with("\\begin{multline}")
+                || trimmed.starts_with("\\begin{flalign}")
+                || trimmed.starts_with("\\begin{eqnarray}")
+                || trimmed.starts_with("\\begin{alignat}"))
         {
             eq_num += 1;
             ctx = CounterCtx::Equation;
@@ -3206,8 +3277,9 @@ fn latex_chunk_to_document(
     let lines: Vec<&str> = tex.lines().collect();
     let mut i = 0usize;
     let mut para_buf: Vec<String> = Vec::new();
-    let mut local_fig_seq = 0usize;
-    let mut local_tbl_seq = 0usize;
+    let mut local_fig_seq = 0isize;
+    let mut local_tbl_seq = 0isize;
+    let mut local_eq_seq = 0isize;
 
     let flush_para = |buf: &mut Vec<String>, blocks: &mut Vec<Block>| {
         if buf.is_empty() {
@@ -3303,6 +3375,19 @@ fn latex_chunk_to_document(
                     row_spans: Vec::new(),
                     super_headers: Vec::new(),
                 }));
+            }
+            i += 1;
+            continue;
+        }
+
+        // Honour `\setcounter{figure|table|equation}{N}` (including `-1` for 0-indexed appendices like C.0)
+        if let Some((cnt_name, cnt_val)) = parse_setcounter_line(&trimmed) {
+            flush_para(&mut para_buf, &mut blocks);
+            match cnt_name.as_str() {
+                "figure" => local_fig_seq = cnt_val,
+                "table" => local_tbl_seq = cnt_val,
+                "equation" => local_eq_seq = cnt_val,
+                _ => {}
             }
             i += 1;
             continue;
@@ -3482,21 +3567,19 @@ fn latex_chunk_to_document(
                 }
             }
 
-            let mut math_lines = Vec::new();
+            let mut raw_math_lines = Vec::new();
             let mut closed_on_first = false;
             if let Some(end_pos) = after_open.find(&end_tok) {
-                let before_end = strip_inline_labels(&after_open[..end_pos]);
-                let cleaned = before_end.trim();
-                if !cleaned.is_empty() {
-                    math_lines.push(cleaned.to_string());
+                let before_end = after_open[..end_pos].trim();
+                if !before_end.is_empty() {
+                    raw_math_lines.push(before_end.to_string());
                 }
                 closed_on_first = true;
                 i += 1;
             } else {
-                let cleaned_first = strip_inline_labels(&after_open);
-                let cf = cleaned_first.trim();
+                let cf = after_open.trim();
                 if !cf.is_empty() {
-                    math_lines.push(cf.to_string());
+                    raw_math_lines.push(cf.to_string());
                 }
                 i += 1;
             }
@@ -3511,28 +3594,30 @@ fn latex_chunk_to_document(
                     if let Some(end_pos) = raw_line.find(&end_tok) {
                         env_depth = env_depth.saturating_sub(1);
                         if env_depth == 0 {
-                            let before_end = strip_inline_labels(&raw_line[..end_pos]);
-                            let cleaned = before_end.trim();
-                            if !cleaned.is_empty() {
-                                math_lines.push(cleaned.to_string());
+                            let before_end = raw_line[..end_pos].trim();
+                            if !before_end.is_empty() {
+                                raw_math_lines.push(before_end.to_string());
                             }
                             i += 1;
                             break;
                         }
                     }
-                    let cleaned = strip_inline_labels(raw_line);
-                    let ct = cleaned.trim();
-                    if !ct.is_empty() {
-                        math_lines.push(ct.to_string());
+                    if !raw_line.is_empty() {
+                        raw_math_lines.push(raw_line.to_string());
                     }
                     i += 1;
                 }
             }
 
-            if !math_lines.is_empty() {
-                let env_block = format!(
-                    "\\begin{{{env}}}{header_arg}\n{}\n\\end{{{env}}}",
-                    math_lines.join("\n")
+            if !raw_math_lines.is_empty() {
+                let raw_body = raw_math_lines.join("\n");
+                let env_block = inject_display_equation_tags(
+                    &env,
+                    &header_arg,
+                    &raw_body,
+                    label_map,
+                    chapter_prefix,
+                    &mut local_eq_seq,
                 );
                 let expr = if prefix_before.is_empty() {
                     env_block
@@ -3779,7 +3864,9 @@ fn latex_chunk_to_document(
             } else {
                 i += 1;
             }
-            if let Some(mut tbl) = parse_rich_latex_table(&env_buf, bib_map, label_map) {
+            if let Some((mut tbl, mut extra_notes)) =
+                parse_rich_latex_table_with_notes(&env_buf, bib_map, label_map)
+            {
                 let has_cap = tbl.caption.is_some() || tbl.short_caption.is_some();
                 if has_cap {
                     local_tbl_seq += 1;
@@ -3806,7 +3893,9 @@ fn latex_chunk_to_document(
                         }
                     }
                 }
-                let footnote = extract_table_trailing_note(&env_buf, bib_map, label_map);
+                if let Some(note_txt) = extract_table_trailing_note(&env_buf, bib_map, label_map) {
+                    extra_notes.push(note_txt);
+                }
                 if is_sideways {
                     blocks.push(Block::SectionBreak(SectionDirective {
                         orientation: Some(SectionOrientation::Landscape),
@@ -3814,7 +3903,7 @@ fn latex_chunk_to_document(
                     }));
                 }
                 blocks.push(Block::Table(tbl));
-                if let Some(note_txt) = footnote {
+                for note_txt in extra_notes {
                     blocks.push(Block::Paragraph(vec![Inline::Italic(note_txt)]));
                 }
                 if is_sideways {
@@ -3905,6 +3994,238 @@ fn latex_chunk_to_document(
         metadata: BTreeMap::new(),
         blocks,
     }
+}
+
+fn parse_setcounter_line(trimmed: &str) -> Option<(String, isize)> {
+    let rest = trimmed.strip_prefix("\\setcounter")?;
+    let (name, after_name) = read_balanced_braces(rest.trim_start(), 0)?;
+    let rem = rest.trim_start()[after_name..].trim_start();
+    let (val_str, _) = read_balanced_braces(rem, 0)?;
+    let val = val_str.trim().parse::<isize>().ok()?;
+    Some((name.trim().to_string(), val))
+}
+
+fn extract_all_inline_labels(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while let Some(rel) = s[pos..].find("\\label{") {
+        let start = pos + rel;
+        if let Some((key, after)) = read_balanced_braces(s, start + "\\label".len()) {
+            let k = key.trim().to_string();
+            if !k.is_empty() {
+                out.push(k);
+            }
+            pos = after;
+        } else {
+            pos = start + "\\label{".len();
+        }
+    }
+    out
+}
+
+fn split_math_top_level_rows_preserving_seps(body: &str) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    let bytes = body.as_bytes();
+    let mut env_depth = 0usize;
+    let mut brace_depth = 0usize;
+    let mut start = 0usize;
+    let mut pos = 0usize;
+
+    while pos < bytes.len() {
+        let rest = &body[pos..];
+        if rest.starts_with("\\begin{") {
+            if let Some((_, after)) = read_balanced_braces(body, pos + "\\begin".len()) {
+                env_depth += 1;
+                pos = after;
+                continue;
+            }
+        }
+        if rest.starts_with("\\end{") {
+            if let Some((_, after)) = read_balanced_braces(body, pos + "\\end".len()) {
+                env_depth = env_depth.saturating_sub(1);
+                pos = after;
+                continue;
+            }
+        }
+        if rest.starts_with("\\\\") {
+            if env_depth == 0 && brace_depth == 0 {
+                let row_end = pos;
+                pos += 2;
+                if bytes.get(pos) == Some(&b'*') {
+                    pos += 1;
+                }
+                let mut ws = pos;
+                while ws < bytes.len() && bytes[ws].is_ascii_whitespace() {
+                    ws += 1;
+                }
+                if body[ws..].starts_with('[') {
+                    let after_opt = strip_leading_opt_bracket(&body[ws..]);
+                    pos = body.len() - after_opt.len();
+                }
+                rows.push((body[start..row_end].to_string(), body[row_end..pos].to_string()));
+                start = pos;
+                continue;
+            }
+            pos += 2;
+            continue;
+        }
+        if bytes[pos] == b'\\' {
+            pos += 1;
+            if pos < bytes.len() {
+                if let Some(ch) = body[pos..].chars().next() {
+                    pos += ch.len_utf8();
+                }
+            }
+            continue;
+        }
+        if bytes[pos] == b'{' {
+            brace_depth += 1;
+            pos += 1;
+            continue;
+        }
+        if bytes[pos] == b'}' {
+            brace_depth = brace_depth.saturating_sub(1);
+            pos += 1;
+            continue;
+        }
+        let ch = rest.chars().next().unwrap();
+        pos += ch.len_utf8();
+    }
+    rows.push((body[start..].to_string(), String::new()));
+    rows
+}
+
+fn format_chapter_eq_num(chapter_prefix: Option<&str>, seq: isize) -> String {
+    match chapter_prefix {
+        Some(p) if !p.is_empty() => format!("{p}.{seq}"),
+        _ => seq.to_string(),
+    }
+}
+
+fn inject_display_equation_tags(
+    env: &str,
+    header_arg: &str,
+    raw_body: &str,
+    label_map: &HashMap<String, String>,
+    chapter_prefix: Option<&str>,
+    local_eq_seq: &mut isize,
+) -> String {
+    let labels = extract_all_inline_labels(raw_body);
+    let clean_body = strip_inline_labels(raw_body).trim().to_string();
+
+    if env == "subequations" {
+        *local_eq_seq += 1;
+        let fallback = format_chapter_eq_num(chapter_prefix, *local_eq_seq);
+        let base_num = labels
+            .iter()
+            .find_map(|k| label_map.get(k))
+            .map(|v| v.trim_end_matches(|c: char| c.is_ascii_lowercase()).to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or(fallback);
+
+        // Locate inner align/gather/flalign/eqnarray/alignat environment and tag each numbered row a, b, c...
+        let mut inner_tagged = clean_body.clone();
+        for inner_env in ["align", "gather", "flalign", "eqnarray", "alignat"] {
+            let open_tok = format!("\\begin{{{inner_env}}}");
+            let close_tok = format!("\\end{{{inner_env}}}");
+            if let (Some(op), Some(cp)) = (clean_body.find(&open_tok), clean_body.rfind(&close_tok))
+            {
+                let mut inner_start = op + open_tok.len();
+                let mut extra_arg = String::new();
+                if inner_env == "alignat" {
+                    let rem = clean_body[inner_start..cp].trim_start();
+                    let ws = clean_body[inner_start..cp].len() - rem.len();
+                    if let Some((ncols, after_n)) = read_balanced_braces(rem, 0) {
+                        extra_arg = format!("{{{ncols}}}");
+                        inner_start += ws + after_n;
+                    }
+                }
+                let inner_slice = &clean_body[inner_start..cp];
+                let row_pairs = split_math_top_level_rows_preserving_seps(inner_slice);
+                let mut rebuilt = String::new();
+                let mut letter_idx = 0u8;
+                for (row, sep) in row_pairs {
+                    let rt = row.trim();
+                    if rt.is_empty() {
+                        rebuilt.push_str(&row);
+                        rebuilt.push_str(&sep);
+                        continue;
+                    }
+                    if rt.contains("\\tag")
+                        || rt.contains("\\nonumber")
+                        || rt.contains("\\notag")
+                    {
+                        rebuilt.push_str(rt);
+                    } else {
+                        let ch = (b'a' + (letter_idx % 26)) as char;
+                        letter_idx = letter_idx.saturating_add(1);
+                        rebuilt.push_str(&format!("{rt} \\tag{{{base_num}{ch}}}"));
+                    }
+                    rebuilt.push_str(&sep);
+                    rebuilt.push('\n');
+                }
+                inner_tagged = format!(
+                    "{}\\begin{{{inner_env}}}{extra_arg}\n{}\n\\end{{{inner_env}}}{}",
+                    clean_body[..op].trim(),
+                    rebuilt.trim(),
+                    clean_body[cp + close_tok.len()..].trim()
+                );
+                break;
+            }
+        }
+        return format!("\\begin{{subequations}}\n{inner_tagged}\n\\end{{subequations}}");
+    }
+
+    if matches!(env, "equation" | "multline") {
+        let has_explicit_or_sup = clean_body.contains("\\tag")
+            || clean_body.contains("\\nonumber")
+            || clean_body.contains("\\notag");
+        if !has_explicit_or_sup {
+            *local_eq_seq += 1;
+            let fallback = format_chapter_eq_num(chapter_prefix, *local_eq_seq);
+            let eq_tag = labels
+                .iter()
+                .find_map(|k| label_map.get(k).cloned())
+                .filter(|v| v.contains('.'))
+                .or_else(|| labels.iter().find_map(|k| label_map.get(k).cloned()))
+                .unwrap_or(fallback);
+            return format!(
+                "\\begin{{{env}}}{header_arg}\n{clean_body}\n\\tag{{{eq_tag}}}\n\\end{{{env}}}"
+            );
+        }
+    } else if matches!(env, "align" | "gather" | "flalign" | "eqnarray" | "alignat") {
+        let row_pairs = split_math_top_level_rows_preserving_seps(raw_body);
+        let mut rebuilt = String::new();
+        for (row, sep) in row_pairs {
+            let row_labels = extract_all_inline_labels(&row);
+            let rt = strip_inline_labels(&row).trim().to_string();
+            if rt.is_empty() {
+                rebuilt.push_str(&sep);
+                continue;
+            }
+            if rt.contains("\\tag") || rt.contains("\\nonumber") || rt.contains("\\notag") {
+                rebuilt.push_str(&rt);
+            } else {
+                *local_eq_seq += 1;
+                let fallback = format_chapter_eq_num(chapter_prefix, *local_eq_seq);
+                let row_tag = row_labels
+                    .iter()
+                    .find_map(|k| label_map.get(k).cloned())
+                    .filter(|v| v.contains('.'))
+                    .or_else(|| row_labels.iter().find_map(|k| label_map.get(k).cloned()))
+                    .unwrap_or(fallback);
+                rebuilt.push_str(&format!("{rt} \\tag{{{row_tag}}}"));
+            }
+            rebuilt.push_str(&sep);
+            rebuilt.push('\n');
+        }
+        return format!(
+            "\\begin{{{env}}}{header_arg}\n{}\n\\end{{{env}}}",
+            rebuilt.trim()
+        );
+    }
+
+    format!("\\begin{{{env}}}{header_arg}\n{clean_body}\n\\end{{{env}}}")
 }
 
 fn is_display_math_env(env: &str) -> bool {
@@ -4507,6 +4828,70 @@ fn rasterize_pdf_page_to_png(pdf_bytes: &[u8], page_num: usize, dpi: u32) -> Opt
     None
 }
 
+fn convert_pdf_page_to_svg(pdf_bytes: &[u8], page_num: usize) -> Option<String> {
+    static NEXT_SVG_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let uid = NEXT_SVG_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp_dir = std::env::temp_dir().join(format!("heyho_pdf_svg_{}_{uid}", std::process::id()));
+    fs::create_dir_all(&tmp_dir).ok()?;
+    let _guard = TempDirGuard(tmp_dir.clone());
+    let in_pdf = tmp_dir.join("in.pdf");
+    let out_svg = tmp_dir.join("out.svg");
+    fs::write(&in_pdf, pdf_bytes).ok()?;
+    let page_s = page_num.max(1).to_string();
+
+    let attempts: &[(&str, Vec<String>)] = &[
+        (
+            "pdftocairo",
+            vec![
+                "-svg".into(),
+                "-f".into(),
+                page_s.clone(),
+                "-l".into(),
+                page_s.clone(),
+                in_pdf.display().to_string(),
+                out_svg.display().to_string(),
+            ],
+        ),
+        (
+            "pdf2svg",
+            vec![
+                in_pdf.display().to_string(),
+                out_svg.display().to_string(),
+                page_s.clone(),
+            ],
+        ),
+        (
+            "mutool",
+            vec![
+                "draw".into(),
+                "-F".into(),
+                "svg".into(),
+                "-o".into(),
+                out_svg.display().to_string(),
+                in_pdf.display().to_string(),
+                page_s,
+            ],
+        ),
+    ];
+
+    for (bin, args) in attempts {
+        let ok = std::process::Command::new(bin)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            if let Ok(svg_text) = fs::read_to_string(&out_svg) {
+                if svg_text.len() > 64 && svg_text.contains("<svg") {
+                    return Some(svg_text);
+                }
+            }
+        }
+    }
+    None
+}
+
 type ImageHydrationEntry = (Option<String>, Option<String>);
 type ImageHydrationCache = HashMap<(String, usize), ImageHydrationEntry>;
 
@@ -4514,6 +4899,7 @@ fn resolve_source_image_asset(
     src: &ProjectSource<'_>,
     raw_src: &str,
     cache: &mut ImageHydrationCache,
+    render_dpi: u32,
 ) -> Option<ImageHydrationEntry> {
     if raw_src.is_empty() || raw_src.starts_with("data:") {
         return None;
@@ -4586,13 +4972,14 @@ fn resolve_source_image_asset(
             (png_uri, Some(svg_str))
         }
         "pdf" => {
-            if let Some(png_bytes) = rasterize_pdf_page_to_png(&bytes, page_num, 300) {
+            let svg_opt = convert_pdf_page_to_svg(&bytes, page_num);
+            if let Some(png_bytes) = rasterize_pdf_page_to_png(&bytes, page_num, render_dpi) {
                 (
                     Some(format!(
                         "data:image/png;base64,{}",
                         crate::docx::base64_encode(&png_bytes)
                     )),
-                    None,
+                    svg_opt,
                 )
             } else {
                 let sib_png = format!("{stem_no_ext}.png");
@@ -4600,7 +4987,7 @@ fn resolve_source_image_asset(
                     .read_bytes(&sib_png)
                     .ok()
                     .map(|pb| format!("data:image/png;base64,{}", crate::docx::base64_encode(&pb)));
-                (png_uri, None)
+                (png_uri, svg_opt)
             }
         }
         _ => (None, None),
@@ -4613,6 +5000,7 @@ fn hydrate_document_images(
     src: &ProjectSource<'_>,
     doc: &mut Document,
     cache: &mut ImageHydrationCache,
+    render_dpi: u32,
 ) {
     for block in &mut doc.blocks {
         if let Block::Image {
@@ -4624,7 +5012,9 @@ fn hydrate_document_images(
             if svg_data.is_some() || img_src.starts_with("data:") {
                 continue;
             }
-            if let Some((data_uri, svg_opt)) = resolve_source_image_asset(src, img_src, cache) {
+            if let Some((data_uri, svg_opt)) =
+                resolve_source_image_asset(src, img_src, cache, render_dpi)
+            {
                 if let Some(uri) = data_uri {
                     *img_src = uri;
                 }
@@ -4641,14 +5031,15 @@ fn hydrate_project_images(
     parts: &mut [OverleafPart],
     frontmatter_parts: &mut [OverleafPart],
     full_doc: &mut Document,
+    render_dpi: u32,
 ) {
     let mut cache: ImageHydrationCache = HashMap::new();
-    hydrate_document_images(src, full_doc, &mut cache);
+    hydrate_document_images(src, full_doc, &mut cache, render_dpi);
     for part in parts {
-        hydrate_document_images(src, &mut part.document, &mut cache);
+        hydrate_document_images(src, &mut part.document, &mut cache, render_dpi);
     }
     for fm_part in frontmatter_parts {
-        hydrate_document_images(src, &mut fm_part.document, &mut cache);
+        hydrate_document_images(src, &mut fm_part.document, &mut cache, render_dpi);
     }
 }
 
@@ -4872,11 +5263,11 @@ struct ParsedCell {
     row_span: i32,
 }
 
-fn parse_rich_latex_table(
+fn parse_rich_latex_table_with_notes(
     env_buf: &str,
     bib_map: &HashMap<String, BibEntry>,
     label_map: &HashMap<String, String>,
-) -> Option<Table> {
+) -> Option<(Table, Vec<String>)> {
     let (raw_short, caption) = extract_caption_short_and_full(env_buf, bib_map, label_map);
     let short_caption = if raw_short.is_some() || caption.is_some() {
         Some(derive_short_caption(
@@ -4891,17 +5282,45 @@ fn parse_rich_latex_table(
     // Locate inner tabular/longtable/tabularx/xltabular body (unwrapping \resizebox/\adjustbox)
     let body_slice = extract_tabular_body(env_buf).unwrap_or(env_buf);
 
-    // Track longtable/xltabular repeated head/foot zones so continuation headers are NOT duplicated
+    // Track longtable/xltabular repeated head/foot zones so continuation headers are NOT duplicated,
+    // while capturing genuine footnote `\multicolumn` rows inside `\endfoot..\endlastfoot` or after `\bottomrule`.
     enum LtZone {
         Normal,
         SkipRepeatedHead,
         SkipFoot,
+        LastFoot,
     }
     let mut lt_zone = LtZone::Normal;
+    let mut saw_bottomrule = false;
     let mut parsed_rows: Vec<(Vec<String>, Vec<TableCellSpan>)> = Vec::new();
+    let mut table_footnotes: Vec<String> = Vec::new();
     let mut pending_vmerge: Vec<usize> = Vec::new();
     let mut header_row_count: Option<usize> = None;
     let mut row_accum = String::new();
+
+    let mut push_footnote_row = |raw_fn: &str| {
+        let stripped = strip_leading_table_rules(raw_fn, &mut None, 0)
+            .trim()
+            .trim_end_matches("\\\\")
+            .trim();
+        if stripped.is_empty() {
+            return;
+        }
+        let lower = stripped.to_ascii_lowercase();
+        if lower.contains("continued on next") || lower.contains("continued from previous") {
+            return;
+        }
+        let body = if let Some((_, inner)) = parse_multicolumn_cell(stripped) {
+            inner
+        } else {
+            stripped.to_string()
+        };
+        let cleaned = clean_table_cell_text(&body, bib_map, label_map);
+        let ct = cleaned.trim();
+        if !ct.is_empty() && !table_footnotes.iter().any(|existing| existing == ct) {
+            table_footnotes.push(ct.to_string());
+        }
+    };
 
     for raw_line in body_slice.lines() {
         let t = raw_line.trim();
@@ -4922,12 +5341,20 @@ fn parse_rich_latex_table(
             continue;
         }
         if t == "\\endfoot" || t.starts_with("\\endfoot") {
-            lt_zone = LtZone::SkipFoot;
+            lt_zone = if body_slice.contains("\\endlastfoot") {
+                LtZone::LastFoot
+            } else {
+                LtZone::Normal
+            };
             row_accum.clear();
             continue;
         }
         if t == "\\endlastfoot" || t.starts_with("\\endlastfoot") {
+            if !row_accum.trim().is_empty() {
+                push_footnote_row(&row_accum);
+            }
             lt_zone = LtZone::Normal;
+            saw_bottomrule = false;
             row_accum.clear();
             continue;
         }
@@ -4940,6 +5367,20 @@ fn parse_rich_latex_table(
                 }
                 lt_zone = LtZone::Normal;
             }
+            LtZone::LastFoot => {
+                if matches!(t, "\\toprule" | "\\midrule" | "\\bottomrule" | "\\hline") {
+                    continue;
+                }
+                if !row_accum.is_empty() {
+                    row_accum.push(' ');
+                }
+                row_accum.push_str(t);
+                while let Some((row_text, rest)) = split_first_unnested_row_break(&row_accum) {
+                    push_footnote_row(row_text);
+                    row_accum = strip_leading_opt_bracket(rest).trim().to_string();
+                }
+                continue;
+            }
             LtZone::Normal => {}
         }
 
@@ -4949,13 +5390,16 @@ fn parse_rich_latex_table(
             }
             continue;
         }
+        if t == "\\bottomrule" {
+            saw_bottomrule = true;
+            continue;
+        }
 
-        if matches!(t, "\\toprule" | "\\bottomrule" | "\\hline")
+        if matches!(t, "\\toprule" | "\\hline")
             || t.starts_with("\\caption")
             || t.starts_with("\\label{")
             || t.starts_with("\\cmidrule")
             || t.starts_with("\\addlinespace")
-            || t.starts_with("\\rowcolor")
             || t.starts_with("\\tabcolsep")
             || t.starts_with("\\arraystretch")
             || (t.starts_with("\\multicolumn") && t.to_ascii_lowercase().contains("continued"))
@@ -4964,6 +5408,9 @@ fn parse_rich_latex_table(
         }
 
         let cleaned_line = strip_leading_table_rules(t, &mut header_row_count, parsed_rows.len());
+        if t.starts_with("\\bottomrule") {
+            saw_bottomrule = true;
+        }
         if cleaned_line.is_empty() {
             continue;
         }
@@ -4974,6 +5421,10 @@ fn parse_rich_latex_table(
         row_accum.push_str(cleaned_line);
 
         while let Some((row_text, rest)) = split_first_unnested_row_break(&row_accum) {
+            let had_bottom = row_text.trim_start().starts_with("\\bottomrule");
+            if had_bottom {
+                saw_bottomrule = true;
+            }
             let trimmed_row = strip_leading_table_rules(
                 row_text.trim(),
                 &mut header_row_count,
@@ -4989,13 +5440,17 @@ fn parse_rich_latex_table(
                     .to_ascii_lowercase()
                     .contains("continued from previous")
             {
-                push_parsed_table_row(
-                    trimmed_row,
-                    bib_map,
-                    label_map,
-                    &mut parsed_rows,
-                    &mut pending_vmerge,
-                );
+                if saw_bottomrule && trimmed_row.starts_with("\\multicolumn{") {
+                    push_footnote_row(trimmed_row);
+                } else {
+                    push_parsed_table_row(
+                        trimmed_row,
+                        bib_map,
+                        label_map,
+                        &mut parsed_rows,
+                        &mut pending_vmerge,
+                    );
+                }
             }
             let next_rest = strip_leading_opt_bracket(rest).trim().to_string();
             row_accum = next_rest;
@@ -5008,13 +5463,17 @@ fn parse_rich_latex_table(
         .trim_end_matches("\\hline")
         .trim();
     if !trailing.is_empty() && (trailing.contains('&') || trailing.contains("\\multicolumn")) {
-        push_parsed_table_row(
-            trailing,
-            bib_map,
-            label_map,
-            &mut parsed_rows,
-            &mut pending_vmerge,
-        );
+        if saw_bottomrule && trailing.starts_with("\\multicolumn{") {
+            push_footnote_row(trailing);
+        } else {
+            push_parsed_table_row(
+                trailing,
+                bib_map,
+                label_map,
+                &mut parsed_rows,
+                &mut pending_vmerge,
+            );
+        }
     }
 
     if parsed_rows.is_empty() {
@@ -5036,15 +5495,18 @@ fn parse_rich_latex_table(
         row_spans.push(spans);
     }
 
-    Some(Table {
-        headers,
-        rows,
-        caption,
-        short_caption,
-        header_spans,
-        row_spans,
-        super_headers,
-    })
+    Some((
+        Table {
+            headers,
+            rows,
+            caption,
+            short_caption,
+            header_spans,
+            row_spans,
+            super_headers,
+        },
+        table_footnotes,
+    ))
 }
 
 fn strip_leading_table_rules<'a>(
@@ -5065,6 +5527,13 @@ fn strip_leading_table_rules<'a>(
             line = rest;
         } else if let Some(rest) = t.strip_prefix("\\hline") {
             line = rest;
+        } else if let Some(rest) = t.strip_prefix("\\rowcolor") {
+            let after_opt = strip_leading_opt_bracket(rest);
+            if let Some((_, end)) = read_balanced_braces(after_opt.trim_start(), 0) {
+                line = &after_opt.trim_start()[end..];
+            } else {
+                line = rest;
+            }
         } else if let Some(rest) = t.strip_prefix("\\cmidrule") {
             let after_paren = if let Some(r) = rest.trim_start().strip_prefix('(') {
                 r.find(')').map(|p| &r[p + 1..]).unwrap_or(r)
@@ -5407,7 +5876,13 @@ pub fn normalize_latex_symbols(input: &str, aggressive_math: bool) -> String {
         ("$\\ne$", "≠"),
         ("$\\sim$", "∼"),
         ("$\\infty$", "∞"),
+        ("$^{\\S}$", "§"),
+        ("$^\\S$", "§"),
         ("$\\S$", "§"),
+        ("$^{\\ast}$", "*"),
+        ("$^\\ast$", "*"),
+        ("$^{\\P}$", "¶"),
+        ("$^\\P$", "¶"),
         ("$^\\circ$", "°"),
         ("$^{\\circ}$", "°"),
         ("\\textdaggerdbl", "‡"),
@@ -5514,6 +5989,12 @@ fn convert_inline_math_to_unicode(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
+        // Consume `\\` row/line break pairs as a unit so `\\$x$` is NEVER misparsed as escaped `\$`!
+        if bytes[i] == b'\\' && bytes.get(i + 1) == Some(&b'\\') {
+            out.push_str("\\\\");
+            i += 2;
+            continue;
+        }
         if bytes[i] == b'\\' && bytes.get(i + 1) == Some(&b'$') {
             out.push_str("\\$");
             i += 2;
@@ -5571,6 +6052,9 @@ fn format_math_fragment_unicode(inner: &str) -> String {
             break;
         }
     }
+    // Replace log/ln operators BEFORE combining accents so `+\ln \bar{w}` becomes `+ln w̄` (never `\lnw̄`)
+    s = replace_macro_boundary(&s, "\\ln", "ln ");
+    s = replace_macro_boundary(&s, "\\log", "log ");
     // Combining accents and blackboard-bold letters before symbol normalization
     s = replace_one_arg_transform(&s, "\\hat", |x| format!("{}\u{0302}", x.trim()));
     s = replace_one_arg_transform(&s, "\\widehat", |x| format!("{}\u{0302}", x.trim()));
@@ -5645,6 +6129,18 @@ fn to_unicode_superscript(s: &str) -> String {
     if trimmed == "\\ddagger" || trimmed == "‡" {
         return "‡".to_string();
     }
+    if trimmed == "\\S" || trimmed == "§" {
+        return "§".to_string();
+    }
+    if trimmed == "\\P" || trimmed == "¶" {
+        return "¶".to_string();
+    }
+    if trimmed == "\\ast" || trimmed == "*" {
+        return "*".to_string();
+    }
+    if trimmed == "\\star" || trimmed == "★" {
+        return "★".to_string();
+    }
     if trimmed == "\\circ" || trimmed == "°" {
         return "°".to_string();
     }
@@ -5671,13 +6167,121 @@ fn to_unicode_superscript(s: &str) -> String {
     out
 }
 
+fn unwrap_shortstack_macros(input: &str) -> String {
+    let mut s = input.to_string();
+    while let Some(pos) = s.find("\\shortstack") {
+        let mut cur = pos + "\\shortstack".len();
+        if s[cur..].starts_with('[') {
+            if let Some(rel_end) = s[cur..].find(']') {
+                cur += rel_end + 1;
+            }
+        }
+        let ws = s[cur..].len() - s[cur..].trim_start().len();
+        if let Some((inner, end_pos)) = read_balanced_braces(&s, cur + ws) {
+            let flat = inner.replace("\\\\", " ");
+            s.replace_range(pos..end_pos, flat.trim());
+        } else {
+            s.replace_range(pos..pos + "\\shortstack".len(), "");
+        }
+    }
+    s
+}
+
+fn format_siunitx_num(raw: &str) -> String {
+    let t = raw.trim();
+    let (sign, digits_part) = if let Some(rest) = t.strip_prefix('-') {
+        ("-", rest)
+    } else if let Some(rest) = t.strip_prefix('+') {
+        ("+", rest)
+    } else {
+        ("", t)
+    };
+    if digits_part.len() >= 4 && digits_part.bytes().all(|b| b.is_ascii_digit()) {
+        let mut grouped = String::with_capacity(digits_part.len() + digits_part.len() / 3);
+        let len = digits_part.len();
+        for (idx, ch) in digits_part.chars().enumerate() {
+            if idx > 0 && (len - idx).is_multiple_of(3) {
+                grouped.push(',');
+            }
+            grouped.push(ch);
+        }
+        return format!("{sign}{grouped}");
+    }
+    t.to_string()
+}
+
+fn replace_latex_tilde(input: &str) -> String {
+    if !input.contains('~') {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut prev = '\0';
+    for ch in input.chars() {
+        if ch == '~' && prev != '/' && prev != '\\' {
+            out.push(' ');
+        } else {
+            out.push(ch);
+        }
+        prev = ch;
+    }
+    out
+}
+
+fn convert_latex_quotes(input: &str) -> String {
+    let s = input.replace("``", "“").replace("''", "”");
+    // Convert LaTeX single-quote pairs `` `...' `` (e.g. `` `---' ``) to typographic ‘...’
+    // BEFORE Markdown inline parsing so a LaTeX opening quote backtick never opens a code span!
+    let mut out = String::with_capacity(s.len());
+    let mut pos = 0usize;
+    while let Some(rel) = s[pos..].find('`') {
+        let start = pos + rel;
+        out.push_str(&s[pos..start]);
+        if let Some(end_rel) = s[start + 1..].find('\'') {
+            let inner = &s[start + 1..start + 1 + end_rel];
+            if !inner.is_empty() && !inner.contains('`') && inner.len() <= 64 {
+                out.push('‘');
+                out.push_str(inner);
+                out.push('’');
+                pos = start + 1 + end_rel + 1;
+                continue;
+            }
+        }
+        out.push('`');
+        pos = start + 1;
+    }
+    out.push_str(&s[pos..]);
+    out
+}
+
 fn clean_table_cell_text(
     raw: &str,
     bib_map: &HashMap<String, BibEntry>,
     label_map: &HashMap<String, String>,
 ) -> String {
-    let mut s = raw.to_string();
+    let mut s = unwrap_shortstack_macros(raw);
+    // Strip `\cellcolor[...]{...}` and `\fontsize{a}{b}\selectfont` declarations cleanly
+    while let Some(pos) = s.find("\\cellcolor") {
+        let after_cmd = pos + "\\cellcolor".len();
+        let after_opt = strip_leading_opt_bracket(&s[after_cmd..]);
+        let opt_consumed = s[after_cmd..].len() - after_opt.len();
+        if let Some((_, after_arg)) = read_balanced_braces(after_opt, 0) {
+            s.replace_range(pos..after_cmd + opt_consumed + after_arg, "");
+        } else {
+            s.replace_range(pos..after_cmd, "");
+        }
+    }
+    while let Some(pos) = s.find("\\fontsize{") {
+        if let Some((_, p1)) = read_balanced_braces(&s, pos + "\\fontsize".len()) {
+            let ws = s[p1..].len() - s[p1..].trim_start().len();
+            if let Some((_, p2)) = read_balanced_braces(&s, p1 + ws) {
+                s.replace_range(pos..p2, "");
+                continue;
+            }
+        }
+        break;
+    }
     for sz in [
+        "\\selectfont",
         "\\tiny",
         "\\scriptsize",
         "\\footnotesize",
@@ -5940,6 +6544,7 @@ fn replace_simple_math_symbols(input: &str) -> String {
         .replace("\\text{--}", "–")
         .replace("---", "—")
         .replace("--", "–");
+    s = replace_one_arg_transform(&s, "\\num", format_siunitx_num);
     for wrapper in [
         "\\text",
         "\\textrm",
@@ -5955,7 +6560,6 @@ fn replace_simple_math_symbols(input: &str) -> String {
         "\\mathbb",
         "\\operatorname",
         "\\mathbin",
-        "\\num",
         "\\si",
         "\\unit",
     ] {
@@ -6325,7 +6929,8 @@ fn convert_rich_inline_latex(
     bib_map: &HashMap<String, BibEntry>,
     label_map: &HashMap<String, String>,
 ) -> String {
-    let mut s = normalize_latex_symbols(input, false);
+    let mut s = unwrap_shortstack_macros(input);
+    s = normalize_latex_symbols(&s, false);
     s = convert_paren_inline_math(&s);
     let (mut s, mut saved_math) = protect_inline_math_spans(&s);
     // Route any bare math environments (`\begin{aligned}`, `\begin{cases}`, `\begin{matrix}`, etc.)
@@ -6343,6 +6948,9 @@ fn convert_rich_inline_latex(
         }
         s = remapped;
     }
+    // Convert LaTeX quotes (``...'' and `...') BEFORE Markdown code-span/inline conversion
+    // so a LaTeX single opening quote (e.g. `---') never opens a rogue Markdown code backtick!
+    s = convert_latex_quotes(&s);
     // \texorpdfstring{A}{B} -> A
     s = replace_two_arg_keep_first(&s, "\\texorpdfstring");
     // \textcolor{color}{text}, \colorbox{color}{text} -> text
@@ -6362,22 +6970,7 @@ fn convert_rich_inline_latex(
         }
         break;
     }
-    // \shortstack[opt]{line1 \\ line2} -> "line1 line2"
-    while let Some(pos) = s.find("\\shortstack") {
-        let mut cur = pos + "\\shortstack".len();
-        if s[cur..].starts_with('[') {
-            if let Some(rel_end) = s[cur..].find(']') {
-                cur += rel_end + 1;
-            }
-        }
-        let ws = s[cur..].len() - s[cur..].trim_start().len();
-        if let Some((inner, end_pos)) = read_balanced_braces(&s, cur + ws) {
-            let flat = inner.replace("\\\\", " ");
-            s.replace_range(pos..end_pos, flat.trim());
-        } else {
-            s.replace_range(pos..pos + "\\shortstack".len(), "");
-        }
-    }
+    s = unwrap_shortstack_macros(&s);
     // \MakeUppercase{text} -> TEXT
     s = replace_one_arg_transform(&s, "\\MakeUppercase", |inner| inner.to_uppercase());
     // Resolve Harvard citations using parsed `.bib` map
@@ -6460,8 +7053,9 @@ fn convert_rich_inline_latex(
     s = replace_macro_boundary(&s, "\\xrightarrow", "→");
     s = replace_macro_boundary(&s, "\\nomname", "Nomenclature");
     s = replace_macro_boundary(&s, "\\newline", " ");
-    // Unwrap siunitx macros (\num{...}, \si{...}, \unit{...}, \SI{v}{u}, \qty{v}{u})
-    for u_cmd in ["\\num", "\\si", "\\unit"] {
+    // Unwrap siunitx macros (\num{...} with thousands separator, \si{...}, \unit{...}, \SI{v}{u}, \qty{v}{u})
+    s = replace_one_arg_transform(&s, "\\num", format_siunitx_num);
+    for u_cmd in ["\\si", "\\unit"] {
         s = replace_one_arg_transform(&s, u_cmd, |inner| inner.trim().to_string());
     }
     for pair_cmd in ["\\SI", "\\qty"] {
@@ -6501,8 +7095,8 @@ fn convert_rich_inline_latex(
         s = replace_macro_boundary(&s, decl, " ");
     }
     s = strip_redundant_grouping_braces(&s);
-    // Common LaTeX diacritics (e.g., Zan\'e -> Zané), thin spaces, and control space `\ `
-    s = decode_latex_accents(&s)
+    // Common LaTeX diacritics (e.g., Zan\'e -> Zané), thin spaces, non-breaking spaces, and control space `\ `
+    s = replace_latex_tilde(&decode_latex_accents(&s))
         .replace("\\\\", " ")
         .replace("\\,", " ")
         .replace("\\;", " ")
@@ -6615,9 +7209,33 @@ fn strip_markdown_anchor_links(segment: &str) -> String {
     out
 }
 
-/// Flattens `[display](#anchor)` internal cross-reference links that sit inside `**...**` or `*...*`
-/// Markdown emphasis spans (where `parse_inlines` captures literal inner text) so raw `[3](#ch_x)`
-/// link syntax never leaks into rendered Word prose.
+fn flatten_emphasis_inner(segment: &str) -> String {
+    let no_links = strip_markdown_anchor_links(segment);
+    if !no_links.contains('`') {
+        return no_links;
+    }
+    // Strip inline code backticks nested inside `**...**` or `*...*` where `parse_inlines`
+    // emits literal inner text (e.g. `\textbf{\code{apptainer}}` -> `**apptainer**`).
+    let mut out = String::with_capacity(no_links.len());
+    let mut pos = 0usize;
+    while let Some(rel) = no_links[pos..].find('`') {
+        let start = pos + rel;
+        out.push_str(&no_links[pos..start]);
+        if let Some(end_rel) = no_links[start + 1..].find('`') {
+            out.push_str(&no_links[start + 1..start + 1 + end_rel]);
+            pos = start + 1 + end_rel + 1;
+        } else {
+            out.push('`');
+            pos = start + 1;
+        }
+    }
+    out.push_str(&no_links[pos..]);
+    out
+}
+
+/// Flattens `[display](#anchor)` internal cross-reference links and nested `` `code` `` backticks
+/// that sit inside `**...**` or `*...*` Markdown emphasis spans (where `parse_inlines` captures
+/// literal inner text) so raw `[3](#ch_x)` or `` `code` `` syntax never leaks into rendered Word prose.
 fn flatten_markdown_links_inside_emphasis(input: &str) -> String {
     let mut pass1 = String::with_capacity(input.len());
     let mut pos = 0usize;
@@ -6627,7 +7245,7 @@ fn flatten_markdown_links_inside_emphasis(input: &str) -> String {
         if let Some(end_rel) = input[start + 2..].find("**") {
             let inner = &input[start + 2..start + 2 + end_rel];
             pass1.push_str("**");
-            pass1.push_str(&strip_markdown_anchor_links(inner));
+            pass1.push_str(&flatten_emphasis_inner(inner));
             pass1.push_str("**");
             pos = start + 2 + end_rel + 2;
         } else {
@@ -6637,7 +7255,7 @@ fn flatten_markdown_links_inside_emphasis(input: &str) -> String {
     }
     pass1.push_str(&input[pos..]);
 
-    // Second pass: also flatten `[display](#anchor)` inside single-asterisk `*...*` italic spans
+    // Second pass: also flatten `[display](#anchor)` and `` `code` `` inside single-asterisk `*...*` italic spans
     let mut out = String::with_capacity(pass1.len());
     let bytes = pass1.as_bytes();
     let mut i = 0usize;
@@ -6659,9 +7277,9 @@ fn flatten_markdown_links_inside_emphasis(input: &str) -> String {
             }
             if let Some(end_j) = found_end {
                 let inner = &pass1[i + 1..end_j];
-                if inner.contains("](#") {
+                if inner.contains("](#") || inner.contains('`') {
                     out.push('*');
-                    out.push_str(&strip_markdown_anchor_links(inner));
+                    out.push_str(&flatten_emphasis_inner(inner));
                     out.push('*');
                     i = end_j + 1;
                     continue;
@@ -6806,7 +7424,7 @@ fn clean_latex_plain(s: &str) -> String {
     let inl = parse_inlines(&crate::latex::convert_inline_latex(s));
     let plain: String = inl.iter().map(Inline::plain_text).collect();
     strip_markdown_anchor_links(&plain)
-        .replace(['{', '}'], "")
+        .replace(['{', '}', '`'], "")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -8378,5 +8996,98 @@ E = m c^2
             !lot_xml.contains("PAGEREF"),
             "standalone LOT must not emit broken cross-file PAGEREF"
         );
+    }
+
+    #[test]
+    fn lossless_equations_negative_setcounter_rowcolor_siunitx_and_table_footnotes() {
+        let png_1x1: &[u8] = &[
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d,
+            0xb0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+        ];
+        let mut zw = heyho_core::zip::ZipWriter::new();
+        zw.add_stored("images/logo.png", png_1x1).unwrap();
+        let main_tex = concat!(
+            "\\documentclass[11pt,a4paper]{report}\n",
+            "\\begin{document}\n",
+            "\\chapter{Methods}\\label{ch:meth}\n",
+            "See Table~\\ref{tab:a0}, Figure~\\ref{fig:a0}, $+\\ln \\bar{w} = +1.881$, and Eq.~\\eqref{eq:sub}.\n",
+            "\\begin{equation}\n",
+            "w_{\\text{fold}} = \\text{scale\\textunderscore{}pos\\textunderscore{}weight} = \\frac{N_{\\text{neg}}}{N_{\\text{pos}}}\n",
+            "\\label{eq:fold}\n",
+            "\\end{equation}\n",
+            "\\begin{subequations}\n",
+            "\\label{eq:sub}\n",
+            "\\begin{align}\n",
+            "\\text{Recall} &= \\frac{\\text{TP}}{\\text{TP}+\\text{FN}} \\\\[0.35em]\n",
+            "N_{\\text{events}} &= \\left\\lceil \\frac{\\bigl(a+b\\bigr)^2}{c} \\right\\rceil = \\mathbf{66\\text{ truth events}}\n",
+            "\\end{align}\n",
+            "\\end{subequations}\n",
+            "\\begin{equation*}\n",
+            "\\text{QUAL} = \\begin{cases} \\text{missing (VCF \\enquote{\\code{.}})}, & x < 0 \\\\ 1, & x \\ge 0 \\end{cases}\n",
+            "\\end{equation*}\n",
+            "\\appendix\n",
+            "\\chapter{Supplementary Benchmarks}\\label{app:bench}\n",
+            "\\setcounter{figure}{-1}\n",
+            "\\setcounter{table}{-1}\n",
+            "\\begin{table}\\caption[Master overview]{Master table.}\\label{tab:a0}\n",
+            "\\begin{tabular}{lll}\n",
+            "\\toprule\n",
+            "\\shortstack[l]{\\textbf{Cohort}\\\\$\\bar{w}=148.08$\\\\$+\\ln \\bar{w}=+4.998$} & FP & Note \\\\\n",
+            "\\midrule\n",
+            "\\rowcolor{processfill} \\textbf{Combo~108} & \\num{8667} & $^{\\S}$Caller sets \\textbf{\\code{apptainer}} \\\\\n",
+            "\\bottomrule\n",
+            "\\multicolumn{3}{p{\\dimexpr\\textwidth-2\\tabcolsep\\relax}}{\\scriptsize $^{\\ddagger}$`---' span is \\textbf{15.38~h} (\\code{wchar}) across \\num{183485} calls.} \\\\\n",
+            "\\end{tabular}\n",
+            "\\end{table}\n",
+            "\\begin{figure}\\includegraphics{images/logo.png}\\caption[Master fig]{Master figure.}\\label{fig:a0}\\end{figure}\n",
+            "\\end{document}\n",
+        );
+        zw.add_stored("main.tex", main_tex.as_bytes()).unwrap();
+        let zip_bytes = zw.finish().unwrap();
+
+        let proj = OverleafProject::from_zip_bytes_with_dpi(&zip_bytes, 600).unwrap();
+        let docx = compile_overleaf_to_docx(&proj, &DocxOptions::default()).unwrap();
+        let xml = ZipReader::from_bytes(&docx)
+            .unwrap()
+            .read_text("word/document.xml")
+            .unwrap();
+
+        // Chapter-scoped equation tags including subequations (1.1), (1.2a), (1.2b)
+        assert!(xml.contains("(1.1)"), "missing (1.1) eq tag");
+        assert!(xml.contains("(1.2a)"), "missing (1.2a) subeq tag");
+        assert!(xml.contains("(1.2b)"), "missing (1.2b) subeq tag");
+        assert!(xml.contains("scale_pos_weight"), "textunderscore must decode");
+        assert!(xml.contains("66"), "mathbf digits missing");
+        assert!(xml.contains("truth events"), "nested \\text inside \\mathbf must decode");
+        for leaked in [
+            "textunderscore",
+            "enquote",
+            "\\code",
+            "bigl",
+            "bigr",
+            "lceil",
+            "rceil",
+            "\\SCaller",
+            "\\lnw",
+            "**15.38",
+            "15.38~h",
+            "`wchar`",
+            "`apptainer`",
+        ] {
+            assert!(!xml.contains(leaked), "leaked token `{leaked}` in DOCX XML");
+        }
+
+        // Negative \setcounter{-1} -> Table A.0, Figure A.0 + resolved cross-refs
+        assert!(xml.contains("Table A.0"), "missing Table A.0");
+        assert!(xml.contains("Figure A.0"), "missing Figure A.0");
+        // \rowcolor row preserved + siunitx thousands separator + table footnote extracted
+        assert!(xml.contains("Combo 108"), "\\rowcolor row must be preserved");
+        assert!(xml.contains("8,667"), "\\num{{8667}} must format with thousands comma");
+        assert!(xml.contains("183,485"), "\\num{{183485}} must format with thousands comma");
+        assert!(xml.contains("§Caller sets"), "$^{{\\S}}$ must convert to §");
+        assert!(xml.contains("15.38 h"), "footnote bold/tilde must clean properly");
     }
 }
