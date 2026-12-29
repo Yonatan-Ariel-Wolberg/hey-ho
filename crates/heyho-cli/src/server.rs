@@ -49,7 +49,6 @@ use heyho_engines::ai_runtime::{
     estimate_model_ram_gb, OpenAiCompatLoopbackClient, DEFAULT_MISTRALRS_ENDPOINT,
     DEFAULT_OLLAMA_ENDPOINT,
 };
-use heyho_engines::ollama::OllamaClient;
 use heyho_engines::ai_skills::{
     chunk_manuscript, get_skill, humanise_text_critic_markup, load_custom_skills, probe_c2pa_file,
     probe_c2pa_provenance, run_auto_routed_skill, run_offline_skill,
@@ -76,6 +75,7 @@ use heyho_engines::git_diff::{
 };
 use heyho_engines::linter::{lint_text, LintConfig, SpellingLocale};
 use heyho_engines::mermaid::{compile_mermaid, MermaidTheme};
+use heyho_engines::ollama::OllamaClient;
 use heyho_engines::smartart::{
     parse_smartart_outline, render_smartart, SmartArtLayout, SmartArtNode, SmartArtPalette,
     SmartArtSpec,
@@ -2215,11 +2215,8 @@ fn dispatch(
                 &custom_skills,
                 ollama_opt.as_ref(),
             )?;
-            if matches!(backend, "mistralrs" | "auto")
-                && !res.mode.starts_with("ollama_local")
-            {
-                if let Ok(mclient) =
-                    OpenAiCompatLoopbackClient::new(DEFAULT_MISTRALRS_ENDPOINT, 10)
+            if matches!(backend, "mistralrs" | "auto") && !res.mode.starts_with("ollama_local") {
+                if let Ok(mclient) = OpenAiCompatLoopbackClient::new(DEFAULT_MISTRALRS_ENDPOINT, 10)
                 {
                     if let Ok(models) = mclient.list_models() {
                         let chosen = models.first().map(String::as_str).unwrap_or(model);

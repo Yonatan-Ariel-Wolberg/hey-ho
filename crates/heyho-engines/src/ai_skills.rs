@@ -3270,12 +3270,61 @@ fn tighten_sentence_plain_english(input: &str) -> (String, Vec<String>) {
 
 fn extract_query_keywords(prompt: &str) -> Vec<String> {
     const STOP: &[&str] = &[
-        "what", "does", "this", "that", "with", "from", "into", "your", "have", "about",
-        "where", "when", "which", "would", "could", "should", "there", "their", "these",
-        "those", "please", "explain", "tell", "show", "find", "give", "make", "draft",
-        "manuscript", "document", "text", "paper", "chapter", "thesis", "section", "help",
-        "using", "used", "more", "most", "some", "many", "very", "just", "also", "then",
-        "than", "only", "been", "were", "will", "they", "them", "here", "localmuse",
+        "what",
+        "does",
+        "this",
+        "that",
+        "with",
+        "from",
+        "into",
+        "your",
+        "have",
+        "about",
+        "where",
+        "when",
+        "which",
+        "would",
+        "could",
+        "should",
+        "there",
+        "their",
+        "these",
+        "those",
+        "please",
+        "explain",
+        "tell",
+        "show",
+        "find",
+        "give",
+        "make",
+        "draft",
+        "manuscript",
+        "document",
+        "text",
+        "paper",
+        "chapter",
+        "thesis",
+        "section",
+        "help",
+        "using",
+        "used",
+        "more",
+        "most",
+        "some",
+        "many",
+        "very",
+        "just",
+        "also",
+        "then",
+        "than",
+        "only",
+        "been",
+        "were",
+        "will",
+        "they",
+        "them",
+        "here",
+        "localmuse",
     ];
     let mut kws = Vec::new();
     for tok in prompt.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_') {
@@ -3289,19 +3338,63 @@ fn extract_query_keywords(prompt: &str) -> Vec<String> {
 
 fn extract_top_doc_terms(doc_text: &str, max_terms: usize) -> Vec<(String, usize)> {
     const STOP: &[&str] = &[
-        "this", "that", "with", "from", "into", "have", "were", "been", "will", "their",
-        "there", "these", "those", "which", "where", "when", "what", "about", "after",
-        "before", "between", "through", "during", "under", "while", "other", "such",
-        "also", "more", "most", "only", "very", "than", "then", "each", "both", "into",
-        "over", "using", "used", "figure", "table", "section", "chapter", "however",
-        "although", "because", "therefore", "within", "across", "without", "being",
+        "this",
+        "that",
+        "with",
+        "from",
+        "into",
+        "have",
+        "were",
+        "been",
+        "will",
+        "their",
+        "there",
+        "these",
+        "those",
+        "which",
+        "where",
+        "when",
+        "what",
+        "about",
+        "after",
+        "before",
+        "between",
+        "through",
+        "during",
+        "under",
+        "while",
+        "other",
+        "such",
+        "also",
+        "more",
+        "most",
+        "only",
+        "very",
+        "than",
+        "then",
+        "each",
+        "both",
+        "into",
+        "over",
+        "using",
+        "used",
+        "figure",
+        "table",
+        "section",
+        "chapter",
+        "however",
+        "although",
+        "because",
+        "therefore",
+        "within",
+        "across",
+        "without",
+        "being",
     ];
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for tok in doc_text.split(|c: char| !c.is_alphanumeric() && c != '-') {
         let low = tok.trim_matches('-').to_ascii_lowercase();
-        if low.len() >= 4
-            && low.chars().any(|c| c.is_alphabetic())
-            && !STOP.contains(&low.as_str())
+        if low.len() >= 4 && low.chars().any(|c| c.is_alphabetic()) && !STOP.contains(&low.as_str())
         {
             *counts.entry(low).or_insert(0) += 1;
         }
@@ -3339,8 +3432,7 @@ fn extract_doc_citations(doc_text: &str) -> Vec<String> {
             let start = i + 1;
             let mut j = start;
             while j < bytes.len()
-                && (bytes[j].is_ascii_alphanumeric()
-                    || matches!(bytes[j], b'_' | b'-' | b':'))
+                && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'_' | b'-' | b':'))
             {
                 j += 1;
             }
@@ -3561,7 +3653,11 @@ I received your request: **\"{p_trim}\"**, but there is no text in the active ed
                 .enumerate()
                 .map(|(idx, (sec, sent, wc))| {
                     let low = sent.to_ascii_lowercase();
-                    let mut score = if idx == 0 || idx + 1 == sentences.len() { 4 } else { 1 };
+                    let mut score = if idx == 0 || idx + 1 == sentences.len() {
+                        4
+                    } else {
+                        1
+                    };
                     for (term, _) in top_terms.iter().take(6) {
                         if low.contains(term.as_str()) {
                             score += 2;
@@ -3588,10 +3684,7 @@ I received your request: **\"{p_trim}\"**, but there is no text in the active ed
             }
         }
         if !nums.is_empty() {
-            lines.push(format!(
-                "\n**Key Numbers Detected:** {}",
-                nums.join(", ")
-            ));
+            lines.push(format!("\n**Key Numbers Detected:** {}", nums.join(", ")));
         }
         if !top_terms.is_empty() {
             let term_str = top_terms
@@ -3630,7 +3723,9 @@ I received your request: **\"{p_trim}\"**, but there is no text in the active ed
                 ));
             }
             let (rewritten, edits) = tighten_sentence_plain_english(sent);
-            lines.push(format!("\n#### Concrete Before → After Rewrite (from *{sec}*)"));
+            lines.push(format!(
+                "\n#### Concrete Before → After Rewrite (from *{sec}*)"
+            ));
             lines.push(format!("> **Before ({wc}w):** {}", truncate_str(sent, 260)));
             lines.push(format!(
                 "> **After ({}w):** {}",
@@ -3663,7 +3758,12 @@ I received your request: **\"{p_trim}\"**, but there is no text in the active ed
             if cites.is_empty() {
                 "None — add `[@key]` or `\\cite{key}` references to support factual claims.".into()
             } else {
-                cites.iter().take(10).cloned().collect::<Vec<_>>().join(", ")
+                cites
+                    .iter()
+                    .take(10)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
             }
         ));
         lines.push(format!(
@@ -3691,9 +3791,13 @@ I received your request: **\"{p_trim}\"**, but there is no text in the active ed
                     .into(),
             );
         }
-        let eq_count = doc_text.matches("$$").count() / 2 + doc_text.matches("\\begin{equation").count();
+        let eq_count =
+            doc_text.matches("$$").count() / 2 + doc_text.matches("\\begin{equation").count();
         let tbl_count = doc_text.matches("\\begin{table").count()
-            + doc_text.lines().filter(|l| l.trim().starts_with("|---")).count();
+            + doc_text
+                .lines()
+                .filter(|l| l.trim().starts_with("|---"))
+                .count();
         lines.push(format!(
             "- **Equations & Tables:** {eq_count} display equation(s) · {tbl_count} table block(s)."
         ));
@@ -3707,7 +3811,10 @@ I received your request: **\"{p_trim}\"**, but there is no text in the active ed
             .first()
             .map(|(s, _)| s.as_str())
             .unwrap_or("the opening section");
-        let sample_num = nums.first().map(String::as_str).unwrap_or("your main metric");
+        let sample_num = nums
+            .first()
+            .map(String::as_str)
+            .unwrap_or("your main metric");
         lines.push(format!(
             "1. **Generalisability of `{focus_topic}`:** Under what cohort or boundary conditions could the main finding in *{focus_sec}* fail to replicate?"
         ));
@@ -12574,7 +12681,9 @@ Short read coverage varies across GC-rich exons, which limits single-exon deleti
             None,
         )
         .unwrap();
-        assert!(r_qa.output.contains("### Direct Answer From Your Manuscript"));
+        assert!(r_qa
+            .output
+            .contains("### Direct Answer From Your Manuscript"));
         assert!(r_qa.output.contains("CatBoost"));
         assert!(r_qa.output.contains("0.663"));
 
@@ -12587,7 +12696,9 @@ Short read coverage varies across GC-rich exons, which limits single-exon deleti
             None,
         )
         .unwrap();
-        assert!(r_sum.output.contains("### Executive Summary & Document Outline"));
+        assert!(r_sum
+            .output
+            .contains("### Executive Summary & Document Outline"));
         assert!(r_sum.output.contains("**Methods**"));
         assert!(r_sum.output.contains("**Limitations**"));
 
@@ -12600,7 +12711,9 @@ Short read coverage varies across GC-rich exons, which limits single-exon deleti
             None,
         )
         .unwrap();
-        assert!(r_rw.output.contains("### Prose Critique & Concrete Rewrite Suggestions"));
+        assert!(r_rw
+            .output
+            .contains("### Prose Critique & Concrete Rewrite Suggestions"));
         assert!(r_rw.output.contains("Concrete Before → After Rewrite"));
         assert!(r_rw.output.contains("to use consensus calls"));
 
