@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'none';">
+<meta name="referrer" content="no-referrer">
 <meta name="description" content="Hey-Ho — 100% pure Rust (Proprietary — All Rights Reserved, Copyright © 2026 Yonatan Ariel Wolberg), zero-dependency, offline-first academic, literary, data, and office publishing studio.">
 <meta name="theme-color" content="#C2410C">
 <title>Hey-Ho — Pure Rust Offline Writing &amp; Publishing Studio</title>
@@ -10764,13 +10766,14 @@ window.HH_ENGINES = (function () {
     const cdCount = dv.getUint16(eocd + 10, true);
     const cdSize = dv.getUint32(eocd + 12, true);
     const cdOff = dv.getUint32(eocd + 16, true);
-    if (cdCount > 4000) throw new Error('ZIP archive exceeds 4,000-entry safety cap.');
+    if (cdCount > 8000) throw new Error('ZIP archive exceeds 8,000-entry safety cap.');
     if (cdOff + cdSize > u8.length) throw new Error('Truncated ZIP central directory.');
 
     const td = new TextDecoder('utf-8');
     const entries = [];
     let ptr = cdOff;
     let totalOut = 0;
+    const textExtRe = /\.(scrivx|rtf|txt|tex|md|markdown|bib|ris|csv|tsv|html|htm|xml|json)$/i;
     for (let idx = 0; idx < cdCount; idx++) {
       if (ptr + 46 > u8.length || dv.getUint32(ptr, true) !== 0x02014b50) break;
       const method = dv.getUint16(ptr + 10, true);
@@ -10786,6 +10789,9 @@ window.HH_ENGINES = (function () {
       if (name.startsWith('/') || name.split('/').includes('..')) {
         throw new Error('Blocked unsafe ZIP entry path: ' + name);
       }
+      const low = name.toLowerCase();
+      if (low.startsWith('__macosx/') || low.includes('/__macosx/') || low.includes('/snapshots/') || low.includes('/quicklook/') || low.includes('/settings/')) continue;
+      if (!textExtRe.test(low)) continue;
       if (lhOff + 30 > u8.length || dv.getUint32(lhOff, true) !== 0x04034b50) continue;
       const lhNameLen = dv.getUint16(lhOff + 26, true);
       const lhExtraLen = dv.getUint16(lhOff + 28, true);
@@ -10801,7 +10807,7 @@ window.HH_ENGINES = (function () {
         continue;
       }
       totalOut += Math.max(uncompSize, fileBytes.byteLength);
-      if (totalOut > 64 * 1024 * 1024) throw new Error('ZIP total uncompressed size exceeds 64 MiB safety ceiling.');
+      if (totalOut > 128 * 1024 * 1024) throw new Error('ZIP total extracted text exceeds 128 MiB safety ceiling.');
       entries.push({ name, bytes: fileBytes });
     }
     return entries;
@@ -17836,17 +17842,58 @@ window.HH_APP = (function () {
       if (statusEl) statusEl.textContent = 'Reading and parsing files locally (100% offline)…';
       try {
         if (isFolder || fileList.length > 1) {
-          const entries = [];
+          const byLow = new Map();
+          const scrivxFiles = [];
+          const fallbackFiles = [];
           let folderName = 'Imported Scrivener Project';
           for (let i = 0; i < fileList.length; i++) {
             const f = fileList[i];
-            const rp = (f.webkitRelativePath || f.name || '').replace(/\\/g, '/');
+            const rp = (f.webkitRelativePath || f.name || '').replace(/\\/g, '/').replace(/^(\.\/)+/, '');
             if (i === 0 && rp.includes('/')) folderName = rp.split('/')[0];
             const low = rp.toLowerCase();
-            if (low.includes('/snapshots/') || low.includes('/quicklook/') || low.includes('/settings/') || low.startsWith('__macosx/')) continue;
-            if (!(low.endsWith('.scrivx') || low.endsWith('.rtf') || low.endsWith('.txt'))) continue;
-            const buf = await f.arrayBuffer();
-            entries.push({ name: rp, bytes: new Uint8Array(buf) });
+            if (!rp || low.includes('/snapshots/') || low.includes('/quicklook/') || low.includes('/settings/') || low.startsWith('__macosx/') || low.includes('/__macosx/')) continue;
+            if ((rp.split('/').pop() || '').startsWith('._')) continue;
+            if (low.endsWith('.scrivx')) scrivxFiles.push({ path: rp, low, file: f, depth: rp.split('/').length });
+            else if (low.endsWith('.rtf') || low.endsWith('.txt')) {
+              byLow.set(low, { path: rp, file: f });
+              if (low.endsWith('.rtf') || low.includes('files/data/') || low.includes('files/docs/')) fallbackFiles.push({ path: rp, file: f });
+            }
+          }
+          const entries = [];
+          if (scrivxFiles.length > 0) {
+            scrivxFiles.sort((a, b) => (a.depth - b.depth) || a.path.localeCompare(b.path));
+            const sx = scrivxFiles[0];
+            const sxBytes = new Uint8Array(await sx.file.arrayBuffer());
+            entries.push({ name: sx.path, bytes: sxBytes });
+            const prefixLow = sx.low.includes('/') ? sx.low.slice(0, sx.low.lastIndexOf('/') + 1) : '';
+            const items = ENG.parseScrivxBinderXml(sxBytes);
+            for (let i = 0; i < items.length; i++) {
+              const uLow = items[i].uuid.toLowerCase();
+              const cands = [
+                prefixLow + 'files/data/' + uLow + '/content.rtf',
+                prefixLow + 'files/data/' + uLow + '/content.txt',
+                prefixLow + 'files/data/' + uLow + '/content.rtfd/txt.rtf',
+                prefixLow + 'files/docs/' + uLow + '.rtf',
+                prefixLow + 'files/docs/' + uLow + '.txt',
+                prefixLow + 'files/docs/' + uLow + '.rtfd/txt.rtf'
+              ];
+              for (let ci = 0; ci < cands.length; ci++) {
+                if (byLow.has(cands[ci])) {
+                  const hit = byLow.get(cands[ci]);
+                  entries.push({ name: hit.path, bytes: new Uint8Array(await hit.file.arrayBuffer()) });
+                  break;
+                }
+              }
+              const synKey = prefixLow + 'files/data/' + uLow + '/synopsis.txt';
+              if (byLow.has(synKey)) {
+                const sh = byLow.get(synKey);
+                entries.push({ name: sh.path, bytes: new Uint8Array(await sh.file.arrayBuffer()) });
+              }
+            }
+          } else {
+            for (let i = 0; i < fallbackFiles.length; i++) {
+              entries.push({ name: fallbackFiles[i].path, bytes: new Uint8Array(await fallbackFiles[i].file.arrayBuffer()) });
+            }
           }
           const res = ENG.importScrivFromEntries(entries, folderName);
           state.markdown = res.markdown;
