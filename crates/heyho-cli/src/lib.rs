@@ -5999,7 +5999,7 @@ pub const PARITY_MODULES_37: [ParityModuleEntry; 37] = [
         category: "Core Writing & Publishing",
         app_routes: &["/api/tree", "/api/search"],
         cli_commands: &["init", "search", "build"],
-        formats: ".heyho, .scriv",
+        formats: ".heyho, .scriv, .scrivx",
     },
     ParityModuleEntry {
         index: 5,
@@ -6754,7 +6754,7 @@ MODULES & USAGE:
   [Studio Server — MarkWeave · Folio Canvas · Atlas Explorer · CipherGate]
     hey-ho serve [--port 0] [--root <dir>]
 
-  [PolyMorph — Universal Multi-Format Build & Convert (.md/.docx/.odt/.tex/.typ/.zip/.pptx/.xlsx/.epub/.scriv/.rtf/.ipynb)]
+  [PolyMorph — Universal Multi-Format Build & Convert (.md/.docx/.odt/.tex/.typ/.zip/.pptx/.xlsx/.epub/.scriv/.scrivx/.rtf/.ipynb)]
     hey-ho build <input> --fmt <docx|odt|pptx|xlsx|tex|typst|epub|scriv|html|md> -o <out> [--critic accept|reject|track]
     hey-ho convert <input> -o <output> [--to|--fmt <fmt>] [--critic accept|reject|track]
 
@@ -8302,5 +8302,50 @@ mod tests {
             hidden_tabs, 7,
             "Academic Focus default must hide 7 specialist tabs leaving 4 calm core tabs"
         );
+    }
+
+    #[test]
+    fn cli_scriv_and_direct_scrivx_roundtrip_works() {
+        let dir = temp_dir("cli_scrivx");
+        let md_in = dir.join("novel.md");
+        fs::write(&md_in, "# Chapter One\n\nDirect **Scrivener** round-trip.\n").unwrap();
+        let scriv_out = dir.join("novel.scriv");
+        assert!(run(&[
+            "build".into(),
+            md_in.display().to_string(),
+            "--fmt".into(),
+            "scriv".into(),
+            "-o".into(),
+            scriv_out.display().to_string(),
+        ])
+        .is_ok());
+        let scrivx_path = scriv_out.join("novel.scrivx");
+        assert!(scrivx_path.is_file());
+
+        let docx_from_dir = dir.join("from_scriv.docx");
+        assert!(run(&[
+            "build".into(),
+            scriv_out.display().to_string(),
+            "--fmt".into(),
+            "docx".into(),
+            "-o".into(),
+            docx_from_dir.display().to_string(),
+        ])
+        .is_ok());
+        assert!(docx_from_dir.is_file());
+
+        let docx_from_scrivx = dir.join("from_scrivx.docx");
+        assert!(run(&[
+            "build".into(),
+            scrivx_path.display().to_string(),
+            "--fmt".into(),
+            "docx".into(),
+            "-o".into(),
+            docx_from_scrivx.display().to_string(),
+        ])
+        .is_ok());
+        assert!(docx_from_scrivx.is_file());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

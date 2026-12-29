@@ -501,19 +501,56 @@ pub fn export_items_to_scriv(
     atomic_write(&scrivx_path, &scrivx)
 }
 
-/// Imports a Scrivener 3 `.scriv` package directory into [`ScrivDocument`] records.
-pub fn import_scriv(scriv_dir: &Path) -> Result<Vec<ScrivDocument>> {
-    let mut scrivx_path = None;
-    for entry in fs::read_dir(scriv_dir)? {
-        let path = entry?.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("scrivx") {
-            scrivx_path = Some(path);
-            break;
+/// Imports a Scrivener 2/3 `.scriv` package directory — or a direct `.scrivx` manifest file
+/// inside a `.scriv` package — into [`ScrivDocument`] records.
+pub fn import_scriv(scriv_path: &Path) -> Result<Vec<ScrivDocument>> {
+    let (scriv_dir, scrivx_path) = if scriv_path.is_file()
+        && scriv_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("scrivx"))
+    {
+        let parent = scriv_path.parent().ok_or_else(|| {
+            HeyHoError::InvalidFormat(".scrivx file has no parent directory".into())
+        })?;
+        let fname = scriv_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| HeyHoError::InvalidFormat("invalid .scrivx filename".into()))?;
+        let verified = safe_join(parent, fname)?;
+        (parent.to_path_buf(), verified)
+    } else {
+        let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+        for entry in fs::read_dir(scriv_path)? {
+            let path = entry?.path();
+            if path.is_file()
+                && path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("scrivx"))
+            {
+                candidates.push(path);
+            }
         }
-    }
-    let scrivx_path = scrivx_path.ok_or_else(|| {
-        HeyHoError::NotFound("no .scrivx manifest found in .scriv package".into())
-    })?;
+        candidates.sort();
+        let folder_stem = scriv_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        let chosen = candidates
+            .iter()
+            .find(|p| {
+                p.file_stem()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(folder_stem))
+            })
+            .cloned()
+            .or_else(|| candidates.into_iter().next())
+            .ok_or_else(|| {
+                HeyHoError::NotFound("no .scrivx manifest found in .scriv package".into())
+            })?;
+        (scriv_path.to_path_buf(), chosen)
+    };
     let raw_xml = fs::read(&scrivx_path)?;
     let ctx = scrivx_path
         .file_name()
@@ -532,7 +569,10 @@ pub fn import_scriv(scriv_dir: &Path) -> Result<Vec<ScrivDocument>> {
         };
         let open_tag = &xml[start..start + gt + 1];
         let item_type = extract_attr(open_tag, "Type").unwrap_or_default();
-        let uuid = extract_attr(open_tag, "UUID").unwrap_or_default();
+        // Support both Scrivener 3 (`UUID="..."`) and Scrivener 2 (`ID="..."`)
+        let uuid = extract_attr(open_tag, "UUID")
+            .or_else(|| extract_attr(open_tag, "ID"))
+            .unwrap_or_default();
         let body_start = start + gt + 1;
         // Bound `<Title>` search strictly to this `<BinderItem>` before `</BinderItem>` or `<Children>`
         let item_limit = xml[body_start..]
@@ -552,11 +592,15 @@ pub fn import_scriv(scriv_dir: &Path) -> Result<Vec<ScrivDocument>> {
                     Some(xml_unescape(&item_slice[t_start..t_start + t_end]))
                 })
                 .unwrap_or_else(|| uuid.clone());
-            let rtf_rel = format!("Files/Data/{uuid}/content.rtf");
-            // Jail UUID-derived `.rtf` lookups inside `scriv_dir` and read raw bytes so legacy CP1252 never fails UTF-8 decoding.
-            let rtf_path = safe_join(scriv_dir, &rtf_rel)?;
-            let markdown = if rtf_path.exists() {
-                let raw_bytes = fs::read(&rtf_path)?;
+            // Jail UUID/ID-derived `.rtf` lookups inside `scriv_dir` (Scrivener 3 `Files/Data/<UUID>/content.rtf`
+            // with Scrivener 2 fallback `Files/Docs/<ID>.rtf`), reading raw bytes for CP1252 safety.
+            let rtf_v3 = safe_join(&scriv_dir, format!("Files/Data/{uuid}/content.rtf"))?;
+            let rtf_v2 = safe_join(&scriv_dir, format!("Files/Docs/{uuid}.rtf"))?;
+            let markdown = if rtf_v3.is_file() {
+                let raw_bytes = fs::read(&rtf_v3)?;
+                rtf_bytes_to_markdown(&raw_bytes)
+            } else if rtf_v2.is_file() {
+                let raw_bytes = fs::read(&rtf_v2)?;
                 rtf_bytes_to_markdown(&raw_bytes)
             } else {
                 String::new()
@@ -712,7 +756,59 @@ mod tests {
             import_scriv(&dir),
             Err(HeyHoError::SecurityViolation(_))
         ));
+        assert!(matches!(
+            import_scriv(&dir.join("evil.scrivx")),
+            Err(HeyHoError::SecurityViolation(_))
+        ));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scrivx_direct_path_and_scrivener2_layout_import_cleanly() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir_v3 = std::env::temp_dir().join(format!(
+            "heyho_scrivx_v3_{}_{}.scriv",
+            std::process::id(),
+            nanos
+        ));
+        let doc = parse_markdown("# Direct Scrivx\n\nBody with **bold** and café.\n");
+        export_document_to_scriv(&doc, &dir_v3).unwrap();
+        let stem = dir_v3.file_stem().unwrap().to_str().unwrap();
+        let scrivx_file = dir_v3.join(format!("{stem}.scrivx"));
+        assert!(scrivx_file.is_file());
+        let from_dir = import_scriv(&dir_v3).unwrap();
+        let from_file = import_scriv(&scrivx_file).unwrap();
+        assert_eq!(from_dir.len(), from_file.len());
+        assert_eq!(from_dir[0].markdown, from_file[0].markdown);
+        assert!(from_file[0].markdown.contains("café"));
+
+        // Scrivener 2 layout (`ID="7"` + `Files/Docs/7.rtf`) via direct `.scrivx`
+        let dir_v2 = std::env::temp_dir().join(format!(
+            "heyho_scrivx_v2_{}_{}.scriv",
+            std::process::id(),
+            nanos
+        ));
+        fs::create_dir_all(dir_v2.join("Files/Docs")).unwrap();
+        fs::write(
+            dir_v2.join("legacy.scrivx"),
+            r#"<?xml version="1.0" encoding="UTF-8"?><ScrivenerProject Version="1.0"><Binder><BinderItem ID="7" Type="Text"><Title>Chapter One</Title></BinderItem></Binder></ScrivenerProject>"#,
+        )
+        .unwrap();
+        fs::write(
+            dir_v2.join("Files/Docs/7.rtf"),
+            r"{\rtf1\ansi Scrivener 2 {\b prose} here.\par}",
+        )
+        .unwrap();
+        let v2_docs = import_scriv(&dir_v2.join("legacy.scrivx")).unwrap();
+        assert_eq!(v2_docs.len(), 1);
+        assert_eq!(v2_docs[0].title, "Chapter One");
+        assert!(v2_docs[0].markdown.contains("**prose**"));
+
+        let _ = fs::remove_dir_all(&dir_v3);
+        let _ = fs::remove_dir_all(&dir_v2);
     }
 }

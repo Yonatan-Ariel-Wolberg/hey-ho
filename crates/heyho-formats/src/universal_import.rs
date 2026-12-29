@@ -67,7 +67,23 @@ pub fn detect_format(path: &Path, bytes: Option<&[u8]>) -> Result<InputFormat> {
         .unwrap_or_default();
 
     if path.is_dir() {
-        if ext == "scriv" {
+        if ext == "scriv"
+            || fs::read_dir(path)
+                .ok()
+                .map(|mut rd| {
+                    rd.any(|e| {
+                        e.ok().is_some_and(|ent| {
+                            ent.path().is_file()
+                                && ent
+                                    .path()
+                                    .extension()
+                                    .and_then(|x| x.to_str())
+                                    .is_some_and(|x| x.eq_ignore_ascii_case("scrivx"))
+                        })
+                    })
+                })
+                .unwrap_or(false)
+        {
             return Ok(InputFormat::Scrivener);
         }
         // Directory containing `main.tex` -> Overleaf project
@@ -92,7 +108,7 @@ pub fn detect_format(path: &Path, bytes: Option<&[u8]>) -> Result<InputFormat> {
             return Ok(InputFormat::LegacyDocDot);
         }
         "odt" | "ott" => return Ok(InputFormat::Odt),
-        "scriv" => return Ok(InputFormat::Scrivener),
+        "scriv" | "scrivx" => return Ok(InputFormat::Scrivener),
         "pptx" | "potx" => return Ok(InputFormat::Pptx),
         "xlsx" | "xltx" => return Ok(InputFormat::Xlsx),
         "csv" => return Ok(InputFormat::Csv),
@@ -146,6 +162,9 @@ pub fn detect_format(path: &Path, bytes: Option<&[u8]>) -> Result<InputFormat> {
         }
         if t.starts_with("<!DOCTYPE html") || t.starts_with("<html") {
             return Ok(InputFormat::Html);
+        }
+        if t.contains("<ScrivenerProject") {
+            return Ok(InputFormat::Scrivener);
         }
         if t.starts_with("TY  -") {
             return Ok(InputFormat::Ris);
@@ -224,6 +243,30 @@ pub fn import_any_to_markdown(path: &Path) -> Result<ImportedDocument> {
     let bytes = fs::read(path)?;
     let format = detect_format(path, Some(&bytes))?;
 
+    // For direct `.scrivx` manifest files on disk, resolve the parent `.scriv` package cleanly!
+    if format == InputFormat::Scrivener {
+        let items = import_scriv(path)?;
+        let mut chunks = Vec::new();
+        for item in &items {
+            if !item.title.trim().is_empty() {
+                chunks.push(format!(
+                    "# {}\n\n{}",
+                    item.title.trim(),
+                    item.markdown.trim()
+                ));
+            } else if !item.markdown.trim().is_empty() {
+                chunks.push(item.markdown.trim().to_string());
+            }
+        }
+        return Ok(ImportedDocument {
+            format: InputFormat::Scrivener,
+            title: default_title,
+            markdown: chunks.join("\n\n") + "\n",
+            warnings: Vec::new(),
+            source_path: Some(path.to_path_buf()),
+        });
+    }
+
     // For `.tex` / `.ltx` files on disk, prefer multi-file Overleaf project resolution!
     if format == InputFormat::Latex {
         if let Ok(proj) = OverleafProject::from_tex_file(path) {
@@ -292,7 +335,7 @@ pub fn import_bytes_to_markdown(
         InputFormat::Odt => import_odt_to_markdown(bytes)?,
         InputFormat::Scrivener => {
             return Err(HeyHoError::InvalidFormat(
-                "Scrivener .scriv packages must be imported from a directory path".into(),
+                "Scrivener .scriv/.scrivx packages must be imported from a filesystem path".into(),
             ));
         }
         InputFormat::Pptx => import_pptx_to_markdown(bytes)?,
@@ -1505,13 +1548,16 @@ mod tests {
         assert!(r_odt.markdown.contains("# ODT Head"));
         assert!(r_odt.markdown.contains("| K | V |"));
 
-        // 6. .scriv bundle
+        // 6. .scriv bundle AND direct .scrivx manifest path
         let scriv_dir = dir.join("novel.scriv");
         let sdoc = crate::markdown::parse_markdown("# Scriv Scene\n\nHello **Scrivener**.");
         export_document_to_scriv(&sdoc, &scriv_dir).unwrap();
         let r_scriv = import_any_to_markdown(&scriv_dir).unwrap();
         assert_eq!(r_scriv.format, InputFormat::Scrivener);
         assert!(r_scriv.markdown.contains("**Scrivener**"));
+        let r_scrivx = import_any_to_markdown(&scriv_dir.join("novel.scrivx")).unwrap();
+        assert_eq!(r_scrivx.format, InputFormat::Scrivener);
+        assert!(r_scrivx.markdown.contains("**Scrivener**"));
 
         // 7. .pptx (slides + speaker notes)
         let pptx_path = dir.join("deck.pptx");
