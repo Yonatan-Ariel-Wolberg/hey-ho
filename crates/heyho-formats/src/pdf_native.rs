@@ -2494,6 +2494,312 @@ fn char_to_winansi_byte(ch: char) -> Option<u8> {
     }
 }
 
+/// Maps Unicode mathematical and Greek characters to Standard-14 Type-1 `/Symbol` font bytes
+/// so native PDF 1.4 vector charts render genuine `≥`, `≤`, `→`, `−`, `Δ`, `β`, `Ω`, `φ`, `∩`, `◆`
+/// with zero Type-3 bitmap fonts and zero external dependencies.
+fn char_to_symbol_byte(ch: char) -> Option<u8> {
+    match ch {
+        '\u{2265}' => Some(0xB3), // ≥
+        '\u{2264}' => Some(0xA3), // ≤
+        '\u{2260}' => Some(0xB9), // ≠
+        '\u{2248}' => Some(0xBB), // ≈
+        '\u{2261}' => Some(0xBA), // ≡
+        '\u{221D}' => Some(0xB5), // ∝
+        '\u{2192}' | '\u{27F6}' => Some(0xAE), // →
+        '\u{2190}' | '\u{27F5}' => Some(0xAC), // ←
+        '\u{2194}' | '\u{27F7}' => Some(0xAB), // ↔
+        '\u{21D2}' | '\u{27F9}' => Some(0xDE), // ⇒
+        '\u{21D0}' | '\u{27F8}' => Some(0xDC), // ⇐
+        '\u{21D4}' | '\u{27FA}' => Some(0xDB), // ⇔
+        '\u{2212}' => Some(0x2D), // − (true minus in Symbol)
+        '\u{221E}' => Some(0xA5), // ∞
+        '\u{2208}' => Some(0xCE), // ∈
+        '\u{2209}' => Some(0xCF), // ∉
+        '\u{2282}' => Some(0xCC), // ⊂
+        '\u{2286}' => Some(0xCD), // ⊆
+        '\u{2229}' => Some(0xC7), // ∩
+        '\u{222A}' => Some(0xC8), // ∪
+        '\u{2205}' => Some(0xC6), // ∅
+        '\u{2200}' => Some(0x22), // ∀
+        '\u{2203}' => Some(0x24), // ∃
+        '\u{2211}' => Some(0xE5), // ∑
+        '\u{220F}' => Some(0xD5), // ∏
+        '\u{222B}' => Some(0xF2), // ∫
+        '\u{221A}' => Some(0xD6), // √
+        '\u{2202}' => Some(0xB6), // ∂
+        '\u{2207}' => Some(0xD1), // ∇
+        '\u{22C5}' => Some(0xD7), // ⋅
+        '\u{25C6}' => Some(0xA8), // ◆ (diamondsuit)
+        // Greek uppercase
+        '\u{0391}' => Some(b'A'),
+        '\u{0392}' => Some(b'B'),
+        '\u{0393}' => Some(b'G'),
+        '\u{0394}' => Some(b'D'), // Δ
+        '\u{0395}' => Some(b'E'),
+        '\u{0396}' => Some(b'Z'),
+        '\u{0397}' => Some(b'H'),
+        '\u{0398}' => Some(b'Q'),
+        '\u{0399}' => Some(b'I'),
+        '\u{039A}' => Some(b'K'),
+        '\u{039B}' => Some(b'L'),
+        '\u{039C}' => Some(b'M'),
+        '\u{039D}' => Some(b'N'),
+        '\u{039E}' => Some(b'X'),
+        '\u{039F}' => Some(b'O'),
+        '\u{03A0}' => Some(b'P'),
+        '\u{03A1}' => Some(b'R'),
+        '\u{03A3}' => Some(b'S'),
+        '\u{03A4}' => Some(b'T'),
+        '\u{03A5}' => Some(b'U'),
+        '\u{03A6}' => Some(b'F'),
+        '\u{03A7}' => Some(b'C'),
+        '\u{03A8}' => Some(b'Y'),
+        '\u{03A9}' => Some(b'W'), // Ω
+        // Greek lowercase
+        '\u{03B1}' => Some(b'a'), // α
+        '\u{03B2}' => Some(b'b'), // β
+        '\u{03B3}' => Some(b'g'), // γ
+        '\u{03B4}' => Some(b'd'), // δ
+        '\u{03B5}' => Some(b'e'),
+        '\u{03B6}' => Some(b'z'),
+        '\u{03B7}' => Some(b'h'),
+        '\u{03B8}' => Some(b'q'),
+        '\u{03B9}' => Some(b'i'),
+        '\u{03BA}' => Some(b'k'),
+        '\u{03BB}' => Some(b'l'), // λ
+        '\u{03BC}' => Some(b'm'), // μ
+        '\u{03BD}' => Some(b'n'),
+        '\u{03BE}' => Some(b'x'),
+        '\u{03BF}' => Some(b'o'),
+        '\u{03C0}' => Some(b'p'), // π
+        '\u{03C1}' => Some(b'r'),
+        '\u{03C3}' => Some(b's'), // σ
+        '\u{03C4}' => Some(b't'),
+        '\u{03C5}' => Some(b'u'),
+        '\u{03C6}' => Some(b'f'), // φ
+        '\u{03D5}' => Some(b'j'), // ϕ
+        '\u{03C7}' => Some(b'c'),
+        '\u{03C8}' => Some(b'y'),
+        '\u{03C9}' => Some(b'w'),
+        _ => None,
+    }
+}
+
+/// Decodes Unicode superscript (`true`) or subscript (`false`) characters into their base ASCII char.
+fn unicode_sup_sub_ascii(ch: char) -> Option<(bool, char)> {
+    match ch {
+        '\u{2070}' => Some((true, '0')),
+        '\u{00B9}' => Some((true, '1')),
+        '\u{00B2}' => Some((true, '2')),
+        '\u{00B3}' => Some((true, '3')),
+        '\u{2074}' => Some((true, '4')),
+        '\u{2075}' => Some((true, '5')),
+        '\u{2076}' => Some((true, '6')),
+        '\u{2077}' => Some((true, '7')),
+        '\u{2078}' => Some((true, '8')),
+        '\u{2079}' => Some((true, '9')),
+        '\u{207B}' => Some((true, '-')),
+        '\u{207A}' => Some((true, '+')),
+        '\u{207F}' => Some((true, 'n')),
+        '\u{2071}' => Some((true, 'i')),
+        '\u{2080}' => Some((false, '0')),
+        '\u{2081}' => Some((false, '1')),
+        '\u{2082}' => Some((false, '2')),
+        '\u{2083}' => Some((false, '3')),
+        '\u{2084}' => Some((false, '4')),
+        '\u{2085}' => Some((false, '5')),
+        '\u{2086}' => Some((false, '6')),
+        '\u{2087}' => Some((false, '7')),
+        '\u{2088}' => Some((false, '8')),
+        '\u{2089}' => Some((false, '9')),
+        '\u{208B}' => Some((false, '-')),
+        '\u{208A}' => Some((false, '+')),
+        '\u{2090}' => Some((false, 'a')),
+        '\u{2091}' => Some((false, 'e')),
+        '\u{1D62}' => Some((false, 'i')),
+        '\u{2C7C}' => Some((false, 'j')),
+        '\u{2099}' => Some((false, 'n')),
+        '\u{2092}' => Some((false, 'o')),
+        '\u{1D63}' => Some((false, 'r')),
+        '\u{209B}' => Some((false, 's')),
+        '\u{209C}' => Some((false, 't')),
+        '\u{1D64}' => Some((false, 'u')),
+        '\u{1D65}' => Some((false, 'v')),
+        '\u{2093}' => Some((false, 'x')),
+        _ => None,
+    }
+}
+
+fn measure_svg_rich_width(text: &str, font: PdfFont, size: f64) -> f64 {
+    let mut w = 0.0f64;
+    for ch in text.chars() {
+        if let Some((_, base_ch)) = unicode_sup_sub_ascii(ch) {
+            w += char_width_pts(base_ch, font, size * 0.72);
+        } else if char_to_symbol_byte(ch).is_some() {
+            let factor = match ch {
+                '\u{2192}' | '\u{2190}' | '\u{2194}' | '\u{21D2}' | '\u{21D0}' | '\u{21D4}'
+                | '\u{27F6}' | '\u{27F5}' | '\u{27F7}' | '\u{27F9}' | '\u{27F8}' | '\u{27FA}' => {
+                    0.96
+                }
+                '\u{03A9}' | '\u{221E}' | '\u{25C6}' => 0.75,
+                '\u{0394}' | '\u{2229}' | '\u{222A}' | '\u{2208}' => 0.65,
+                _ => 0.56,
+            };
+            w += factor * size;
+        } else if let Some(sub) = transliterate_non_winansi(ch) {
+            for sc in sub.chars() {
+                w += char_width_pts(sc, font, size);
+            }
+        } else {
+            w += char_width_pts(ch, font, size);
+        }
+    }
+    w
+}
+
+fn push_pdf_escaped_byte(out: &mut String, b: u8) {
+    match b {
+        b'(' => out.push_str("\\("),
+        b')' => out.push_str("\\)"),
+        b'\\' => out.push_str("\\\\"),
+        0x20..=0x7E => out.push(b as char),
+        other => {
+            let _ = write!(out, "\\{other:03o}");
+        }
+    }
+}
+
+/// Emits PDF `Tf`/`Ts`/`Tj` operators for an SVG text string, seamlessly switching to Standard-14
+/// `/F5` (`/Symbol`) for Greek & math operators and using `Ts` text rise for Unicode super/subscripts.
+fn emit_pdf_svg_rich_text_ops(stream: &mut String, text: &str, base_font: PdfFont, eff_size: f64) {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum RunMode {
+        Base,
+        Symbol,
+        Sup,
+        Sub,
+    }
+    let has_rich = text
+        .chars()
+        .any(|c| unicode_sup_sub_ascii(c).is_some() || char_to_symbol_byte(c).is_some());
+    if !has_rich {
+        let escaped = encode_pdf_winansi_string(text);
+        let _ = write!(stream, "({escaped}) Tj");
+        return;
+    }
+
+    let base_res = base_font.resource_name();
+    let script_sz = (eff_size * 0.72).max(1.0);
+    let sup_rise = eff_size * 0.36;
+    let sub_rise = -eff_size * 0.22;
+
+    let mut cur_mode = RunMode::Base;
+    let mut buf = String::new();
+    let flush = |stream: &mut String,
+                 buf: &mut String,
+                 mode: RunMode,
+                 cur_set: &mut RunMode,
+                 first_emitted: &mut bool| {
+        if buf.is_empty() {
+            return;
+        }
+        if !*first_emitted && mode == RunMode::Base {
+            let _ = write!(stream, "({buf}) Tj ");
+        } else if mode != *cur_set {
+            match mode {
+                RunMode::Base => {
+                    let _ = write!(stream, "{base_res} {eff_size:.2} Tf 0 Ts ({buf}) Tj ");
+                }
+                RunMode::Symbol => {
+                    let _ = write!(stream, "/F5 {eff_size:.2} Tf 0 Ts ({buf}) Tj ");
+                }
+                RunMode::Sup => {
+                    let _ = write!(
+                        stream,
+                        "{base_res} {script_sz:.2} Tf {sup_rise:.2} Ts ({buf}) Tj "
+                    );
+                }
+                RunMode::Sub => {
+                    let _ = write!(
+                        stream,
+                        "{base_res} {script_sz:.2} Tf {sub_rise:.2} Ts ({buf}) Tj "
+                    );
+                }
+            }
+            *cur_set = mode;
+        } else {
+            let _ = write!(stream, "({buf}) Tj ");
+        }
+        *first_emitted = true;
+        buf.clear();
+    };
+
+    let mut active_pdf_mode = RunMode::Base;
+    let mut first_emitted = false;
+    for ch in text.chars() {
+        if let Some((is_sup, base_ch)) = unicode_sup_sub_ascii(ch) {
+            let target = if is_sup { RunMode::Sup } else { RunMode::Sub };
+            if cur_mode != target {
+                flush(
+                    stream,
+                    &mut buf,
+                    cur_mode,
+                    &mut active_pdf_mode,
+                    &mut first_emitted,
+                );
+                cur_mode = target;
+            }
+            push_pdf_escaped_byte(&mut buf, base_ch as u8);
+        } else if let Some(sym_b) = char_to_symbol_byte(ch) {
+            if cur_mode != RunMode::Symbol {
+                flush(
+                    stream,
+                    &mut buf,
+                    cur_mode,
+                    &mut active_pdf_mode,
+                    &mut first_emitted,
+                );
+                cur_mode = RunMode::Symbol;
+            }
+            push_pdf_escaped_byte(&mut buf, sym_b);
+        } else {
+            if cur_mode != RunMode::Base {
+                flush(
+                    stream,
+                    &mut buf,
+                    cur_mode,
+                    &mut active_pdf_mode,
+                    &mut first_emitted,
+                );
+                cur_mode = RunMode::Base;
+            }
+            if let Some(sub) = transliterate_non_winansi(ch) {
+                for b in sub.bytes() {
+                    push_pdf_escaped_byte(&mut buf, b);
+                }
+            } else if let Some(b) = char_to_winansi_byte(ch) {
+                push_pdf_escaped_byte(&mut buf, b);
+            } else if ch == '\t' {
+                buf.push_str("    ");
+            } else if ch == '\n' || ch == '\r' {
+                buf.push(' ');
+            } else {
+                buf.push('?');
+            }
+        }
+    }
+    flush(
+        stream,
+        &mut buf,
+        cur_mode,
+        &mut active_pdf_mode,
+        &mut first_emitted,
+    );
+    if active_pdf_mode != RunMode::Base {
+        stream.push_str("0 Ts ");
+    }
+}
+
 /// Encodes a Rust string as a PDF 1.4 WinAnsi literal string payload (without surrounding `(...)`),
 /// escaping `(`, `)`, `\` and emitting 3-digit octal `\ooo` for WinAnsi bytes `>= 0x80`.
 fn encode_pdf_winansi_string(s: &str) -> String {
@@ -4237,7 +4543,7 @@ pub fn svg_to_vector_pdf_bytes(svg: &str) -> Result<Vec<u8>> {
                     continue;
                 }
                 let font = style.pdf_font();
-                let local_w = measure_text_width(content, font, style.font_size);
+                let local_w = measure_svg_rich_width(content, font, style.font_size);
                 let anchor_x = match style.text_anchor {
                     SvgTextAnchor::Start => *x,
                     SvgTextAnchor::Middle => *x - local_w * 0.5,
@@ -4261,31 +4567,32 @@ pub fn svg_to_vector_pdf_bytes(svg: &str) -> Result<Vec<u8>> {
                     ));
                 }
 
-                let escaped = encode_pdf_winansi_string(content);
                 stream.push_str("q ");
                 if fa < 0.999 {
                     let key = format!("GS_{}_100", (fa * 100.0).round() as u32);
                     gs_states.entry(key.clone()).or_insert((fa, 1.0));
                     let _ = write!(stream, "/{key} gs ");
                 }
-                let _ = writeln!(
+                let _ = write!(
                     stream,
-                    "BT {:.4} {:.4} {:.4} rg {} {eff_size:.2} Tf {ta:.5} {tb:.5} {tc:.5} {td:.5} {te:.2} {tf:.2} Tm ({escaped}) Tj ET Q",
+                    "BT {:.4} {:.4} {:.4} rg {} {eff_size:.2} Tf {ta:.5} {tb:.5} {tc:.5} {td:.5} {te:.2} {tf:.2} Tm ",
                     f64::from(r) / 255.0,
                     f64::from(g) / 255.0,
                     f64::from(b) / 255.0,
                     font.resource_name(),
                 );
+                emit_pdf_svg_rich_text_ops(&mut stream, content, font, eff_size);
+                stream.push_str(" ET Q\n");
             }
         }
     }
 
-    // Serialize single-page PDF 1.4 with Type-1 base fonts (0 Type-3 bitmap fonts)
+    // Serialize single-page PDF 1.4 with Standard-14 Type-1 base fonts incl. /Symbol (0 Type-3 fonts)
     let gs_list: Vec<(String, f64, f64)> = gs_states
         .into_iter()
         .map(|(k, (ca, big_ca))| (k, ca, big_ca))
         .collect();
-    let total_objects = 9 + gs_list.len();
+    let total_objects = 10 + gs_list.len();
     let mut pdf: Vec<u8> = Vec::with_capacity(stream.len() + 2048);
     pdf.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
     let mut offsets = vec![0usize; total_objects + 1];
@@ -4300,7 +4607,7 @@ pub fn svg_to_vector_pdf_bytes(svg: &str) -> Result<Vec<u8>> {
         &mut pdf,
         &mut offsets,
         2,
-        b"<< /Type /Pages /Kids [ 8 0 R ] /Count 1 >>",
+        b"<< /Type /Pages /Kids [ 9 0 R ] /Count 1 >>",
     );
     write_indirect_obj(
         &mut pdf,
@@ -4330,6 +4637,12 @@ pub fn svg_to_vector_pdf_bytes(svg: &str) -> Result<Vec<u8>> {
         &mut pdf,
         &mut offsets,
         7,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Symbol >>",
+    );
+    write_indirect_obj(
+        &mut pdf,
+        &mut offsets,
+        8,
         b"<< /Creator (Hey-Ho VectorPlot Native PDF 1.4 Engine) /Producer (heyho-formats pure-Rust) >>",
     );
 
@@ -4338,16 +4651,16 @@ pub fn svg_to_vector_pdf_bytes(svg: &str) -> Result<Vec<u8>> {
     } else {
         let mut entries = String::from(" /ExtGState << ");
         for (idx, (k, _, _)) in gs_list.iter().enumerate() {
-            let oid = 10 + idx;
+            let oid = 11 + idx;
             let _ = write!(entries, "/{k} {oid} 0 R ");
         }
         entries.push_str(">>");
         entries
     };
     let page_dict = format!(
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >>{extgstate_res} /ProcSet [/PDF /Text] >> /Contents 9 0 R >>"
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R /F5 7 0 R >>{extgstate_res} /ProcSet [/PDF /Text] >> /Contents 10 0 R >>"
     );
-    write_indirect_obj(&mut pdf, &mut offsets, 8, page_dict.as_bytes());
+    write_indirect_obj(&mut pdf, &mut offsets, 9, page_dict.as_bytes());
 
     let stream_bytes = stream.as_bytes();
     let mut stream_obj = Vec::with_capacity(stream_bytes.len() + 64);
@@ -4355,10 +4668,10 @@ pub fn svg_to_vector_pdf_bytes(svg: &str) -> Result<Vec<u8>> {
     stream_obj.extend_from_slice(hdr.as_bytes());
     stream_obj.extend_from_slice(stream_bytes);
     stream_obj.extend_from_slice(b"\nendstream");
-    write_indirect_obj(&mut pdf, &mut offsets, 9, &stream_obj);
+    write_indirect_obj(&mut pdf, &mut offsets, 10, &stream_obj);
 
     for (idx, (_, ca, big_ca)) in gs_list.iter().enumerate() {
-        let oid = 10 + idx;
+        let oid = 11 + idx;
         let dict = format!("<< /Type /ExtGState /ca {ca:.3} /CA {big_ca:.3} >>");
         write_indirect_obj(&mut pdf, &mut offsets, oid, dict.as_bytes());
     }
@@ -4372,7 +4685,7 @@ pub fn svg_to_vector_pdf_bytes(svg: &str) -> Result<Vec<u8>> {
         pdf.extend_from_slice(entry.as_bytes());
     }
     let trailer = format!(
-        "trailer\n<< /Size {} /Root 1 0 R /Info 7 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
+        "trailer\n<< /Size {} /Root 1 0 R /Info 8 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
         total_objects + 1
     );
     pdf.extend_from_slice(trailer.as_bytes());
@@ -5451,6 +5764,294 @@ fn vector_sans_glyph(b: u8) -> (f64, &'static [&'static [(f64, f64)]]) {
     }
 }
 
+/// Stroke-vector outlines for mathematical, Greek, and typographic Unicode glyphs so the pure-Rust
+/// 600-DPI PNG rasterizer renders crisp publication math typography matching the SVG & Type-1 PDF.
+fn vector_unicode_glyph(ch: char) -> Option<(f64, &'static [&'static [(f64, f64)]])> {
+    match ch {
+        '\u{2265}' => Some((
+            5.4,
+            &[
+                &[(0.8, 2.8), (4.6, 5.0), (0.8, 7.2)],
+                &[(0.8, 8.6), (4.6, 8.6)],
+            ],
+        )),
+        '\u{2264}' => Some((
+            5.4,
+            &[
+                &[(4.6, 2.8), (0.8, 5.0), (4.6, 7.2)],
+                &[(0.8, 8.6), (4.6, 8.6)],
+            ],
+        )),
+        '\u{2260}' => Some((
+            5.4,
+            &[
+                &[(0.8, 4.4), (4.6, 4.4)],
+                &[(0.8, 6.8), (4.6, 6.8)],
+                &[(4.0, 2.4), (1.4, 8.8)],
+            ],
+        )),
+        '\u{2248}' => Some((
+            5.4,
+            &[
+                &[(0.7, 4.6), (1.8, 3.6), (3.6, 5.0), (4.7, 4.0)],
+                &[(0.7, 7.0), (1.8, 6.0), (3.6, 7.4), (4.7, 6.4)],
+            ],
+        )),
+        '\u{2192}' | '\u{27F6}' => Some((
+            7.0,
+            &[
+                &[(0.7, 5.7), (6.1, 5.7)],
+                &[(4.2, 3.8), (6.2, 5.7), (4.2, 7.6)],
+            ],
+        )),
+        '\u{2190}' | '\u{27F5}' => Some((
+            7.0,
+            &[
+                &[(0.9, 5.7), (6.3, 5.7)],
+                &[(2.8, 3.8), (0.8, 5.7), (2.8, 7.6)],
+            ],
+        )),
+        '\u{2194}' | '\u{27F7}' => Some((
+            7.6,
+            &[
+                &[(0.9, 5.7), (6.7, 5.7)],
+                &[(2.6, 4.0), (0.8, 5.7), (2.6, 7.4)],
+                &[(5.0, 4.0), (6.8, 5.7), (5.0, 7.4)],
+            ],
+        )),
+        '\u{00B1}' => Some((
+            5.4,
+            &[
+                &[(0.9, 4.8), (4.5, 4.8)],
+                &[(2.7, 2.8), (2.7, 6.8)],
+                &[(0.9, 8.4), (4.5, 8.4)],
+            ],
+        )),
+        '\u{00D7}' => Some((
+            5.0,
+            &[&[(1.0, 3.8), (4.0, 7.6)], &[(4.0, 3.8), (1.0, 7.6)]],
+        )),
+        '\u{2212}' => Some((5.2, &[&[(0.8, 5.7), (4.4, 5.7)]])),
+        '\u{2013}' => Some((5.2, &[&[(0.7, 5.7), (4.5, 5.7)]])),
+        '\u{2014}' => Some((7.2, &[&[(0.6, 5.7), (6.6, 5.7)]])),
+        '\u{0394}' => Some((
+            6.0,
+            &[&[(3.0, 2.1), (0.7, 8.9), (5.3, 8.9), (3.0, 2.1)]],
+        )),
+        '\u{03B2}' => Some((
+            5.2,
+            &[
+                &[
+                    (1.1, 10.7),
+                    (1.1, 3.1),
+                    (2.0, 2.1),
+                    (3.4, 2.1),
+                    (4.1, 2.9),
+                    (4.0, 4.1),
+                    (3.0, 4.9),
+                    (1.7, 5.1),
+                ],
+                &[
+                    (3.0, 4.9),
+                    (4.2, 5.7),
+                    (4.4, 7.2),
+                    (3.6, 8.6),
+                    (2.2, 8.9),
+                    (1.1, 8.2),
+                ],
+            ],
+        )),
+        '\u{03A9}' => Some((
+            6.4,
+            &[&[
+                (0.6, 8.9),
+                (2.2, 8.9),
+                (1.3, 7.4),
+                (1.0, 5.4),
+                (1.5, 3.3),
+                (2.5, 2.2),
+                (3.9, 2.2),
+                (4.9, 3.3),
+                (5.4, 5.4),
+                (5.1, 7.4),
+                (4.2, 8.9),
+                (5.8, 8.9),
+            ]],
+        )),
+        '\u{03C6}' | '\u{03D5}' => Some((
+            5.6,
+            &[
+                &[
+                    (2.8, 4.2),
+                    (1.5, 4.6),
+                    (0.9, 6.0),
+                    (1.1, 7.6),
+                    (2.1, 8.8),
+                    (3.5, 8.8),
+                    (4.5, 7.6),
+                    (4.7, 6.0),
+                    (4.1, 4.6),
+                    (2.8, 4.2),
+                ],
+                &[(3.2, 2.4), (2.4, 10.8)],
+            ],
+        )),
+        '\u{03B1}' => Some((
+            5.4,
+            &[&[
+                (4.4, 4.5),
+                (3.4, 7.8),
+                (2.4, 8.9),
+                (1.4, 8.7),
+                (0.8, 7.5),
+                (0.9, 5.8),
+                (1.6, 4.6),
+                (2.7, 4.5),
+                (3.6, 5.7),
+                (4.2, 8.3),
+                (4.8, 8.9),
+            ]],
+        )),
+        '\u{03BC}' => Some((
+            5.4,
+            &[
+                &[(1.1, 4.4), (1.1, 10.9)],
+                &[(1.1, 7.6), (1.8, 8.8), (3.1, 8.8), (4.1, 7.6)],
+                &[(4.1, 4.4), (4.1, 8.5), (4.7, 8.9)],
+            ],
+        )),
+        '\u{03C3}' => Some((
+            5.6,
+            &[&[
+                (4.9, 4.4),
+                (2.3, 4.4),
+                (1.1, 5.3),
+                (0.9, 6.8),
+                (1.4, 8.3),
+                (2.5, 8.9),
+                (3.7, 8.4),
+                (4.2, 7.0),
+                (3.9, 5.4),
+                (2.9, 4.4),
+            ]],
+        )),
+        '\u{03B3}' => Some((
+            5.0,
+            &[
+                &[(0.7, 4.4), (2.4, 8.6), (2.4, 10.8)],
+                &[(4.3, 4.4), (2.4, 8.6)],
+            ],
+        )),
+        '\u{03C0}' => Some((
+            5.6,
+            &[
+                &[(0.6, 4.5), (5.0, 4.5)],
+                &[(1.7, 4.5), (1.5, 8.9)],
+                &[(3.9, 4.5), (3.9, 8.4), (4.5, 8.9)],
+            ],
+        )),
+        '\u{03BB}' => Some((
+            5.2,
+            &[
+                &[(1.2, 2.1), (2.0, 2.1), (4.3, 8.9)],
+                &[(2.9, 5.2), (0.9, 8.9)],
+            ],
+        )),
+        '\u{2229}' => Some((
+            5.2,
+            &[&[
+                (1.0, 8.8),
+                (1.0, 4.8),
+                (1.6, 3.4),
+                (2.6, 2.9),
+                (3.6, 3.4),
+                (4.2, 4.8),
+                (4.2, 8.8),
+            ]],
+        )),
+        '\u{222A}' => Some((
+            5.2,
+            &[&[
+                (1.0, 2.9),
+                (1.0, 6.9),
+                (1.6, 8.3),
+                (2.6, 8.8),
+                (3.6, 8.3),
+                (4.2, 6.9),
+                (4.2, 2.9),
+            ]],
+        )),
+        '\u{2208}' => Some((
+            5.0,
+            &[
+                &[
+                    (4.2, 3.2),
+                    (2.2, 3.2),
+                    (1.0, 4.4),
+                    (0.9, 5.9),
+                    (1.2, 7.5),
+                    (2.2, 8.5),
+                    (4.2, 8.5),
+                ],
+                &[(1.0, 5.9), (4.0, 5.9)],
+            ],
+        )),
+        '\u{221E}' => Some((
+            6.8,
+            &[&[
+                (3.4, 5.7),
+                (2.4, 4.3),
+                (1.2, 4.4),
+                (0.7, 5.7),
+                (1.2, 7.0),
+                (2.4, 7.1),
+                (3.4, 5.7),
+                (4.4, 4.3),
+                (5.6, 4.4),
+                (6.1, 5.7),
+                (5.6, 7.0),
+                (4.4, 7.1),
+                (3.4, 5.7),
+            ]],
+        )),
+        '\u{2020}' => Some((
+            4.4,
+            &[&[(2.2, 2.0), (2.2, 9.4)], &[(0.8, 4.2), (3.6, 4.2)]],
+        )),
+        '\u{2021}' => Some((
+            4.4,
+            &[
+                &[(2.2, 2.0), (2.2, 9.4)],
+                &[(0.8, 4.0), (3.6, 4.0)],
+                &[(0.8, 6.8), (3.6, 6.8)],
+            ],
+        )),
+        '\u{25C6}' => Some((
+            5.8,
+            &[
+                &[(2.9, 2.6), (5.0, 5.6), (2.9, 8.6), (0.8, 5.6), (2.9, 2.6)],
+                &[(2.9, 3.8), (4.1, 5.6), (2.9, 7.4), (1.7, 5.6), (2.9, 3.8)],
+                &[(2.9, 4.8), (3.4, 5.6), (2.9, 6.4), (2.4, 5.6), (2.9, 4.8)],
+            ],
+        )),
+        '\u{00B0}' => Some((
+            3.6,
+            &[&[
+                (1.8, 2.2),
+                (2.6, 2.7),
+                (2.6, 3.7),
+                (1.8, 4.2),
+                (1.0, 3.7),
+                (1.0, 2.7),
+                (1.8, 2.2),
+            ]],
+        )),
+        '\u{00B7}' | '\u{22C5}' => Some((2.8, &[&[(1.4, 5.6)]])),
+        '\u{2018}' | '\u{2019}' => Some((2.2, &[&[(1.1, 2.2), (1.1, 3.8)]])),
+        _ => None,
+    }
+}
+
 fn rasterize_svg_text(
     canvas: &mut RgbCanvas,
     x: f64,
@@ -5466,53 +6067,91 @@ fn rasterize_svg_text(
     if alpha <= 0.001 || content.is_empty() {
         return;
     }
-    let mut ascii_text = String::with_capacity(content.len());
+
+    // Decompose into positioned glyph strokes supporting native Unicode math/Greek & super/subscripts.
+    struct RasterGlyph {
+        adv: f64,
+        scale: f64,
+        dy_units: f64,
+        strokes: &'static [&'static [(f64, f64)]],
+    }
+    let mut glyphs: Vec<RasterGlyph> = Vec::with_capacity(content.len());
     for ch in content.chars() {
-        if let Some(sub) = transliterate_non_winansi(ch) {
-            ascii_text.push_str(sub);
+        if let Some((is_sup, base_ch)) = unicode_sup_sub_ascii(ch) {
+            let (adv, strokes) = vector_sans_glyph(base_ch as u8);
+            let sc = 0.70;
+            let dy = if is_sup { -2.7 } else { 2.3 };
+            glyphs.push(RasterGlyph {
+                adv: adv * sc,
+                scale: sc,
+                dy_units: dy,
+                strokes,
+            });
+        } else if let Some((adv, strokes)) = vector_unicode_glyph(ch) {
+            glyphs.push(RasterGlyph {
+                adv,
+                scale: 1.0,
+                dy_units: 0.0,
+                strokes,
+            });
         } else if ch.is_ascii() && (ch as u32) >= 0x20 && (ch as u32) <= 0x7E {
-            ascii_text.push(ch);
-        } else if ch == '\u{2014}' || ch == '\u{2013}' {
-            ascii_text.push('-');
-        } else if ch == '\u{00D7}' {
-            ascii_text.push('x');
-        } else if ch == '\u{00B1}' {
-            ascii_text.push_str("+/-");
+            let (adv, strokes) = vector_sans_glyph(ch as u8);
+            glyphs.push(RasterGlyph {
+                adv,
+                scale: 1.0,
+                dy_units: 0.0,
+                strokes,
+            });
+        } else if let Some(sub) = transliterate_non_winansi(ch) {
+            for b in sub.bytes() {
+                let (adv, strokes) = vector_sans_glyph(b);
+                glyphs.push(RasterGlyph {
+                    adv,
+                    scale: 1.0,
+                    dy_units: 0.0,
+                    strokes,
+                });
+            }
         } else {
-            ascii_text.push(' ');
+            let (adv, strokes) = vector_sans_glyph(b' ');
+            glyphs.push(RasterGlyph {
+                adv,
+                scale: 1.0,
+                dy_units: 0.0,
+                strokes,
+            });
         }
     }
 
     // Scale glyph unit box (cap height = 7.0 units, baseline at y = 9.0) to match SVG font-size.
     let unit = style.font_size / 9.2;
-    let total_w: f64 = ascii_text
-        .bytes()
-        .map(|b| vector_sans_glyph(b).0 * unit)
-        .sum();
+    let total_w: f64 = glyphs.iter().map(|g| g.adv * unit).sum();
     let start_x = match style.text_anchor {
         SvgTextAnchor::Start => x,
         SvgTextAnchor::Middle => x - total_w * 0.5,
         SvgTextAnchor::End => x - total_w,
     };
     let top_y = y - 9.0 * unit;
-    let stroke_w = ((style.font_size * tf.avg_scale())
+    let base_stroke_w = ((style.font_size * tf.avg_scale())
         * if style.font_bold { 0.125 } else { 0.088 })
     .clamp(0.95, 24.0);
 
     let mut cur_gx = start_x;
-    for b in ascii_text.bytes() {
-        let (adv_units, strokes) = vector_sans_glyph(b);
+    for g in &glyphs {
         let gx = cur_gx;
-        cur_gx += adv_units * unit;
-        for poly in strokes {
+        cur_gx += g.adv * unit;
+        let g_unit = unit * g.scale;
+        let g_top = top_y + (9.0 * (1.0 - g.scale) + g.dy_units) * unit;
+        let sw = (base_stroke_w * g.scale).clamp(0.85, 24.0);
+        for poly in g.strokes {
             if poly.len() == 1 {
-                let (px, py) = tf.apply(gx + poly[0].0 * unit, top_y + poly[0].1 * unit);
-                canvas.stroke_segment(px, py, px, py, stroke_w * 1.15, rgb, alpha);
+                let (px, py) = tf.apply(gx + poly[0].0 * g_unit, g_top + poly[0].1 * g_unit);
+                canvas.stroke_segment(px, py, px, py, sw * 1.15, rgb, alpha);
             } else {
                 for seg in poly.windows(2) {
-                    let (x1, y1) = tf.apply(gx + seg[0].0 * unit, top_y + seg[0].1 * unit);
-                    let (x2, y2) = tf.apply(gx + seg[1].0 * unit, top_y + seg[1].1 * unit);
-                    canvas.stroke_segment(x1, y1, x2, y2, stroke_w, rgb, alpha);
+                    let (x1, y1) = tf.apply(gx + seg[0].0 * g_unit, g_top + seg[0].1 * g_unit);
+                    let (x2, y2) = tf.apply(gx + seg[1].0 * g_unit, g_top + seg[1].1 * g_unit);
+                    canvas.stroke_segment(x1, y1, x2, y2, sw, rgb, alpha);
                 }
             }
         }
@@ -6290,5 +6929,52 @@ mod tests {
         assert_eq!(doc_txt.matches("\nendstream").count(), 1);
         assert!(!doc_txt.contains("\n99 0 obj"));
         assert!(!doc_txt.contains("/S /JavaScript /JS (app.alert(1))"));
+    }
+
+    #[test]
+    fn svg_unicode_math_and_scripts_render_with_symbol_type1_and_ts_zero_type3() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="40mm" viewBox="0 0 420 140">
+  <rect width="420" height="140" fill="#ffffff"/>
+  <text x="210" y="42" text-anchor="middle" font-size="11" font-weight="700" fill="#0F172A">F₂ (β = 2): k ≥ 3, p ≤ 10⁻⁵, Δ → −18.6% (±0.4×), |φ|, Ωⱼ, ◆</text>
+  <text x="210" y="92" text-anchor="middle" font-size="10" fill="#334155">log₁₀ scale: 10³ → 10⁵ † ‡</text>
+</svg>"##;
+        let pdf = svg_to_vector_pdf_bytes(svg).unwrap();
+        verify_pdf_xref_integrity(&pdf);
+        let report = inspect_pdf_bytes(&pdf);
+        assert!(report.passed, "PDF preflight issues: {:?}", report.issues);
+        assert_eq!(report.type3_bitmap_fonts, 0);
+        let pdf_txt = String::from_utf8_lossy(&pdf);
+        assert!(pdf_txt.contains("/BaseFont /Symbol"), "missing /Symbol Type-1 font");
+        assert!(pdf_txt.contains("/F5 "), "missing /F5 Symbol switch");
+        assert!(pdf_txt.contains(" Ts "), "missing Ts super/subscript rise");
+        assert!(
+            !pdf_txt.contains("(?) Tj"),
+            "Unicode math glyphs must not degrade to `?`"
+        );
+        if let Some(gs) = find_ghostscript() {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let tmp = std::env::temp_dir().join(format!(
+                "heyho_svg_math_{}_{}.pdf",
+                std::process::id(),
+                nanos
+            ));
+            fs::write(&tmp, &pdf).unwrap();
+            let out = Command::new(gs)
+                .args(["-q", "-dNOPAUSE", "-dBATCH", "-sDEVICE=nullpage"])
+                .arg(&tmp)
+                .output()
+                .unwrap();
+            let _ = fs::remove_file(&tmp);
+            assert!(
+                out.status.success() && out.stderr.is_empty(),
+                "Ghostscript failed on Symbol/Ts PDF: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        let png = svg_to_png_bytes(svg, 300).unwrap();
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
     }
 }

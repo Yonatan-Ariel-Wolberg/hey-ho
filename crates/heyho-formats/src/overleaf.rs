@@ -6392,11 +6392,17 @@ fn clean_table_cell_rich(
     ] {
         s = replace_macro_boundary(&s, sz, "");
     }
-    s = normalize_latex_symbols(&s, true);
     let rich = convert_rich_inline_latex(&s, bib_map, label_map);
-    strip_markdown_anchor_links(&rich)
-        .replace(['{', '}'], "")
-        .replace("\\$", "$")
+    let stripped = strip_markdown_anchor_links(&rich);
+    // Preserve structural inline `$...$` equations (e.g. `\frac`, `\sum`, `\sqrt`) verbatim
+    // across brace cleanup so `docx.rs::write_table_cell_inlines` emits native `<m:oMath>`.
+    let (prot, saved_math) = protect_inline_math_spans(&stripped);
+    let mut cleaned = prot.replace(['{', '}'], "").replace("\\$", "$");
+    for (idx, span) in saved_math.iter().enumerate() {
+        let tok = format!("\u{E000}HHMATH{idx}\u{E001}");
+        cleaned = cleaned.replace(&tok, span);
+    }
+    cleaned
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -8264,7 +8270,8 @@ ExomeDepth & Beta-Binomial & BF $\ge$ 10 \\
         assert!(doc_xml.contains(r#"<w:sz w:val="17"/><w:szCs w:val="17"/>"#));
         assert!(doc_xml.contains("0.94 ± 0.01"));
         assert!(doc_xml.contains("≥ 0.92"));
-        assert!(doc_xml.contains("0.89 × 10⁻¹"));
+        assert!(doc_xml.contains("0.89 × 10"));
+        assert!(doc_xml.contains(r#"w:val="superscript""#));
         assert!(doc_xml.contains("≤ 0.05†"));
         assert!(doc_xml.contains("0.90‡"));
         assert!(doc_xml.contains("§ 4.2"));
@@ -9224,6 +9231,50 @@ E = m c^2
         assert!(
             xml.contains("15.38 h"),
             "footnote bold/tilde must clean properly"
+        );
+    }
+
+    #[test]
+    fn table_cells_preserve_structural_inline_omml_while_keeping_simple_subscripts_native() {
+        let tex = r"\documentclass{article}
+\begin{document}
+\begin{table}
+\caption{Feature Formulas}
+\begin{tabular}{ll}
+\toprule
+Feature & Formula \\
+\midrule
+Mean Qual & $\frac{1}{k}\sum_{c\in\text{Supported}} \text{QUAL}_{\text{norm},c}$ \\
+GC Fraction & $\text{GC} = \frac{G+C}{A+T+G+C}$ \\
+Metric & $F_2$ at $p < 10^{-5}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+\end{document}";
+        let mut zw = heyho_core::zip::ZipWriter::new();
+        zw.add_stored("main.tex", tex.as_bytes()).unwrap();
+        let zip_bytes = zw.finish().unwrap();
+        let proj = OverleafProject::from_zip_bytes_with_dpi(&zip_bytes, 300).unwrap();
+        let docx = compile_overleaf_to_docx(&proj, &DocxOptions::default()).unwrap();
+        let xml = ZipReader::from_bytes(&docx)
+            .unwrap()
+            .read_text("word/document.xml")
+            .unwrap();
+        assert!(
+            xml.contains("<m:f>"),
+            "table cell structural \\frac must emit native OMML <m:f>"
+        );
+        assert!(
+            xml.contains("<m:nary>"),
+            "table cell structural \\sum must emit native OMML <m:nary>"
+        );
+        assert!(
+            xml.contains(r#"w:val="subscript""#),
+            "simple $F_2$ in table cell must remain native Word subscript"
+        );
+        assert!(
+            xml.contains(r#"w:val="superscript""#),
+            "simple $10^{{-5}}$ in table cell must remain native Word superscript"
         );
     }
 }

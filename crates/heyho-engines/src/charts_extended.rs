@@ -301,7 +301,20 @@ pub fn format_math_svg(raw: &str) -> String {
     let mut in_math = false;
     while i < chars.len() {
         if chars[i] == '$' {
-            in_math = !in_math;
+            if in_math {
+                in_math = false;
+                i += 1;
+                continue;
+            }
+            // Preserve currency literals (`$0.26`, `$2–10`) while still parsing paired `$...$` math
+            let next_is_digit = chars.get(i + 1).is_some_and(char::is_ascii_digit);
+            let has_closing = chars[i + 1..].contains(&'$');
+            if has_closing && !next_is_digit {
+                in_math = true;
+                i += 1;
+                continue;
+            }
+            out.push('$');
             i += 1;
             continue;
         }
@@ -1342,8 +1355,8 @@ fn draw_std_axes(
             ));
             out.push('\n');
             out.push_str(&format!(
-                r#"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="9.0" fill="{}">10^{exp}</text>"#,
-                x0 - 6.0, y + 3.5, theme.muted
+                r#"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="9.0" fill="{}">10{}</text>"#,
+                x0 - 6.0, y + 3.5, theme.muted, to_unicode_sup_i32(exp)
             ));
             out.push('\n');
         }
@@ -1438,6 +1451,29 @@ fn draw_rotated_y_label(
     }
 }
 
+fn to_unicode_sup_i32(exp: i32) -> String {
+    let s = exp.to_string();
+    let mut out = String::with_capacity(s.len() * 3);
+    for ch in s.chars() {
+        out.push(match ch {
+            '-' => '⁻',
+            '+' => '⁺',
+            '0' => '⁰',
+            '1' => '¹',
+            '2' => '²',
+            '3' => '³',
+            '4' => '⁴',
+            '5' => '⁵',
+            '6' => '⁶',
+            '7' => '⁷',
+            '8' => '⁸',
+            '9' => '⁹',
+            other => other,
+        });
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_x_ticks(
     out: &mut String,
@@ -1458,8 +1494,8 @@ fn draw_x_ticks(
             let f = map_val(v, 10.0_f64.powi(e_lo), 10.0_f64.powi(e_hi), true);
             let x = x0 + f * pw;
             out.push_str(&format!(
-                r#"  <text x="{x:.1}" y="{:.1}" text-anchor="middle" font-size="9.0" fill="{}">10^{exp}</text>"#,
-                y_axis + 14.0, theme.muted
+                r#"  <text x="{x:.1}" y="{:.1}" text-anchor="middle" font-size="9.0" fill="{}">10{}</text>"#,
+                y_axis + 14.0, theme.muted, to_unicode_sup_i32(exp)
             ));
             out.push('\n');
         }
@@ -3687,9 +3723,9 @@ fn render_enhanced_core(
                             let py = map_y_px_scaled(tv, rymin, rymax, mt, ph, r_scale, None);
                             out.push_str(&format!(
                                 r#"  <line x1="{rx:.1}" y1="{py:.1}" x2="{:.1}" y2="{py:.1}" stroke="{rcol}" stroke-width="1"/>
-  <text x="{:.1}" y="{:.1}" font-size="8.0" fill="{rcol}">10^{p}</text>
+  <text x="{:.1}" y="{:.1}" font-size="8.0" fill="{rcol}">10{}</text>
 "#,
-                                rx + 4.0, rx + 7.0, py + 3.0
+                                rx + 4.0, rx + 7.0, py + 3.0, to_unicode_sup_i32(p)
                             ));
                         }
                     }
@@ -4217,6 +4253,48 @@ fn render_horizontal_bar(
         }
     }
 
+    // Parse optional overlay_markers (e.g. AU-ROC diamonds plotted over PR-AUC bars)
+    let mut overlay_marker_sets: Vec<(Vec<f64>, String, String, f64, String)> = Vec::new();
+    if let Some(om_val) = val.get("overlay_markers") {
+        let items: Vec<&JsonValue> = if let Some(arr) = om_val.as_array() {
+            arr.iter().collect()
+        } else if om_val.as_object().is_some() {
+            vec![om_val]
+        } else {
+            Vec::new()
+        };
+        for item in items {
+            let mvals: Vec<f64> = item
+                .get("values")
+                .and_then(JsonValue::as_array)
+                .map(|a| a.iter().map(|v| v.as_f64().unwrap_or(f64::NAN)).collect())
+                .unwrap_or_default();
+            if !mvals.is_empty() {
+                let mcol = item
+                    .get("color")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("#0F172A")
+                    .to_string();
+                let mshape = item
+                    .get("marker")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("D")
+                    .to_string();
+                let mr = item
+                    .get("size")
+                    .and_then(JsonValue::as_f64)
+                    .unwrap_or(4.0)
+                    .clamp(2.0, 9.0);
+                let mname = item
+                    .get("name")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                overlay_marker_sets.push((mvals, mcol, mshape, mr, mname));
+            }
+        }
+    }
+
     let mut legend_items: Vec<(String, String, String, String)> = Vec::new();
     let mut deferred_vlabels = String::new();
     let has_ref_lines = val
@@ -4266,10 +4344,24 @@ fn render_horizontal_bar(
                     } else {
                         s.value_label_color.as_str()
                     };
+                    let mut max_overlay_px = px;
+                    if si == 0 {
+                        for (mvals, _, _, mr, _) in &overlay_marker_sets {
+                            if let Some(&mv) = mvals.get(i) {
+                                if mv.is_finite() {
+                                    let mpx =
+                                        ml + map_val_scaled(mv, xmin, xmax, x_scale) * pw + mr + 2.5;
+                                    if mpx > max_overlay_px {
+                                        max_overlay_px = mpx;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     let (tx, anchor) = if !log_x && v < 0.0 {
                         (px - 4.0, "end")
                     } else {
-                        (px + 4.0, "start")
+                        (max_overlay_px + 4.0, "start")
                     };
                     if has_ref_lines {
                         let pw_b = (vtxt.chars().count() as f64) * 4.5 + 5.0;
@@ -4300,6 +4392,21 @@ fn render_horizontal_bar(
                     v
                 ));
             }
+        }
+    }
+
+    // Draw overlay_markers on top of bars
+    for (mvals, mcol, mshape, mr, mname) in &overlay_marker_sets {
+        if !mname.is_empty() {
+            legend_items.push((mname.clone(), mcol.clone(), String::new(), mshape.clone()));
+        }
+        for (i, &mv) in mvals.iter().enumerate().take(n_cats) {
+            if !mv.is_finite() {
+                continue;
+            }
+            let group_cy = mt + (i as f64 + 0.5) * row_h;
+            let mpx = ml + map_val_scaled(mv, xmin, xmax, x_scale) * pw;
+            draw_marker_svg(out, mshape, mpx, group_cy, *mr, mcol, "#FFFFFF");
         }
     }
 
@@ -4881,13 +4988,92 @@ fn render_extended_heatmap(
             }
         }
     }
+    let has_row_groups = val
+        .get("row_groups")
+        .and_then(JsonValue::as_array)
+        .map(|a| !a.is_empty())
+        .unwrap_or(false);
+    if let Some(seps) = val.get("row_separators").and_then(JsonValue::as_array) {
+        for sv in seps {
+            if let Some(s_idx) = sv.as_f64() {
+                let sy = mt + (s_idx + 0.5) * ch;
+                if sy > mt && sy < mt + ph {
+                    out.push_str(&format!(
+                        r##"  <line x1="{ml:.1}" y1="{sy:.1}" x2="{:.1}" y2="{sy:.1}" stroke="#FFFFFF" stroke-width="2.6"/>
+"##,
+                        ml + pw
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(rls) = val.get("reference_lines").and_then(JsonValue::as_array) {
+        for rl in rls {
+            let axis = j_str(rl, "axis").to_ascii_lowercase();
+            let Some(rv) = rl.get("value").and_then(JsonValue::as_f64) else {
+                continue;
+            };
+            let rcol = rl
+                .get("color")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#DC2626");
+            let rlw = rl
+                .get("linewidth")
+                .and_then(JsonValue::as_f64)
+                .unwrap_or(1.2);
+            let rls_dash = match j_str(rl, "linestyle").to_ascii_lowercase().as_str() {
+                "solid" => "",
+                "dotted" => r#" stroke-dasharray="2,2""#,
+                _ => r#" stroke-dasharray="4,3""#,
+            };
+            if axis == "x" {
+                let lx = ml + (rv + 0.5) * cw;
+                if lx >= ml && lx <= ml + pw {
+                    out.push_str(&format!(
+                        r#"  <line x1="{lx:.1}" y1="{mt:.1}" x2="{lx:.1}" y2="{:.1}" stroke="{rcol}" stroke-width="{rlw:.1}"{rls_dash}/>
+"#,
+                        mt + ph
+                    ));
+                }
+            } else if axis == "y" {
+                let ly = mt + (rv + 0.5) * ch;
+                if ly >= mt && ly <= mt + ph {
+                    out.push_str(&format!(
+                        r#"  <line x1="{ml:.1}" y1="{ly:.1}" x2="{:.1}" y2="{ly:.1}" stroke="{rcol}" stroke-width="{rlw:.1}"{rls_dash}/>
+"#,
+                        ml + pw
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(groups) = val.get("row_groups").and_then(JsonValue::as_array) {
+        for g in groups {
+            let start = g.get("start").and_then(JsonValue::as_f64).unwrap_or(0.0);
+            let end = g.get("end").and_then(JsonValue::as_f64).unwrap_or(start);
+            let gcol = g
+                .get("color")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("#0B3C5D");
+            let gy1 = mt + start * ch + 1.0;
+            let gy2 = mt + (end + 1.0) * ch - 1.0;
+            if gy2 > gy1 {
+                out.push_str(&format!(
+                    r#"  <rect x="{:.1}" y="{gy1:.1}" width="3.8" height="{:.1}" rx="1.0" fill="{gcol}"/>
+"#,
+                    ml - 5.2,
+                    gy2 - gy1
+                ));
+            }
+        }
+    }
     if !row_labels.is_empty() {
+        let lbl_x = if has_row_groups { ml - 8.5 } else { ml - 6.0 };
         for (ri, rl) in row_labels.iter().enumerate().take(nrows) {
             let cy = mt + (ri as f64 + 0.5) * ch;
             out.push_str(&format!(
-                r#"  <text x="{:.1}" y="{:.1}" text-anchor="end" font-size="8.0" fill="{}">{}</text>
+                r#"  <text x="{lbl_x:.1}" y="{:.1}" text-anchor="end" font-size="8.0" fill="{}">{}</text>
 "#,
-                ml - 6.0,
                 cy + 2.8,
                 theme.text,
                 format_math_svg(rl)
