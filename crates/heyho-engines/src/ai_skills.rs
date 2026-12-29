@@ -3713,7 +3713,7 @@ I received your request: **\"{p_trim}\"**, but there is no text in the active ed
         ));
 
         let mut longest = sentences.clone();
-        longest.sort_by(|a, b| b.2.cmp(&a.2));
+        longest.sort_by_key(|a| std::cmp::Reverse(a.2));
         if let Some((sec, sent, wc)) = longest.first() {
             lines.push("\n#### Hardest Sentences to Tighten First".into());
             for (s_sec, s_txt, s_wc) in longest.iter().take(3) {
@@ -3828,7 +3828,7 @@ I received your request: **\"{p_trim}\"**, but there is no text in the active ed
     } else {
         // Direct Question / Passage Retrieval over the active manuscript
         let kws = extract_query_keywords(p_trim);
-        lines.push(format!("### Direct Answer From Your Manuscript"));
+        lines.push("### Direct Answer From Your Manuscript".to_string());
         lines.push(format!("**Question:** {p_trim}"));
 
         let mut scored: Vec<(usize, &str, &str)> = Vec::new();
@@ -3847,7 +3847,7 @@ I received your request: **\"{p_trim}\"**, but there is no text in the active ed
                 scored.push((hits, sec.as_str(), sent.as_str()));
             }
         }
-        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        scored.sort_by_key(|a| std::cmp::Reverse(a.0));
 
         if !scored.is_empty() {
             lines.push(format!(
