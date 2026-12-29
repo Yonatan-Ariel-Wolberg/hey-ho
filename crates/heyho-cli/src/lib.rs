@@ -144,9 +144,7 @@ use heyho_formats::pptx::markdown_to_pptx_bytes;
 use heyho_formats::preflight::{
     calculate_kdp_spine, convert_to_pdfa_2b, inspect_pdf_bytes, PaperStock,
 };
-use heyho_formats::scriv_overleaf::{
-    overleaf_to_scriv, scriv_to_overleaf_zip, ScrivOverleafMode,
-};
+use heyho_formats::scriv_overleaf::{overleaf_to_scriv, scriv_to_overleaf_zip, ScrivOverleafMode};
 use heyho_formats::scrivener::export_document_to_scriv;
 use heyho_formats::templates::{
     get_template, list_templates, list_templates_by_category, render_merge_template,

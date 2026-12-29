@@ -112,7 +112,10 @@ impl ScrivOverleafReport {
     #[must_use]
     pub fn to_json(&self) -> JsonValue {
         let mut m = BTreeMap::new();
-        m.insert("direction".into(), JsonValue::String(self.direction.clone()));
+        m.insert(
+            "direction".into(),
+            JsonValue::String(self.direction.clone()),
+        );
         m.insert(
             "mode".into(),
             JsonValue::String(self.resolved_mode.as_str().into()),
@@ -236,8 +239,10 @@ fn is_appendix_name(title: &str) -> bool {
 fn is_latex_build_path(rel: &str) -> bool {
     let low = rel.to_ascii_lowercase();
     let base = low.rsplit('/').next().unwrap_or(&low);
-    matches!(base, "preamble.tex" | "latexmkrc" | ".latexmkrc" | "makefile")
-        || low.ends_with(".cls")
+    matches!(
+        base,
+        "preamble.tex" | "latexmkrc" | ".latexmkrc" | "makefile"
+    ) || low.ends_with(".cls")
         || low.ends_with(".sty")
         || low.ends_with(".bst")
         || low.ends_with(".csl")
@@ -889,13 +894,7 @@ pub fn scriv_tree_to_overleaf_zip_bytes(
                 zip_files.insert(rel.clone(), tex.into_bytes());
                 let no_ext = rel.strip_suffix(".tex").unwrap_or(&rel);
                 frontmatter_inputs.push(format!("\\input{{{no_ext}}}"));
-                push_meta_entry(
-                    &mut meta_entries,
-                    node,
-                    "DRAFT-FOLDER",
-                    &rel,
-                    "frontmatter",
-                );
+                push_meta_entry(&mut meta_entries, node, "DRAFT-FOLDER", &rel, "frontmatter");
                 report.frontmatter_items += 1;
             }
             continue;
@@ -1054,14 +1053,7 @@ pub fn scriv_tree_to_overleaf_zip_bytes(
                     }
                     report.research_assets += 1;
                 }
-                rec(
-                    &n.children,
-                    idx,
-                    zip_files,
-                    meta_entries,
-                    has_bib,
-                    report,
-                );
+                rec(&n.children, idx, zip_files, meta_entries, has_bib, report);
             }
         }
         rec(
@@ -1094,7 +1086,9 @@ pub fn scriv_tree_to_overleaf_zip_bytes(
             );
         }
         if has_bib {
-            preamble.push_str("\\usepackage[backend=biber]{biblatex}\n\\addbibresource{references.bib}\n");
+            preamble.push_str(
+                "\\usepackage[backend=biber]{biblatex}\n\\addbibresource{references.bib}\n",
+            );
         }
         zip_files.insert("preamble.tex".into(), preamble.into_bytes());
         report.latex_build_files += 1;
@@ -1136,7 +1130,10 @@ pub fn scriv_tree_to_overleaf_zip_bytes(
 
     // 5. Write lossless `.scriv_metadata.json` sidecar
     let mut meta_root = BTreeMap::new();
-    meta_root.insert("schema".into(), JsonValue::String("scriv-overleaf/v1".into()));
+    meta_root.insert(
+        "schema".into(),
+        JsonValue::String("scriv-overleaf/v1".into()),
+    );
     meta_root.insert(
         "project_title".into(),
         JsonValue::String(report.project_title.clone()),
@@ -1208,7 +1205,11 @@ fn extract_latex_brace_arg(s: &str, cmd: &str) -> Option<String> {
     None
 }
 
-fn resolve_tex_rel_path(raw: &str, base_dir: &str, lookup: &HashMap<String, String>) -> Option<String> {
+fn resolve_tex_rel_path(
+    raw: &str,
+    base_dir: &str,
+    lookup: &HashMap<String, String>,
+) -> Option<String> {
     let cleaned_owned = raw.trim().replace('\\', "/");
     let mut cleaned = cleaned_owned.as_str();
     while let Some(rest) = cleaned.strip_prefix("./") {
@@ -1355,6 +1356,7 @@ fn strip_heading_and_inputs_for_prose(tex: &str) -> String {
     latex_to_markdown(&kept.join("\n")).trim().to_string()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_node_from_tex_file(
     rel_path: &str,
     default_type: &str,
@@ -2133,7 +2135,10 @@ mod tests {
             latex_build_files: Vec::new(),
             research_binary_files: vec![
                 ("figures/roc.png".into(), b"\x89PNG\r\n\x1a\nFAKE".to_vec()),
-                ("references.bib".into(), b"@article{wolberg2026,title={CNV}}".to_vec()),
+                (
+                    "references.bib".into(),
+                    b"@article{wolberg2026,title={CNV}}".to_vec(),
+                ),
             ],
         };
 
