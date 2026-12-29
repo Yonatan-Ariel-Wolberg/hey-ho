@@ -8308,7 +8308,11 @@ mod tests {
     fn cli_scriv_and_direct_scrivx_roundtrip_works() {
         let dir = temp_dir("cli_scrivx");
         let md_in = dir.join("novel.md");
-        fs::write(&md_in, "# Chapter One\n\nDirect **Scrivener** round-trip.\n").unwrap();
+        fs::write(
+            &md_in,
+            "# Chapter One\n\nDirect **Scrivener** round-trip.\n",
+        )
+        .unwrap();
         let scriv_out = dir.join("novel.scriv");
         assert!(run(&[
             "build".into(),
