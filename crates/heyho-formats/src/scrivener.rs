@@ -14,7 +14,8 @@ use heyho_core::binder::{BinderProject, BinderSection};
 use heyho_core::error::{HeyHoError, Result};
 use heyho_core::fs_safe::{atomic_write, safe_join};
 use heyho_core::xml::{extract_attr, xml_escape, xml_unescape};
-use heyho_core::zip::reject_xml_dtd_and_entities;
+use heyho_core::zip::{reject_xml_dtd_and_entities, validate_zip_entry_name, ZipReader};
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
@@ -501,6 +502,52 @@ pub fn export_items_to_scriv(
     atomic_write(&scrivx_path, &scrivx)
 }
 
+/// Parses `<BinderItem>` records `(item_type, uuid_or_id, title)` from raw `.scrivx` XML bytes
+/// after fail-closed XXE/DTD rejection.
+fn parse_scrivx_binder_items(raw_xml: &[u8], ctx: &str) -> Result<Vec<(String, String, String)>> {
+    reject_xml_dtd_and_entities(raw_xml, ctx)?;
+    let xml = String::from_utf8(raw_xml.to_vec())
+        .map_err(|_| HeyHoError::InvalidFormat(format!("'{ctx}' is not valid UTF-8")))?;
+
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while let Some(rel) = xml[pos..].find("<BinderItem ") {
+        let start = pos + rel;
+        let Some(gt) = xml[start..].find('>') else {
+            break;
+        };
+        let open_tag = &xml[start..start + gt + 1];
+        let item_type = extract_attr(open_tag, "Type").unwrap_or_default();
+        // Support both Scrivener 3 (`UUID="..."`) and Scrivener 2 (`ID="..."`)
+        let uuid = extract_attr(open_tag, "UUID")
+            .or_else(|| extract_attr(open_tag, "ID"))
+            .unwrap_or_default();
+        let body_start = start + gt + 1;
+        // Bound `<Title>` search strictly to this `<BinderItem>` before `</BinderItem>` or `<Children>`
+        let item_limit = xml[body_start..]
+            .find("</BinderItem>")
+            .into_iter()
+            .chain(xml[body_start..].find("<Children>"))
+            .min()
+            .unwrap_or(xml.len() - body_start);
+        let item_slice = &xml[body_start..body_start + item_limit];
+
+        if !uuid.is_empty() {
+            let title = item_slice
+                .find("<Title>")
+                .and_then(|t_rel| {
+                    let t_start = t_rel + "<Title>".len();
+                    let t_end = item_slice[t_start..].find("</Title>")?;
+                    Some(xml_unescape(&item_slice[t_start..t_start + t_end]))
+                })
+                .unwrap_or_else(|| uuid.clone());
+            out.push((item_type, uuid, title));
+        }
+        pos = body_start;
+    }
+    Ok(out)
+}
+
 /// Imports a Scrivener 2/3 `.scriv` package directory — or a direct `.scrivx` manifest file
 /// inside a `.scriv` package — into [`ScrivDocument`] records.
 pub fn import_scriv(scriv_path: &Path) -> Result<Vec<ScrivDocument>> {
@@ -556,42 +603,11 @@ pub fn import_scriv(scriv_path: &Path) -> Result<Vec<ScrivDocument>> {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "project.scrivx".to_string());
-    reject_xml_dtd_and_entities(&raw_xml, &ctx)?;
-    let xml = String::from_utf8(raw_xml)
-        .map_err(|_| HeyHoError::InvalidFormat(format!("'{ctx}' is not valid UTF-8")))?;
+    let items = parse_scrivx_binder_items(&raw_xml, &ctx)?;
 
     let mut docs = Vec::new();
-    let mut pos = 0usize;
-    while let Some(rel) = xml[pos..].find("<BinderItem ") {
-        let start = pos + rel;
-        let Some(gt) = xml[start..].find('>') else {
-            break;
-        };
-        let open_tag = &xml[start..start + gt + 1];
-        let item_type = extract_attr(open_tag, "Type").unwrap_or_default();
-        // Support both Scrivener 3 (`UUID="..."`) and Scrivener 2 (`ID="..."`)
-        let uuid = extract_attr(open_tag, "UUID")
-            .or_else(|| extract_attr(open_tag, "ID"))
-            .unwrap_or_default();
-        let body_start = start + gt + 1;
-        // Bound `<Title>` search strictly to this `<BinderItem>` before `</BinderItem>` or `<Children>`
-        let item_limit = xml[body_start..]
-            .find("</BinderItem>")
-            .into_iter()
-            .chain(xml[body_start..].find("<Children>"))
-            .min()
-            .unwrap_or(xml.len() - body_start);
-        let item_slice = &xml[body_start..body_start + item_limit];
-
-        if item_type == "Text" && !uuid.is_empty() {
-            let title = item_slice
-                .find("<Title>")
-                .and_then(|t_rel| {
-                    let t_start = t_rel + "<Title>".len();
-                    let t_end = item_slice[t_start..].find("</Title>")?;
-                    Some(xml_unescape(&item_slice[t_start..t_start + t_end]))
-                })
-                .unwrap_or_else(|| uuid.clone());
+    for (item_type, uuid, title) in items {
+        if item_type == "Text" {
             // Jail UUID/ID-derived `.rtf` lookups inside `scriv_dir` (Scrivener 3 `Files/Data/<UUID>/content.rtf`
             // with Scrivener 2 fallback `Files/Docs/<ID>.rtf`), reading raw bytes for CP1252 safety.
             let rtf_v3 = safe_join(&scriv_dir, format!("Files/Data/{uuid}/content.rtf"))?;
@@ -611,10 +627,144 @@ pub fn import_scriv(scriv_path: &Path) -> Result<Vec<ScrivDocument>> {
                 markdown,
             });
         }
-        pos = body_start;
     }
 
     Ok(docs)
+}
+
+/// Imports a standalone `.scrivx` manifest from raw XML bytes (e.g., single-file browser upload
+/// without sibling `Files/` RTF directories), recovering the binder outline and scene titles.
+pub fn import_scrivx_manifest_bytes(xml_bytes: &[u8], ctx: &str) -> Result<Vec<ScrivDocument>> {
+    let items = parse_scrivx_binder_items(xml_bytes, ctx)?;
+    let mut docs: Vec<ScrivDocument> = items
+        .iter()
+        .filter(|(t, _, _)| t == "Text")
+        .map(|(_, uuid, title)| ScrivDocument {
+            uuid: uuid.clone(),
+            title: title.clone(),
+            markdown: String::new(),
+        })
+        .collect();
+    if docs.is_empty() {
+        for (item_type, uuid, title) in items {
+            if !item_type.eq_ignore_ascii_case("TrashFolder") {
+                docs.push(ScrivDocument {
+                    uuid,
+                    title,
+                    markdown: String::new(),
+                });
+            }
+        }
+    }
+    Ok(docs)
+}
+
+/// Imports a Scrivener 2/3 package from an in-memory map of `(relative_path, bytes)` entries
+/// (used by both zipped `.scriv.zip` uploads and browser `webkitdirectory` `.scriv` folder uploads).
+pub fn import_scriv_from_files(files: &[(String, Vec<u8>)]) -> Result<Vec<ScrivDocument>> {
+    let mut normalized: Vec<(String, &[u8])> = Vec::with_capacity(files.len());
+    for (raw_path, data) in files {
+        let cleaned = raw_path.replace('\\', "/");
+        let trimmed = cleaned.trim_start_matches("./");
+        if trimmed.is_empty() || trimmed.ends_with('/') {
+            continue;
+        }
+        validate_zip_entry_name(trimmed)?;
+        let low = trimmed.to_ascii_lowercase();
+        if low.starts_with("__macosx/") || low.contains("/__macosx/") {
+            continue;
+        }
+        let base = trimmed.rsplit('/').next().unwrap_or(trimmed);
+        if base.starts_with("._") {
+            continue;
+        }
+        normalized.push((trimmed.to_string(), data.as_slice()));
+    }
+
+    // Locate the shallowest `.scrivx` manifest inside the uploaded bundle
+    let mut scrivx_candidates: Vec<(usize, &str, &[u8])> = normalized
+        .iter()
+        .filter(|(p, _)| p.to_ascii_lowercase().ends_with(".scrivx"))
+        .map(|(p, d)| (p.matches('/').count(), p.as_str(), *d))
+        .collect();
+    scrivx_candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+
+    let lookup: HashMap<String, &[u8]> = normalized
+        .iter()
+        .map(|(p, d)| (p.to_ascii_lowercase(), *d))
+        .collect();
+
+    if let Some((_, sx_path, sx_bytes)) = scrivx_candidates.first().copied() {
+        let prefix = match sx_path.rfind('/') {
+            Some(idx) => &sx_path[..=idx],
+            None => "",
+        };
+        let prefix_low = prefix.to_ascii_lowercase();
+        let ctx = sx_path.rsplit('/').next().unwrap_or("project.scrivx");
+        let items = parse_scrivx_binder_items(sx_bytes, ctx)?;
+        let mut docs = Vec::new();
+        for (item_type, uuid, title) in items {
+            if item_type == "Text" {
+                let uuid_low = uuid.to_ascii_lowercase();
+                let key_v3 = format!("{prefix_low}files/data/{uuid_low}/content.rtf");
+                let key_v2 = format!("{prefix_low}files/docs/{uuid_low}.rtf");
+                let markdown = if let Some(raw) = lookup.get(&key_v3).or_else(|| lookup.get(&key_v2))
+                {
+                    rtf_bytes_to_markdown(raw)
+                } else {
+                    String::new()
+                };
+                docs.push(ScrivDocument {
+                    uuid,
+                    title,
+                    markdown,
+                });
+            }
+        }
+        return Ok(docs);
+    }
+
+    // Fallback when RTF files were uploaded without a `.scrivx` manifest
+    let mut rtf_entries: Vec<(&str, &[u8])> = normalized
+        .iter()
+        .filter(|(p, _)| {
+            let l = p.to_ascii_lowercase();
+            l.ends_with(".rtf") && !l.contains("/snapshots/") && !l.contains("/quicklook/")
+        })
+        .map(|(p, d)| (p.as_str(), *d))
+        .collect();
+    rtf_entries.sort_by(|a, b| a.0.cmp(b.0));
+    if rtf_entries.is_empty() {
+        return Err(HeyHoError::NotFound(
+            "no .scrivx manifest or .rtf documents found in Scrivener bundle".into(),
+        ));
+    }
+    let mut docs = Vec::with_capacity(rtf_entries.len());
+    for (idx, (p, raw)) in rtf_entries.into_iter().enumerate() {
+        let stem = Path::new(p)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Scene");
+        docs.push(ScrivDocument {
+            uuid: format!("rtf-{idx}"),
+            title: stem.to_string(),
+            markdown: rtf_bytes_to_markdown(raw),
+        });
+    }
+    Ok(docs)
+}
+
+/// Imports a zipped Scrivener 2/3 archive (`.scriv.zip` or `.zip` containing `.scrivx`) from bytes.
+pub fn import_scriv_from_zip_bytes(bytes: &[u8]) -> Result<Vec<ScrivDocument>> {
+    let zr = ZipReader::from_bytes(bytes)?;
+    let mut files: Vec<(String, Vec<u8>)> = Vec::with_capacity(zr.entries().len());
+    for e in zr.entries() {
+        validate_zip_entry_name(&e.name)?;
+        if !e.name.ends_with('/') {
+            files.push((e.name.clone(), e.data.clone()));
+        }
+    }
+    import_scriv_from_files(&files)
 }
 
 fn write_rtf_inlines(inlines: &[Inline], out: &mut String) {

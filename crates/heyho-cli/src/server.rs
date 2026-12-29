@@ -108,7 +108,8 @@ use heyho_formats::pptx::markdown_to_pptx_bytes;
 use heyho_formats::preflight::{calculate_kdp_spine, inspect_pdf_bytes, PaperStock};
 use heyho_formats::templates::{get_template, templates_catalog_json};
 use heyho_formats::universal_import::{
-    detect_format, import_any_to_markdown, import_bytes_to_markdown, InputFormat,
+    detect_format, import_any_to_markdown, import_bytes_to_markdown, import_scriv_folder_files,
+    InputFormat,
 };
 use heyho_formats::xlsx::{export_xlsx_bytes, spreadsheet_from_markdown_or_csv};
 use std::collections::{BTreeMap, HashSet};
@@ -995,6 +996,44 @@ fn dispatch(
             let doc = if let Some(rel) = v.get("path").and_then(JsonValue::as_str) {
                 let target = resolve_safe_workspace_path(&state.root_dir, rel)?;
                 import_any_to_markdown(&target)?
+            } else if let Some(files_arr) = v.get("files").and_then(JsonValue::as_array) {
+                if files_arr.is_empty() {
+                    return Err(HeyHoError::InvalidFormat(
+                        "'files' array must contain at least one Scrivener bundle file".into(),
+                    ));
+                }
+                if files_arr.len() > 4_000 {
+                    return Err(HeyHoError::SecurityViolation(
+                        "uploaded bundle exceeds maximum file count (4,000)".into(),
+                    ));
+                }
+                let mut decoded: Vec<(String, Vec<u8>)> = Vec::with_capacity(files_arr.len());
+                for item in files_arr {
+                    let fpath = item
+                        .get("path")
+                        .and_then(JsonValue::as_str)
+                        .ok_or_else(|| {
+                            HeyHoError::InvalidFormat("each entry in 'files' requires 'path'".into())
+                        })?;
+                    let raw = if let Some(b64) =
+                        item.get("content_base64").and_then(JsonValue::as_str)
+                    {
+                        decode_base64(b64)?
+                    } else if let Some(txt) = item.get("content").and_then(JsonValue::as_str) {
+                        txt.as_bytes().to_vec()
+                    } else {
+                        return Err(HeyHoError::InvalidFormat(
+                            "each entry in 'files' requires 'content_base64' or 'content'".into(),
+                        ));
+                    };
+                    decoded.push((fpath.to_string(), raw));
+                }
+                let folder_name = v
+                    .get("folder_name")
+                    .or_else(|| v.get("filename"))
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("Imported Scrivener Project");
+                import_scriv_folder_files(folder_name, &decoded)?
             } else {
                 let filename = v
                     .get("filename")
@@ -1006,7 +1045,7 @@ fn dispatch(
                     txt.as_bytes().to_vec()
                 } else {
                     return Err(HeyHoError::InvalidFormat(
-                        "supply either 'path', 'content_base64', or 'content'".into(),
+                        "supply either 'path', 'files', 'content_base64', or 'content'".into(),
                     ));
                 };
                 let fake_path = Path::new(filename);
@@ -6177,6 +6216,125 @@ mod tests {
         );
         assert_eq!(st, 200);
         assert!(String::from_utf8_lossy(&body).contains("Chapter 1"));
+
+        // PolyMorph /api/import: standalone .scrivx bytes, zipped .scriv.zip bytes, and folder files[]
+        let encode_base64 = |data: &[u8]| -> String {
+            const TBL: &[u8; 64] =
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+            for chunk in data.chunks(3) {
+                let b0 = u32::from(chunk[0]);
+                let b1 = if chunk.len() > 1 {
+                    u32::from(chunk[1])
+                } else {
+                    0
+                };
+                let b2 = if chunk.len() > 2 {
+                    u32::from(chunk[2])
+                } else {
+                    0
+                };
+                let n = (b0 << 16) | (b1 << 8) | b2;
+                out.push(TBL[((n >> 18) & 63) as usize] as char);
+                out.push(TBL[((n >> 12) & 63) as usize] as char);
+                out.push(if chunk.len() > 1 {
+                    TBL[((n >> 6) & 63) as usize] as char
+                } else {
+                    '='
+                });
+                out.push(if chunk.len() > 2 {
+                    TBL[(n & 63) as usize] as char
+                } else {
+                    '='
+                });
+            }
+            out
+        };
+        let scrivx_xml = r#"<?xml version="1.0" encoding="UTF-8"?><ScrivenerProject Version="2.0"><Binder><BinderItem UUID="AAA-111" Type="Text"><Title>Prologue</Title></BinderItem></Binder></ScrivenerProject>"#;
+        let rtf_scene = r"{\rtf1\ansi Opening {\b Scrivener} scene.\par}";
+        let scrivx_req = format!(
+            r#"{{"filename":"novel.scrivx","content_base64":"{}"}}"#,
+            encode_base64(scrivx_xml.as_bytes())
+        );
+        let (st, _, _, body) = process_request(
+            &make_req(
+                "POST",
+                "/api/import",
+                &host,
+                None,
+                Some(tok),
+                scrivx_req.as_bytes(),
+            ),
+            &state,
+        );
+        assert_eq!(st, 200, "{}", String::from_utf8_lossy(&body));
+        let b_str = String::from_utf8_lossy(&body);
+        assert!(b_str.contains("Prologue"));
+        assert!(b_str.contains("warnings"));
+
+        let mut zw = heyho_core::zip::ZipWriter::new();
+        zw.add_stored("novel.scriv/novel.scrivx", scrivx_xml.as_bytes())
+            .unwrap();
+        zw.add_stored(
+            "novel.scriv/Files/Data/AAA-111/content.rtf",
+            rtf_scene.as_bytes(),
+        )
+        .unwrap();
+        let scriv_zip = zw.finish().unwrap();
+        let zip_req = format!(
+            r#"{{"filename":"novel.scriv.zip","content_base64":"{}"}}"#,
+            encode_base64(&scriv_zip)
+        );
+        let (st, _, _, body) = process_request(
+            &make_req(
+                "POST",
+                "/api/import",
+                &host,
+                None,
+                Some(tok),
+                zip_req.as_bytes(),
+            ),
+            &state,
+        );
+        assert_eq!(st, 200, "{}", String::from_utf8_lossy(&body));
+        assert!(String::from_utf8_lossy(&body).contains("**Scrivener**"));
+
+        let folder_req = format!(
+            r#"{{"folder_name":"novel.scriv","files":[{{"path":"novel.scriv/novel.scrivx","content_base64":"{}"}},{{"path":"novel.scriv/Files/Data/AAA-111/content.rtf","content_base64":"{}"}}]}}"#,
+            encode_base64(scrivx_xml.as_bytes()),
+            encode_base64(rtf_scene.as_bytes())
+        );
+        let (st, _, _, body) = process_request(
+            &make_req(
+                "POST",
+                "/api/import",
+                &host,
+                None,
+                Some(tok),
+                folder_req.as_bytes(),
+            ),
+            &state,
+        );
+        assert_eq!(st, 200, "{}", String::from_utf8_lossy(&body));
+        assert!(String::from_utf8_lossy(&body).contains("**Scrivener**"));
+
+        // Traversal inside files[] MUST fail closed (403)
+        let evil_folder_req = format!(
+            r#"{{"folder_name":"evil.scriv","files":[{{"path":"../escape.scrivx","content_base64":"{}"}}]}}"#,
+            encode_base64(scrivx_xml.as_bytes())
+        );
+        let (st, _, _, _) = process_request(
+            &make_req(
+                "POST",
+                "/api/import",
+                &host,
+                None,
+                Some(tok),
+                evil_folder_req.as_bytes(),
+            ),
+            &state,
+        );
+        assert_eq!(st, 403);
 
         let (st, _, _, _) = process_request(
             &make_req(

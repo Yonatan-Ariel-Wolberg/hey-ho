@@ -15,7 +15,10 @@ use crate::odt::import_odt_to_markdown;
 use crate::ole2::{cp1252_byte_to_char, extract_ole2_word_text};
 use crate::overleaf::{parse_bibtex_entries, BibEntry, OverleafProject};
 use crate::pptx::import_pptx_to_markdown;
-use crate::scrivener::{import_scriv, rtf_bytes_to_markdown};
+use crate::scrivener::{
+    import_scriv, import_scriv_from_files, import_scriv_from_zip_bytes,
+    import_scrivx_manifest_bytes, rtf_bytes_to_markdown, ScrivDocument,
+};
 use crate::xlsx::{import_xlsx_to_markdown, parse_csv_records};
 use heyho_core::deflate::inflate_raw;
 use heyho_core::error::{HeyHoError, Result};
@@ -96,7 +99,16 @@ pub fn detect_format(path: &Path, bytes: Option<&[u8]>) -> Result<InputFormat> {
         "md" | "markdown" | "mkd" => return Ok(InputFormat::Markdown),
         "txt" | "text" => return Ok(InputFormat::PlainText),
         "tex" | "ltx" => return Ok(InputFormat::Latex),
-        "zip" => return Ok(InputFormat::OverleafZip),
+        "zip" => {
+            if let Some(b) = bytes {
+                if let Ok(zr) = ZipReader::from_bytes(b) {
+                    if zip_contains_scrivx(&zr) {
+                        return Ok(InputFormat::Scrivener);
+                    }
+                }
+            }
+            return Ok(InputFormat::OverleafZip);
+        }
         "docx" | "dotx" => return Ok(InputFormat::Docx),
         "dot" | "doc" => {
             // Disambiguate misnamed OOXML ZIP archives (`PK\x03\x04`) saved with a legacy `.doc`/`.dot` extension.
@@ -151,6 +163,9 @@ pub fn detect_format(path: &Path, bytes: Option<&[u8]>) -> Result<InputFormat> {
                 }
                 if zr.get("META-INF/container.xml").is_some() {
                     return Ok(InputFormat::Epub);
+                }
+                if zip_contains_scrivx(&zr) {
+                    return Ok(InputFormat::Scrivener);
                 }
                 return Ok(InputFormat::OverleafZip);
             }
@@ -334,9 +349,16 @@ pub fn import_bytes_to_markdown(
         },
         InputFormat::Odt => import_odt_to_markdown(bytes)?,
         InputFormat::Scrivener => {
-            return Err(HeyHoError::InvalidFormat(
-                "Scrivener .scriv/.scrivx packages must be imported from a filesystem path".into(),
-            ));
+            if bytes.starts_with(b"PK\x03\x04") {
+                let items = import_scriv_from_zip_bytes(bytes)?;
+                scriv_docs_to_markdown(&items)
+            } else {
+                let items = import_scrivx_manifest_bytes(bytes, fallback_title)?;
+                warnings.push(
+                    "Imported standalone .scrivx binder outline (titles only; browser file pickers do not upload sibling Files/Data/*.rtf files). To import full scene prose, use 'Pick Local .scriv Folder' or upload a zipped .scriv.zip archive.".into(),
+                );
+                scriv_docs_to_markdown(&items)
+            }
         }
         InputFormat::Pptx => import_pptx_to_markdown(bytes)?,
         InputFormat::Xlsx => import_xlsx_to_markdown(bytes)?,
@@ -380,8 +402,60 @@ pub fn import_bytes_to_markdown(
     })
 }
 
+/// Imports an uploaded `.scriv` folder (array of `(relative_path, bytes)` entries from a browser
+/// `webkitdirectory` picker or API client) directly into normalized Markdown without disk staging.
+pub fn import_scriv_folder_files(
+    folder_name: &str,
+    files: &[(String, Vec<u8>)],
+) -> Result<ImportedDocument> {
+    let items = import_scriv_from_files(files)?;
+    let title = Path::new(folder_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Imported Scrivener Project")
+        .to_string();
+    Ok(ImportedDocument {
+        format: InputFormat::Scrivener,
+        title,
+        markdown: scriv_docs_to_markdown(&items),
+        warnings: Vec::new(),
+        source_path: None,
+    })
+}
+
+fn zip_contains_scrivx(zr: &ZipReader) -> bool {
+    zr.entries().iter().any(|e| {
+        let l = e.name.to_ascii_lowercase();
+        !e.name.ends_with('/')
+            && l.ends_with(".scrivx")
+            && !l.starts_with("__macosx/")
+            && !l.contains("/__macosx/")
+    })
+}
+
+fn scriv_docs_to_markdown(items: &[ScrivDocument]) -> String {
+    let mut chunks = Vec::new();
+    for item in items {
+        let t = item.title.trim();
+        let body = item.markdown.trim();
+        if !t.is_empty() && !body.is_empty() {
+            chunks.push(format!("# {t}\n\n{body}"));
+        } else if !t.is_empty() {
+            chunks.push(format!("# {t}"));
+        } else if !body.is_empty() {
+            chunks.push(body.to_string());
+        }
+    }
+    if chunks.is_empty() {
+        String::new()
+    } else {
+        chunks.join("\n\n") + "\n"
+    }
+}
+
 /// Hardened ZIP project importer: blocks Zip-Slip/Zip-Bomb via `heyho_core::zip::ZipReader`,
-/// auto-detects Overleaf `main.tex` / root `.tex` projects OR Markdown bundles.
+/// auto-detects Scrivener `.scriv.zip` bundles, Overleaf `main.tex` / root `.tex` projects, OR Markdown bundles.
 fn import_zip_project_to_markdown(bytes: &[u8], warnings: &mut Vec<String>) -> Result<String> {
     // 1. Validate archive strictly first (Zip-Slip & Zip-Bomb defenses)
     let zr = ZipReader::from_bytes(bytes)?;
@@ -389,7 +463,13 @@ fn import_zip_project_to_markdown(bytes: &[u8], warnings: &mut Vec<String>) -> R
         validate_zip_entry_name(&e.name)?;
     }
 
-    // 2. Try Overleaf LaTeX project first
+    // 2. Auto-detect zipped Scrivener `.scriv` bundles
+    if zip_contains_scrivx(&zr) {
+        let items = import_scriv_from_zip_bytes(bytes)?;
+        return Ok(scriv_docs_to_markdown(&items));
+    }
+
+    // 3. Try Overleaf LaTeX project next
     if let Ok(proj) = OverleafProject::from_zip_bytes(bytes) {
         return Ok(proj.to_markdown());
     }
