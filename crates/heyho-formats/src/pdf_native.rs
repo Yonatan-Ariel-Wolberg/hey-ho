@@ -2499,37 +2499,37 @@ fn char_to_winansi_byte(ch: char) -> Option<u8> {
 /// with zero Type-3 bitmap fonts and zero external dependencies.
 fn char_to_symbol_byte(ch: char) -> Option<u8> {
     match ch {
-        '\u{2265}' => Some(0xB3), // ≥
-        '\u{2264}' => Some(0xA3), // ≤
-        '\u{2260}' => Some(0xB9), // ≠
-        '\u{2248}' => Some(0xBB), // ≈
-        '\u{2261}' => Some(0xBA), // ≡
-        '\u{221D}' => Some(0xB5), // ∝
+        '\u{2265}' => Some(0xB3),              // ≥
+        '\u{2264}' => Some(0xA3),              // ≤
+        '\u{2260}' => Some(0xB9),              // ≠
+        '\u{2248}' => Some(0xBB),              // ≈
+        '\u{2261}' => Some(0xBA),              // ≡
+        '\u{221D}' => Some(0xB5),              // ∝
         '\u{2192}' | '\u{27F6}' => Some(0xAE), // →
         '\u{2190}' | '\u{27F5}' => Some(0xAC), // ←
         '\u{2194}' | '\u{27F7}' => Some(0xAB), // ↔
         '\u{21D2}' | '\u{27F9}' => Some(0xDE), // ⇒
         '\u{21D0}' | '\u{27F8}' => Some(0xDC), // ⇐
         '\u{21D4}' | '\u{27FA}' => Some(0xDB), // ⇔
-        '\u{2212}' => Some(0x2D), // − (true minus in Symbol)
-        '\u{221E}' => Some(0xA5), // ∞
-        '\u{2208}' => Some(0xCE), // ∈
-        '\u{2209}' => Some(0xCF), // ∉
-        '\u{2282}' => Some(0xCC), // ⊂
-        '\u{2286}' => Some(0xCD), // ⊆
-        '\u{2229}' => Some(0xC7), // ∩
-        '\u{222A}' => Some(0xC8), // ∪
-        '\u{2205}' => Some(0xC6), // ∅
-        '\u{2200}' => Some(0x22), // ∀
-        '\u{2203}' => Some(0x24), // ∃
-        '\u{2211}' => Some(0xE5), // ∑
-        '\u{220F}' => Some(0xD5), // ∏
-        '\u{222B}' => Some(0xF2), // ∫
-        '\u{221A}' => Some(0xD6), // √
-        '\u{2202}' => Some(0xB6), // ∂
-        '\u{2207}' => Some(0xD1), // ∇
-        '\u{22C5}' => Some(0xD7), // ⋅
-        '\u{25C6}' => Some(0xA8), // ◆ (diamondsuit)
+        '\u{2212}' => Some(0x2D),              // − (true minus in Symbol)
+        '\u{221E}' => Some(0xA5),              // ∞
+        '\u{2208}' => Some(0xCE),              // ∈
+        '\u{2209}' => Some(0xCF),              // ∉
+        '\u{2282}' => Some(0xCC),              // ⊂
+        '\u{2286}' => Some(0xCD),              // ⊆
+        '\u{2229}' => Some(0xC7),              // ∩
+        '\u{222A}' => Some(0xC8),              // ∪
+        '\u{2205}' => Some(0xC6),              // ∅
+        '\u{2200}' => Some(0x22),              // ∀
+        '\u{2203}' => Some(0x24),              // ∃
+        '\u{2211}' => Some(0xE5),              // ∑
+        '\u{220F}' => Some(0xD5),              // ∏
+        '\u{222B}' => Some(0xF2),              // ∫
+        '\u{221A}' => Some(0xD6),              // √
+        '\u{2202}' => Some(0xB6),              // ∂
+        '\u{2207}' => Some(0xD1),              // ∇
+        '\u{22C5}' => Some(0xD7),              // ⋅
+        '\u{25C6}' => Some(0xA8),              // ◆ (diamondsuit)
         // Greek uppercase
         '\u{0391}' => Some(b'A'),
         '\u{0392}' => Some(b'B'),
@@ -5827,17 +5827,11 @@ fn vector_unicode_glyph(ch: char) -> Option<(f64, &'static [&'static [(f64, f64)
                 &[(0.9, 8.4), (4.5, 8.4)],
             ],
         )),
-        '\u{00D7}' => Some((
-            5.0,
-            &[&[(1.0, 3.8), (4.0, 7.6)], &[(4.0, 3.8), (1.0, 7.6)]],
-        )),
+        '\u{00D7}' => Some((5.0, &[&[(1.0, 3.8), (4.0, 7.6)], &[(4.0, 3.8), (1.0, 7.6)]])),
         '\u{2212}' => Some((5.2, &[&[(0.8, 5.7), (4.4, 5.7)]])),
         '\u{2013}' => Some((5.2, &[&[(0.7, 5.7), (4.5, 5.7)]])),
         '\u{2014}' => Some((7.2, &[&[(0.6, 5.7), (6.6, 5.7)]])),
-        '\u{0394}' => Some((
-            6.0,
-            &[&[(3.0, 2.1), (0.7, 8.9), (5.3, 8.9), (3.0, 2.1)]],
-        )),
+        '\u{0394}' => Some((6.0, &[&[(3.0, 2.1), (0.7, 8.9), (5.3, 8.9), (3.0, 2.1)]])),
         '\u{03B2}' => Some((
             5.2,
             &[
@@ -6014,10 +6008,7 @@ fn vector_unicode_glyph(ch: char) -> Option<(f64, &'static [&'static [(f64, f64)
                 (3.4, 5.7),
             ]],
         )),
-        '\u{2020}' => Some((
-            4.4,
-            &[&[(2.2, 2.0), (2.2, 9.4)], &[(0.8, 4.2), (3.6, 4.2)]],
-        )),
+        '\u{2020}' => Some((4.4, &[&[(2.2, 2.0), (2.2, 9.4)], &[(0.8, 4.2), (3.6, 4.2)]])),
         '\u{2021}' => Some((
             4.4,
             &[
@@ -6944,7 +6935,10 @@ mod tests {
         assert!(report.passed, "PDF preflight issues: {:?}", report.issues);
         assert_eq!(report.type3_bitmap_fonts, 0);
         let pdf_txt = String::from_utf8_lossy(&pdf);
-        assert!(pdf_txt.contains("/BaseFont /Symbol"), "missing /Symbol Type-1 font");
+        assert!(
+            pdf_txt.contains("/BaseFont /Symbol"),
+            "missing /Symbol Type-1 font"
+        );
         assert!(pdf_txt.contains("/F5 "), "missing /F5 Symbol switch");
         assert!(pdf_txt.contains(" Ts "), "missing Ts super/subscript rise");
         assert!(

@@ -4349,8 +4349,10 @@ fn render_horizontal_bar(
                         for (mvals, _, _, mr, _) in &overlay_marker_sets {
                             if let Some(&mv) = mvals.get(i) {
                                 if mv.is_finite() {
-                                    let mpx =
-                                        ml + map_val_scaled(mv, xmin, xmax, x_scale) * pw + mr + 2.5;
+                                    let mpx = ml
+                                        + map_val_scaled(mv, xmin, xmax, x_scale) * pw
+                                        + mr
+                                        + 2.5;
                                     if mpx > max_overlay_px {
                                         max_overlay_px = mpx;
                                     }

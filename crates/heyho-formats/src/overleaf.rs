@@ -6402,10 +6402,7 @@ fn clean_table_cell_rich(
         let tok = format!("\u{E000}HHMATH{idx}\u{E001}");
         cleaned = cleaned.replace(&tok, span);
     }
-    cleaned
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn clean_table_cell_text(
