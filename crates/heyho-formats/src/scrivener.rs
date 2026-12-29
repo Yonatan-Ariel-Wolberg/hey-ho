@@ -739,14 +739,12 @@ pub fn import_scriv(scriv_path: &Path) -> Result<Vec<ScrivDocument>> {
                 title,
                 markdown: found_md.unwrap_or_default(),
             });
-        } else if let Some(md) = found_md {
-            if !md.trim().is_empty() {
-                docs.push(ScrivDocument {
-                    uuid,
-                    title,
-                    markdown: md,
-                });
-            }
+        } else if let Some(md) = found_md.filter(|m| !m.trim().is_empty()) {
+            docs.push(ScrivDocument {
+                uuid,
+                title,
+                markdown: md,
+            });
         }
     }
 
@@ -838,12 +836,24 @@ pub fn import_scriv_from_files(files: &[(String, Vec<u8>)]) -> Result<Vec<ScrivD
             }
             let uuid_low = uuid.to_ascii_lowercase();
             let candidates = [
-                (format!("{prefix_low}files/data/{uuid_low}/content.rtf"), true),
-                (format!("{prefix_low}files/data/{uuid_low}/content.txt"), false),
-                (format!("{prefix_low}files/data/{uuid_low}/content.rtfd/txt.rtf"), true),
+                (
+                    format!("{prefix_low}files/data/{uuid_low}/content.rtf"),
+                    true,
+                ),
+                (
+                    format!("{prefix_low}files/data/{uuid_low}/content.txt"),
+                    false,
+                ),
+                (
+                    format!("{prefix_low}files/data/{uuid_low}/content.rtfd/txt.rtf"),
+                    true,
+                ),
                 (format!("{prefix_low}files/docs/{uuid_low}.rtf"), true),
                 (format!("{prefix_low}files/docs/{uuid_low}.txt"), false),
-                (format!("{prefix_low}files/docs/{uuid_low}.rtfd/txt.rtf"), true),
+                (
+                    format!("{prefix_low}files/docs/{uuid_low}.rtfd/txt.rtf"),
+                    true,
+                ),
             ];
             let mut found_md: Option<String> = None;
             for (key, prefer_rtf) in &candidates {
@@ -858,14 +868,12 @@ pub fn import_scriv_from_files(files: &[(String, Vec<u8>)]) -> Result<Vec<ScrivD
                     title,
                     markdown: found_md.unwrap_or_default(),
                 });
-            } else if let Some(md) = found_md {
-                if !md.trim().is_empty() {
-                    docs.push(ScrivDocument {
-                        uuid,
-                        title,
-                        markdown: md,
-                    });
-                }
+            } else if let Some(md) = found_md.filter(|m| !m.trim().is_empty()) {
+                docs.push(ScrivDocument {
+                    uuid,
+                    title,
+                    markdown: md,
+                });
             }
         }
         return Ok(docs);
