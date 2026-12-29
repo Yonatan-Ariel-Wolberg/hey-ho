@@ -416,6 +416,63 @@
   }
   details.hh-qs-details[open] > summary { margin-bottom: 8px; color: var(--text); }
 
+  /* Office-Style Single Top Dashboard Dropdowns + Showable/Hidable Taskbar */
+  header.topbar.office-dashboard {
+    gap: 8px; padding: 5px 12px; min-height: 44px; flex-wrap: wrap;
+  }
+  .hh-office-menubar {
+    display: flex; align-items: center; gap: 2px; flex-wrap: wrap;
+    padding-inline-start: 8px; border-inline-start: 1px solid var(--border);
+  }
+  .hh-om-wrap { position: relative; display: inline-flex; align-items: center; }
+  button.hh-om-trigger {
+    background: transparent; border: 1px solid transparent; color: var(--text);
+    padding: 4px 8px; border-radius: 6px; font-size: 12px; font-weight: 500;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap;
+  }
+  button.hh-om-trigger:hover,
+  .hh-om-wrap.open > button.hh-om-trigger {
+    background: var(--surface-2); border-color: var(--border); color: var(--accent-2);
+  }
+  .hh-om-menu {
+    display: none; position: absolute; top: calc(100% + 5px); inset-inline-start: 0;
+    z-index: 1200; min-width: 248px; max-width: 92vw; max-height: 76vh; overflow-y: auto;
+    padding: 6px; background: var(--surface); border: 1px solid var(--border-strong);
+    border-radius: 10px; box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22);
+    flex-direction: column; gap: 2px;
+  }
+  .hh-om-menu.align-end { inset-inline-start: auto; inset-inline-end: 0; }
+  .hh-om-wrap.open > .hh-om-menu { display: flex; }
+  .hh-om-sec {
+    font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em;
+    color: var(--muted); padding: 6px 8px 3px;
+  }
+  .hh-om-sep { height: 1px; background: var(--border); margin: 4px 2px; }
+  .hh-om-menu button.hh-om-item,
+  .hh-om-menu a.hh-om-item,
+  .hh-om-menu button.preset-pill {
+    width: 100%; text-align: start; text-decoration: none;
+    background: transparent; border: 1px solid transparent; color: var(--text);
+    padding: 6px 8px; border-radius: 6px; font-size: 12px; font-weight: 500;
+    cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .hh-om-menu button.hh-om-item:hover,
+  .hh-om-menu a.hh-om-item:hover,
+  .hh-om-menu button.preset-pill:hover {
+    background: var(--surface-2); border-color: var(--accent-2); color: var(--accent-2);
+  }
+  .hh-om-menu button.preset-pill.active {
+    background: var(--accent-2); color: #fff; border-color: var(--accent-2); font-weight: 600;
+  }
+  .hh-om-field {
+    display: flex; flex-direction: column; gap: 4px; padding: 4px 6px;
+    font-size: 11px; color: var(--muted);
+  }
+  .hh-om-field select { width: 100%; }
+  .ribbon.taskbar-hidden, #module-taskbar.taskbar-hidden {
+    display: none !important;
+  }
+
   /* 2-Zone Shared + Dynamic Contextual Module Taskbar */
   .ribbon, #module-taskbar {
     display: flex; align-items: center; gap: 10px; padding: 6px 14px;
@@ -1406,8 +1463,8 @@
 </head>
 <body>
 
-<!-- TOP NAVIGATION BAR -->
-<header class="topbar" role="banner">
+<!-- SINGLE MICROSOFT OFFICE-STYLE TOP DASHBOARD -->
+<header class="topbar office-dashboard" id="office-dashboard" role="banner">
   <div class="brand-group">
     <a class="hh-logo-wrap" href="#studio" id="btn-home-logo" title="Hey-Ho Pure Rust Studio">
       <!-- Dynamic Theme-Adaptive Inline SVG Logo -->
@@ -1419,36 +1476,145 @@
         <circle cx="20" cy="22.8" r="1.75" fill="var(--logo-dot)" />
       </svg>
       <div class="hh-wordmark">
-        hey-ho <span class="sub">v1.0 · pure rust</span>
+        hey-ho <span class="sub">v1.0.11 · pure rust</span>
       </div>
     </a>
     <span class="pill-badge ok hide-sm" data-i18n="badge_offline">100% Offline</span>
+
+    <!-- Office-Style Horizontal Dropdown Menus -->
+    <nav class="hh-office-menubar" id="hh-office-menubar" role="menubar" aria-label="Hey-Ho Office Menus">
+      <div class="hh-om-wrap" data-hh-menu="file">
+        <button type="button" class="hh-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">File ▾</button>
+        <div class="hh-om-menu" role="menu" aria-label="File Menu">
+          <div class="hh-om-sec">Workspace &amp; Files</div>
+          <button type="button" class="hh-om-item" data-hh-om="save"><span>Save Workspace</span><span class="kbd">Ctrl+S</span></button>
+          <button type="button" class="hh-om-item" id="btn-toggle-files" title="Toggle Project File Explorer Side Panel"><span data-i18n="btn_files">Toggle Project Files</span></button>
+          <button type="button" class="hh-om-item" data-hh-om="templates"><span>New from FormCast Template (50)</span></button>
+          <button type="button" class="hh-om-item" data-hh-om="reset"><span>Reset Starter Demo</span></button>
+          <div class="hh-om-sep"></div>
+          <div class="hh-om-sec">Export Document</div>
+          <button type="button" class="hh-om-item" data-export="docx"><span>Folio OOXML (<code>.docx</code>)</span><span class="kbd">pgNum+TC</span></button>
+          <button type="button" class="hh-om-item" data-export="odt"><span>OpenDocument (<code>.odt</code>)</span><span class="kbd">ODF 1.2</span></button>
+          <button type="button" class="hh-om-item" data-export="pptx"><span>SlideCraft Deck (<code>.pptx</code>)</span><span class="kbd">16:9</span></button>
+          <button type="button" class="hh-om-item" data-export="xlsx"><span>GridCalc Workbook (<code>.xlsx</code>)</span><span class="kbd">Formulas</span></button>
+          <button type="button" class="hh-om-item" data-export="tex"><span>Typeset LaTeX (<code>.tex</code>)</span><span class="kbd">Booktabs</span></button>
+          <button type="button" class="hh-om-item" data-export="md"><span>MarkWeave Markdown (<code>.md</code>)</span><span class="kbd">UTF-8</span></button>
+          <button type="button" class="hh-om-item" data-export="html"><span>Standalone HTML5 (<code>.html</code>)</span><span class="kbd">Offline</span></button>
+        </div>
+      </div>
+
+      <div class="hh-om-wrap" data-hh-menu="edit">
+        <button type="button" class="hh-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Edit ▾</button>
+        <div class="hh-om-menu" role="menu" aria-label="Edit Menu">
+          <button type="button" class="hh-om-item" data-hh-om="undo"><span>Undo</span><span class="kbd">Ctrl+Z</span></button>
+          <button type="button" class="hh-om-item" data-hh-om="redo"><span>Redo</span><span class="kbd">Ctrl+Y</span></button>
+          <button type="button" class="hh-om-item" id="btn-cmd-palette" title="Command Palette (Ctrl+K)"><span data-i18n="cmd_palette">Command Palette</span><span class="kbd">Ctrl+K</span></button>
+          <div class="hh-om-sep"></div>
+          <button type="button" class="hh-om-item" data-hh-om="sync-tex"><span>Sync Markdown → LaTeX</span></button>
+          <button type="button" class="hh-om-item" data-hh-om="sync-md"><span>Sync LaTeX → Markdown</span></button>
+        </div>
+      </div>
+
+      <div class="hh-om-wrap" data-hh-menu="insert">
+        <button type="button" class="hh-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Insert ▾</button>
+        <div class="hh-om-menu" role="menu" aria-label="Insert Menu">
+          <button type="button" class="hh-om-item" data-hh-om="smartart"><span>FlowSketch SmartArt Gallery (9)</span></button>
+          <button type="button" class="hh-om-item" data-hh-om="symbols"><span>Ω Symbol Picker (508 Symbols)</span></button>
+          <button type="button" class="hh-om-item" data-hh-om="inline-code"><span>Inline Monospace Code</span></button>
+          <button type="button" class="hh-om-item" data-hh-om="code-block"><span>Fenced Code Block</span></button>
+          <div class="hh-om-sep"></div>
+          <button type="button" class="hh-om-item" data-hh-om="open-tab" data-hh-arg="data"><span>Data, Table &amp; VectorPlot Chart</span></button>
+          <button type="button" class="hh-om-item" data-hh-om="open-tab" data-hh-arg="mermaid"><span>FlowSketch Mermaid Diagram</span></button>
+          <button type="button" class="hh-om-item" data-hh-om="open-tab" data-hh-arg="bib"><span>CiteVault Bibliography Entry</span></button>
+        </div>
+      </div>
+
+      <div class="hh-om-wrap" data-hh-menu="format">
+        <button type="button" class="hh-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Format ▾</button>
+        <div class="hh-om-menu" role="menu" aria-label="Format Menu">
+          <div class="hh-om-sec">Theme</div>
+          <div class="segmented" role="group" aria-label="Theme switcher" style="margin:2px 6px 6px;">
+            <button type="button" class="active" data-set-theme="light" title="Editorial Light"><span data-i18n="theme_light">Light</span></button>
+            <button type="button" data-set-theme="dark" title="Slate Dark"><span data-i18n="theme_dark">Dark</span></button>
+            <button type="button" data-set-theme="sepia" title="Book Sepia"><span data-i18n="theme_sepia">Sepia</span></button>
+          </div>
+          <div class="hh-om-sep"></div>
+          <label class="hh-om-field">Language / Regional English / RTL
+            <select id="select-locale" aria-label="Language &amp; RTL selector" title="Language / Regional English / RTL">
+              <option value="en-GB" selected>EN-GB · English (UK)</option>
+              <option value="en-US">EN-US · English (US)</option>
+              <option value="en-IN">EN-IN · English (India)</option>
+              <option value="en-AU">EN-AU · English (Australia)</option>
+              <option value="en-ZA">EN-ZA · English (South Africa)</option>
+              <option value="es">ES · Español</option>
+              <option value="fr">FR · Français</option>
+              <option value="de">DE · Deutsch</option>
+              <option value="ar">AR · العربية (RTL)</option>
+              <option value="he">HE · עברית (RTL)</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="hh-om-wrap" data-hh-menu="view">
+        <button type="button" class="hh-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">View ▾</button>
+        <div class="hh-om-menu" role="menu" aria-label="View and Workspace Presets Menu">
+          <div class="hh-om-sec">Taskbar &amp; Layout</div>
+          <button type="button" class="hh-om-item" data-hh-om="toggle-taskbar"><span>Show / Hide Ribbon Taskbar</span><span class="kbd">Ctrl+F1</span></button>
+          <button type="button" class="hh-om-item" id="btn-fullscreen-studio" title="Toggle Full-Screen Studio (Ctrl+Shift+F)"><span id="lbl-fullscreen" data-i18n="btn_fullscreen">Full-Screen Studio</span><span class="kbd">Ctrl+Shift+F</span></button>
+          <div class="hh-om-sep"></div>
+          <div class="hh-om-sec">Workspace Focus Presets</div>
+          <button type="button" class="preset-pill active" data-preset="academic" title="Calm 4-tab academic workspace (Write, Compile, Data &amp; Figures, References)"><span data-i18n="preset_academic">Academic Focus (4 Core Tabs)</span></button>
+          <button type="button" class="preset-pill" data-preset="zen" title="Distraction-free single-tab writing mode"><span>Zen Writer (Single Tab)</span></button>
+          <button type="button" class="preset-pill" data-preset="novel" title="Fiction, QuillBinder, ArcBoard &amp; SceneScript"><span data-i18n="preset_novel">Fiction &amp; Script</span></button>
+          <button type="button" class="preset-pill" data-preset="full" title="Reveal all 12 studio tabs across all 37 modules"><span data-i18n="preset_full">Full Suite (All 12 Tabs)</span></button>
+        </div>
+      </div>
+
+      <div class="hh-om-wrap" data-hh-menu="tools">
+        <button type="button" class="hh-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Tools ▾</button>
+        <div class="hh-om-menu" role="menu" aria-label="Security, Setup and Tools Menu">
+          <div class="hh-om-sec">Security &amp; Diagnostics</div>
+          <button type="button" class="hh-om-item" id="btn-password-gate" title="CipherGate Project Password Gate"><span id="lbl-password-gate" data-i18n="btn_ciphergate">CipherGate Lock</span></button>
+          <button type="button" class="hh-om-item" id="btn-phishing-scan" title="ShieldScan Anti-Phishing &amp; Privacy Scanner"><span data-i18n="btn_shieldscan">ShieldScan Security</span></button>
+          <button type="button" class="hh-om-item" id="btn-doctor" title="RigCheck Offline Diagnostics"><span data-i18n="btn_doctor">RigCheck Doctor</span></button>
+          <button type="button" class="hh-om-item" id="btn-diagnostics" title="Run Built-In Self-Diagnostics"><span data-i18n="btn_diag">Self-Diagnostics</span></button>
+          <div class="hh-om-sep"></div>
+          <div class="hh-om-sec">Desktop Install Wizards</div>
+          <button type="button" class="hh-om-item" id="btn-install-wizard" title="RigCheck Guided Install Wizard"><span data-i18n="btn_install_wizard">Install Wizard</span></button>
+          <button type="button" class="hh-om-item" id="btn-uninstall-wizard" title="RigCheck Guided Graceful Uninstall Wizard"><span data-i18n="btn_uninstall_wizard">Uninstall Wizard</span></button>
+        </div>
+      </div>
+
+      <div class="hh-om-wrap" data-hh-menu="ai">
+        <button type="button" class="hh-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">LocalMuse AI ▾</button>
+        <div class="hh-om-menu" role="menu" aria-label="LocalMuse AI Menu">
+          <div class="hh-om-sec">Instant Manuscript Assistant</div>
+          <button type="button" class="hh-om-item" data-hh-om="ai-open"><span>Open LocalMuse Assistant</span><span class="kbd">Ctrl+Shift+A</span></button>
+          <button type="button" class="hh-om-item" data-hh-om="ai-summarize"><span>Summarise &amp; Outline Draft</span></button>
+          <button type="button" class="hh-om-item" data-hh-om="ai-critique"><span>Critique &amp; Rewrite Weak Sentences</span></button>
+          <button type="button" class="hh-om-item" data-hh-om="ai-audit"><span>Audit Citations, Numbers &amp; Equations</span></button>
+          <button type="button" class="hh-om-item" data-hh-om="ai-reviewer2"><span>Hostile Reviewer #2 Stress-Test</span></button>
+          <div class="hh-om-sep"></div>
+          <button type="button" class="hh-om-item" data-hh-om="ai-setup"><span>How to Connect Local LLM (Ollama / mistral.rs)</span></button>
+        </div>
+      </div>
+
+      <div class="hh-om-wrap" data-hh-menu="help">
+        <button type="button" class="hh-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Help ▾</button>
+        <div class="hh-om-menu align-end" role="menu" aria-label="Help and Documentation Menu">
+          <button type="button" class="hh-om-item" id="btn-shortcuts" title="Help Assistant &amp; Keyboard Shortcuts (?)"><span data-i18n="btn_help">? Help &amp; Shortcuts</span><span class="kbd">?</span></button>
+          <a class="hh-om-item" id="btn-docs-guide" href="./docs.html" title="Complete App Walkthrough, CLI &amp; API Reference"><span>App &amp; CLI Documentation</span><span>↗</span></a>
+        </div>
+      </div>
+    </nav>
   </div>
 
   <div class="topbar-actions">
-    <a class="btn btn-sm" id="btn-docs-guide" href="./docs.html" style="text-decoration:none;" title="Complete App Walkthrough, CLI &amp; API Reference">
-      <svg class="ic" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-      <span>Docs &amp; CLI</span>
-    </a>
-    <div class="segmented" role="group" aria-label="Theme switcher">
-      <button type="button" class="active" data-set-theme="light" title="Editorial Light">
-        <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>
-        <span data-i18n="theme_light">Light</span>
-      </button>
-      <button type="button" data-set-theme="dark" title="Slate Dark">
-        <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-        <span data-i18n="theme_dark">Dark</span>
-      </button>
-      <button type="button" data-set-theme="sepia" title="Book Sepia">
-        <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-        <span data-i18n="theme_sepia">Sepia</span>
-      </button>
-    </div>
-
     <div class="dropdown">
       <button class="btn btn-sm btn-cobalt" id="btn-export-menu">
         <svg class="ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        <span data-i18n="btn_export">Export</span>
+        <span data-i18n="btn_export">Export ▾</span>
       </button>
       <div class="dropdown-menu" id="export-dropdown">
         <button class="dropdown-item" data-export="docx"><span>Folio OOXML (<code>.docx</code>)</span><span class="kbd">pgNum+TC</span></button>
@@ -1461,59 +1627,7 @@
       </div>
     </div>
 
-    <button class="btn btn-sm btn-primary" id="btn-fullscreen-studio" title="Toggle Full-Screen Studio (Ctrl+Shift+F)">
-      <svg class="ic" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-      <span id="lbl-fullscreen" data-i18n="btn_fullscreen">Full-Screen</span>
-    </button>
-
-    <details class="hh-more-menu" id="hh-topbar-more">
-      <summary class="btn btn-sm" title="Files, Language, Security, Setup Wizards &amp; Help">⋯ Utilities ▾</summary>
-      <div class="hh-more-panel">
-        <div class="hh-more-label">Navigation &amp; Language</div>
-        <button class="btn btn-sm" id="btn-toggle-files" title="Toggle Project File Explorer Side Panel">
-          <svg class="ic" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-          <span data-i18n="btn_files">Files</span>
-        </button>
-        <button class="btn btn-sm" id="btn-cmd-palette" title="Command Palette (Ctrl+K)">
-          <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
-          <span data-i18n="cmd_palette">Command</span> <span class="kbd">Ctrl+K</span>
-        </button>
-        <select id="select-locale" aria-label="Language &amp; RTL selector" title="Language / Regional English / RTL">
-          <option value="en-GB" selected>EN-GB · English (UK)</option>
-          <option value="en-US">EN-US · English (US)</option>
-          <option value="en-IN">EN-IN · English (India)</option>
-          <option value="en-AU">EN-AU · English (Australia)</option>
-          <option value="en-ZA">EN-ZA · English (South Africa)</option>
-          <option value="es">ES · Español</option>
-          <option value="fr">FR · Français</option>
-          <option value="de">DE · Deutsch</option>
-          <option value="ar">AR · العربية (RTL)</option>
-          <option value="he">HE · עברית (RTL)</option>
-        </select>
-        <div class="hh-more-label">Setup, Security &amp; Diagnostics</div>
-        <button class="btn btn-sm" id="btn-install-wizard" title="RigCheck Guided Install Wizard">
-          <span data-i18n="btn_install_wizard">Install Wizard</span>
-        </button>
-        <button class="btn btn-sm" id="btn-uninstall-wizard" title="RigCheck Guided Graceful Uninstall Wizard">
-          <span data-i18n="btn_uninstall_wizard">Uninstall Wizard</span>
-        </button>
-        <button class="btn btn-sm" id="btn-password-gate" title="CipherGate Project Password Gate">
-          <span id="lbl-password-gate" data-i18n="btn_ciphergate">CipherGate Lock</span>
-        </button>
-        <button class="btn btn-sm" id="btn-phishing-scan" title="ShieldScan Anti-Phishing &amp; Privacy Scanner">
-          <span data-i18n="btn_shieldscan">ShieldScan Security</span>
-        </button>
-        <button class="btn btn-sm" id="btn-doctor" title="RigCheck Offline Diagnostics">
-          <span data-i18n="btn_doctor">RigCheck Doctor</span>
-        </button>
-        <button class="btn btn-sm" id="btn-diagnostics" title="Run Built-In Self-Diagnostics">
-          <span data-i18n="btn_diag">Self-Diagnostics</span>
-        </button>
-        <button class="btn btn-sm" id="btn-shortcuts" title="Help Assistant &amp; Keyboard Shortcuts (?)">
-          <span data-i18n="btn_help">? Help &amp; Shortcuts</span>
-        </button>
-      </div>
-    </details>
+    <button type="button" class="btn btn-sm" id="btn-toggle-taskbar" aria-expanded="true" aria-controls="module-taskbar" title="Show or hide the Ribbon Taskbar (Ctrl+F1)">⌃ Hide Taskbar</button>
   </div>
 </header>
 
@@ -1590,27 +1704,8 @@
   </div>
 </section>
 
-<!-- WORKSPACE FOCUS PRESETS & CONTEXTUAL STUDIO TABS -->
-<nav class="studio-nav" id="studio" aria-label="Workspace Focus Presets and Views">
-  <div class="preset-bar" role="tablist" aria-label="Workspace Focus Presets">
-    <button class="preset-pill active" data-preset="academic" title="Calm 4-tab academic workspace (Write, Compile, Data &amp; Figures, References)">
-      <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
-      <span data-i18n="preset_academic">Academic Focus</span>
-    </button>
-    <button class="preset-pill" data-preset="zen" title="Distraction-free single-tab writing mode">
-      <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-      <span>Zen Writer</span>
-    </button>
-    <button class="preset-pill" data-preset="novel" title="Fiction, QuillBinder, ArcBoard &amp; SceneScript">
-      <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-      <span data-i18n="preset_novel">Fiction &amp; Script</span>
-    </button>
-    <button class="preset-pill" data-preset="full" title="Reveal all 12 studio tabs across all 37 modules">
-      <svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-      <span data-i18n="preset_full">Full Suite</span>
-    </button>
-  </div>
-
+<!-- COMPACT WORKSPACE VIEW TABS (Workspace Focus Presets live in View ▾ menu) -->
+<nav class="studio-nav" id="studio" aria-label="Workspace Views">
   <div class="tab-bar studio-tabs" role="tablist" aria-label="Studio Editors and Tools">
     <button class="studio-tab active" data-tab="markdown" data-presets="academic,zen,novel,full" title="MarkWeave (.md / .txt)">
       <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -9277,17 +9372,23 @@ window.HH_ENGINES = (function () {
 
     // Intent classification
     const topSkillId = (routeObj.selected && routeObj.selected[0] && routeObj.selected[0].id) || '';
+    const isHowToPrompt = /\b(how do i|how to|what can you do|what do you do|connect ollama|mistral\.rs|mistralrs|local llm|scriv|scrivener|hide taskbar|show taskbar|ribbon|shortcut)\b/.test(pLow);
+    const isReviewerPrompt = /\b(reviewer\s*#?2|viva|examiner|blind spot|peer review|rebuttal)\b/.test(pLow) || topSkillId === 'reviewer2_critique' || topSkillId === 'viva_interrogator';
+    const isQuestionPrompt = /\?$|^\s*(what|where|when|why|who|which|does|do|is|are|can|explain|find|tell me|show me)\b/.test(pLow);
     let intent = 'general';
-    if (/c2pa|provenance|synthid|textgrain|forensic|playbook|garland|sadasivan|cabx|jumbf|ml-dsa/.test(pLow) || topSkillId === 'ai_provenance_c2pa_and_forensics_playbook') intent = 'c2pa_forensics';
+    if (isHowToPrompt) intent = 'howto';
+    else if (/c2pa|provenance|synthid|textgrain|forensic|playbook|garland|sadasivan|cabx|jumbf|ml-dsa/.test(pLow) || topSkillId === 'ai_provenance_c2pa_and_forensics_playbook') intent = 'c2pa_forensics';
     else if (/watermark|zwsp|zwnj|homoglyph|unicode|ai[- ]?signature|stylometric|burstiness/.test(pLow) || topSkillId === 'ai_signature_watermark_auditor') intent = 'watermark';
     else if (/humanis|humaniz|anti[- ]?slop|de[- ]?ai|clich|puffery/.test(pLow) || topSkillId === 'de_ai_humanize') intent = 'humanise';
-    else if (/readability|word wall|walls|passive|cognitive|flesch|fog/.test(pLow) || topSkillId === 'readability_and_cognitive_load_coach') intent = 'readability';
+    else if (isReviewerPrompt) intent = 'reviewer2';
+    else if (/readability|word wall|walls|passive|cognitive|flesch|fog|critique/.test(pLow) || topSkillId === 'readability_and_cognitive_load_coach') intent = 'readability';
     else if (/citation|bib|verify|number|numeric|ground|entailment|fabrication/.test(pLow) || topSkillId === 'citevault_bib_hygiene_auditor' || topSkillId === 'zero_fabrication_gate') intent = 'citations';
-    else if (/plain[- ]english|criticmarkup|rewrite|tighten|active paragraph|trim|concise/.test(pLow) || topSkillId === 'plain_english' || topSkillId === 'conciseness_and_bloat_trimmer') intent = 'rewrite';
+    else if (/plain[- ]english|criticmarkup|rewrite|tighten|active paragraph|trim|concise|simplify|polish/.test(pLow) || topSkillId === 'plain_english' || topSkillId === 'conciseness_and_bloat_trimmer') intent = 'rewrite';
     else if (/figure|table|cross[- ]?ref|lof|lot|caption|label/.test(pLow) || topSkillId === 'cross_chapter_continuity_auditor' || topSkillId === 'table_caption_split') intent = 'crossrefs';
-    else if (/abstract|summary|distill|synthesis/.test(pLow) || topSkillId === 'abstract_distiller' || topSkillId === 'executive_synthesis') intent = 'abstract';
+    else if (/abstract|summar|distill|synthesis|takeaway|overview|tldr/.test(pLow) || topSkillId === 'abstract_distiller' || topSkillId === 'executive_synthesis') intent = 'abstract';
     else if (/fiction|pacing|scene|beat|dialogue|novel|story|character|pov/.test(pLow) || topSkillId === 'creative_scene_craft_coach' || topSkillId === 'emotional_beat_and_tension_curve_mapper') intent = 'fiction';
     else if (/outline|section plan|chapter|structure|spine|roadmap/.test(pLow) || topSkillId === 'chapter_outline_architect') intent = 'outline';
+    else if (isQuestionPrompt) intent = 'qa';
 
     const longestPara = paragraphs.slice().sort((a, b) => b.words - a.words)[0] || null;
     const abstractPara = paragraphs.find(p => /abstract/i.test(p.heading)) || paragraphs[0] || null;
@@ -9300,7 +9401,107 @@ window.HH_ENGINES = (function () {
     let originalExcerpt = longestPara ? longestPara.raw : '';
     let proposedEdit = '';
 
-    if (intent === 'c2pa_forensics' || intent === 'watermark' || intent === 'humanise') {
+    if (intent === 'howto') {
+      if (/ollama|mistral|local llm|connect/.test(pLow)) {
+        headline = 'How to Connect a Local LLM (Ollama or mistral.rs) to LocalMuse';
+        summary = 'LocalMuse already analyses, searches, summarises, and rewrites your manuscript 100% offline with zero setup. To add free-form local LLM drafting on your machine:';
+        findings.push({ severity: 'ok', label: 'Option 1 — Ollama (127.0.0.1:11434)', detail: 'Run: ollama pull smollm2:1.7b && ollama serve (or ollama pull phi4-mini on 16 GB RAM), then choose Ollama in the backend selector.' });
+        findings.push({ severity: 'ok', label: 'Option 2 — mistral.rs (127.0.0.1:1234)', detail: 'Start mistralrs-server on port 1234 and select mistral.rs in the LocalMuse backend selector.' });
+        bullets.push('Install Ollama (https://ollama.com) -> run `ollama pull smollm2:1.7b` -> run `ollama serve`.');
+        bullets.push('In LocalMuse, pick Ollama or mistral.rs and click Test Loopback — zero data ever leaves 127.0.0.1.');
+        originalExcerpt = '';
+        proposedEdit = 'ollama pull smollm2:1.7b && ollama serve';
+      } else if (/scriv|scrivener/.test(pLow)) {
+        headline = 'How to Import & Export Scrivener (.scriv / .scrivx / .scriv.zip)';
+        summary = 'Hey-Ho supports direct .scriv folder upload, zipped .scriv.zip archives, standalone .scrivx outlines, and CLI conversion.';
+        findings.push({ severity: 'ok', label: 'Desktop / Web Studio Import', detail: 'Open File -> Import Any Format -> pick Choose .scriv Folder (full prose + binder order) or Choose File (.scriv.zip / .scrivx).' });
+        findings.push({ severity: 'ok', label: 'CLI Round-Trip', detail: 'hey-ho build MyBook.scriv --fmt docx -o MyBook.docx  |  hey-ho build draft.md --fmt scriv -o MyBook.scriv' });
+        bullets.push('Scrivener 2 (Files/Docs/*.rtf) and Scrivener 3 (Files/Data/<UUID>/content.rtf) are both supported natively in pure Rust.');
+        originalExcerpt = '';
+        proposedEdit = 'hey-ho build MyBook.scriv --fmt docx -o MyBook.docx';
+      } else if (/taskbar|ribbon|shortcut/.test(pLow)) {
+        headline = 'Office Top Dashboard, Show/Hide Taskbar & Shortcuts';
+        summary = 'Click "⌃ Hide Taskbar / ⌄ Show Taskbar" at the top-right (or press Ctrl+F1) to collapse or expand the ribbon taskbar at any time.';
+        findings.push({ severity: 'ok', label: 'Top Dropdown Menus', detail: 'File, Edit, Insert, Format, View, Tools, LocalMuse AI, and Help are consolidated into one Office-style dashboard bar.' });
+        findings.push({ severity: 'ok', label: 'Key Shortcuts', detail: 'Ctrl+S Save · Ctrl+K Command Palette · Ctrl+F1 Show/Hide Taskbar · Ctrl+Shift+A LocalMuse · ? Help' });
+        bullets.push('Your show/hide taskbar preference is persisted locally across sessions.');
+        originalExcerpt = '';
+        proposedEdit = '';
+      } else {
+        headline = 'What LocalMuse Can Do for You (100% Offline)';
+        summary = 'Type any plain-English question about your manuscript or Hey-Ho workflows — no special syntax needed.';
+        findings.push({ severity: 'ok', label: '1. Document Q&A', detail: 'Ask "What does my draft say about X?" to get exact matching passages and numbers from your active text.' });
+        findings.push({ severity: 'ok', label: '2. Summary, Critique & Rewrites', detail: 'Ask to summarise, outline, critique weak sentences, or tighten prose with Before -> After CriticMarkup.' });
+        findings.push({ severity: 'ok', label: '3. Citations, Stats & Reviewer #2', detail: 'Audit BibTeX keys, numeric grounding, equations, POPIA privacy, or run a hostile Reviewer #2 stress-test.' });
+        bullets.push('Use File -> Export for .docx, .pdf, .odt, .pptx, .xlsx, .tex, and .html; press Ctrl+F1 to hide/show the taskbar.');
+        originalExcerpt = '';
+        proposedEdit = '';
+      }
+    } else if (intent === 'reviewer2') {
+      headline = 'Hostile Reviewer #2 & Viva Examiner Stress-Test';
+      const topSec = sectionStats[0] ? sectionStats[0].title : 'your main section';
+      const topNum = numericTokens[0] || 'your headline metric';
+      summary = 'Stress-tested ' + qual.words + ' words across ' + (sectionStats.length || 1) + ' section(s), ' + citedKeys.length + ' citation(s), and ' + numericTokens.length + ' numeric value(s).';
+      findings.push({
+        severity: 'high',
+        label: 'Q1 · Generalisability & External Validity (' + topSec + ')',
+        detail: 'Under what cohort, edge-case, or boundary regime could the main claim in "' + topSec + '" fail to hold?'
+      });
+      findings.push({
+        severity: 'high',
+        label: 'Q2 · Statistical Uncertainty (' + topNum + ')',
+        detail: 'Every headline metric (' + (numericTokens.slice(0, 5).join(', ') || 'none detected') + ') should carry an explicit 95% confidence interval, denominator, and sensitivity ablation.'
+      });
+      findings.push({
+        severity: missingInBib.length ? 'high' : 'med',
+        label: 'Q3 · Citation & Negative Control Completeness',
+        detail: missingInBib.length ? ('Unresolved citation keys: ' + missingInBib.join(', ')) : ('Check whether all ' + citedKeys.length + ' citation(s) cover competing baselines and failure modes.')
+      });
+      bullets.push('Draft strength: ' + qual.words + ' words, FK Grade ' + qual.fkGrade + ', ' + mdFigures.length + ' figure(s), ' + mdTableSeps.length + ' table(s).');
+      bullets.push('Priority fix before submission: address wall sentences (' + wallSentences.length + ') and ensure every table/figure is explicitly interpreted in prose.');
+      originalExcerpt = longestPara ? longestPara.raw : '';
+      proposedEdit = '## Reviewer #2 Rebuttal Checklist\n\n1. **External validity (' + topSec + '):** State exact boundary conditions and cohort scope.\n2. **Uncertainty quantification (' + topNum + '):** Add 95% CI and sensitivity test.\n3. **Competing baselines & limitations:** Explicitly acknowledge failure regimes and unresolved edge cases.';
+    } else if (intent === 'qa') {
+      const stopWords = new Set(['what', 'does', 'this', 'that', 'with', 'from', 'into', 'your', 'have', 'about', 'where', 'when', 'which', 'would', 'could', 'should', 'there', 'their', 'these', 'those', 'please', 'explain', 'tell', 'show', 'find', 'give', 'make', 'draft', 'manuscript', 'document', 'text', 'paper', 'chapter', 'thesis', 'section', 'help', 'using', 'used', 'more', 'most', 'some', 'many', 'very', 'just', 'also']);
+      const qKws = Array.from(new Set((pLow.match(/[a-z0-9_-]{3,}/g) || []).filter(w => !stopWords.has(w))));
+      const scored = sentences.map(s => {
+        const sLow = s.text.toLowerCase();
+        let sc = 0;
+        for (let i = 0; i < qKws.length; i++) {
+          if (sLow.indexOf(qKws[i]) !== -1) sc += 3;
+        }
+        return { sc, text: s.text, words: s.words };
+      }).filter(x => x.sc > 0).sort((a, b) => b.sc - a.sc);
+      headline = 'Direct Answer From Your Manuscript';
+      if (scored.length > 0) {
+        summary = 'Found ' + scored.length + ' relevant passage(s) matching "' + qKws.slice(0, 6).join(', ') + '" across your ' + qual.words + '-word draft.';
+        scored.slice(0, 4).forEach((hit, idx) => {
+          findings.push({
+            severity: 'ok',
+            label: 'Matching Passage #' + (idx + 1) + ' (' + hit.words + ' words)',
+            detail: '"' + hit.text.slice(0, 240) + (hit.text.length > 240 ? '…' : '') + '"'
+          });
+          bullets.push(hit.text.slice(0, 220));
+        });
+        originalExcerpt = scored[0].text;
+        proposedEdit = lmPlainEnglishTighten(scored[0].text);
+      } else {
+        summary = 'Searched ' + qual.words + ' words (' + sectionStats.length + ' section(s)) and found no exact mention of "' + (qKws.join(', ') || pText) + '".';
+        findings.push({
+          severity: 'med',
+          label: 'Sections Currently in Your Draft',
+          detail: sectionStats.length ? sectionStats.map(s => s.title + ' (' + s.words + 'w)').join(' · ') : 'No section headings detected yet.'
+        });
+        findings.push({
+          severity: 'ok',
+          label: 'Key Numbers & Citations Present',
+          detail: 'Numbers: ' + (numericTokens.slice(0, 8).join(', ') || 'none') + ' · Citations: ' + (citedKeys.slice(0, 6).join(', ') || 'none')
+        });
+        bullets.push('Try attaching additional panes (+ Context) or ask me to summarise, critique & rewrite, or audit citations.');
+        originalExcerpt = longestPara ? longestPara.raw : '';
+        proposedEdit = '';
+      }
+    } else if (intent === 'c2pa_forensics' || intent === 'watermark' || intent === 'humanise') {
       headline = intent === 'c2pa_forensics'
         ? '4-Layer AI Forensics & C2PA v2.5 Verification Playbook (68th Skill · 2026-12-24)'
         : (intent === 'watermark'
@@ -17862,12 +18063,112 @@ window.HH_APP = (function () {
       toast('Downloaded Full-Wrap Cover SVG');
     });
 
+    // Office-Style Top Dashboard Dropdown Menus + Showable/Hidable Ribbon Taskbar (Ctrl+F1)
+    function closeAllHhOfficeMenus() {
+      qsa('.hh-om-wrap.open').forEach(w => {
+        w.classList.remove('open');
+        const tr = w.querySelector('.hh-om-trigger');
+        if (tr) tr.setAttribute('aria-expanded', 'false');
+      });
+    }
+    function setDocsTaskbarVisible(show, persist) {
+      const bar = $('module-taskbar');
+      const btn = $('btn-toggle-taskbar');
+      if (!bar) return;
+      const vis = Boolean(show);
+      bar.classList.toggle('taskbar-hidden', !vis);
+      if (btn) {
+        btn.setAttribute('aria-expanded', vis ? 'true' : 'false');
+        btn.textContent = vis ? '⌃ Hide Taskbar' : '⌄ Show Taskbar';
+        btn.title = (vis ? 'Hide' : 'Show') + ' the Ribbon Taskbar (Ctrl+F1)';
+      }
+      if (persist) {
+        try { localStorage.setItem('heyho.docs.taskbarHidden', vis ? '0' : '1'); } catch (_) {}
+      }
+    }
+    function toggleDocsTaskbar() {
+      const bar = $('module-taskbar');
+      if (!bar) return;
+      const currentlyVisible = !bar.classList.contains('taskbar-hidden');
+      setDocsTaskbarVisible(!currentlyVisible, true);
+      toast(currentlyVisible ? 'Ribbon taskbar hidden (Ctrl+F1 to restore)' : 'Ribbon taskbar shown');
+    }
+    if ($('btn-toggle-taskbar')) $('btn-toggle-taskbar').addEventListener('click', toggleDocsTaskbar);
+    if ($('hh-office-menubar')) {
+      $('hh-office-menubar').addEventListener('click', e => {
+        const trig = e.target && e.target.closest ? e.target.closest('.hh-om-trigger') : null;
+        if (trig) {
+          e.stopPropagation();
+          const wrap = trig.closest('.hh-om-wrap');
+          const wasOpen = wrap && wrap.classList.contains('open');
+          closeAllHhOfficeMenus();
+          if (wrap && !wasOpen) {
+            wrap.classList.add('open');
+            trig.setAttribute('aria-expanded', 'true');
+          }
+          return;
+        }
+        const actEl = e.target && e.target.closest ? e.target.closest('[data-hh-om]') : null;
+        if (actEl) {
+          const act = actEl.getAttribute('data-hh-om');
+          const arg = actEl.getAttribute('data-hh-arg') || '';
+          closeAllHhOfficeMenus();
+          switch (act) {
+            case 'save': persistWorkspace(); toast('Workspace saved locally'); break;
+            case 'templates': openTemplatesModal(); break;
+            case 'reset': if ($('btn-reset-demo')) $('btn-reset-demo').click(); break;
+            case 'undo': performUndo(); break;
+            case 'redo': performRedo(); break;
+            case 'sync-tex': syncMarkdownToLatex(true); persistWorkspace(); toast('Typeset refreshed from MarkWeave'); break;
+            case 'sync-md': if ($('btn-tex-to-md')) $('btn-tex-to-md').click(); break;
+            case 'smartart': openSmartArtModal(); break;
+            case 'symbols': renderSymbolPicker(); openModal('modal-symbols'); break;
+            case 'inline-code': openModal('modal-inline-code'); break;
+            case 'code-block': renderCodeLangGrid(''); openModal('modal-code-block'); break;
+            case 'open-tab': if (arg) activateTab(arg); break;
+            case 'toggle-taskbar': toggleDocsTaskbar(); break;
+            case 'ai-open': openLocalMuseTab(true, false); break;
+            case 'ai-summarize': openLocalMuseTab(true, false); submitLocalMusePrompt('Summarise my active draft into key takeaways, section outline, and key numbers.'); break;
+            case 'ai-critique': openLocalMuseTab(true, false); submitLocalMusePrompt('Critique my active draft and rewrite the hardest, wordiest sentences in plain English.'); break;
+            case 'ai-audit': openLocalMuseTab(true, false); submitLocalMusePrompt('Audit citations, numbers, equations, and statistical claims in my draft.'); break;
+            case 'ai-reviewer2': openLocalMuseTab(true, false); submitLocalMusePrompt('Act as Reviewer #2 and give me the hardest methodological and statistical critique questions for my draft.'); break;
+            case 'ai-setup': openLocalMuseTab(true, false); submitLocalMusePrompt('How do I connect a local LLM (Ollama or mistral.rs) to LocalMuse?'); break;
+          }
+          return;
+        }
+        if (e.target && e.target.closest && e.target.closest('.hh-om-menu button, .hh-om-menu a')) {
+          closeAllHhOfficeMenus();
+        }
+      });
+      $('hh-office-menubar').addEventListener('mouseover', e => {
+        const trig = e.target && e.target.closest ? e.target.closest('.hh-om-trigger') : null;
+        if (!trig || !document.querySelector('.hh-om-wrap.open')) return;
+        const wrap = trig.closest('.hh-om-wrap');
+        if (wrap && !wrap.classList.contains('open')) {
+          closeAllHhOfficeMenus();
+          wrap.classList.add('open');
+          trig.setAttribute('aria-expanded', 'true');
+        }
+      });
+    }
+    document.addEventListener('click', e => {
+      if (!e.target || !e.target.closest || !e.target.closest('#hh-office-menubar')) closeAllHhOfficeMenus();
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') closeAllHhOfficeMenus();
+      if ((e.ctrlKey || e.metaKey) && e.key === 'F1') {
+        e.preventDefault();
+        toggleDocsTaskbar();
+      }
+    });
+
     wireCommandPalette();
     applyTheme(state.theme || 'light');
     applyLocale(state.locale || 'en-GB');
     applyFontTypography();
     applyPreset('academic');
     renderModuleTaskbar(state.activeTab || 'markdown');
+    try { setDocsTaskbarVisible(localStorage.getItem('heyho.docs.taskbarHidden') !== '1', false); } catch (_) {}
     renderProjectFileTree();
     updatePasswordGateUI();
     renderWizardPreview();
