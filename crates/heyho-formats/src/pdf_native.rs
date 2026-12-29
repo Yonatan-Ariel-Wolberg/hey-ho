@@ -5764,9 +5764,11 @@ fn vector_sans_glyph(b: u8) -> (f64, &'static [&'static [(f64, f64)]]) {
     }
 }
 
+type StrokeGlyph = (f64, &'static [&'static [(f64, f64)]]);
+
 /// Stroke-vector outlines for mathematical, Greek, and typographic Unicode glyphs so the pure-Rust
 /// 600-DPI PNG rasterizer renders crisp publication math typography matching the SVG & Type-1 PDF.
-fn vector_unicode_glyph(ch: char) -> Option<(f64, &'static [&'static [(f64, f64)]])> {
+fn vector_unicode_glyph(ch: char) -> Option<StrokeGlyph> {
     match ch {
         '\u{2265}' => Some((
             5.4,
