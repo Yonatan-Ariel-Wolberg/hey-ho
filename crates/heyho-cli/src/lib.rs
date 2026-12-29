@@ -144,6 +144,9 @@ use heyho_formats::pptx::markdown_to_pptx_bytes;
 use heyho_formats::preflight::{
     calculate_kdp_spine, convert_to_pdfa_2b, inspect_pdf_bytes, PaperStock,
 };
+use heyho_formats::scriv_overleaf::{
+    overleaf_to_scriv, scriv_to_overleaf_zip, ScrivOverleafMode,
+};
 use heyho_formats::scrivener::export_document_to_scriv;
 use heyho_formats::templates::{
     get_template, list_templates, list_templates_by_category, render_merge_template,
@@ -385,14 +388,20 @@ fn cmd_build(args: &[String]) -> Result<()> {
         .or_else(|| flag_value(args, "--output"))
         .ok_or_else(|| HeyHoError::InvalidFormat("missing -o <output_path>".into()))?;
     let critic = flag_value(args, "--critic").unwrap_or("track");
+    let mode_raw = flag_value(args, "--mode").unwrap_or("auto");
+    let mode = ScrivOverleafMode::from_str_opt(mode_raw).ok_or_else(|| {
+        HeyHoError::InvalidFormat(format!(
+            "unsupported --mode '{mode_raw}'; expected auto, academic, or fiction"
+        ))
+    })?;
 
-    build_or_convert(Path::new(input), Path::new(out), &fmt, critic)
+    build_or_convert(Path::new(input), Path::new(out), &fmt, critic, mode)
 }
 
 fn cmd_convert(args: &[String]) -> Result<()> {
     let input = args.first().ok_or_else(|| {
         HeyHoError::InvalidFormat(
-            "usage: hey-ho convert <input> -o <output> [--to|--fmt <fmt>] [--critic accept|reject|track]".into(),
+            "usage: hey-ho convert <input> -o <output> [--to|--fmt <fmt>] [--critic accept|reject|track] [--mode auto|academic|fiction]".into(),
         )
     })?;
     let out = flag_value(args, "-o")
@@ -412,12 +421,18 @@ fn cmd_convert(args: &[String]) -> Result<()> {
         })
         .ok_or_else(|| {
             HeyHoError::InvalidFormat(
-                "could not infer output format from extension; pass --to|--fmt <docx|odt|pptx|xlsx|tex|typst|epub|scriv|html|md>".into(),
+                "could not infer output format from extension; pass --to|--fmt <docx|odt|pptx|xlsx|tex|typst|epub|scriv|overleaf|html|md>".into(),
             )
         })?;
     let critic = flag_value(args, "--critic").unwrap_or("track");
+    let mode_raw = flag_value(args, "--mode").unwrap_or("auto");
+    let mode = ScrivOverleafMode::from_str_opt(mode_raw).ok_or_else(|| {
+        HeyHoError::InvalidFormat(format!(
+            "unsupported --mode '{mode_raw}'; expected auto, academic, or fiction"
+        ))
+    })?;
 
-    build_or_convert(Path::new(input), out_path, &fmt, critic)
+    build_or_convert(Path::new(input), out_path, &fmt, critic, mode)
 }
 
 fn cmd_typst(args: &[String]) -> Result<()> {
@@ -486,7 +501,94 @@ fn cmd_typst(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn build_or_convert(in_path: &Path, out_path: &Path, fmt: &str, critic: &str) -> Result<()> {
+fn is_overleaf_source_path(in_path: &Path) -> bool {
+    if in_path.is_dir() {
+        return in_path.join("main.tex").is_file();
+    }
+    let ext = in_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext == "zip" {
+        if let Ok(raw) = fs::read(in_path) {
+            if let Ok(zr) = heyho_core::zip::ZipReader::from_bytes(&raw) {
+                let has_scrivx = zr
+                    .entries()
+                    .iter()
+                    .any(|e| e.name.to_ascii_lowercase().ends_with(".scrivx"));
+                let has_tex = zr
+                    .entries()
+                    .iter()
+                    .any(|e| e.name.to_ascii_lowercase().ends_with(".tex"));
+                return has_tex && !has_scrivx;
+            }
+        }
+    }
+    false
+}
+
+fn is_scrivener_source_path(in_path: &Path) -> bool {
+    let ext = in_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext == "scriv" || ext == "scrivx" {
+        return true;
+    }
+    if ext == "zip" {
+        if let Ok(raw) = fs::read(in_path) {
+            if let Ok(zr) = heyho_core::zip::ZipReader::from_bytes(&raw) {
+                return zr
+                    .entries()
+                    .iter()
+                    .any(|e| e.name.to_ascii_lowercase().ends_with(".scrivx"));
+            }
+        }
+    }
+    false
+}
+
+fn build_or_convert(
+    in_path: &Path,
+    out_path: &Path,
+    fmt: &str,
+    critic: &str,
+    mode: ScrivOverleafMode,
+) -> Result<()> {
+    // Lossless bidirectional structural mapping for `.scriv` <-> Overleaf `.zip`
+    if matches!(fmt, "overleaf" | "overleaf-zip") && is_scrivener_source_path(in_path) {
+        let rep = scriv_to_overleaf_zip(in_path, out_path, mode)?;
+        println!(
+            "[QuillBinder -> Overleaf] Mapped {} (mode={}) => {} ({} chapter(s), {} scene(s), {} frontmatter, {} appendices, {} excluded)",
+            in_path.display(),
+            rep.resolved_mode.as_str(),
+            out_path.display(),
+            rep.chapters,
+            rep.scenes,
+            rep.frontmatter_items,
+            rep.appendix_items,
+            rep.excluded_items
+        );
+        return Ok(());
+    }
+    if fmt == "scriv" && is_overleaf_source_path(in_path) {
+        let rep = overleaf_to_scriv(in_path, out_path, mode)?;
+        println!(
+            "[Overleaf -> QuillBinder] Mapped {} (mode={}) => {} ({} chapter(s), {} scene(s), {} frontmatter, {} appendices, {} LaTeX-Build files isolated)",
+            in_path.display(),
+            rep.resolved_mode.as_str(),
+            out_path.display(),
+            rep.chapters,
+            rep.scenes,
+            rep.frontmatter_items,
+            rep.appendix_items,
+            rep.latex_build_files
+        );
+        return Ok(());
+    }
+
     let (mut md_source, detected_label, warnings) = load_input_as_markdown(in_path)?;
     match critic {
         "accept" => md_source = accept_critic_markup(&md_source),
@@ -8337,6 +8439,34 @@ mod tests {
         ])
         .is_ok());
         assert!(docx_from_dir.is_file());
+
+        // Bidirectional `.scriv` <-> Overleaf `.zip` structural mapping via CLI
+        let overleaf_zip = dir.join("novel_overleaf.zip");
+        assert!(run(&[
+            "build".into(),
+            scriv_out.display().to_string(),
+            "--fmt".into(),
+            "overleaf".into(),
+            "--mode".into(),
+            "academic".into(),
+            "-o".into(),
+            overleaf_zip.display().to_string(),
+        ])
+        .is_ok());
+        assert!(overleaf_zip.is_file());
+
+        let scriv_rt = dir.join("from_overleaf.scriv");
+        assert!(run(&[
+            "build".into(),
+            overleaf_zip.display().to_string(),
+            "--fmt".into(),
+            "scriv".into(),
+            "-o".into(),
+            scriv_rt.display().to_string(),
+        ])
+        .is_ok());
+        assert!(scriv_rt.join("from_overleaf.scrivx").is_file());
+        assert!(scriv_rt.join("Files/LaTeX-Build/preamble.tex").is_file());
 
         let docx_from_scrivx = dir.join("from_scrivx.docx");
         assert!(run(&[

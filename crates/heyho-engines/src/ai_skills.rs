@@ -3497,10 +3497,11 @@ ollama serve\n\
   - **Choose `.scriv` Folder** to upload an entire `.scriv` bundle directly from your computer (imports full binder order and RTF prose),\n\
   - **Choose File** to upload a zipped `.scriv.zip` archive (full prose), or\n\
   - A standalone `.scrivx` file (recovers your full binder outline).\n\
-- **From the CLI**:\n\
+- **From the CLI (including lossless `.scriv` ↔ Overleaf `.zip` hierarchy mapping)**:\n\
 ```bash\n\
+hey-ho build MyBook.scriv --fmt overleaf --mode academic -o MyBook_overleaf.zip\n\
+hey-ho build MyThesis.zip --fmt scriv --mode academic -o MyThesis.scriv\n\
 hey-ho build MyBook.scriv --fmt docx -o MyBook.docx\n\
-hey-ho build draft.md --fmt scriv -o MyBook.scriv\n\
 ```"
                 .to_string(),
         );

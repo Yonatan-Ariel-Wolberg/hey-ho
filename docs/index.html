@@ -9415,7 +9415,7 @@ window.HH_ENGINES = (function () {
         headline = 'How to Import & Export Scrivener (.scriv / .scrivx / .scriv.zip)';
         summary = 'Hey-Ho supports direct .scriv folder upload, zipped .scriv.zip archives, standalone .scrivx outlines, and CLI conversion.';
         findings.push({ severity: 'ok', label: 'Desktop / Web Studio Import', detail: 'Open File -> Import Any Format -> pick Choose .scriv Folder (full prose + binder order) or Choose File (.scriv.zip / .scrivx).' });
-        findings.push({ severity: 'ok', label: 'CLI Round-Trip', detail: 'hey-ho build MyBook.scriv --fmt docx -o MyBook.docx  |  hey-ho build draft.md --fmt scriv -o MyBook.scriv' });
+        findings.push({ severity: 'ok', label: 'CLI & Lossless .scriv <-> Overleaf .zip', detail: 'hey-ho build MyBook.scriv --fmt overleaf --mode academic -o MyBook_overleaf.zip  |  hey-ho build Thesis.zip --fmt scriv -o Thesis.scriv' });
         bullets.push('Scrivener 2 (Files/Docs/*.rtf) and Scrivener 3 (Files/Data/<UUID>/content.rtf) are both supported natively in pure Rust.');
         originalExcerpt = '';
         proposedEdit = 'hey-ho build MyBook.scriv --fmt docx -o MyBook.docx';

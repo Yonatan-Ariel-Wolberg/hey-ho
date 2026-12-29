@@ -665,11 +665,17 @@ pub fn import_scriv_from_files(files: &[(String, Vec<u8>)]) -> Result<Vec<ScrivD
     let mut normalized: Vec<(String, &[u8])> = Vec::with_capacity(files.len());
     for (raw_path, data) in files {
         let cleaned = raw_path.replace('\\', "/");
-        let trimmed = cleaned.trim_start_matches("./");
-        if trimmed.is_empty() || trimmed.ends_with('/') {
+        if cleaned.is_empty() || cleaned.ends_with('/') {
             continue;
         }
-        validate_zip_entry_name(trimmed)?;
+        validate_zip_entry_name(&cleaned)?;
+        let mut trimmed = cleaned.as_str();
+        while let Some(rest) = trimmed.strip_prefix("./") {
+            trimmed = rest;
+        }
+        if trimmed.is_empty() {
+            continue;
+        }
         let low = trimmed.to_ascii_lowercase();
         if low.starts_with("__macosx/") || low.contains("/__macosx/") {
             continue;

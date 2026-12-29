@@ -27,6 +27,7 @@ pub mod pdf_native;
 pub mod pdf_toolkit;
 pub mod pptx;
 pub mod preflight;
+pub mod scriv_overleaf;
 pub mod scrivener;
 pub mod templates;
 pub mod typst;

@@ -108,6 +108,9 @@ use heyho_formats::pdf_native::markdown_to_native_pdf_bytes;
 use heyho_formats::pdf_toolkit::PdfDocument;
 use heyho_formats::pptx::markdown_to_pptx_bytes;
 use heyho_formats::preflight::{calculate_kdp_spine, inspect_pdf_bytes, PaperStock};
+use heyho_formats::scriv_overleaf::{
+    overleaf_to_scriv, scriv_files_to_overleaf_zip_bytes, scriv_to_overleaf_zip, ScrivOverleafMode,
+};
 use heyho_formats::templates::{get_template, templates_catalog_json};
 use heyho_formats::universal_import::{
     detect_format, import_any_to_markdown, import_bytes_to_markdown, import_scriv_folder_files,
@@ -1076,6 +1079,107 @@ fn dispatch(
                 "application/json; charset=utf-8",
                 JsonValue::Object(m).to_compact_string().into_bytes(),
             ))
+        }),
+        ("POST", "/api/scriv/overleaf") => handle_json_body(body, |v| {
+            reject_root_override(v)?;
+            let direction = v
+                .get("direction")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("scriv_to_overleaf");
+            let mode_raw = v.get("mode").and_then(JsonValue::as_str).unwrap_or("auto");
+            let mode = ScrivOverleafMode::from_str_opt(mode_raw).ok_or_else(|| {
+                HeyHoError::InvalidFormat(format!(
+                    "unsupported mode '{mode_raw}'; expected auto, academic, or fiction"
+                ))
+            })?;
+            match direction {
+                "scriv_to_overleaf" => {
+                    let (bytes, rep) = if let Some(files_arr) =
+                        v.get("files").and_then(JsonValue::as_array)
+                    {
+                        if files_arr.is_empty() || files_arr.len() > 4_000 {
+                            return Err(HeyHoError::InvalidFormat(
+                                "files array must contain 1..=4,000 entries".into(),
+                            ));
+                        }
+                        let mut decoded = Vec::with_capacity(files_arr.len());
+                        for item in files_arr {
+                            let fpath = item
+                                .get("path")
+                                .and_then(JsonValue::as_str)
+                                .ok_or_else(|| {
+                                    HeyHoError::InvalidFormat(
+                                        "each entry in 'files' requires 'path'".into(),
+                                    )
+                                })?;
+                            let raw = if let Some(b64) =
+                                item.get("content_base64").and_then(JsonValue::as_str)
+                            {
+                                decode_base64(b64)?
+                            } else if let Some(txt) =
+                                item.get("content").and_then(JsonValue::as_str)
+                            {
+                                txt.as_bytes().to_vec()
+                            } else {
+                                return Err(HeyHoError::InvalidFormat(
+                                    "each entry requires 'content_base64' or 'content'".into(),
+                                ));
+                            };
+                            decoded.push((fpath.to_string(), raw));
+                        }
+                        scriv_files_to_overleaf_zip_bytes(&decoded, mode)?
+                    } else if let Some(rel) = v.get("path").and_then(JsonValue::as_str) {
+                        let abs = resolve_safe_workspace_path(&state.root_dir, rel)?;
+                        let out_rel = v
+                            .get("out")
+                            .and_then(JsonValue::as_str)
+                            .unwrap_or("overleaf_export.zip");
+                        let out_abs = resolve_safe_workspace_path(&state.root_dir, out_rel)?;
+                        let rep = scriv_to_overleaf_zip(&abs, &out_abs, mode)?;
+                        let bytes = fs::read(&out_abs)?;
+                        (bytes, rep)
+                    } else {
+                        return Err(HeyHoError::InvalidFormat(
+                            "supply 'files' or workspace 'path' for scriv_to_overleaf".into(),
+                        ));
+                    };
+                    let mut m = BTreeMap::new();
+                    m.insert("report".into(), rep.to_json());
+                    m.insert("zip_bytes".into(), JsonValue::Number(bytes.len() as f64));
+                    m.insert(
+                        "overleaf_zip_base64".into(),
+                        JsonValue::String(encode_base64(&bytes)),
+                    );
+                    Ok((
+                        "application/json; charset=utf-8",
+                        JsonValue::Object(m).to_compact_string().into_bytes(),
+                    ))
+                }
+                "overleaf_to_scriv" => {
+                    let rel = v.get("path").and_then(JsonValue::as_str).ok_or_else(|| {
+                        HeyHoError::InvalidFormat(
+                            "supply workspace 'path' to Overleaf .zip or dir".into(),
+                        )
+                    })?;
+                    let out_rel = v
+                        .get("out")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("imported_overleaf.scriv");
+                    let abs = resolve_safe_workspace_path(&state.root_dir, rel)?;
+                    let out_abs = resolve_safe_workspace_path(&state.root_dir, out_rel)?;
+                    let rep = overleaf_to_scriv(&abs, &out_abs, mode)?;
+                    let mut m = BTreeMap::new();
+                    m.insert("report".into(), rep.to_json());
+                    m.insert("output_path".into(), JsonValue::String(out_rel.into()));
+                    Ok((
+                        "application/json; charset=utf-8",
+                        JsonValue::Object(m).to_compact_string().into_bytes(),
+                    ))
+                }
+                other => Err(HeyHoError::InvalidFormat(format!(
+                    "unsupported direction '{other}'; expected scriv_to_overleaf or overleaf_to_scriv"
+                ))),
+            }
         }),
 
         // -------------------------------------------------------------------
@@ -5750,6 +5854,30 @@ fn to_lower_hex(bytes: &[u8]) -> String {
     for &b in bytes {
         out.push(HEX[(b >> 4) as usize] as char);
         out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((triple >> 6) & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(triple & 0x3F) as usize] as char
+        } else {
+            '='
+        });
     }
     out
 }
