@@ -1147,7 +1147,8 @@
           </div>
         </div>
         <div class="editor-ribbon">
-          <button id="btnInsertImage" class="primary" data-ui-click="openModal" data-ui-arg="insertImageModal" title="Insert local image or figure with LOF short heading">Insert Image / Picture</button>
+          <button id="btnImportIntoMarkWeave" class="primary" data-ui-click="openModal" data-ui-arg="importModal" title="Import .scriv folder, .scriv.zip, .scrivx, .docx, .tex, .rtf, or .pdf into MarkWeave">Import (.scriv / File)</button>
+          <button id="btnInsertImage" data-ui-click="openModal" data-ui-arg="insertImageModal" title="Insert local image or figure with LOF short heading">Insert Image / Picture</button>
           <button id="btnInlineCode" data-ui-click="insertInlineCode" title="Wrap selection in inline monospace code">Inline Code</button>
           <select id="codeLangPicker" title="Code Block Language (40 languages)"></select>
           <button id="btnCodeBlock" data-ui-click="insertCodeBlock" title="Insert 10pt monospace fenced code block">Code Block (10pt)</button>
@@ -3087,6 +3088,27 @@ Precision reached 0.97 with F1 0.96.</textarea>
   </div>
 </div>
 
+<!-- INLINE WORKSPACE ACTION MODAL (Tauri WebView-safe replacement for prompt/confirm) -->
+<div class="modal-backdrop" id="studioActionModal">
+  <div class="modal" style="max-width:440px;">
+    <div class="modal-head">
+      <span id="studioActionTitle">Workspace Action</span>
+      <button type="button" data-ui-click="closeModal" data-ui-arg="studioActionModal">Close (Esc)</button>
+    </div>
+    <div class="modal-body">
+      <p id="studioActionDesc" style="margin-top:0;"></p>
+      <label class="field" id="studioActionField" style="margin-bottom:10px;">
+        <span id="studioActionLabel">Path</span>
+        <input type="text" id="studioActionInput" autocomplete="off">
+      </label>
+      <div class="toolbar">
+        <button type="button" class="primary" id="btnStudioActionConfirm" data-ui-click="confirmStudioAction">Confirm</button>
+        <button type="button" data-ui-click="closeModal" data-ui-arg="studioActionModal">Cancel</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- COMMAND PALETTE MODAL (Ctrl+K) -->
 <div class="modal-backdrop" id="commandPaletteModal">
   <div class="modal" style="max-width:620px;">
@@ -3131,14 +3153,25 @@ function closeAllModals() {
   document.querySelectorAll('.modal-backdrop').forEach((m) => m.classList.remove('open'));
 }
 
-// Unified API fetch wrapper: injects X-HeyHo-Token on all mutating calls & handles 423 Locked
+// Unified API fetch wrapper: injects X-HeyHo-Token on all mutating calls, handles 423 Locked,
+// and reports unreachable loopback server cleanly instead of failing silently.
 async function apiFetch(url, opts = {}) {
   const method = (opts.method || 'GET').toUpperCase();
   const headers = Object.assign({}, opts.headers || {});
   if (method === 'POST' || method === 'PUT' || method === 'DELETE') {
     headers['X-HeyHo-Token'] = window.__HEYHO_TOKEN__ || '';
   }
-  const res = await fetch(url, Object.assign({}, opts, { method, headers }));
+  let res;
+  try {
+    res = await fetch(url, Object.assign({}, opts, { method, headers }));
+  } catch (err) {
+    const msg = 'Local Hey-Ho server is not reachable (start via `hey-ho serve` or Hey-Ho Desktop).';
+    setStatus(msg);
+    return new Response(JSON.stringify({ error: msg, detail: String(err && err.message || err) }), {
+      status: 503,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  }
   if (res.status === 423) {
     try {
       const info = await res.clone().json();
@@ -3457,47 +3490,104 @@ async function saveCurrentFile() {
   setStatus('SafeLedger WAL committed ' + data.path + ' (' + data.bytes + ' bytes).');
 }
 
+let PENDING_STUDIO_ACTION = null;
+
+function openStudioActionDialog(cfg) {
+  PENDING_STUDIO_ACTION = cfg;
+  if ($('studioActionTitle')) $('studioActionTitle').textContent = cfg.title || 'Workspace Action';
+  if ($('studioActionDesc')) $('studioActionDesc').textContent = cfg.desc || '';
+  if ($('studioActionLabel')) $('studioActionLabel').textContent = cfg.label || 'Path';
+  if ($('studioActionField')) $('studioActionField').style.display = cfg.showInput === false ? 'none' : '';
+  if ($('studioActionInput')) $('studioActionInput').value = cfg.defaultValue || '';
+  if ($('btnStudioActionConfirm')) {
+    $('btnStudioActionConfirm').textContent = cfg.confirmLabel || 'Confirm';
+    $('btnStudioActionConfirm').className = cfg.danger ? 'danger' : 'primary';
+  }
+  openModal('studioActionModal');
+  if (cfg.showInput !== false && $('studioActionInput')) {
+    setTimeout(() => { $('studioActionInput').focus(); $('studioActionInput').select(); }, 30);
+  }
+}
+
+async function confirmStudioAction() {
+  const cfg = PENDING_STUDIO_ACTION;
+  if (!cfg) return;
+  const val = $('studioActionInput') ? $('studioActionInput').value.trim() : '';
+  closeModal('studioActionModal');
+  PENDING_STUDIO_ACTION = null;
+  if (typeof cfg.onConfirm === 'function') {
+    await cfg.onConfirm(val);
+  }
+}
+
 async function promptNewFolder() {
-  const p = prompt('New folder path (relative to workspace):', 'chapters');
-  if (!p) return;
-  const res = await apiFetch('/api/mkdir', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path: p.trim() })
+  openStudioActionDialog({
+    title: 'Create Workspace Folder',
+    desc: 'Enter a folder path relative to your jailed workspace root.',
+    label: 'New folder path',
+    defaultValue: 'chapters',
+    confirmLabel: 'Create Folder',
+    showInput: true,
+    onConfirm: async (p) => {
+      if (!p) return;
+      const res = await apiFetch('/api/mkdir', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: p })
+      });
+      if (res.ok) { refreshTree(); setStatus('Created folder ' + p); }
+      else setStatus('Mkdir failed: ' + await res.text());
+    }
   });
-  if (res.ok) { refreshTree(); setStatus('Created folder ' + p); }
-  else setStatus('Mkdir failed: ' + await res.text());
 }
 
 async function promptRenameFile() {
   const from = $('activeFilePath').value.trim();
-  if (!from) return;
-  const to = prompt('Rename "' + from + '" to:', from);
-  if (!to || to === from) return;
-  const res = await apiFetch('/api/rename', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from, to: to.trim() })
+  if (!from) { setStatus('Open or enter a file path first.'); return; }
+  openStudioActionDialog({
+    title: 'Rename Workspace File',
+    desc: 'Rename "' + from + '" inside the active workspace.',
+    label: 'New relative path',
+    defaultValue: from,
+    confirmLabel: 'Rename',
+    showInput: true,
+    onConfirm: async (to) => {
+      if (!to || to === from) return;
+      const res = await apiFetch('/api/rename', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from, to })
+      });
+      if (res.ok) {
+        $('activeFilePath').value = to;
+        refreshTree();
+        setStatus('Renamed ' + from + ' -> ' + to);
+      } else {
+        setStatus('Rename failed: ' + await res.text());
+      }
+    }
   });
-  if (res.ok) {
-    $('activeFilePath').value = to.trim();
-    refreshTree();
-    setStatus('Renamed ' + from + ' -> ' + to);
-  } else {
-    setStatus('Rename failed: ' + await res.text());
-  }
 }
 
 async function promptDeleteFile() {
   const p = $('activeFilePath').value.trim();
-  if (!p || !confirm('Delete workspace file "' + p + '"?')) return;
-  const res = await apiFetch('/api/delete', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path: p })
+  if (!p) { setStatus('Open or enter a file path first.'); return; }
+  openStudioActionDialog({
+    title: 'Delete Workspace File',
+    desc: 'Permanently delete "' + p + '" from the workspace?',
+    confirmLabel: 'Delete File',
+    danger: true,
+    showInput: false,
+    onConfirm: async () => {
+      const res = await apiFetch('/api/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: p })
+      });
+      if (res.ok) { refreshTree(); setStatus('Deleted ' + p); }
+      else setStatus('Delete failed: ' + await res.text());
+    }
   });
-  if (res.ok) { refreshTree(); setStatus('Deleted ' + p); }
-  else setStatus('Delete failed: ' + await res.text());
 }
 
 // Insert Image / Picture
@@ -3555,39 +3645,40 @@ function bytesToBase64(bytes) {
   return btoa(bin);
 }
 
-// PolyMorph Universal Import
-async function runPolyMorphImport() {
-  const rel = $('importRelPath').value.trim();
-  const fileEl = $('importFileInput');
-  const folderEl = $('importFolderInput');
+// PolyMorph Universal Import (hardened error handling, .scriv folder/zip/scrivx, drag-and-drop)
+async function importFileListIntoMarkWeave(fileList, isFolder) {
+  if (!fileList || !fileList.length) return false;
+  const MAX_RAW_BYTES = 11 * 1024 * 1024;
   let payload = null;
-  if (folderEl && folderEl.files && folderEl.files.length > 0) {
+  if (isFolder || fileList.length > 1) {
     const entries = [];
     let folderName = 'Imported Scrivener Project';
-    for (let idx = 0; idx < folderEl.files.length; idx++) {
-      const f = folderEl.files[idx];
+    let totalRaw = 0;
+    for (let idx = 0; idx < fileList.length; idx++) {
+      const f = fileList[idx];
       const rp = (f.webkitRelativePath || f.name || '').replace(/\\/g, '/');
       if (idx === 0 && rp.includes('/')) folderName = rp.split('/')[0];
       const low = rp.toLowerCase();
-      if (low.includes('/snapshots/') || low.includes('/quicklook/') || low.startsWith('__macosx/')) continue;
+      if (low.includes('/snapshots/') || low.includes('/quicklook/') || low.includes('/settings/') || low.startsWith('__macosx/') || low.includes('/__macosx/')) continue;
       if (!(low.endsWith('.scrivx') || low.endsWith('.rtf') || low.endsWith('.txt'))) continue;
       const buf = await f.arrayBuffer();
+      totalRaw += buf.byteLength;
+      if (totalRaw > MAX_RAW_BYTES) {
+        throw new Error('Selected .scriv folder text exceeds the 11 MiB browser upload cap. Zip the .scriv folder (.scriv.zip) or enter its workspace path instead.');
+      }
       entries.push({ path: rp, content_base64: bytesToBase64(new Uint8Array(buf)) });
     }
     if (entries.length === 0) {
-      $('importStatus').textContent = 'Selected folder contains no .scrivx manifest or .rtf scene files.';
-      return;
+      throw new Error('Selected folder contains no .scrivx manifest or .rtf/.txt scene files.');
     }
     payload = { folder_name: folderName, files: entries };
-  } else if (fileEl.files && fileEl.files.length > 0) {
-    const file = fileEl.files[0];
+  } else {
+    const file = fileList[0];
+    if (file.size > MAX_RAW_BYTES) {
+      throw new Error('Selected file exceeds 11 MiB browser upload cap — place it inside the workspace and import via Workspace Relative Path.');
+    }
     const buf = await file.arrayBuffer();
     payload = { filename: file.name, content_base64: bytesToBase64(new Uint8Array(buf)) };
-  } else if (rel) {
-    payload = { path: rel };
-  } else {
-    $('importStatus').textContent = 'Supply a workspace path, select a file, or pick a .scriv folder.';
-    return;
   }
   const res = await apiFetch('/api/import', {
     method: 'POST',
@@ -3595,17 +3686,53 @@ async function runPolyMorphImport() {
     body: JSON.stringify(payload)
   });
   if (!res.ok) {
-    $('importStatus').textContent = 'Import failed: ' + await res.text();
-    return;
+    throw new Error(await res.text());
   }
   const data = await res.json();
   $('mdInput').value = data.markdown || '';
-  if (fileEl) fileEl.value = '';
-  if (folderEl) folderEl.value = '';
+  activateTab('write');
   refreshPreview();
-  closeModal('importModal');
   const warnMsg = (data.warnings && data.warnings.length) ? (' — Note: ' + data.warnings[0]) : '';
   setStatus('PolyMorph imported [' + data.format + '] "' + data.title + '" into MarkWeave.' + warnMsg);
+  return true;
+}
+
+async function runPolyMorphImport() {
+  const rel = $('importRelPath').value.trim();
+  const fileEl = $('importFileInput');
+  const folderEl = $('importFolderInput');
+  $('importStatus').textContent = 'Importing into MarkWeave…';
+  try {
+    if (folderEl && folderEl.files && folderEl.files.length > 0) {
+      await importFileListIntoMarkWeave(folderEl.files, true);
+    } else if (fileEl && fileEl.files && fileEl.files.length > 0) {
+      await importFileListIntoMarkWeave(fileEl.files, false);
+    } else if (rel) {
+      const res = await apiFetch('/api/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: rel })
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const data = await res.json();
+      $('mdInput').value = data.markdown || '';
+      activateTab('write');
+      refreshPreview();
+      const warnMsg = (data.warnings && data.warnings.length) ? (' — Note: ' + data.warnings[0]) : '';
+      setStatus('PolyMorph imported [' + data.format + '] "' + data.title + '" into MarkWeave.' + warnMsg);
+    } else {
+      $('importStatus').textContent = 'Supply a workspace path, select a file (.scriv.zip / .scrivx / .docx / .tex), or pick a .scriv folder.';
+      return;
+    }
+    if (fileEl) fileEl.value = '';
+    if (folderEl) folderEl.value = '';
+    $('importStatus').textContent = '';
+    closeModal('importModal');
+  } catch (err) {
+    const msg = 'Import failed: ' + String(err && err.message ? err.message : err);
+    $('importStatus').textContent = msg;
+    setStatus(msg);
+  }
 }
 
 // Typeset Studio (3-Source Thesis Compiler: .tex / .zip / .docx + Overlays)
@@ -6511,12 +6638,13 @@ async function exportBinary(fmt, filename) {
 }
 
 async function exportText(fmt, filename) {
+  setStatus('Exporting ' + filename + '...');
   const res = await apiFetch('/api/export', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ format: fmt, markdown: $('mdInput').value })
   });
-  if (!res.ok) return;
+  if (!res.ok) { setStatus('Export failed: ' + await res.text()); return; }
   const txt = await res.text();
   triggerDownload(new Blob([txt], { type: 'text/plain;charset=utf-8' }), filename);
   setStatus('Exported ' + filename + '.');
@@ -6525,8 +6653,15 @@ async function exportText(fmt, filename) {
 function triggerDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url; a.download = filename; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  a.href = url;
+  a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    try { a.remove(); } catch (_) {}
+    URL.revokeObjectURL(url);
+  }, 15000);
 }
 
 function downloadSvg(stageId, filename) {
@@ -7443,7 +7578,7 @@ if ($('officeMenubar')) {
         case 'ai-critique': revealMainTab('skills'); runAi('Critique my active draft and rewrite the hardest, wordiest sentences in clear plain English.'); break;
         case 'ai-audit': revealMainTab('skills'); runAi('Audit citations, numbers, equations, and statistical claims in my active draft.'); break;
         case 'ai-reviewer2': revealMainTab('skills'); runAi('Act as Reviewer #2 and give me the hardest methodological and statistical critique questions for my draft.'); break;
-        case 'ai-forensics': openAiForensicsPanel(); break;
+        case 'ai-forensics': revealMainTab('quality'); runAiForensicsAudit(); break;
         case 'ai-setup': revealMainTab('skills'); runAi('How do I connect a local LLM (Ollama or mistral.rs) to LocalMuse?'); break;
         case 'help-cookbook': openHelpModal('cookbook'); break;
         case 'help-shortcuts': openHelpModal('shortcuts'); break;
@@ -7798,6 +7933,7 @@ const UI_CLICK_HANDLERS = {
   captureChronoSnapshot: () => captureChronoSnapshot(),
   checkChronologyParadoxes: () => checkChronologyParadoxes(),
   closeModal: (el) => closeModal(el.dataset.uiArg),
+  confirmStudioAction: () => confirmStudioAction(),
   disableCipherGate: () => disableCipherGate(),
   downloadCastBookYw7: () => downloadCastBookYw7(),
   downloadLabBenchIpynb: () => downloadLabBenchIpynb(),
@@ -7935,11 +8071,38 @@ document.addEventListener('change', (e) => {
     probeC2paLocalFile(e.target.files[0]);
     return;
   }
+  if (e.target && e.target.id === 'importFileInput' && e.target.files && e.target.files.length) {
+    if ($('importFolderInput')) $('importFolderInput').value = '';
+    if ($('importStatus')) $('importStatus').textContent = 'Ready to import file: ' + e.target.files[0].name;
+    return;
+  }
+  if (e.target && e.target.id === 'importFolderInput' && e.target.files && e.target.files.length) {
+    if ($('importFileInput')) $('importFileInput').value = '';
+    const firstPath = (e.target.files[0].webkitRelativePath || e.target.files[0].name || '').replace(/\\/g, '/');
+    const folderLabel = firstPath.includes('/') ? firstPath.split('/')[0] : 'selected folder';
+    if ($('importStatus')) $('importStatus').textContent = 'Ready to import folder "' + folderLabel + '" (' + e.target.files.length + ' entries).';
+    return;
+  }
   const el = e.target && e.target.closest ? e.target.closest('[data-ui-change]') : null;
   if (el && el.dataset && UI_CHANGE_HANDLERS[el.dataset.uiChange]) {
     UI_CHANGE_HANDLERS[el.dataset.uiChange](el);
   }
 });
+
+if ($('mdInput')) {
+  $('mdInput').addEventListener('dragover', (e) => { e.preventDefault(); });
+  $('mdInput').addEventListener('drop', (e) => {
+    if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+    e.preventDefault();
+    importFileListIntoMarkWeave(e.dataTransfer.files, e.dataTransfer.files.length > 1)
+      .catch((err) => setStatus('Drop import failed: ' + String(err && err.message ? err.message : err)));
+  });
+}
+if ($('studioActionInput')) {
+  $('studioActionInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); confirmStudioAction(); }
+  });
+}
 
 document.addEventListener('input', (e) => {
   if (e.target && e.target.id === 'mdInput') updateAbstentionIndicator();

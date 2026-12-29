@@ -475,18 +475,18 @@
 
   /* 2-Zone Shared + Dynamic Contextual Module Taskbar */
   .ribbon, #module-taskbar {
-    display: flex; align-items: center; gap: 10px; padding: 6px 14px;
+    display: flex; align-items: center; gap: 8px; row-gap: 5px; padding: 6px 14px;
     background: var(--bg); border-bottom: 1px solid var(--border);
-    flex-shrink: 0; overflow-x: auto;
+    flex-shrink: 0; flex-wrap: wrap; overflow-x: visible;
   }
   .tb-shared-zone {
-    display: inline-flex; align-items: center; gap: 4px;
+    display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap;
     padding-inline-end: 10px; border-inline-end: 2px solid var(--border-strong);
     flex-shrink: 0;
   }
   .tb-module-zone {
-    display: flex; align-items: center; gap: 6px;
-    flex: 1; min-width: 0; flex-wrap: nowrap;
+    display: flex; align-items: center; gap: 6px; row-gap: 5px;
+    flex: 1; min-width: 0; flex-wrap: wrap;
   }
   .tb-mod-badge {
     font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em;
@@ -495,10 +495,10 @@
     border: 1px solid var(--accent-2); white-space: nowrap; flex-shrink: 0;
   }
   .tb-writing-wrap {
-    display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+    display: inline-flex; align-items: center; gap: 6px; row-gap: 5px; flex-wrap: wrap; flex-shrink: 1;
   }
   .tb-dynamic-wrap {
-    display: none; align-items: center; gap: 5px; flex-shrink: 0;
+    display: none; align-items: center; gap: 5px; row-gap: 5px; flex-wrap: wrap; flex-shrink: 1;
   }
   .tb-dynamic-wrap.active { display: inline-flex; }
   .tb-writing-ctx {
@@ -1487,6 +1487,7 @@
         <button type="button" class="hh-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">File ▾</button>
         <div class="hh-om-menu" role="menu" aria-label="File Menu">
           <div class="hh-om-sec">Workspace &amp; Files</div>
+          <button type="button" class="hh-om-item" data-hh-om="import-universal"><span>Import (.scriv / .scrivx / .zip / .tex / .md / .rtf)</span><span class="kbd">Import</span></button>
           <button type="button" class="hh-om-item" data-hh-om="save"><span>Save Workspace</span><span class="kbd">Ctrl+S</span></button>
           <button type="button" class="hh-om-item" id="btn-toggle-files" title="Toggle Project File Explorer Side Panel"><span data-i18n="btn_files">Toggle Project Files</span></button>
           <button type="button" class="hh-om-item" data-hh-om="templates"><span>New from FormCast Template (50)</span></button>
@@ -1897,8 +1898,9 @@
       <div class="pane">
         <div class="pane-head">
           <span>MarkWeave Canonical Source (RelaySync)</span>
-          <div style="display:flex;gap:6px;align-items:center;">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
             <span class="pill-badge" id="md-word-pill">0 words</span>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-md-import-scriv" title="Import .scriv folder, .scriv.zip, .scrivx, .tex, .md, or .rtf into MarkWeave">Import .scriv / File</button>
             <button class="btn btn-sm btn-ghost" id="btn-reset-demo" title="Load Rich Demo Manuscript">Load Demo</button>
           </div>
         </div>
@@ -2054,6 +2056,7 @@
             <span>QuillBinder Tree</span>
             <div style="display:flex;gap:4px;flex-wrap:wrap;">
               <button class="btn btn-sm" id="btn-binder-add">+ Doc</button>
+              <button type="button" class="btn btn-sm" id="btn-binder-import-scriv" title="Import .scriv folder, .scriv.zip, or .scrivx into QuillBinder &amp; MarkWeave">Import .scriv</button>
               <button class="btn btn-sm btn-cobalt" id="btn-binder-scriv" title="Export Scrivener-compatible .scriv archive">Export .scriv</button>
               <button class="btn btn-sm btn-primary" id="btn-binder-compile" title="Compile all draft items into Master Document">Compile</button>
             </div>
@@ -3918,6 +3921,32 @@ hey-ho pdf scrub stamped.pdf -o anonymous.pdf                    # Strip /Info m
     <div class="modal-foot">
       <span style="font-size:11.5px;color:var(--muted);">Strict rootless execution · <code>hey-ho vector-scale</code> + <code>hey-ho dpi-check</code></span>
       <button class="btn btn-sm" data-close-modal="modal-pagelens">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL 17: UNIVERSAL FILE & SCRIVENER (.scriv / .scrivx / .scriv.zip) IMPORTER -->
+<div class="modal-backdrop" id="modal-import-universal" role="dialog" aria-modal="true" aria-labelledby="title-import-universal">
+  <div class="modal" style="max-width:600px;">
+    <div class="modal-head">
+      <h3 id="title-import-universal">Import into MarkWeave &amp; QuillBinder (.scriv / .scrivx / .zip / .tex / .md / .rtf)</h3>
+      <button type="button" class="btn btn-sm btn-ghost" data-close-modal="modal-import-universal">&times;</button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+      <p style="margin:0;font-size:12.5px;color:var(--muted);">100% offline in-browser parser — zero files leave your machine. Import a full Scrivener 2/3 <code>.scriv</code> folder, a zipped <code>.scriv.zip</code> or Overleaf <code>.zip</code> archive, a standalone <code>.scrivx</code> manifest, or any <code>.md</code>, <code>.tex</code>, <code>.rtf</code>, <code>.txt</code>, <code>.csv</code>, <code>.bib</code>, or <code>.ris</code> file straight into <strong>MarkWeave</strong> (and syncs scenes into <strong>QuillBinder</strong>).</p>
+      <div style="display:flex;flex-direction:column;gap:6px;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);">
+        <strong style="font-size:12px;">Option 1 — Pick a Local <code>.scriv</code> Folder (Full Scrivener 2/3 Bundle)</strong>
+        <input type="file" id="input-import-scriv-folder" webkitdirectory directory multiple aria-label="Pick local .scriv folder">
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);">
+        <strong style="font-size:12px;">Option 2 — Pick a Single File (<code>.scriv.zip</code>, <code>.scrivx</code>, Overleaf <code>.zip</code>, <code>.tex</code>, <code>.md</code>, <code>.rtf</code>, <code>.txt</code>, <code>.csv</code>, <code>.bib</code>, <code>.ris</code>)</strong>
+        <input type="file" id="input-import-single-file" accept=".scrivx,.zip,.tex,.md,.markdown,.txt,.rtf,.csv,.tsv,.bib,.ris" aria-label="Pick local file to import">
+      </div>
+      <div id="import-universal-status" style="font-size:12px;color:var(--muted);min-height:18px;">Tip: You can also drag and drop a <code>.scriv.zip</code>, <code>.scrivx</code>, <code>.tex</code>, <code>.rtf</code>, or <code>.md</code> file directly onto the MarkWeave editor.</div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-sm" data-close-modal="modal-import-universal">Cancel</button>
+      <button type="button" class="btn btn-sm btn-primary" id="btn-confirm-universal-import">Import into MarkWeave</button>
     </div>
   </div>
 </div>
@@ -10546,6 +10575,495 @@ window.HH_ENGINES = (function () {
     return buildZipBytes(files);
   }
 
+  /* ---- 1b. Pure-JS Offline ZIP Reader, RTF 1.x Decoder & Scrivener 2/3 (.scriv/.scrivx/.scriv.zip) Importer ---- */
+  function cp1252ToChar(b) {
+    const map = {
+      0x80: 0x20AC, 0x82: 0x201A, 0x83: 0x0192, 0x84: 0x201E, 0x85: 0x2026,
+      0x86: 0x2020, 0x87: 0x2021, 0x88: 0x02C6, 0x89: 0x2030, 0x8A: 0x0160,
+      0x8B: 0x2039, 0x8C: 0x0152, 0x8E: 0x017D, 0x91: 0x2018, 0x92: 0x2019,
+      0x93: 0x201C, 0x94: 0x201D, 0x95: 0x2022, 0x96: 0x2013, 0x97: 0x2014,
+      0x98: 0x02DC, 0x99: 0x2122, 0x9A: 0x0161, 0x9B: 0x203A, 0x9C: 0x0153,
+      0x9E: 0x017E, 0x9F: 0x0178
+    };
+    return String.fromCharCode(map[b] || b);
+  }
+
+  function decodeUtf8OrCp1252(u8) {
+    let bytes = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8 || []);
+    if (bytes.length >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF) {
+      bytes = bytes.subarray(3);
+    }
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch (_) {
+      let out = '';
+      for (let i = 0; i < bytes.length; i++) out += cp1252ToChar(bytes[i]);
+      return out;
+    }
+  }
+
+  function rtfBytesToMarkdown(u8) {
+    const bytes = u8 instanceof Uint8Array ? u8 : new TextEncoder().encode(String(u8 || ''));
+    let s = '';
+    for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    const skipDests = new Set([
+      'fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'header', 'headerl', 'headerr',
+      'headerf', 'footer', 'footerl', 'footerr', 'footerf', 'listtable', 'listoverridetable',
+      'generator', 'expandedcolortbl', 'themedata', 'colorschememapping', 'datastore', 'latentstyles',
+      'mmathPr', 'xmlnstbl', 'rsidtbl', 'revtbl', 'pgdsctbl', 'ftnsep', 'ftnsepc', 'aftnsep', 'aftnsepc',
+      'object', 'objdata', 'fldinst', 'bkmkstart', 'bkmkend'
+    ]);
+    const stack = [{ bold: false, italic: false, uc: 1, skip: false }];
+    let curBold = false, curItalic = false;
+    let out = '';
+    function syncFmt(b, it) {
+      if (curItalic && !it) { out += '*'; curItalic = false; }
+      if (curBold && !b) { out += '**'; curBold = false; }
+      if (!curBold && b) { out += '**'; curBold = true; }
+      if (!curItalic && it) { out += '*'; curItalic = true; }
+    }
+    let i = 0;
+    const n = s.length;
+    while (i < n) {
+      const ch = s[i];
+      const top = stack[stack.length - 1];
+      if (ch === '{') {
+        stack.push({ bold: top.bold, italic: top.italic, uc: top.uc, skip: top.skip });
+        i++;
+      } else if (ch === '}') {
+        if (stack.length > 1) stack.pop();
+        const nt = stack[stack.length - 1];
+        if (!nt.skip) syncFmt(nt.bold, nt.italic);
+        i++;
+      } else if (ch === '\\') {
+        i++;
+        if (i >= n) break;
+        const c2 = s[i];
+        if (c2 === '\\' || c2 === '{' || c2 === '}') {
+          if (!top.skip) { syncFmt(top.bold, top.italic); out += c2; }
+          i++;
+        } else if (c2 === '~') {
+          if (!top.skip) { syncFmt(top.bold, top.italic); out += ' '; }
+          i++;
+        } else if (c2 === '-' || c2 === '_') {
+          if (!top.skip) { syncFmt(top.bold, top.italic); out += (c2 === '_' ? '-' : ''); }
+          i++;
+        } else if (c2 === '\n' || c2 === '\r') {
+          if (!top.skip) { syncFmt(false, false); out += '\n'; }
+          i++;
+        } else if (c2 === '*') {
+          top.skip = true;
+          i++;
+        } else if (c2 === "'") {
+          const hex = s.slice(i + 1, i + 3);
+          const code = parseInt(hex, 16);
+          if (!Number.isNaN(code)) {
+            if (!top.skip) { syncFmt(top.bold, top.italic); out += cp1252ToChar(code); }
+            i += 3;
+          } else { i++; }
+        } else if (/[a-zA-Z]/.test(c2)) {
+          let wEnd = i;
+          while (wEnd < n && /[a-zA-Z]/.test(s[wEnd])) wEnd++;
+          const word = s.slice(i, wEnd);
+          i = wEnd;
+          let neg = false;
+          if (i < n && s[i] === '-') { neg = true; i++; }
+          let pStart = i;
+          while (i < n && /[0-9]/.test(s[i])) i++;
+          const hasParam = i > pStart;
+          const param = hasParam ? (neg ? -parseInt(s.slice(pStart, i), 10) : parseInt(s.slice(pStart, i), 10)) : null;
+          if (i < n && s[i] === ' ') i++;
+
+          if (skipDests.has(word)) {
+            top.skip = true;
+          } else if (word === 'uc' && hasParam) {
+            top.uc = Math.max(0, param);
+          } else if (!top.skip) {
+            if (word === 'b') { top.bold = !hasParam || param !== 0; }
+            else if (word === 'i') { top.italic = !hasParam || param !== 0; }
+            else if (word === 'plain') { top.bold = false; top.italic = false; }
+            else if (word === 'par' || word === 'line') { syncFmt(false, false); out += '\n'; }
+            else if (word === 'tab') { syncFmt(top.bold, top.italic); out += '\t'; }
+            else if (word === 'emdash') { syncFmt(top.bold, top.italic); out += '\u2014'; }
+            else if (word === 'endash') { syncFmt(top.bold, top.italic); out += '\u2013'; }
+            else if (word === 'lquote') { syncFmt(top.bold, top.italic); out += '\u2018'; }
+            else if (word === 'rquote') { syncFmt(top.bold, top.italic); out += '\u2019'; }
+            else if (word === 'ldblquote') { syncFmt(top.bold, top.italic); out += '\u201C'; }
+            else if (word === 'rdblquote') { syncFmt(top.bold, top.italic); out += '\u201D'; }
+            else if (word === 'u' && hasParam) {
+              const codeUnit = param < 0 ? (param + 65536) : param;
+              syncFmt(top.bold, top.italic);
+              out += String.fromCharCode(codeUnit);
+              // Skip uc replacement chars
+              let toSkip = top.uc;
+              while (toSkip > 0 && i < n) {
+                if (s[i] === '\\' && s[i + 1] === "'") { i += 4; toSkip--; }
+                else if (s[i] !== '{' && s[i] !== '}') { i++; toSkip--; }
+                else break;
+              }
+            }
+          }
+        } else {
+          i++;
+        }
+      } else if (ch === '\r' || ch === '\n') {
+        i++;
+      } else {
+        if (!top.skip) { syncFmt(top.bold, top.italic); out += ch; }
+        i++;
+      }
+    }
+    syncFmt(false, false);
+    return out.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  function decodeScrivSceneBytes(u8, preferRtf) {
+    const bytes = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8 || []);
+    let first = 0;
+    while (first < bytes.length && bytes[first] <= 32) first++;
+    const looksRtf = (first + 5 <= bytes.length &&
+      bytes[first] === 0x7B && bytes[first + 1] === 0x5C &&
+      bytes[first + 2] === 0x72 && bytes[first + 3] === 0x74 && bytes[first + 4] === 0x66);
+    if (preferRtf || looksRtf) return rtfBytesToMarkdown(bytes);
+    return decodeUtf8OrCp1252(bytes).replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  }
+
+  async function inflateRawBytes(compBytes) {
+    if (typeof DecompressionStream !== 'function') {
+      throw new Error('This browser lacks DecompressionStream for compressed ZIP entries; please pick the unzipped .scriv folder instead.');
+    }
+    const ds = new DecompressionStream('deflate-raw');
+    const writer = ds.writable.getWriter();
+    writer.write(compBytes);
+    writer.close();
+    const reader = ds.readable.getReader();
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const r = await reader.read();
+      if (r.done) break;
+      chunks.push(r.value);
+      total += r.value.byteLength;
+      if (total > 64 * 1024 * 1024) throw new Error('ZIP entry exceeds 64 MiB safety ceiling');
+    }
+    const out = new Uint8Array(total);
+    let pos = 0;
+    for (let i = 0; i < chunks.length; i++) { out.set(chunks[i], pos); pos += chunks[i].byteLength; }
+    return out;
+  }
+
+  async function parseZipBytes(rawInput) {
+    const u8 = rawInput instanceof Uint8Array ? rawInput : new Uint8Array(rawInput || []);
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    let eocd = -1;
+    const minPos = Math.max(0, u8.length - 65557);
+    for (let p = u8.length - 22; p >= minPos; p--) {
+      if (dv.getUint32(p, true) === 0x06054b50) { eocd = p; break; }
+    }
+    if (eocd < 0) throw new Error('Invalid ZIP archive: End of Central Directory not found.');
+    const cdCount = dv.getUint16(eocd + 10, true);
+    const cdSize = dv.getUint32(eocd + 12, true);
+    const cdOff = dv.getUint32(eocd + 16, true);
+    if (cdCount > 4000) throw new Error('ZIP archive exceeds 4,000-entry safety cap.');
+    if (cdOff + cdSize > u8.length) throw new Error('Truncated ZIP central directory.');
+
+    const td = new TextDecoder('utf-8');
+    const entries = [];
+    let ptr = cdOff;
+    let totalOut = 0;
+    for (let idx = 0; idx < cdCount; idx++) {
+      if (ptr + 46 > u8.length || dv.getUint32(ptr, true) !== 0x02014b50) break;
+      const method = dv.getUint16(ptr + 10, true);
+      const compSize = dv.getUint32(ptr + 20, true);
+      const uncompSize = dv.getUint32(ptr + 24, true);
+      const nameLen = dv.getUint16(ptr + 28, true);
+      const extraLen = dv.getUint16(ptr + 30, true);
+      const cmtLen = dv.getUint16(ptr + 32, true);
+      const lhOff = dv.getUint32(ptr + 42, true);
+      const name = td.decode(u8.subarray(ptr + 46, ptr + 46 + nameLen)).replace(/\\/g, '/');
+      ptr += 46 + nameLen + extraLen + cmtLen;
+      if (!name || name.endsWith('/')) continue;
+      if (name.startsWith('/') || name.split('/').includes('..')) {
+        throw new Error('Blocked unsafe ZIP entry path: ' + name);
+      }
+      if (lhOff + 30 > u8.length || dv.getUint32(lhOff, true) !== 0x04034b50) continue;
+      const lhNameLen = dv.getUint16(lhOff + 26, true);
+      const lhExtraLen = dv.getUint16(lhOff + 28, true);
+      const dataStart = lhOff + 30 + lhNameLen + lhExtraLen;
+      if (dataStart + compSize > u8.length) continue;
+      const compSlice = u8.subarray(dataStart, dataStart + compSize);
+      let fileBytes;
+      if (method === 0) {
+        fileBytes = compSlice;
+      } else if (method === 8) {
+        fileBytes = await inflateRawBytes(compSlice);
+      } else {
+        continue;
+      }
+      totalOut += Math.max(uncompSize, fileBytes.byteLength);
+      if (totalOut > 64 * 1024 * 1024) throw new Error('ZIP total uncompressed size exceeds 64 MiB safety ceiling.');
+      entries.push({ name, bytes: fileBytes });
+    }
+    return entries;
+  }
+
+  function xmlUnescape(s) {
+    return String(s || '')
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  }
+
+  function parseScrivxBinderXml(rawXmlBytes) {
+    const xmlStr = decodeUtf8OrCp1252(rawXmlBytes).replace(/^\uFEFF/, '');
+    if (/<!\s*(DOCTYPE|ENTITY)\b/i.test(xmlStr)) {
+      throw new Error('Blocked unsafe XML DOCTYPE/ENTITY declaration in .scrivx manifest.');
+    }
+    const items = [];
+    let pos = 0;
+    let trashDepth = 0;
+    const len = xmlStr.length;
+    while (pos < len) {
+      let nextOpen = -1;
+      let searchFrom = pos;
+      while (searchFrom < len) {
+        const idx = xmlStr.indexOf('<BinderItem', searchFrom);
+        if (idx < 0) break;
+        const after = xmlStr[idx + 11] || '';
+        if (/\s|>|\//.test(after)) { nextOpen = idx; break; }
+        searchFrom = idx + 11;
+      }
+      const nextClose = xmlStr.indexOf('</BinderItem>', pos);
+      if (nextOpen < 0 && nextClose < 0) break;
+      if (nextClose >= 0 && (nextOpen < 0 || nextClose < nextOpen)) {
+        if (trashDepth > 0) trashDepth--;
+        pos = nextClose + 13;
+        continue;
+      }
+      const gt = xmlStr.indexOf('>', nextOpen);
+      if (gt < 0) break;
+      const openTag = xmlStr.slice(nextOpen, gt + 1);
+      const selfClosing = /\/\s*>$/.test(openTag);
+      const typeM = openTag.match(/\bType\s*=\s*["']([^"']*)["']/i);
+      const itemType = typeM ? typeM[1] : '';
+      if (trashDepth > 0 || itemType.toLowerCase() === 'trashfolder') {
+        if (!selfClosing) trashDepth++;
+        pos = gt + 1;
+        continue;
+      }
+      const uuidM = openTag.match(/\bUUID\s*=\s*["']([^"']*)["']/i) || openTag.match(/\bID\s*=\s*["']([^"']*)["']/i);
+      const uuid = uuidM ? uuidM[1] : '';
+      const bodyStart = gt + 1;
+      const nextEnd = xmlStr.indexOf('</BinderItem>', bodyStart);
+      const nextKids1 = xmlStr.indexOf('<Children>', bodyStart);
+      const nextKids2 = xmlStr.indexOf('<Children ', bodyStart);
+      let limit = len;
+      if (nextEnd >= 0 && nextEnd < limit) limit = nextEnd;
+      if (nextKids1 >= 0 && nextKids1 < limit) limit = nextKids1;
+      if (nextKids2 >= 0 && nextKids2 < limit) limit = nextKids2;
+      const slice = xmlStr.slice(bodyStart, limit);
+      if (uuid) {
+        const titleM = slice.match(/<Title>([\s\S]*?)<\/Title>/i);
+        const synM = slice.match(/<Synopsis>([\s\S]*?)<\/Synopsis>/i);
+        const statM = slice.match(/<Status>([\s\S]*?)<\/Status>/i);
+        const fldM = slice.match(/<Folder>([\s\S]*?)<\/Folder>/i);
+        items.push({
+          type: itemType,
+          uuid,
+          title: titleM ? xmlUnescape(titleM[1]).trim() : uuid,
+          synopsis: synM ? xmlUnescape(synM[1]).trim() : '',
+          status: statM ? xmlUnescape(statM[1]).trim() : 'First Draft',
+          folder: fldM ? xmlUnescape(fldM[1]).trim() : 'Draft'
+        });
+      }
+      pos = bodyStart;
+    }
+    return items;
+  }
+
+  function importScrivFromEntries(entries, fallbackTitle) {
+    const clean = [];
+    for (let i = 0; i < entries.length; i++) {
+      const p = String(entries[i].name || entries[i].path || '').replace(/\\/g, '/').replace(/^(\.\/)+/, '');
+      if (!p || p.endsWith('/')) continue;
+      const low = p.toLowerCase();
+      if (low.startsWith('__macosx/') || low.includes('/__macosx/')) continue;
+      const base = p.split('/').pop() || p;
+      if (base.startsWith('._')) continue;
+      clean.push({ path: p, low, bytes: entries[i].bytes });
+    }
+    const scrivxList = clean.filter(e => e.low.endsWith('.scrivx'))
+      .sort((a, b) => (a.path.split('/').length - b.path.split('/').length) || a.path.localeCompare(b.path));
+    const lookup = Object.create(null);
+    for (let i = 0; i < clean.length; i++) lookup[clean[i].low] = clean[i].bytes;
+
+    const warnings = [];
+    const docs = [];
+    let projTitle = String(fallbackTitle || 'Imported Scrivener Project').replace(/\.scriv(\.zip)?$/i, '').replace(/\.scrivx$/i, '');
+
+    if (scrivxList.length > 0) {
+      const sx = scrivxList[0];
+      const slashIdx = sx.path.lastIndexOf('/');
+      const prefixLow = slashIdx >= 0 ? sx.path.slice(0, slashIdx + 1).toLowerCase() : '';
+      const sxStem = (sx.path.split('/').pop() || '').replace(/\.scrivx$/i, '');
+      if (sxStem && sxStem.toLowerCase() !== 'project') projTitle = sxStem;
+      const items = parseScrivxBinderXml(sx.bytes);
+      let matchedBodies = 0;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const tLow = it.type.toLowerCase();
+        const isText = tLow === 'text';
+        const isFolder = tLow === 'folder';
+        if (!isText && !isFolder) continue;
+        const uLow = it.uuid.toLowerCase();
+        const cands = [
+          [prefixLow + 'files/data/' + uLow + '/content.rtf', true],
+          [prefixLow + 'files/data/' + uLow + '/content.txt', false],
+          [prefixLow + 'files/data/' + uLow + '/content.rtfd/txt.rtf', true],
+          [prefixLow + 'files/docs/' + uLow + '.rtf', true],
+          [prefixLow + 'files/docs/' + uLow + '.txt', false],
+          [prefixLow + 'files/docs/' + uLow + '.rtfd/txt.rtf', true]
+        ];
+        let body = '';
+        let found = false;
+        for (let ci = 0; ci < cands.length; ci++) {
+          const hit = lookup[cands[ci][0]];
+          if (hit) { body = decodeScrivSceneBytes(hit, cands[ci][1]); found = true; break; }
+        }
+        if (found && body) matchedBodies++;
+        let syn = it.synopsis;
+        if (!syn) {
+          const synBytes = lookup[prefixLow + 'files/data/' + uLow + '/synopsis.txt'];
+          if (synBytes) syn = decodeUtf8OrCp1252(synBytes).trim();
+        }
+        if (isText || (isFolder && body)) {
+          docs.push({
+            id: 'scriv-' + (docs.length + 1),
+            folder: it.folder || 'Draft',
+            title: it.title || ('Scene ' + (docs.length + 1)),
+            status: it.status || 'First Draft',
+            target: Math.max(500, Math.ceil(((body.match(/\b\w+\b/g) || []).length || 500) / 100) * 100),
+            numbering: 'arabic',
+            synopsis: syn || '',
+            content: body
+          });
+        }
+      }
+      if (docs.length === 0 && items.length > 0) {
+        for (let i = 0; i < items.length; i++) {
+          docs.push({
+            id: 'scriv-' + (docs.length + 1), folder: 'Draft',
+            title: items[i].title, status: 'First Draft', target: 1000,
+            numbering: 'arabic', synopsis: items[i].synopsis || '', content: ''
+          });
+        }
+      }
+      if (clean.length === 1 && matchedBodies === 0) {
+        warnings.push('Imported standalone .scrivx binder outline (titles only). For full scene prose, use "Option 1: Pick a Local .scriv Folder" or upload a zipped .scriv.zip archive.');
+      }
+    } else {
+      const scenes = clean.filter(e =>
+        !e.low.includes('/snapshots/') && !e.low.includes('/quicklook/') && !e.low.includes('/settings/') &&
+        (e.low.endsWith('.rtf') || (e.low.endsWith('.txt') && (e.low.includes('files/data/') || e.low.includes('files/docs/'))))
+      ).sort((a, b) => a.path.localeCompare(b.path));
+      if (!scenes.length) {
+        throw new Error('No .scrivx manifest or .rtf/.txt scene documents found in the selected Scrivener bundle.');
+      }
+      for (let i = 0; i < scenes.length; i++) {
+        const sc = scenes[i];
+        const stem = (sc.path.split('/').pop() || ('Scene ' + (i + 1))).replace(/\.(rtf|txt)$/i, '');
+        const body = decodeScrivSceneBytes(sc.bytes, sc.low.endsWith('.rtf'));
+        docs.push({
+          id: 'scriv-' + (i + 1), folder: 'Draft', title: stem, status: 'First Draft',
+          target: 1000, numbering: 'arabic', synopsis: '', content: body
+        });
+      }
+    }
+
+    const mdChunks = [];
+    for (let i = 0; i < docs.length; i++) {
+      const d = docs[i];
+      const t = d.title.trim();
+      const b = d.content.trim();
+      const startsWithHeading = /^#{1,6}\s+/.test(b);
+      if (t && b) {
+        mdChunks.push(startsWithHeading ? b : ('# ' + t + '\n\n' + b));
+      } else if (t) {
+        mdChunks.push('# ' + t);
+      } else if (b) {
+        mdChunks.push(b);
+      }
+      if (!d.content.trim()) d.content = '# ' + t + '\n';
+    }
+    return {
+      title: projTitle,
+      markdown: mdChunks.join('\n\n') + '\n',
+      binderItems: docs,
+      sceneCount: docs.length,
+      warnings
+    };
+  }
+
+  async function importZipBundle(rawBytes, filename) {
+    const entries = await parseZipBytes(rawBytes);
+    const hasScrivx = entries.some(e => {
+      const l = e.name.toLowerCase();
+      return l.endsWith('.scrivx') && !l.startsWith('__macosx/') && !l.includes('/__macosx/');
+    });
+    if (hasScrivx) {
+      return Object.assign({ format: 'scrivener' }, importScrivFromEntries(entries, filename));
+    }
+    // Overleaf / LaTeX ZIP project
+    const texEntries = entries.filter(e => e.name.toLowerCase().endsWith('.tex') && !e.name.toLowerCase().startsWith('__macosx/'));
+    if (texEntries.length > 0) {
+      const byPath = Object.create(null);
+      texEntries.forEach(e => { byPath[e.name.toLowerCase()] = decodeUtf8OrCp1252(e.bytes); });
+      const rootTex = texEntries.find(e => /(^|\/)main\.tex$/i.test(e.name)) ||
+        texEntries.find(e => /\\begin\{document\}/.test(byPath[e.name.toLowerCase()])) ||
+        texEntries[0];
+      const prefix = rootTex.name.includes('/') ? rootTex.name.slice(0, rootTex.name.lastIndexOf('/') + 1).toLowerCase() : '';
+      const visited = new Set();
+      function expandInputs(texSrc, depth) {
+        if (depth > 8) return texSrc;
+        return texSrc.replace(/\\(?:input|include)\{([^}]+)\}/g, (full, target) => {
+          const cleanT = target.trim().replace(/^\.\//, '');
+          const cands = [prefix + cleanT, prefix + cleanT + '.tex', cleanT, cleanT + '.tex'].map(x => x.toLowerCase());
+          for (let ci = 0; ci < cands.length; ci++) {
+            if (byPath[cands[ci]] && !visited.has(cands[ci])) {
+              visited.add(cands[ci]);
+              return expandInputs(byPath[cands[ci]], depth + 1);
+            }
+          }
+          return full;
+        });
+      }
+      const expandedTex = expandInputs(byPath[rootTex.name.toLowerCase()], 0);
+      return {
+        format: 'overleaf_zip',
+        title: String(filename || 'Overleaf Project').replace(/\.zip$/i, ''),
+        markdown: latexToMarkdown(expandedTex),
+        latex: expandedTex,
+        binderItems: null,
+        sceneCount: texEntries.length,
+        warnings: []
+      };
+    }
+    // Markdown / Text ZIP bundle
+    const mdEntries = entries.filter(e => /\.(md|markdown|txt|rtf)$/i.test(e.name) && !e.name.toLowerCase().startsWith('__macosx/'))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    if (mdEntries.length > 0) {
+      const combined = mdEntries.map(e => e.name.toLowerCase().endsWith('.rtf') ? rtfBytesToMarkdown(e.bytes) : decodeUtf8OrCp1252(e.bytes)).join('\n\n');
+      return {
+        format: 'zip',
+        title: String(filename || 'Imported Archive').replace(/\.zip$/i, ''),
+        markdown: combined,
+        binderItems: null,
+        sceneCount: mdEntries.length,
+        warnings: []
+      };
+    }
+    throw new Error('ZIP archive contains no .scrivx, .tex, .md, .rtf, or .txt documents.');
+  }
+
   /* ---- 2. ArcBoard Timeline & Age/Chronology Paradox Detector ---- */
   function detectArcParadoxes(events) {
     const list = (Array.isArray(events) ? events : []).map((ev, idx) => ({
@@ -12558,7 +13076,7 @@ window.HH_ENGINES = (function () {
     buildLocalMuseSystemPrompt, parseLocalLlmReply, runLocalMuseZeroLlm, renderLocalMuseReplyHtml,
     filterCookbookPrompts, buildDynamicPrompt, renderCookbookCardsHtml, renderSlashMenuHtml, convertRisToBibtex,
     runLocalMuseHelp, renderLocalMuseHelpHtml,
-    exportScrivBytes, detectArcParadoxes, parseFountain, renderFountainHtml,
+    exportScrivBytes, rtfBytesToMarkdown, parseZipBytes, parseScrivxBinderXml, importScrivFromEntries, importZipBundle, detectArcParadoxes, parseFountain, renderFountainHtml,
     compileFractalToBinder, computeCastMentions, analyzeProsePulse, renderProsePulseSvg,
     runQueryForgeSql, computeDescriptiveStats, welchTTest, olsRegression, oneWayAnova,
     computeStatLens, formatStatLensMarkdown, computeMetricBoard,
@@ -15233,6 +15751,10 @@ window.HH_APP = (function () {
       groups[k].push(v);
     }
     let html = '<table><thead><tr><th>' + ENG.escHtml(headers[rIdx]) + '</th><th>' + ENG.escHtml(agg + '(' + headers[vIdx] + ')') + '</th><th>N</th></tr></thead><tbody>';
+    const mdLines = [
+      '| ' + headers[rIdx] + ' | ' + agg + '(' + headers[vIdx] + ') | N |',
+      '| --- | --- | --- |'
+    ];
     Object.keys(groups).forEach(k => {
       const arr = groups[k];
       let res = arr.length;
@@ -15240,10 +15762,13 @@ window.HH_APP = (function () {
       else if (agg === 'AVERAGE') res = arr.reduce((a, b) => a + b, 0) / arr.length;
       else if (agg === 'MIN') res = Math.min(...arr);
       else if (agg === 'MAX') res = Math.max(...arr);
-      html += '<tr><td>' + ENG.escHtml(k) + '</td><td>' + Number(res.toFixed(4)) + '</td><td>' + arr.length + '</td></tr>';
+      const valStr = String(Number(res.toFixed(4)));
+      html += '<tr><td>' + ENG.escHtml(k) + '</td><td>' + ENG.escHtml(valStr) + '</td><td>' + arr.length + '</td></tr>';
+      mdLines.push('| ' + k + ' | ' + valStr + ' | ' + arr.length + ' |');
     });
     html += '</tbody></table>';
     out.innerHTML = html;
+    state.lastPivotMarkdown = '\n<!-- lot: Pivot Table (' + agg + ' of ' + headers[vIdx] + ' by ' + headers[rIdx] + ') -->\n' + mdLines.join('\n') + '\n';
   }
 
   function renderChartAndAnnotator(evaluated) {
@@ -16454,6 +16979,7 @@ window.HH_APP = (function () {
       { label: 'Switch Preset: Zen Writer (distraction-free)', run: () => applyPreset('zen') },
       { label: 'Switch Preset: Fiction & Script', run: () => applyPreset('novel') },
       { label: 'Switch Preset: Full Suite (all 37 modules)', run: () => applyPreset('full') },
+      { label: 'Import (.scriv folder / .scriv.zip / .scrivx / .tex / .md / .rtf) into MarkWeave', run: () => openModal('modal-import-universal') },
       { label: 'Insert Image / Picture (.png, .jpg, .svg, .webp)', run: () => openModal('modal-insert-image') },
       { label: 'Insert Inline Code', run: () => openModal('modal-inline-code') },
       { label: 'Insert 10 pt Code Block (32 Languages)', run: () => { renderCodeLangGrid(''); openModal('modal-code-block'); } },
@@ -16699,7 +17225,11 @@ window.HH_APP = (function () {
       toast('Command copied');
     });
 
-    if ($('btn-export-menu')) $('btn-export-menu').addEventListener('click', () => { if ($('export-dropdown')) $('export-dropdown').classList.toggle('open'); });
+    if ($('btn-export-menu')) $('btn-export-menu').addEventListener('click', e => {
+      e.stopPropagation();
+      closeAllHhOfficeMenus();
+      if ($('export-dropdown')) $('export-dropdown').classList.toggle('open');
+    });
     if ($('btn-fullscreen-studio')) $('btn-fullscreen-studio').addEventListener('click', () => setFullscreenStudio(!state.fullscreen));
     if ($('btn-hero-launch')) $('btn-hero-launch').addEventListener('click', () => setFullscreenStudio(true));
     if ($('btn-cmd-palette')) $('btn-cmd-palette').addEventListener('click', () => openModal('modal-palette'));
@@ -16812,6 +17342,13 @@ window.HH_APP = (function () {
     if ($('btn-sheet-add-col')) $('btn-sheet-add-col').addEventListener('click', () => {
       state.csv = state.csv.split('\n').map((l, i) => l + (i === 0 ? ',Notes' : ',OK')).join('\n');
       if ($('ed-csv')) $('ed-csv').value = state.csv; renderDataStudio();
+    });
+    if ($('btn-pivot-insert')) $('btn-pivot-insert').addEventListener('click', () => {
+      if (!state.lastPivotMarkdown) renderDataStudio();
+      if (!state.lastPivotMarkdown) { toast('No pivot table rows available to insert'); return; }
+      state.markdown += state.lastPivotMarkdown;
+      syncAllEditorsFromMarkdown();
+      toast('Pivot table inserted into MarkWeave');
     });
     if ($('btn-sheet-to-doc')) $('btn-sheet-to-doc').addEventListener('click', () => {
       const ev = ENG.evaluateSheet(ENG.parseCsv(state.csv));
@@ -17289,15 +17826,181 @@ window.HH_APP = (function () {
       renderProjectFileTree();
       toast('Created directory ' + dname + '/');
     });
+    /* ---- Wire Universal File & Scrivener (.scriv / .scrivx / .scriv.zip) Importer into MarkWeave + QuillBinder ---- */
+    async function runUniversalBrowserImport(fileList, isFolder) {
+      if (!fileList || !fileList.length) {
+        toast('Select a .scriv folder or a file to import');
+        return false;
+      }
+      const statusEl = $('import-universal-status');
+      if (statusEl) statusEl.textContent = 'Reading and parsing files locally (100% offline)…';
+      try {
+        if (isFolder || fileList.length > 1) {
+          const entries = [];
+          let folderName = 'Imported Scrivener Project';
+          for (let i = 0; i < fileList.length; i++) {
+            const f = fileList[i];
+            const rp = (f.webkitRelativePath || f.name || '').replace(/\\/g, '/');
+            if (i === 0 && rp.includes('/')) folderName = rp.split('/')[0];
+            const low = rp.toLowerCase();
+            if (low.includes('/snapshots/') || low.includes('/quicklook/') || low.includes('/settings/') || low.startsWith('__macosx/')) continue;
+            if (!(low.endsWith('.scrivx') || low.endsWith('.rtf') || low.endsWith('.txt'))) continue;
+            const buf = await f.arrayBuffer();
+            entries.push({ name: rp, bytes: new Uint8Array(buf) });
+          }
+          const res = ENG.importScrivFromEntries(entries, folderName);
+          state.markdown = res.markdown;
+          if (Array.isArray(res.binderItems) && res.binderItems.length) {
+            state.binder = res.binderItems;
+            state.activeBinderId = res.binderItems[0].id;
+            renderBinder();
+          }
+          syncAllEditorsFromMarkdown();
+          activateTab('markdown');
+          closeModal('modal-import-universal');
+          const warn = (res.warnings && res.warnings.length) ? (' — ' + res.warnings[0]) : '';
+          toast('Imported .scriv "' + res.title + '" (' + res.sceneCount + ' scenes) into MarkWeave & QuillBinder' + warn);
+          return true;
+        }
+        const file = fileList[0];
+        const low = (file.name || '').toLowerCase();
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (low.endsWith('.zip') || (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4B && bytes[2] === 0x03 && bytes[3] === 0x04)) {
+          const res = await ENG.importZipBundle(bytes, file.name);
+          state.markdown = res.markdown;
+          if (res.latex) { state.latex = res.latex; state.latexDirty = true; if ($('ed-latex')) $('ed-latex').value = res.latex; }
+          if (Array.isArray(res.binderItems) && res.binderItems.length) {
+            state.binder = res.binderItems;
+            state.activeBinderId = res.binderItems[0].id;
+            renderBinder();
+          }
+          syncAllEditorsFromMarkdown();
+          activateTab('markdown');
+          closeModal('modal-import-universal');
+          toast('Imported [' + res.format + '] "' + res.title + '" (' + res.sceneCount + ' files) into MarkWeave');
+          return true;
+        }
+        if (low.endsWith('.scrivx')) {
+          const res = ENG.importScrivFromEntries([{ name: file.name, bytes }], file.name);
+          state.markdown = res.markdown;
+          if (Array.isArray(res.binderItems) && res.binderItems.length) {
+            state.binder = res.binderItems;
+            state.activeBinderId = res.binderItems[0].id;
+            renderBinder();
+          }
+          syncAllEditorsFromMarkdown();
+          activateTab('markdown');
+          closeModal('modal-import-universal');
+          toast('Imported .scrivx outline "' + res.title + '" into MarkWeave' + (res.warnings.length ? (' — ' + res.warnings[0]) : ''));
+          return true;
+        }
+        if (low.endsWith('.rtf')) {
+          state.markdown = ENG.rtfBytesToMarkdown(bytes) + '\n';
+          syncAllEditorsFromMarkdown();
+          activateTab('markdown');
+          closeModal('modal-import-universal');
+          toast('Imported RTF "' + file.name + '" into MarkWeave');
+          return true;
+        }
+        const txt = new TextDecoder('utf-8').decode(bytes);
+        if (low.endsWith('.tex')) {
+          state.latex = txt;
+          state.latexDirty = false;
+          state.markdown = ENG.latexToMarkdown(txt);
+          if ($('ed-latex')) $('ed-latex').value = txt;
+          syncAllEditorsFromMarkdown();
+          activateTab('markdown');
+          closeModal('modal-import-universal');
+          toast('Imported LaTeX "' + file.name + '" into MarkWeave & Typeset Studio');
+          return true;
+        }
+        if (low.endsWith('.bib') || low.endsWith('.ris')) {
+          const bib = low.endsWith('.ris') ? ENG.convertRisToBibtex(txt) : txt.trim();
+          state.bibtex = (state.bibtex ? state.bibtex.trimEnd() + '\n\n' : '') + bib + '\n';
+          if ($('ed-bibtex')) $('ed-bibtex').value = state.bibtex;
+          renderBibliography();
+          activateTab('bib');
+          closeModal('modal-import-universal');
+          toast('Imported references from "' + file.name + '"');
+          return true;
+        }
+        if (low.endsWith('.csv') || low.endsWith('.tsv')) {
+          state.csv = low.endsWith('.tsv') ? txt.replace(/\t/g, ',') : txt;
+          if ($('ed-csv')) $('ed-csv').value = state.csv;
+          renderDataStudio();
+          activateTab('data');
+          closeModal('modal-import-universal');
+          toast('Imported data table from "' + file.name + '"');
+          return true;
+        }
+        state.markdown = txt;
+        syncAllEditorsFromMarkdown();
+        activateTab('markdown');
+        closeModal('modal-import-universal');
+        toast('Imported "' + file.name + '" into MarkWeave');
+        return true;
+      } catch (err) {
+        const msg = 'Import error: ' + String(err && err.message ? err.message : err);
+        if (statusEl) statusEl.textContent = msg;
+        toast(msg);
+        return false;
+      }
+    }
+
+    if ($('btn-md-import-scriv')) $('btn-md-import-scriv').addEventListener('click', () => openModal('modal-import-universal'));
+    if ($('btn-binder-import-scriv')) $('btn-binder-import-scriv').addEventListener('click', () => openModal('modal-import-universal'));
+    if ($('input-import-scriv-folder')) $('input-import-scriv-folder').addEventListener('change', e => {
+      if ($('input-import-single-file')) $('input-import-single-file').value = '';
+      const fl = e.target && e.target.files;
+      if (fl && fl.length && $('import-universal-status')) {
+        const first = (fl[0].webkitRelativePath || fl[0].name || '').replace(/\\/g, '/');
+        $('import-universal-status').textContent = 'Ready to import folder "' + (first.includes('/') ? first.split('/')[0] : first) + '" (' + fl.length + ' entries). Click Import into MarkWeave.';
+      }
+    });
+    if ($('input-import-single-file')) $('input-import-single-file').addEventListener('change', e => {
+      if ($('input-import-scriv-folder')) $('input-import-scriv-folder').value = '';
+      const fl = e.target && e.target.files;
+      if (fl && fl.length && $('import-universal-status')) {
+        $('import-universal-status').textContent = 'Ready to import file: ' + fl[0].name + ' (' + Math.max(1, Math.round(fl[0].size / 1024)) + ' KB). Click Import into MarkWeave.';
+      }
+    });
+    if ($('btn-confirm-universal-import')) $('btn-confirm-universal-import').addEventListener('click', async () => {
+      const fFolder = $('input-import-scriv-folder');
+      const fSingle = $('input-import-single-file');
+      let ok = false;
+      if (fFolder && fFolder.files && fFolder.files.length > 0) {
+        ok = await runUniversalBrowserImport(fFolder.files, true);
+      } else if (fSingle && fSingle.files && fSingle.files.length > 0) {
+        ok = await runUniversalBrowserImport(fSingle.files, false);
+      } else {
+        if ($('import-universal-status')) $('import-universal-status').textContent = 'Choose a .scriv folder (Option 1) or a file (Option 2) first.';
+        return;
+      }
+      if (ok) {
+        if (fFolder) fFolder.value = '';
+        if (fSingle) fSingle.value = '';
+      }
+    });
+    if ($('ed-markdown')) {
+      $('ed-markdown').addEventListener('dragover', e => { e.preventDefault(); });
+      $('ed-markdown').addEventListener('drop', e => {
+        if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+        e.preventDefault();
+        runUniversalBrowserImport(e.dataTransfer.files, e.dataTransfer.files.length > 1).catch(() => {});
+      });
+    }
+
     if ($('btn-fe-open-local')) $('btn-fe-open-local').addEventListener('click', async () => {
       if (typeof window.showDirectoryPicker !== 'function') {
-        toast('Directory picker requires Chromium; virtual project tree active.');
+        openModal('modal-import-universal');
+        toast('Use Option 1 (.scriv folder) or Option 2 (file) to open local files in this browser.');
         return;
       }
       try {
         const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+        const scrivEntries = [];
         async function walk(handle, prefix, depth) {
-          if (depth > 4) return [];
+          if (depth > 5) return [];
           const out = [];
           for await (const [name, entry] of handle.entries()) {
             if (name.startsWith('.') || name === 'node_modules' || name === 'target') continue;
@@ -17307,8 +18010,16 @@ window.HH_APP = (function () {
             } else {
               const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : 'txt';
               let content = '';
-              if (['md', 'tex', 'txt', 'csv', 'tsv', 'bib', 'mmd', 'json', 'rs', 'py'].includes(ext)) {
-                try { const f = await entry.getFile(); if (f.size < 512 * 1024) content = await f.text(); } catch (_) {}
+              if (['md', 'tex', 'txt', 'csv', 'tsv', 'bib', 'mmd', 'json', 'rs', 'py', 'scrivx', 'rtf'].includes(ext)) {
+                try {
+                  const f = await entry.getFile();
+                  if (f.size < 4 * 1024 * 1024) {
+                    const ab = await f.arrayBuffer();
+                    const u8 = new Uint8Array(ab);
+                    if (['scrivx', 'rtf', 'txt'].includes(ext)) scrivEntries.push({ name: dirHandle.name + '/' + p, bytes: u8 });
+                    content = ext === 'rtf' ? ENG.rtfBytesToMarkdown(u8) : new TextDecoder('utf-8').decode(u8);
+                  }
+                } catch (_) {}
               }
               out.push({ name, path: p, kind: 'file', ext, content });
             }
@@ -17319,7 +18030,21 @@ window.HH_APP = (function () {
         state.projectTree = await walk(dirHandle, '', 0);
         state.collapsedDirs = {};
         renderProjectFileTree();
-        toast('Loaded local folder: ' + dirHandle.name);
+        const hasScrivx = scrivEntries.some(e => e.name.toLowerCase().endsWith('.scrivx'));
+        if (hasScrivx) {
+          const res = ENG.importScrivFromEntries(scrivEntries, dirHandle.name);
+          state.markdown = res.markdown;
+          if (Array.isArray(res.binderItems) && res.binderItems.length) {
+            state.binder = res.binderItems;
+            state.activeBinderId = res.binderItems[0].id;
+            renderBinder();
+          }
+          syncAllEditorsFromMarkdown();
+          activateTab('markdown');
+          toast('Imported Scrivener package "' + res.title + '" (' + res.sceneCount + ' scenes) into MarkWeave & QuillBinder');
+        } else {
+          toast('Loaded local folder: ' + dirHandle.name);
+        }
       } catch (_) {}
     });
 
@@ -18114,6 +18839,7 @@ window.HH_APP = (function () {
           const arg = actEl.getAttribute('data-hh-arg') || '';
           closeAllHhOfficeMenus();
           switch (act) {
+            case 'import-universal': openModal('modal-import-universal'); break;
             case 'save': persistWorkspace(); toast('Workspace saved locally'); break;
             case 'templates': openTemplatesModal(); break;
             case 'reset': if ($('btn-reset-demo')) $('btn-reset-demo').click(); break;
@@ -18153,9 +18879,17 @@ window.HH_APP = (function () {
     }
     document.addEventListener('click', e => {
       if (!e.target || !e.target.closest || !e.target.closest('#hh-office-menubar')) closeAllHhOfficeMenus();
+      if ($('export-dropdown') && $('export-dropdown').classList.contains('open')) {
+        if (!e.target || !e.target.closest || (!e.target.closest('#export-dropdown') && !e.target.closest('#btn-export-menu'))) {
+          $('export-dropdown').classList.remove('open');
+        }
+      }
     });
     document.addEventListener('keydown', e => {
-      if (e.key === 'Escape') closeAllHhOfficeMenus();
+      if (e.key === 'Escape') {
+        closeAllHhOfficeMenus();
+        if ($('export-dropdown')) $('export-dropdown').classList.remove('open');
+      }
       if ((e.ctrlKey || e.metaKey) && e.key === 'F1') {
         e.preventDefault();
         toggleDocsTaskbar();

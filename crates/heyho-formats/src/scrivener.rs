@@ -502,48 +502,150 @@ pub fn export_items_to_scriv(
     atomic_write(&scrivx_path, &scrivx)
 }
 
+/// Decodes raw Scrivener scene bytes (RTF 1.x or plain UTF-8/CP1252 `.txt`) into Markdown.
+fn decode_scriv_scene_bytes(raw: &[u8], prefer_rtf: bool) -> String {
+    let trimmed = raw
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .map(|i| &raw[i..])
+        .unwrap_or(&[]);
+    if prefer_rtf || trimmed.starts_with(b"{\\rtf") {
+        rtf_bytes_to_markdown(raw)
+    } else {
+        let stripped = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
+        let text = match std::str::from_utf8(stripped) {
+            Ok(s) => s.to_string(),
+            Err(_) => stripped.iter().map(|&b| cp1252_to_char(b)).collect(),
+        };
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    }
+}
+
+/// Resolves a multi-component relative path under `base` with `safe_join`, falling back to
+/// ASCII case-insensitive directory matching on case-sensitive filesystems (Linux).
+fn resolve_scriv_rel_file(base: &Path, rel: &str) -> Result<Option<std::path::PathBuf>> {
+    let exact = safe_join(base, rel)?;
+    if exact.is_file() {
+        return Ok(Some(exact));
+    }
+    let mut cur = base.to_path_buf();
+    for seg in rel.split('/') {
+        if seg.is_empty() {
+            continue;
+        }
+        let direct = cur.join(seg);
+        if direct.exists() {
+            cur = direct;
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&cur) else {
+            return Ok(None);
+        };
+        let mut matched = None;
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|n| n.eq_ignore_ascii_case(seg))
+            {
+                matched = Some(entry.path());
+                break;
+            }
+        }
+        let Some(next) = matched else {
+            return Ok(None);
+        };
+        cur = next;
+    }
+    if cur.is_file() {
+        let rel_resolved = cur
+            .strip_prefix(base)
+            .map_err(|_| HeyHoError::SecurityViolation("path escaped .scriv root".into()))?;
+        let jailed = safe_join(base, rel_resolved)?;
+        Ok(Some(jailed))
+    } else {
+        Ok(None)
+    }
+}
+
 /// Parses `<BinderItem>` records `(item_type, uuid_or_id, title)` from raw `.scrivx` XML bytes
-/// after fail-closed XXE/DTD rejection.
+/// after fail-closed XXE/DTD rejection, stripping any UTF-8 BOM, tolerating multiline tags,
+/// and skipping `TrashFolder` subtrees.
 fn parse_scrivx_binder_items(raw_xml: &[u8], ctx: &str) -> Result<Vec<(String, String, String)>> {
     reject_xml_dtd_and_entities(raw_xml, ctx)?;
-    let xml = String::from_utf8(raw_xml.to_vec())
+    let xml_full = String::from_utf8(raw_xml.to_vec())
         .map_err(|_| HeyHoError::InvalidFormat(format!("'{ctx}' is not valid UTF-8")))?;
+    let xml = xml_full.strip_prefix('\u{FEFF}').unwrap_or(&xml_full);
 
     let mut out = Vec::new();
     let mut pos = 0usize;
-    while let Some(rel) = xml[pos..].find("<BinderItem ") {
-        let start = pos + rel;
-        let Some(gt) = xml[start..].find('>') else {
-            break;
-        };
-        let open_tag = &xml[start..start + gt + 1];
-        let item_type = extract_attr(open_tag, "Type").unwrap_or_default();
-        // Support both Scrivener 3 (`UUID="..."`) and Scrivener 2 (`ID="..."`)
-        let uuid = extract_attr(open_tag, "UUID")
-            .or_else(|| extract_attr(open_tag, "ID"))
-            .unwrap_or_default();
-        let body_start = start + gt + 1;
-        // Bound `<Title>` search strictly to this `<BinderItem>` before `</BinderItem>` or `<Children>`
-        let item_limit = xml[body_start..]
-            .find("</BinderItem>")
-            .into_iter()
-            .chain(xml[body_start..].find("<Children>"))
-            .min()
-            .unwrap_or(xml.len() - body_start);
-        let item_slice = &xml[body_start..body_start + item_limit];
+    let mut trash_depth: usize = 0;
 
-        if !uuid.is_empty() {
-            let title = item_slice
-                .find("<Title>")
-                .and_then(|t_rel| {
-                    let t_start = t_rel + "<Title>".len();
-                    let t_end = item_slice[t_start..].find("</Title>")?;
-                    Some(xml_unescape(&item_slice[t_start..t_start + t_end]))
-                })
-                .unwrap_or_else(|| uuid.clone());
-            out.push((item_type, uuid, title));
+    while pos < xml.len() {
+        let next_open = xml[pos..].find("<BinderItem").and_then(|rel| {
+            let after = pos + rel + "<BinderItem".len();
+            let ch = xml[after..].chars().next()?;
+            if ch.is_ascii_whitespace() || ch == '>' || ch == '/' {
+                Some(pos + rel)
+            } else {
+                None
+            }
+        });
+        let next_close = xml[pos..].find("</BinderItem>").map(|rel| pos + rel);
+
+        match (next_open, next_close) {
+            (None, None) => break,
+            (Some(o), Some(c)) if c < o => {
+                trash_depth = trash_depth.saturating_sub(1);
+                pos = c + "</BinderItem>".len();
+            }
+            (None, Some(c)) => {
+                trash_depth = trash_depth.saturating_sub(1);
+                pos = c + "</BinderItem>".len();
+            }
+            (Some(start), _) => {
+                let Some(gt) = xml[start..].find('>') else {
+                    break;
+                };
+                let open_tag = &xml[start..start + gt + 1];
+                let self_closing = open_tag.trim_end().ends_with("/>");
+                let item_type = extract_attr(open_tag, "Type").unwrap_or_default();
+                let is_trash = item_type.eq_ignore_ascii_case("TrashFolder");
+                if trash_depth > 0 || is_trash {
+                    if !self_closing {
+                        trash_depth += 1;
+                    }
+                    pos = start + gt + 1;
+                    continue;
+                }
+                // Support both Scrivener 3 (`UUID="..."`) and Scrivener 2 (`ID="..."`)
+                let uuid = extract_attr(open_tag, "UUID")
+                    .or_else(|| extract_attr(open_tag, "ID"))
+                    .unwrap_or_default();
+                let body_start = start + gt + 1;
+                let item_limit = xml[body_start..]
+                    .find("</BinderItem>")
+                    .into_iter()
+                    .chain(xml[body_start..].find("<Children>"))
+                    .chain(xml[body_start..].find("<Children "))
+                    .min()
+                    .unwrap_or(xml.len() - body_start);
+                let item_slice = &xml[body_start..body_start + item_limit];
+
+                if !uuid.is_empty() {
+                    let title = item_slice
+                        .find("<Title>")
+                        .and_then(|t_rel| {
+                            let t_start = t_rel + "<Title>".len();
+                            let t_end = item_slice[t_start..].find("</Title>")?;
+                            Some(xml_unescape(&item_slice[t_start..t_start + t_end]))
+                        })
+                        .unwrap_or_else(|| uuid.clone());
+                    out.push((item_type, uuid, title));
+                }
+                pos = body_start;
+            }
         }
-        pos = body_start;
     }
     Ok(out)
 }
@@ -607,25 +709,44 @@ pub fn import_scriv(scriv_path: &Path) -> Result<Vec<ScrivDocument>> {
 
     let mut docs = Vec::new();
     for (item_type, uuid, title) in items {
-        if item_type == "Text" {
-            // Jail UUID/ID-derived `.rtf` lookups inside `scriv_dir` (Scrivener 3 `Files/Data/<UUID>/content.rtf`
-            // with Scrivener 2 fallback `Files/Docs/<ID>.rtf`), reading raw bytes for CP1252 safety.
-            let rtf_v3 = safe_join(&scriv_dir, format!("Files/Data/{uuid}/content.rtf"))?;
-            let rtf_v2 = safe_join(&scriv_dir, format!("Files/Docs/{uuid}.rtf"))?;
-            let markdown = if rtf_v3.is_file() {
-                let raw_bytes = fs::read(&rtf_v3)?;
-                rtf_bytes_to_markdown(&raw_bytes)
-            } else if rtf_v2.is_file() {
-                let raw_bytes = fs::read(&rtf_v2)?;
-                rtf_bytes_to_markdown(&raw_bytes)
-            } else {
-                String::new()
-            };
+        let is_text = item_type.eq_ignore_ascii_case("Text");
+        let is_folder = item_type.eq_ignore_ascii_case("Folder");
+        if !is_text && !is_folder {
+            continue;
+        }
+        // Jail UUID/ID-derived scene lookups inside `scriv_dir`, supporting Scrivener 3
+        // (`Files/Data/<UUID>/content.{rtf,txt,rtfd/TXT.rtf}`) and Scrivener 2 / Hey-Ho Web
+        // (`Files/Docs/<ID>.{rtf,txt,rtfd/TXT.rtf}`).
+        let candidates = [
+            (format!("Files/Data/{uuid}/content.rtf"), true),
+            (format!("Files/Data/{uuid}/content.txt"), false),
+            (format!("Files/Data/{uuid}/content.rtfd/TXT.rtf"), true),
+            (format!("Files/Docs/{uuid}.rtf"), true),
+            (format!("Files/Docs/{uuid}.txt"), false),
+            (format!("Files/Docs/{uuid}.rtfd/TXT.rtf"), true),
+        ];
+        let mut found_md: Option<String> = None;
+        for (rel, prefer_rtf) in &candidates {
+            if let Some(p) = resolve_scriv_rel_file(&scriv_dir, rel)? {
+                let raw_bytes = fs::read(&p)?;
+                found_md = Some(decode_scriv_scene_bytes(&raw_bytes, *prefer_rtf));
+                break;
+            }
+        }
+        if is_text {
             docs.push(ScrivDocument {
                 uuid,
                 title,
-                markdown,
+                markdown: found_md.unwrap_or_default(),
             });
+        } else if let Some(md) = found_md {
+            if !md.trim().is_empty() {
+                docs.push(ScrivDocument {
+                    uuid,
+                    title,
+                    markdown: md,
+                });
+            }
         }
     }
 
@@ -638,7 +759,7 @@ pub fn import_scrivx_manifest_bytes(xml_bytes: &[u8], ctx: &str) -> Result<Vec<S
     let items = parse_scrivx_binder_items(xml_bytes, ctx)?;
     let mut docs: Vec<ScrivDocument> = items
         .iter()
-        .filter(|(t, _, _)| t == "Text")
+        .filter(|(t, _, _)| t.eq_ignore_ascii_case("Text"))
         .map(|(_, uuid, title)| ScrivDocument {
             uuid: uuid.clone(),
             title: title.clone(),
@@ -710,51 +831,81 @@ pub fn import_scriv_from_files(files: &[(String, Vec<u8>)]) -> Result<Vec<ScrivD
         let items = parse_scrivx_binder_items(sx_bytes, ctx)?;
         let mut docs = Vec::new();
         for (item_type, uuid, title) in items {
-            if item_type == "Text" {
-                let uuid_low = uuid.to_ascii_lowercase();
-                let key_v3 = format!("{prefix_low}files/data/{uuid_low}/content.rtf");
-                let key_v2 = format!("{prefix_low}files/docs/{uuid_low}.rtf");
-                let markdown =
-                    if let Some(raw) = lookup.get(&key_v3).or_else(|| lookup.get(&key_v2)) {
-                        rtf_bytes_to_markdown(raw)
-                    } else {
-                        String::new()
-                    };
+            let is_text = item_type.eq_ignore_ascii_case("Text");
+            let is_folder = item_type.eq_ignore_ascii_case("Folder");
+            if !is_text && !is_folder {
+                continue;
+            }
+            let uuid_low = uuid.to_ascii_lowercase();
+            let candidates = [
+                (format!("{prefix_low}files/data/{uuid_low}/content.rtf"), true),
+                (format!("{prefix_low}files/data/{uuid_low}/content.txt"), false),
+                (format!("{prefix_low}files/data/{uuid_low}/content.rtfd/txt.rtf"), true),
+                (format!("{prefix_low}files/docs/{uuid_low}.rtf"), true),
+                (format!("{prefix_low}files/docs/{uuid_low}.txt"), false),
+                (format!("{prefix_low}files/docs/{uuid_low}.rtfd/txt.rtf"), true),
+            ];
+            let mut found_md: Option<String> = None;
+            for (key, prefer_rtf) in &candidates {
+                if let Some(raw) = lookup.get(key) {
+                    found_md = Some(decode_scriv_scene_bytes(raw, *prefer_rtf));
+                    break;
+                }
+            }
+            if is_text {
                 docs.push(ScrivDocument {
                     uuid,
                     title,
-                    markdown,
+                    markdown: found_md.unwrap_or_default(),
                 });
+            } else if let Some(md) = found_md {
+                if !md.trim().is_empty() {
+                    docs.push(ScrivDocument {
+                        uuid,
+                        title,
+                        markdown: md,
+                    });
+                }
             }
         }
         return Ok(docs);
     }
 
-    // Fallback when RTF files were uploaded without a `.scrivx` manifest
-    let mut rtf_entries: Vec<(&str, &[u8])> = normalized
+    // Fallback when RTF/TXT scene files were uploaded without a `.scrivx` manifest
+    let mut scene_entries: Vec<(&str, &[u8], bool)> = normalized
         .iter()
-        .filter(|(p, _)| {
+        .filter_map(|(p, d)| {
             let l = p.to_ascii_lowercase();
-            l.ends_with(".rtf") && !l.contains("/snapshots/") && !l.contains("/quicklook/")
+            if l.contains("/snapshots/") || l.contains("/quicklook/") || l.contains("/settings/") {
+                return None;
+            }
+            if l.ends_with(".rtf") {
+                Some((p.as_str(), *d, true))
+            } else if l.ends_with(".txt")
+                && (l.contains("files/data/") || l.contains("files/docs/"))
+            {
+                Some((p.as_str(), *d, false))
+            } else {
+                None
+            }
         })
-        .map(|(p, d)| (p.as_str(), *d))
         .collect();
-    rtf_entries.sort_by(|a, b| a.0.cmp(b.0));
-    if rtf_entries.is_empty() {
+    scene_entries.sort_by(|a, b| a.0.cmp(b.0));
+    if scene_entries.is_empty() {
         return Err(HeyHoError::NotFound(
-            "no .scrivx manifest or .rtf documents found in Scrivener bundle".into(),
+            "no .scrivx manifest or .rtf/.txt scene documents found in Scrivener bundle".into(),
         ));
     }
-    let mut docs = Vec::with_capacity(rtf_entries.len());
-    for (idx, (p, raw)) in rtf_entries.into_iter().enumerate() {
+    let mut docs = Vec::with_capacity(scene_entries.len());
+    for (idx, (p, raw, prefer_rtf)) in scene_entries.into_iter().enumerate() {
         let stem = Path::new(p)
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("Scene");
         docs.push(ScrivDocument {
-            uuid: format!("rtf-{idx}"),
+            uuid: format!("scene-{idx}"),
             title: stem.to_string(),
-            markdown: rtf_bytes_to_markdown(raw),
+            markdown: decode_scriv_scene_bytes(raw, prefer_rtf),
         });
     }
     Ok(docs)
@@ -966,5 +1117,54 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir_v3);
         let _ = fs::remove_dir_all(&dir_v2);
+    }
+
+    #[test]
+    fn scriv_import_handles_txt_rtfd_bom_multiline_and_skips_trash() {
+        let xml = concat!(
+            "\u{FEFF}<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+            "<ScrivenerProject Version=\"2.0\">\n",
+            "  <Binder>\n",
+            "    <BinderItem\n      ID=\"1\"\n      Type=\"Text\">\n",
+            "      <Title>Web Export Scene</Title>\n",
+            "    </BinderItem>\n",
+            "    <BinderItem UUID=\"U-RTFD\" Type=\"Text\">\n",
+            "      <Title>RTFD Scene</Title>\n",
+            "    </BinderItem>\n",
+            "    <BinderItem UUID=\"U-TRASH\" Type=\"TrashFolder\">\n",
+            "      <Title>Trash</Title>\n",
+            "      <Children>\n",
+            "        <BinderItem UUID=\"U-DEL\" Type=\"Text\">\n",
+            "          <Title>Deleted Draft</Title>\n",
+            "        </BinderItem>\n",
+            "      </Children>\n",
+            "    </BinderItem>\n",
+            "  </Binder>\n",
+            "</ScrivenerProject>\n"
+        );
+        let files = vec![
+            (
+                "hey-ho.scriv/project.scrivx".to_string(),
+                xml.as_bytes().to_vec(),
+            ),
+            (
+                "hey-ho.scriv/Files/Docs/1.txt".to_string(),
+                b"Plain markdown body from web exporter.\n".to_vec(),
+            ),
+            (
+                "hey-ho.scriv/Files/Data/U-RTFD/content.rtfd/TXT.rtf".to_string(),
+                br"{\rtf1\ansi Scene from {\b RTFD} package.\par}".to_vec(),
+            ),
+            (
+                "hey-ho.scriv/Files/Data/U-DEL/content.txt".to_string(),
+                b"Must be excluded.".to_vec(),
+            ),
+        ];
+        let docs = import_scriv_from_files(&files).unwrap();
+        assert_eq!(docs.len(), 2);
+        assert_eq!(docs[0].title, "Web Export Scene");
+        assert!(docs[0].markdown.contains("Plain markdown body"));
+        assert_eq!(docs[1].title, "RTFD Scene");
+        assert!(docs[1].markdown.contains("**RTFD**"));
     }
 }
