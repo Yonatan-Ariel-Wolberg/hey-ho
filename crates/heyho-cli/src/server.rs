@@ -46,8 +46,10 @@ use heyho_core::ywriter::{
     export_yw7_xml, import_yw7_xml, CastBookProject, CharacterSheet, ItemSheet, LocationSheet,
 };
 use heyho_engines::ai_runtime::{
-    estimate_model_ram_gb, DEFAULT_MISTRALRS_ENDPOINT, DEFAULT_OLLAMA_ENDPOINT,
+    estimate_model_ram_gb, OpenAiCompatLoopbackClient, DEFAULT_MISTRALRS_ENDPOINT,
+    DEFAULT_OLLAMA_ENDPOINT,
 };
+use heyho_engines::ollama::OllamaClient;
 use heyho_engines::ai_skills::{
     chunk_manuscript, get_skill, humanise_text_critic_markup, load_custom_skills, probe_c2pa_file,
     probe_c2pa_provenance, run_auto_routed_skill, run_offline_skill,
@@ -1013,7 +1015,9 @@ fn dispatch(
                         .get("path")
                         .and_then(JsonValue::as_str)
                         .ok_or_else(|| {
-                            HeyHoError::InvalidFormat("each entry in 'files' requires 'path'".into())
+                            HeyHoError::InvalidFormat(
+                                "each entry in 'files' requires 'path'".into(),
+                            )
                         })?;
                     let raw = if let Some(b64) =
                         item.get("content_base64").and_then(JsonValue::as_str)
@@ -2193,8 +2197,52 @@ fn dispatch(
                 .or_else(|| v.get("pinned_skill"))
                 .and_then(JsonValue::as_str)
                 .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("auto"));
+            let backend = v
+                .get("backend")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("offline");
             let custom_skills = load_custom_skills(&state.root_dir).unwrap_or_default();
-            let res = run_auto_routed_skill(prompt, doc_text, model, pin, &custom_skills, None)?;
+            let ollama_opt = if matches!(backend, "ollama" | "auto") {
+                OllamaClient::new(DEFAULT_OLLAMA_ENDPOINT, 10).ok()
+            } else {
+                None
+            };
+            let mut res = run_auto_routed_skill(
+                prompt,
+                doc_text,
+                model,
+                pin,
+                &custom_skills,
+                ollama_opt.as_ref(),
+            )?;
+            if matches!(backend, "mistralrs" | "auto")
+                && !res.mode.starts_with("ollama_local")
+            {
+                if let Ok(mclient) =
+                    OpenAiCompatLoopbackClient::new(DEFAULT_MISTRALRS_ENDPOINT, 10)
+                {
+                    if let Ok(models) = mclient.list_models() {
+                        let chosen = models.first().map(String::as_str).unwrap_or(model);
+                        let user_msg = format!(
+                            "User Request: {prompt}\n\nGrounded Offline Analysis:\n{}\n\nActive Draft:\n{}",
+                            res.output.chars().take(1_600).collect::<String>(),
+                            doc_text.chars().take(2_400).collect::<String>()
+                        );
+                        if let Ok(reply) = mclient.chat_completions(
+                            chosen,
+                            &user_msg,
+                            Some(&res.combined_system_prompt),
+                            0.2,
+                            1024,
+                            16.0,
+                            false,
+                        ) {
+                            res.mode = format!("mistralrs_local:{chosen}");
+                            res.output = format!("{reply}\n\n---\n\n{}", res.output);
+                        }
+                    }
+                }
+            }
             let ram = estimate_model_ram_gb(model);
             let mut obj = match res.to_json() {
                 JsonValue::Object(m) => m,

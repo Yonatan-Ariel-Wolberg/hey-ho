@@ -708,12 +708,12 @@ pub fn import_scriv_from_files(files: &[(String, Vec<u8>)]) -> Result<Vec<ScrivD
                 let uuid_low = uuid.to_ascii_lowercase();
                 let key_v3 = format!("{prefix_low}files/data/{uuid_low}/content.rtf");
                 let key_v2 = format!("{prefix_low}files/docs/{uuid_low}.rtf");
-                let markdown = if let Some(raw) = lookup.get(&key_v3).or_else(|| lookup.get(&key_v2))
-                {
-                    rtf_bytes_to_markdown(raw)
-                } else {
-                    String::new()
-                };
+                let markdown =
+                    if let Some(raw) = lookup.get(&key_v3).or_else(|| lookup.get(&key_v2)) {
+                        rtf_bytes_to_markdown(raw)
+                    } else {
+                        String::new()
+                    };
                 docs.push(ScrivDocument {
                     uuid,
                     title,

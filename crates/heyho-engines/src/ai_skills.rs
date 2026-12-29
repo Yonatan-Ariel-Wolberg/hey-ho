@@ -3045,14 +3045,15 @@ pub fn run_auto_routed_skill(
 
     let route_header = format_routing_header(pinned, &selected, estimated_prompt_tokens);
     let precheck_block = precheck_sections.join("\n\n");
+    let direct_answer = build_prompt_aware_offline_answer(prompt, doc_text, &selected);
 
     if let Some(ol) = client {
         if ol.is_available() {
             let mut augmented_chunks = Vec::with_capacity(chunks.len());
             for ch in &chunks {
                 augmented_chunks.push(format!(
-                    "User Request: {prompt}\n\nDeterministic Pre-Checks:\n{}\n\nManuscript Excerpt:\n{ch}",
-                    truncate_str(&precheck_block, 1_200)
+                    "User Request: {prompt}\n\nGrounded Manuscript Analysis:\n{}\n\nManuscript Excerpt:\n{ch}",
+                    truncate_str(&direct_answer, 1_400)
                 ));
             }
             let llm_out =
@@ -3067,7 +3068,9 @@ pub fn run_auto_routed_skill(
                     if pinned { "pinned" } else { "auto_route" }
                 ),
                 chunk_count: chunks.len(),
-                output: format!("{route_header}\n\n{precheck_block}\n\n[LocalMuse Local Model Response]\n{llm_out}"),
+                output: format!(
+                    "{llm_out}\n\n---\n\n{direct_answer}\n\n---\n\n{route_header}\n\n{precheck_block}"
+                ),
             });
         }
     }
@@ -3083,8 +3086,726 @@ pub fn run_auto_routed_skill(
             "offline_deterministic_auto_route".into()
         },
         chunk_count: chunks.len(),
-        output: format!("{route_header}\n\n{precheck_block}"),
+        output: format!("{direct_answer}\n\n---\n\n{route_header}\n\n{precheck_block}"),
     })
+}
+
+fn extract_heading_outline(doc_text: &str) -> Vec<(String, usize)> {
+    let mut outline: Vec<(String, usize)> = Vec::new();
+    let mut in_code = false;
+    for line in doc_text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            in_code = !in_code;
+            continue;
+        }
+        if in_code {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix('#') {
+            let title = rest.trim_start_matches('#').trim();
+            if !title.is_empty() {
+                outline.push((title.to_string(), 0));
+                continue;
+            }
+        }
+        for cmd in ["\\chapter{", "\\section{", "\\subsection{"] {
+            if let Some(idx) = trimmed.find(cmd) {
+                let after = &trimmed[idx + cmd.len()..];
+                if let Some(end) = after.find('}') {
+                    let title = after[..end].trim();
+                    if !title.is_empty() {
+                        outline.push((title.to_string(), 0));
+                    }
+                }
+            }
+        }
+        if let Some(last) = outline.last_mut() {
+            last.1 += trimmed.split_whitespace().count();
+        }
+    }
+    outline
+}
+
+fn split_prose_sentences_with_sections(doc_text: &str) -> Vec<(String, String, usize)> {
+    let mut out: Vec<(String, String, usize)> = Vec::new();
+    let mut current_sec = String::from("Opening");
+    let mut buf = String::new();
+    let mut in_code = false;
+
+    let flush_buf = |buf: &mut String, sec: &str, out: &mut Vec<(String, String, usize)>| {
+        let text = buf.trim();
+        if text.is_empty() {
+            buf.clear();
+            return;
+        }
+        let mut cur = String::new();
+        let chars: Vec<char> = text.chars().collect();
+        for (idx, &ch) in chars.iter().enumerate() {
+            cur.push(ch);
+            let next_is_boundary = chars
+                .get(idx + 1)
+                .map(|&n| n.is_whitespace())
+                .unwrap_or(true);
+            let prev_is_digit = idx > 0 && chars[idx - 1].is_ascii_digit();
+            let next_is_digit = chars
+                .get(idx + 1)
+                .map(|&n| n.is_ascii_digit())
+                .unwrap_or(false);
+            let is_decimal = ch == '.' && prev_is_digit && next_is_digit;
+            if matches!(ch, '.' | '!' | '?') && next_is_boundary && !is_decimal {
+                let s = cur.trim();
+                let wc = s.split_whitespace().count();
+                if wc >= 4 {
+                    out.push((sec.to_string(), s.to_string(), wc));
+                }
+                cur.clear();
+            }
+        }
+        let rem = cur.trim();
+        let wc = rem.split_whitespace().count();
+        if wc >= 4 {
+            out.push((sec.to_string(), rem.to_string(), wc));
+        }
+        buf.clear();
+    };
+
+    for line in doc_text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            flush_buf(&mut buf, &current_sec, &mut out);
+            in_code = !in_code;
+            continue;
+        }
+        if in_code {
+            continue;
+        }
+        if trimmed.is_empty() {
+            flush_buf(&mut buf, &current_sec, &mut out);
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix('#') {
+            flush_buf(&mut buf, &current_sec, &mut out);
+            let title = rest.trim_start_matches('#').trim();
+            if !title.is_empty() {
+                current_sec = title.to_string();
+            }
+            continue;
+        }
+        if trimmed.starts_with('|') || trimmed.starts_with("<!--") || trimmed.starts_with("$$") {
+            flush_buf(&mut buf, &current_sec, &mut out);
+            continue;
+        }
+        if !buf.is_empty() {
+            buf.push(' ');
+        }
+        buf.push_str(trimmed);
+    }
+    flush_buf(&mut buf, &current_sec, &mut out);
+    out
+}
+
+fn tighten_sentence_plain_english(input: &str) -> (String, Vec<String>) {
+    let mut out = input.to_string();
+    let mut edits = Vec::new();
+    let replacements: &[(&str, &str)] = &[
+        ("in order to", "to"),
+        ("In order to", "To"),
+        ("due to the fact that", "because"),
+        ("Due to the fact that", "Because"),
+        ("it is important to note that ", ""),
+        ("It is important to note that ", ""),
+        ("it should be noted that ", ""),
+        ("It should be noted that ", ""),
+        ("at this point in time", "now"),
+        ("a wide range of", "many"),
+        ("has the ability to", "can"),
+        ("with respect to", "for"),
+        ("prior to", "before"),
+        ("subsequent to", "after"),
+        ("utilize", "use"),
+        ("utilise", "use"),
+        ("utilizing", "using"),
+        ("utilising", "using"),
+        ("delve into", "examine"),
+        ("delving into", "examining"),
+        ("leverage", "use"),
+        ("leveraging", "using"),
+        ("commence", "begin"),
+        ("facilitate", "enable"),
+    ];
+    for &(from, to) in replacements {
+        if out.contains(from) {
+            out = out.replace(from, to);
+            if to.is_empty() {
+                edits.push(format!("Removed throat-clearing phrase `{}`", from.trim()));
+            } else {
+                edits.push(format!("`{from}` → `{to}`"));
+            }
+        }
+    }
+    while out.contains("  ") {
+        out = out.replace("  ", " ");
+    }
+    let out_trim = out.trim().to_string();
+    if edits.is_empty() && out_trim.split_whitespace().count() > 28 {
+        if let Some(pos) = out_trim.find(", which ").or_else(|| out_trim.find("; ")) {
+            let left = out_trim[..pos].trim_end_matches([',', ';']).trim();
+            let right_raw = out_trim[pos..]
+                .trim_start_matches([',', ';', ' '])
+                .trim_start_matches("which ");
+            let mut chars = right_raw.chars();
+            let right = match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => String::new(),
+            };
+            if !left.is_empty() && !right.is_empty() {
+                edits.push("Split long compound sentence (>28 words) at clause boundary".into());
+                return (format!("{left}. {right}"), edits);
+            }
+        }
+    }
+    (out_trim, edits)
+}
+
+fn extract_query_keywords(prompt: &str) -> Vec<String> {
+    const STOP: &[&str] = &[
+        "what", "does", "this", "that", "with", "from", "into", "your", "have", "about",
+        "where", "when", "which", "would", "could", "should", "there", "their", "these",
+        "those", "please", "explain", "tell", "show", "find", "give", "make", "draft",
+        "manuscript", "document", "text", "paper", "chapter", "thesis", "section", "help",
+        "using", "used", "more", "most", "some", "many", "very", "just", "also", "then",
+        "than", "only", "been", "were", "will", "they", "them", "here", "localmuse",
+    ];
+    let mut kws = Vec::new();
+    for tok in prompt.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_') {
+        let low = tok.trim_matches(['-', '_']).to_ascii_lowercase();
+        if low.len() >= 3 && !STOP.contains(&low.as_str()) && !kws.contains(&low) {
+            kws.push(low);
+        }
+    }
+    kws
+}
+
+fn extract_top_doc_terms(doc_text: &str, max_terms: usize) -> Vec<(String, usize)> {
+    const STOP: &[&str] = &[
+        "this", "that", "with", "from", "into", "have", "were", "been", "will", "their",
+        "there", "these", "those", "which", "where", "when", "what", "about", "after",
+        "before", "between", "through", "during", "under", "while", "other", "such",
+        "also", "more", "most", "only", "very", "than", "then", "each", "both", "into",
+        "over", "using", "used", "figure", "table", "section", "chapter", "however",
+        "although", "because", "therefore", "within", "across", "without", "being",
+    ];
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for tok in doc_text.split(|c: char| !c.is_alphanumeric() && c != '-') {
+        let low = tok.trim_matches('-').to_ascii_lowercase();
+        if low.len() >= 4
+            && low.chars().any(|c| c.is_alphabetic())
+            && !STOP.contains(&low.as_str())
+        {
+            *counts.entry(low).or_insert(0) += 1;
+        }
+    }
+    let mut pairs: Vec<(String, usize)> = counts.into_iter().collect();
+    pairs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    pairs.truncate(max_terms);
+    pairs
+}
+
+fn extract_doc_numbers(doc_text: &str, max_nums: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for tok in doc_text.split_whitespace() {
+        let cleaned = tok.trim_matches(|c: char| {
+            !c.is_ascii_digit() && c != '.' && c != '%' && c != '-' && c != '+' && c != ','
+        });
+        let has_digit = cleaned.chars().any(|c| c.is_ascii_digit());
+        let informative = cleaned.len() >= 2 || cleaned.contains('.') || cleaned.contains('%');
+        if has_digit && informative && !out.contains(&cleaned.to_string()) {
+            out.push(cleaned.to_string());
+            if out.len() >= max_nums {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn extract_doc_citations(doc_text: &str) -> Vec<String> {
+    let mut cites = Vec::new();
+    let bytes = doc_text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'@' && i > 0 && matches!(bytes[i - 1], b'[' | b';' | b' ') {
+            let start = i + 1;
+            let mut j = start;
+            while j < bytes.len()
+                && (bytes[j].is_ascii_alphanumeric()
+                    || matches!(bytes[j], b'_' | b'-' | b':'))
+            {
+                j += 1;
+            }
+            if j > start {
+                let key = doc_text[start..j].to_string();
+                if !cites.contains(&key) {
+                    cites.push(key);
+                }
+            }
+            i = j;
+            continue;
+        }
+        if doc_text[i..].starts_with("\\cite")
+            || doc_text[i..].starts_with("\\parencite")
+            || doc_text[i..].starts_with("\\textcite")
+        {
+            if let Some(open) = doc_text[i..].find('{') {
+                let after = &doc_text[i + open + 1..];
+                if let Some(close) = after.find('}') {
+                    for part in after[..close].split(',') {
+                        let k = part.trim();
+                        if !k.is_empty() && !cites.contains(&k.to_string()) {
+                            cites.push(k.to_string());
+                        }
+                    }
+                    i += open + close + 2;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    cites
+}
+
+fn build_app_howto_answer(p_low: &str) -> Option<String> {
+    if p_low.contains("ollama")
+        || p_low.contains("mistral.rs")
+        || p_low.contains("mistralrs")
+        || p_low.contains("local llm")
+        || p_low.contains("connect ai")
+        || p_low.contains("connect a local")
+    {
+        return Some(
+            "### How to Connect a Local LLM (Ollama or mistral.rs) to LocalMuse\n\n\
+LocalMuse works **instantly with zero setup** in Offline Manuscript Analyst mode (answering questions over your draft, summarising, auditing citations/numbers, and proposing concrete rewrites). If you also want free-form generative drafting offline on your own machine:\n\n\
+1. **Install & start Ollama** (free, runs strictly on `127.0.0.1:11434`):\n\
+```bash\n\
+ollama pull smollm2:1.7b\n\
+ollama serve\n\
+```\n\
+*(For stronger academic editing on 16 GB RAM, run `ollama pull phi4-mini`.)*\n\n\
+2. **Switch LocalMuse to Ollama**: Click **⚙ Advanced** in the composer below, set Backend to **Ollama q8_0** (or **Auto**), and send your prompt — LocalMuse automatically grounds the LLM in your active draft with zero cloud calls.\n\n\
+3. **Or use `mistral.rs`** on `127.0.0.1:1234`: start `mistralrs-server --port 1234` and choose **mistral.rs q8_0** in **⚙ Advanced**."
+                .to_string(),
+        );
+    }
+    if p_low.contains("scriv") || p_low.contains("scrivener") {
+        return Some(
+            "### How to Import or Export Scrivener (`.scriv` / `.scrivx` / `.scriv.zip`)\n\n\
+- **In Studio (Browser / Desktop)**: Open **File ▾ → Import Any Format**, then pick:\n\
+  - **Choose `.scriv` Folder** to upload an entire `.scriv` bundle directly from your computer (imports full binder order and RTF prose),\n\
+  - **Choose File** to upload a zipped `.scriv.zip` archive (full prose), or\n\
+  - A standalone `.scrivx` file (recovers your full binder outline).\n\
+- **From the CLI**:\n\
+```bash\n\
+hey-ho build MyBook.scriv --fmt docx -o MyBook.docx\n\
+hey-ho build draft.md --fmt scriv -o MyBook.scriv\n\
+```"
+                .to_string(),
+        );
+    }
+    if p_low.contains("taskbar")
+        || p_low.contains("ribbon")
+        || p_low.contains("toolbar")
+        || p_low.contains("hide bar")
+        || p_low.contains("shortcut")
+    {
+        return Some(
+            "### Office Dashboard, Show/Hide Taskbar & Key Shortcuts\n\n\
+- **Show / Hide Ribbon Taskbar**: Click **⌃ Hide Taskbar / ⌄ Show Taskbar** at the top-right of the dashboard, open **View ▾ → Show / Hide Ribbon Taskbar**, or press **`Ctrl+F1`** (your choice is saved automatically).\n\
+- **Top Dropdown Menus**: Every command is organised under **File ▾**, **Edit ▾**, **Insert ▾**, **Format ▾**, **View ▾**, **Tools ▾**, **LocalMuse AI ▾**, and **Help ▾**.\n\
+- **Essential Shortcuts**:\n\
+  - `Ctrl+S` — Save active file\n\
+  - `Ctrl+K` — Command Palette (jump to any tool or action)\n\
+  - `Ctrl+F1` — Show / hide Ribbon Taskbar\n\
+  - `Ctrl+Shift+A` — Open LocalMuse AI Assistant\n\
+  - `?` — Open Help, Prompt Cookbook & Shortcuts"
+                .to_string(),
+        );
+    }
+    if (p_low.contains("how do i") || p_low.contains("how to"))
+        && (p_low.contains("export")
+            || p_low.contains("word")
+            || p_low.contains("docx")
+            || p_low.contains("pdf")
+            || p_low.contains("overleaf")
+            || p_low.contains("latex"))
+    {
+        return Some(
+            "### How to Export to Word (`.docx`), Native PDF, or Overleaf (`.tex` / `.zip`)\n\n\
+1. Open **File ▾ → Export Deliverable** in the top dashboard.\n\
+2. Choose **Microsoft Word (`.docx`)**, **Native PDF 1.4 (`.pdf`)**, **OpenDocument (`.odt`)**, **PowerPoint (`.pptx`)**, **Excel (`.xlsx`)**, **EPUB (`.epub`)**, **LaTeX (`.tex`)**, or **HTML5 (`.html`)**.\n\
+3. For full Overleaf LaTeX thesis replication into Microsoft Word (full thesis + individual chapter DOCXs with live `PAGEREF` LOF/LOT & native OMML equations), open the **Compile** view or run:\n\
+```bash\n\
+hey-ho build thesis.zip --fmt docx -o thesis.docx\n\
+```"
+                .to_string(),
+        );
+    }
+    if p_low.contains("what can you do")
+        || p_low.contains("what do you do")
+        || p_low.trim() == "help"
+        || p_low.contains("how to use localmuse")
+        || p_low.contains("how do i use")
+    {
+        return Some(
+            "### What LocalMuse Can Do for You (100% Offline)\n\n\
+Just type a normal question in plain English — no special syntax required:\n\n\
+1. **Answer questions about your draft** — e.g. *\"What does my manuscript say about CatBoost?\"* or *\"Where do I mention limitations?\"* (returns exact matching quotes & sections).\n\
+2. **Summarise & outline** — e.g. *\"Summarise my draft in key takeaways\"* (gives word counts, section outline, top sentences, and key numbers).\n\
+3. **Critique & rewrite weak sentences** — e.g. *\"Critique my draft and rewrite the longest sentences\"* (gives readability grade, exact wordy/passive hits, and **Before → After** rewrites preserving every number).\n\
+4. **Audit citations, numbers, equations & Reviewer #2** — e.g. *\"Audit citations and numbers\"* or *\"Act as Reviewer #2 on my draft\"*.\n\
+5. **App how-to help** — ask how to import `.scriv`/`.docx`/`.tex`, export Word/PDF, hide the taskbar (`Ctrl+F1`), or connect Ollama/mistral.rs for generative AI."
+                .to_string(),
+        );
+    }
+    None
+}
+
+fn build_prompt_aware_offline_answer(
+    prompt: &str,
+    doc_text: &str,
+    selected: &[RoutedSkillMatch],
+) -> String {
+    let p_trim = prompt.trim();
+    let p_low = p_trim.to_ascii_lowercase();
+
+    if let Some(howto) = build_app_howto_answer(&p_low) {
+        return howto;
+    }
+
+    let report = lint_text(doc_text, &LintConfig::default());
+    let outline = extract_heading_outline(doc_text);
+    let sentences = split_prose_sentences_with_sections(doc_text);
+    let nums = extract_doc_numbers(doc_text, 12);
+    let cites = extract_doc_citations(doc_text);
+    let top_terms = extract_top_doc_terms(doc_text, 8);
+    let read_mins = ((report.word_count as f64) / 220.0).ceil().max(1.0) as usize;
+
+    if report.word_count == 0 {
+        return format!(
+            "### Your Active Manuscript Is Currently Empty\n\n\
+I received your request: **\"{p_trim}\"**, but there is no text in the active editor yet.\n\n\
+- Paste or open a file in **Write** (or use **File ▾ → Import Any Format** for `.md`, `.tex`, `.docx`, `.scriv`, or `.pdf`), then ask again.\n\
+- Or ask me an app question like **\"How do I import a Scrivener file?\"** or **\"How do I connect Ollama?\"**."
+        );
+    }
+
+    let is_summarize = p_low.contains("summar")
+        || p_low.contains("outline")
+        || p_low.contains("takeaway")
+        || p_low.contains("key point")
+        || p_low.contains("overview")
+        || p_low.contains("abstract")
+        || p_low.contains("tldr");
+    let is_critique_rewrite = p_low.contains("critique")
+        || p_low.contains("rewrite")
+        || p_low.contains("tighten")
+        || p_low.contains("plain english")
+        || p_low.contains("plain-english")
+        || p_low.contains("improve")
+        || p_low.contains("clarity")
+        || p_low.contains("readab")
+        || p_low.contains("humanis")
+        || p_low.contains("humaniz")
+        || p_low.contains("polish")
+        || p_low.contains("passive")
+        || p_low.contains("simplify")
+        || p_low.contains("concise")
+        || p_low.contains("wordy");
+    let is_reviewer_or_audit = p_low.contains("reviewer")
+        || p_low.contains("viva")
+        || p_low.contains("examiner")
+        || p_low.contains("citation")
+        || p_low.contains("number")
+        || p_low.contains("numeric")
+        || p_low.contains("statist")
+        || p_low.contains("p-value")
+        || p_low.contains("equation")
+        || p_low.contains("audit")
+        || p_low.contains("popia")
+        || p_low.contains("privacy");
+
+    let mut lines: Vec<String> = Vec::new();
+
+    if is_summarize {
+        lines.push("### Executive Summary & Document Outline".into());
+        lines.push(format!(
+            "**Snapshot:** {} words · {} sentences · ~{} min read · Readability Grade {:.1} · {} citation key(s) · {} numeric value(s).",
+            report.word_count,
+            report.sentence_count,
+            read_mins,
+            report.flesch_kincaid_grade,
+            cites.len(),
+            nums.len()
+        ));
+        if !outline.is_empty() {
+            lines.push("\n#### Section Structure".into());
+            for (title, wc) in outline.iter().take(12) {
+                lines.push(format!("- **{title}** ({wc} words)"));
+            }
+        }
+        if !sentences.is_empty() {
+            lines.push("\n#### Key Takeaways Extracted From Your Draft".into());
+            let mut ranked: Vec<(usize, usize, &str, &str)> = sentences
+                .iter()
+                .enumerate()
+                .map(|(idx, (sec, sent, wc))| {
+                    let low = sent.to_ascii_lowercase();
+                    let mut score = if idx == 0 || idx + 1 == sentences.len() { 4 } else { 1 };
+                    for (term, _) in top_terms.iter().take(6) {
+                        if low.contains(term.as_str()) {
+                            score += 2;
+                        }
+                    }
+                    if sent.chars().any(|c| c.is_ascii_digit()) {
+                        score += 2;
+                    }
+                    if *wc >= 10 && *wc <= 34 {
+                        score += 2;
+                    }
+                    (score, idx, sec.as_str(), sent.as_str())
+                })
+                .collect();
+            ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            let mut chosen: Vec<(usize, &str, &str)> = ranked
+                .into_iter()
+                .take(4)
+                .map(|(_, idx, sec, sent)| (idx, sec, sent))
+                .collect();
+            chosen.sort_by_key(|c| c.0);
+            for (_, sec, sent) in chosen {
+                lines.push(format!("- **[{sec}]** {}", truncate_str(sent, 240)));
+            }
+        }
+        if !nums.is_empty() {
+            lines.push(format!(
+                "\n**Key Numbers Detected:** {}",
+                nums.join(", ")
+            ));
+        }
+        if !top_terms.is_empty() {
+            let term_str = top_terms
+                .iter()
+                .take(6)
+                .map(|(t, c)| format!("`{t}` ({c}x)"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            lines.push(format!("**Core Topics:** {term_str}"));
+        }
+    } else if is_critique_rewrite {
+        let grade_note = if report.flesch_kincaid_grade > 14.0 {
+            "dense academic prose — breaking up long sentences will noticeably improve clarity"
+        } else if report.flesch_kincaid_grade > 11.0 {
+            "clear scholarly register — minor tightening will make key points punchier"
+        } else {
+            "accessible plain-English register"
+        };
+        lines.push("### Prose Critique & Concrete Rewrite Suggestions".into());
+        lines.push(format!(
+            "**Verdict:** {} words across {} sentence(s) · **Flesch-Kincaid Grade {:.1}** ({grade_note}) · {} style finding(s).",
+            report.word_count,
+            report.sentence_count,
+            report.flesch_kincaid_grade,
+            report.issues.len()
+        ));
+
+        let mut longest = sentences.clone();
+        longest.sort_by(|a, b| b.2.cmp(&a.2));
+        if let Some((sec, sent, wc)) = longest.first() {
+            lines.push("\n#### Hardest Sentences to Tighten First".into());
+            for (s_sec, s_txt, s_wc) in longest.iter().take(3) {
+                lines.push(format!(
+                    "- **[{s_sec} · {s_wc} words]** \"{}\"",
+                    truncate_str(s_txt, 220)
+                ));
+            }
+            let (rewritten, edits) = tighten_sentence_plain_english(sent);
+            lines.push(format!("\n#### Concrete Before → After Rewrite (from *{sec}*)"));
+            lines.push(format!("> **Before ({wc}w):** {}", truncate_str(sent, 260)));
+            lines.push(format!(
+                "> **After ({}w):** {}",
+                rewritten.split_whitespace().count(),
+                truncate_str(&rewritten, 260)
+            ));
+            if !edits.is_empty() {
+                lines.push(format!("- **Changes applied:** {}", edits.join("; ")));
+            }
+        }
+        if !report.issues.is_empty() {
+            lines.push("\n#### Specific Style & Grammar Flags".into());
+            for issue in report.issues.iter().take(6) {
+                lines.push(format!("- **[{}]** {}", issue.category, issue.message));
+            }
+        }
+    } else if is_reviewer_or_audit {
+        lines.push("### Manuscript Rigour, Citations & Reviewer #2 Audit".into());
+        lines.push(format!(
+            "**Scope Audited:** {} words · {} section(s) · {} citation key(s) · {} numeric token(s).",
+            report.word_count,
+            outline.len().max(1),
+            cites.len(),
+            nums.len()
+        ));
+        lines.push("\n#### Evidence & Integrity Findings".into());
+        lines.push(format!(
+            "- **Citations found ({}):** {}",
+            cites.len(),
+            if cites.is_empty() {
+                "None — add `[@key]` or `\\cite{key}` references to support factual claims.".into()
+            } else {
+                cites.iter().take(10).cloned().collect::<Vec<_>>().join(", ")
+            }
+        ));
+        lines.push(format!(
+            "- **Numeric values extracted ({}):** {}",
+            nums.len(),
+            if nums.is_empty() {
+                "None detected in prose.".into()
+            } else {
+                nums.join(", ")
+            }
+        ));
+        let low_doc = doc_text.to_ascii_lowercase();
+        if low_doc.contains("p = 0.000") || low_doc.contains("p=0.000") {
+            lines.push(
+                "- **Statistical Warning:** Found exact `p = 0.000` — report as `p < 0.001` instead."
+                    .into(),
+            );
+        }
+        if !nums.is_empty()
+            && !low_doc.contains("95% ci")
+            && !low_doc.contains("confidence interval")
+        {
+            lines.push(
+                "- **Uncertainty Interval Check:** Numeric metrics appear without explicit 95% confidence intervals (CIs) or effect sizes."
+                    .into(),
+            );
+        }
+        let eq_count = doc_text.matches("$$").count() / 2 + doc_text.matches("\\begin{equation").count();
+        let tbl_count = doc_text.matches("\\begin{table").count()
+            + doc_text.lines().filter(|l| l.trim().starts_with("|---")).count();
+        lines.push(format!(
+            "- **Equations & Tables:** {eq_count} display equation(s) · {tbl_count} table block(s)."
+        ));
+
+        lines.push("\n#### Targeted Reviewer #2 / Examiner Questions for Your Draft".into());
+        let focus_topic = top_terms
+            .first()
+            .map(|(t, _)| t.as_str())
+            .unwrap_or("your primary method");
+        let focus_sec = outline
+            .first()
+            .map(|(s, _)| s.as_str())
+            .unwrap_or("the opening section");
+        let sample_num = nums.first().map(String::as_str).unwrap_or("your main metric");
+        lines.push(format!(
+            "1. **Generalisability of `{focus_topic}`:** Under what cohort or boundary conditions could the main finding in *{focus_sec}* fail to replicate?"
+        ));
+        lines.push(format!(
+            "2. **Uncertainty & Sensitivity (`{sample_num}`):** What confidence interval, ablation, or sensitivity check confirms that `{sample_num}` is not an artefact of threshold or cohort selection?"
+        ));
+        lines.push(
+            "3. **Negative Controls & Limitations:** Which competing baseline or failure case is missing from the current comparison, and how is it acknowledged in Limitations?"
+                .into(),
+        );
+    } else {
+        // Direct Question / Passage Retrieval over the active manuscript
+        let kws = extract_query_keywords(p_trim);
+        lines.push(format!("### Direct Answer From Your Manuscript"));
+        lines.push(format!("**Question:** {p_trim}"));
+
+        let mut scored: Vec<(usize, &str, &str)> = Vec::new();
+        for (sec, sent, _) in &sentences {
+            let low = sent.to_ascii_lowercase();
+            let sec_low = sec.to_ascii_lowercase();
+            let mut hits = 0usize;
+            for kw in &kws {
+                if low.contains(kw.as_str()) {
+                    hits += 3;
+                } else if sec_low.contains(kw.as_str()) {
+                    hits += 1;
+                }
+            }
+            if hits > 0 {
+                scored.push((hits, sec.as_str(), sent.as_str()));
+            }
+        }
+        scored.sort_by(|a, b| b.0.cmp(&a.0));
+
+        if !scored.is_empty() {
+            lines.push(format!(
+                "\nFound **{} relevant passage(s)** matching `{}`:",
+                scored.len(),
+                kws.iter().take(6).cloned().collect::<Vec<_>>().join("`, `")
+            ));
+            for (_, sec, sent) in scored.iter().take(4) {
+                lines.push(format!("> **[{sec}]** {}", truncate_str(sent, 260)));
+            }
+            let matched_nums: Vec<String> = scored
+                .iter()
+                .take(4)
+                .flat_map(|(_, _, s)| extract_doc_numbers(s, 4))
+                .collect();
+            if !matched_nums.is_empty() {
+                lines.push(format!(
+                    "\n**Numbers mentioned in these passages:** {}",
+                    matched_nums.join(", ")
+                ));
+            }
+        } else {
+            lines.push(format!(
+                "\nI searched your active draft ({} words, {} section(s)) and found **no exact mention** of `{}`.",
+                report.word_count,
+                outline.len().max(1),
+                if kws.is_empty() {
+                    p_trim.to_string()
+                } else {
+                    kws.join(", ")
+                }
+            ));
+            if !outline.is_empty() {
+                let secs = outline
+                    .iter()
+                    .take(6)
+                    .map(|(s, _)| format!("*{s}*"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                lines.push(format!("- **Sections currently in your draft:** {secs}"));
+            }
+            if !top_terms.is_empty() {
+                let topics = top_terms
+                    .iter()
+                    .take(6)
+                    .map(|(t, c)| format!("`{t}` ({c}x)"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                lines.push(format!("- **Main topics detected:** {topics}"));
+            }
+            lines.push(
+                "- **Tip:** Click **+ Context** below to attach CiteVault, GridCalc, Typeset, or QuillBinder, or ask me to **summarise**, **critique & rewrite**, or **audit citations & numbers**."
+                    .into(),
+            );
+        }
+    }
+
+    let skill_names: Vec<&str> = selected.iter().map(|s| s.name.as_str()).collect();
+    if !skill_names.is_empty() {
+        lines.push(format!(
+            "\n*Analysed offline using {} — connect Ollama (`ollama serve`) or `mistral.rs` under **⚙ Advanced** if you also want free-form generative drafting.*",
+            skill_names.join(" · ")
+        ));
+    }
+    lines.join("\n")
 }
 
 fn matches_signal(haystack_lower: &str, needle: &str) -> bool {
@@ -11835,5 +12556,74 @@ mod tests {
             "bare numbers MUST NOT bypass <60-word abstention"
         );
         assert!(r_num.stylometric_score.is_none());
+    }
+
+    #[test]
+    fn prompt_aware_localmuse_gives_direct_answers_summaries_rewrites_and_howto() {
+        let doc = "# Methods\n\n\
+We evaluated CatBoost on 505 DDD-Africa exomes in order to utilize consensus calls with MCC 0.663 [@wolberg2026].\n\n\
+# Limitations\n\n\
+Short read coverage varies across GC-rich exons, which limits single-exon deletion sensitivity.\n";
+
+        let r_qa = run_auto_routed_skill(
+            "What does my draft say about CatBoost?",
+            doc,
+            "smollm2:1.7b",
+            None,
+            &[],
+            None,
+        )
+        .unwrap();
+        assert!(r_qa.output.contains("### Direct Answer From Your Manuscript"));
+        assert!(r_qa.output.contains("CatBoost"));
+        assert!(r_qa.output.contains("0.663"));
+
+        let r_sum = run_auto_routed_skill(
+            "Summarise my active draft into key takeaways and outline",
+            doc,
+            "smollm2:1.7b",
+            None,
+            &[],
+            None,
+        )
+        .unwrap();
+        assert!(r_sum.output.contains("### Executive Summary & Document Outline"));
+        assert!(r_sum.output.contains("**Methods**"));
+        assert!(r_sum.output.contains("**Limitations**"));
+
+        let r_rw = run_auto_routed_skill(
+            "Critique my draft and rewrite weak sentences in plain English",
+            doc,
+            "smollm2:1.7b",
+            None,
+            &[],
+            None,
+        )
+        .unwrap();
+        assert!(r_rw.output.contains("### Prose Critique & Concrete Rewrite Suggestions"));
+        assert!(r_rw.output.contains("Concrete Before → After Rewrite"));
+        assert!(r_rw.output.contains("to use consensus calls"));
+
+        let r_howto = run_auto_routed_skill(
+            "How do I connect Ollama to LocalMuse?",
+            doc,
+            "smollm2:1.7b",
+            None,
+            &[],
+            None,
+        )
+        .unwrap();
+        assert!(r_howto.output.contains("ollama pull smollm2:1.7b"));
+
+        let r_scriv = run_auto_routed_skill(
+            "How do I import a Scrivener .scriv folder?",
+            doc,
+            "smollm2:1.7b",
+            None,
+            &[],
+            None,
+        )
+        .unwrap();
+        assert!(r_scriv.output.contains("Choose `.scriv` Folder"));
     }
 }
