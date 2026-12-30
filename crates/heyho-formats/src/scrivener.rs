@@ -883,10 +883,7 @@ pub fn import_scriv_from_files(files: &[(String, Vec<u8>)]) -> Result<Vec<ScrivD
             let mut found_md: Option<String> = None;
             'id_loop: for id_low in &id_lows {
                 let candidates = [
-                    (
-                        format!("{prefix_low}files/data/{id_low}/content.rtf"),
-                        true,
-                    ),
+                    (format!("{prefix_low}files/data/{id_low}/content.rtf"), true),
                     (
                         format!("{prefix_low}files/data/{id_low}/content.txt"),
                         false,
@@ -912,10 +909,7 @@ pub fn import_scriv_from_files(files: &[(String, Vec<u8>)]) -> Result<Vec<ScrivD
                 let suffixes = [
                     (format!("/files/data/{id_low}/content.rtf"), true),
                     (format!("/files/data/{id_low}/content.txt"), false),
-                    (
-                        format!("/files/data/{id_low}/content.rtfd/txt.rtf"),
-                        true,
-                    ),
+                    (format!("/files/data/{id_low}/content.rtfd/txt.rtf"), true),
                     (format!("/files/docs/{id_low}.rtf"), true),
                     (format!("/files/docs/{id_low}.txt"), false),
                     (format!("/files/docs/{id_low}.rtfd/txt.rtf"), true),
