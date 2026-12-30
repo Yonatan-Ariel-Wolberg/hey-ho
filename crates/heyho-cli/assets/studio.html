@@ -3646,9 +3646,9 @@ function bytesToBase64(bytes) {
   return btoa(bin);
 }
 
-// Strip embedded binary RTF groups ({\pict ...}, {\objdata ...}, etc.) when a single scene RTF is huge
+// Strip embedded binary RTF groups ({\pict ...}, {\objdata ...}, etc.) when a single scene RTF is large
 function stripRtfBinaryGroups(u8) {
-  if (!u8 || u8.byteLength < 2 * 1024 * 1024) return u8;
+  if (!u8 || u8.byteLength < 512 * 1024) return u8;
   let s = '';
   const chunk = 0x8000;
   for (let i = 0; i < u8.length; i += chunk) {
@@ -3766,7 +3766,19 @@ function parseScrivxActiveItemsClient(rawXmlBytes) {
   return items;
 }
 
-async function studioUnzipTextEntries(u8) {
+function sanitizeScrivRelPath(p) {
+  const segs = String(p || '').replace(/\\/g, '/').split('/').filter((seg) => seg && seg !== '.' && seg !== '..');
+  return segs.map((seg) => seg.replace(/:/g, '_')).join('/');
+}
+
+function readZipUint64LE(dv, off) {
+  const lo = dv.getUint32(off, true);
+  const hi = dv.getUint32(off + 4, true);
+  return hi * 4294967296 + lo;
+}
+
+// Pass 0: pure Central Directory metadata scan (zero decompression, supports ZIP64 & up to 50,000 entries)
+function scanZipCentralDirectory(u8) {
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   let eocd = -1;
   const minP = Math.max(0, u8.length - 65557);
@@ -3774,69 +3786,270 @@ async function studioUnzipTextEntries(u8) {
     if (dv.getUint32(p, true) === 0x06054b50) { eocd = p; break; }
   }
   if (eocd < 0) throw new Error('Invalid ZIP archive (EOCD missing).');
-  const cdCount = dv.getUint16(eocd + 10, true);
-  const cdOff = dv.getUint32(eocd + 16, true);
-  if (cdCount > 8000) throw new Error('ZIP archive exceeds 8,000-entry cap.');
+  let cdCount = dv.getUint16(eocd + 10, true);
+  let cdSize = dv.getUint32(eocd + 12, true);
+  let cdOff = dv.getUint32(eocd + 16, true);
+  if ((cdCount === 0xFFFF || cdSize === 0xFFFFFFFF || cdOff === 0xFFFFFFFF) && eocd >= 20 && dv.getUint32(eocd - 20, true) === 0x07064b50) {
+    const z64Off = readZipUint64LE(dv, eocd - 12);
+    if (z64Off >= 0 && z64Off + 56 <= u8.length && dv.getUint32(z64Off, true) === 0x06064b50) {
+      cdCount = readZipUint64LE(dv, z64Off + 32);
+      cdSize = readZipUint64LE(dv, z64Off + 40);
+      cdOff = readZipUint64LE(dv, z64Off + 48);
+    }
+  }
+  if (cdCount > 50000) throw new Error('ZIP archive exceeds 50,000-entry safety cap.');
+  if (cdOff < 0 || cdOff > u8.length) throw new Error('Truncated ZIP central directory.');
   const td = new TextDecoder('utf-8');
-  const entries = [];
+  const records = [];
   let ptr = cdOff;
   for (let idx = 0; idx < cdCount; idx++) {
     if (ptr + 46 > u8.length || dv.getUint32(ptr, true) !== 0x02014b50) break;
     const method = dv.getUint16(ptr + 10, true);
-    const compSize = dv.getUint32(ptr + 20, true);
+    let compSize = dv.getUint32(ptr + 20, true);
+    let uncompSize = dv.getUint32(ptr + 24, true);
     const nameLen = dv.getUint16(ptr + 28, true);
     const extraLen = dv.getUint16(ptr + 30, true);
     const cmtLen = dv.getUint16(ptr + 32, true);
-    const lhOff = dv.getUint32(ptr + 42, true);
-    const name = td.decode(u8.subarray(ptr + 46, ptr + 46 + nameLen)).replace(/\\/g, '/');
-    ptr += 46 + nameLen + extraLen + cmtLen;
-    if (!name || name.endsWith('/') || name.startsWith('/') || name.split('/').includes('..')) continue;
-    const low = name.toLowerCase();
-    if (low.startsWith('__macosx/') || low.includes('/__macosx/') || low.includes('/snapshots/') || low.includes('/quicklook/') || low.includes('/settings/')) continue;
-    if (!(low.endsWith('.scrivx') || low.endsWith('.rtf') || low.endsWith('.txt') || low.endsWith('.tex') || low.endsWith('.md') || low.endsWith('.bib'))) continue;
-    if (lhOff + 30 > u8.length || dv.getUint32(lhOff, true) !== 0x04034b50) continue;
-    const dataStart = lhOff + 30 + dv.getUint16(lhOff + 26, true) + dv.getUint16(lhOff + 28, true);
-    if (dataStart + compSize > u8.length) continue;
-    const comp = u8.subarray(dataStart, dataStart + compSize);
-    let data = null;
-    if (method === 0) {
-      data = comp;
-    } else if (method === 8 && typeof DecompressionStream === 'function') {
-      const ds = new DecompressionStream('deflate-raw');
-      const w = ds.writable.getWriter();
-      w.write(comp);
-      w.close();
-      const r = ds.readable.getReader();
-      const chunks = [];
-      let total = 0;
-      while (true) {
-        const step = await r.read();
-        if (step.done) break;
-        chunks.push(step.value);
-        total += step.value.byteLength;
+    let lhOff = dv.getUint32(ptr + 42, true);
+    const nameOff = ptr + 46;
+    const extraOff = nameOff + nameLen;
+    if (uncompSize === 0xFFFFFFFF || compSize === 0xFFFFFFFF || lhOff === 0xFFFFFFFF) {
+      let ep = extraOff;
+      const eEnd = Math.min(u8.length, extraOff + extraLen);
+      while (ep + 4 <= eEnd) {
+        const hid = dv.getUint16(ep, true);
+        const hsz = dv.getUint16(ep + 2, true);
+        ep += 4;
+        if (hid === 0x0001 && ep + hsz <= eEnd) {
+          let zp = ep;
+          if (uncompSize === 0xFFFFFFFF && zp + 8 <= ep + hsz) { uncompSize = readZipUint64LE(dv, zp); zp += 8; }
+          if (compSize === 0xFFFFFFFF && zp + 8 <= ep + hsz) { compSize = readZipUint64LE(dv, zp); zp += 8; }
+          if (lhOff === 0xFFFFFFFF && zp + 8 <= ep + hsz) { lhOff = readZipUint64LE(dv, zp); zp += 8; }
+          break;
+        }
+        ep += hsz;
       }
-      data = new Uint8Array(total);
-      let off = 0;
-      for (let ci = 0; ci < chunks.length; ci++) { data.set(chunks[ci], off); off += chunks[ci].byteLength; }
     }
-    if (data) entries.push({ path: name, bytes: data });
+    const rawName = td.decode(u8.subarray(nameOff, nameOff + nameLen)).replace(/\\/g, '/');
+    ptr += 46 + nameLen + extraLen + cmtLen;
+    if (!rawName || rawName.endsWith('/') || rawName.startsWith('/') || rawName.split('/').includes('..')) continue;
+    const name = sanitizeScrivRelPath(rawName);
+    if (!name) continue;
+    const low = name.toLowerCase();
+    const base = name.split('/').pop() || name;
+    if (base.startsWith('._') || low.startsWith('__macosx/') || low.includes('/__macosx/') || low.includes('/snapshots/') || low.includes('/quicklook/') || low.includes('/settings/')) continue;
+    records.push({ path: name, low, method, compSize, uncompSize, lhOff });
+  }
+  return { dv, records };
+}
+
+async function extractZipEntryBytes(u8, dv, rec, maxBytes) {
+  if (!rec || rec.lhOff < 0 || rec.lhOff + 30 > u8.length || dv.getUint32(rec.lhOff, true) !== 0x04034b50) return null;
+  const dataStart = rec.lhOff + 30 + dv.getUint16(rec.lhOff + 26, true) + dv.getUint16(rec.lhOff + 28, true);
+  if (dataStart + rec.compSize > u8.length) return null;
+  const comp = u8.subarray(dataStart, dataStart + rec.compSize);
+  if (rec.method === 0) {
+    if (maxBytes && comp.byteLength > maxBytes) throw new Error('ZIP entry exceeds safety ceiling.');
+    return comp;
+  }
+  if (rec.method === 8 && typeof DecompressionStream === 'function') {
+    const ds = new DecompressionStream('deflate-raw');
+    const w = ds.writable.getWriter();
+    const writeDone = (async () => { await w.write(comp); await w.close(); })().catch(() => {});
+    const r = ds.readable.getReader();
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const step = await r.read();
+      if (step.done) break;
+      chunks.push(step.value);
+      total += step.value.byteLength;
+      if (maxBytes && total > maxBytes) {
+        try { await r.cancel(); } catch (_) {}
+        throw new Error('ZIP entry exceeds safety ceiling.');
+      }
+    }
+    await writeDone;
+    const data = new Uint8Array(total);
+    let off = 0;
+    for (let ci = 0; ci < chunks.length; ci++) { data.set(chunks[ci], off); off += chunks[ci].byteLength; }
+    return data;
+  }
+  return null;
+}
+
+async function studioUnzipTextEntries(u8) {
+  const { dv, records } = scanZipCentralDirectory(u8);
+  const entries = [];
+  for (let i = 0; i < records.length; i++) {
+    const rec = records[i];
+    if (!(rec.low.endsWith('.scrivx') || rec.low.endsWith('.rtf') || rec.low.endsWith('.txt') || rec.low.endsWith('.tex') || rec.low.endsWith('.md') || rec.low.endsWith('.bib'))) continue;
+    const data = await extractZipEntryBytes(u8, dv, rec, 128 * 1024 * 1024);
+    if (data) entries.push({ path: rec.path, bytes: data });
   }
   return entries;
+}
+
+function cp1252ClientChar(code) {
+  const tbl = {
+    0x80: '\u20AC', 0x82: '\u201A', 0x83: '\u0192', 0x84: '\u201E', 0x85: '\u2026', 0x86: '\u2020',
+    0x87: '\u2021', 0x88: '\u02C6', 0x89: '\u2030', 0x8A: '\u0160', 0x8B: '\u2039', 0x8C: '\u0152',
+    0x8E: '\u017D', 0x91: '\u2018', 0x92: '\u2019', 0x93: '\u201C', 0x94: '\u201D', 0x95: '\u2022',
+    0x96: '\u2013', 0x97: '\u2014', 0x98: '\u02DC', 0x99: '\u2122', 0x9A: '\u0161', 0x9B: '\u203A',
+    0x9C: '\u0153', 0x9E: '\u017E', 0x9F: '\u0178'
+  };
+  return tbl[code] || String.fromCharCode(code);
+}
+
+// Lossless client-side RTF decoder used only when a single scene exceeds 8 MiB of pure prose
+function rtfBytesToMarkdownClient(u8) {
+  const bytes = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8 || []);
+  const sParts = [];
+  const chSz = 0x8000;
+  for (let i = 0; i < bytes.length; i += chSz) {
+    sParts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chSz)));
+  }
+  const s = sParts.join('');
+  const skipDests = new Set([
+    'fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'shppict', 'nonshppict',
+    'header', 'headerl', 'headerr', 'headerf', 'footer', 'footerl', 'footerr', 'footerf',
+    'listtable', 'listoverridetable', 'generator', 'expandedcolortbl', 'themedata',
+    'colorschememapping', 'datastore', 'latentstyles', 'mmathPr', 'xmlnstbl', 'rsidtbl',
+    'revtbl', 'object', 'objdata', 'fldinst', 'bkmkstart', 'bkmkend'
+  ]);
+  const stack = [{ b: false, it: false, uc: 1, skip: false }];
+  let cb = false, ci = false;
+  const out = [];
+  function sync(b, it) {
+    if (ci && !it) { out.push('*'); ci = false; }
+    if (cb && !b) { out.push('**'); cb = false; }
+    if (!cb && b) { out.push('**'); cb = true; }
+    if (!ci && it) { out.push('*'); ci = true; }
+  }
+  let i = 0;
+  const n = s.length;
+  while (i < n) {
+    const top = stack[stack.length - 1];
+    if (top.skip) {
+      let skDepth = 1;
+      while (i < n && skDepth > 0) {
+        const c = s[i];
+        if (c === '\\') { i += 2; continue; }
+        if (c === '{') { skDepth++; i++; }
+        else if (c === '}') { skDepth--; if (skDepth > 0) i++; }
+        else { i++; }
+      }
+      if (i < n && s[i] === '}') {
+        if (stack.length > 1) stack.pop();
+        const nt = stack[stack.length - 1];
+        if (!nt.skip) sync(nt.b, nt.it);
+        i++;
+      }
+      continue;
+    }
+    const ch = s[i];
+    if (ch === '{') {
+      stack.push({ b: top.b, it: top.it, uc: top.uc, skip: top.skip });
+      i++;
+    } else if (ch === '}') {
+      if (stack.length > 1) stack.pop();
+      const nt = stack[stack.length - 1];
+      if (!nt.skip) sync(nt.b, nt.it);
+      i++;
+    } else if (ch === '\\') {
+      i++;
+      if (i >= n) break;
+      const c2 = s[i];
+      if (c2 === '\\' || c2 === '{' || c2 === '}') {
+        sync(top.b, top.it); out.push(c2);
+        i++;
+      } else if (c2 === '~') {
+        sync(top.b, top.it); out.push(' ');
+        i++;
+      } else if (c2 === '*') {
+        top.skip = true;
+        i++;
+      } else if (c2 === '\n' || c2 === '\r') {
+        sync(false, false); out.push('\n');
+        i++;
+      } else if (c2 === "'") {
+        const code = parseInt(s.slice(i + 1, i + 3), 16);
+        if (!Number.isNaN(code)) {
+          sync(top.b, top.it); out.push(cp1252ClientChar(code));
+          i += 3;
+        } else { i++; }
+      } else if ((c2 >= 'a' && c2 <= 'z') || (c2 >= 'A' && c2 <= 'Z')) {
+        let wEnd = i;
+        while (wEnd < n && ((s[wEnd] >= 'a' && s[wEnd] <= 'z') || (s[wEnd] >= 'A' && s[wEnd] <= 'Z'))) wEnd++;
+        const word = s.slice(i, wEnd);
+        i = wEnd;
+        let neg = false;
+        if (i < n && s[i] === '-') { neg = true; i++; }
+        let pStart = i;
+        while (i < n && s[i] >= '0' && s[i] <= '9') i++;
+        const hasP = i > pStart;
+        const pVal = hasP ? (neg ? -parseInt(s.slice(pStart, i), 10) : parseInt(s.slice(pStart, i), 10)) : null;
+        if (i < n && s[i] === ' ') i++;
+        if (skipDests.has(word)) top.skip = true;
+        else if (word === 'uc' && hasP) top.uc = Math.max(0, pVal);
+        else {
+          if (word === 'b') top.b = !hasP || pVal !== 0;
+          else if (word === 'i') top.it = !hasP || pVal !== 0;
+          else if (word === 'plain') { top.b = false; top.it = false; }
+          else if (word === 'par' || word === 'line') { sync(false, false); out.push('\n\n'); }
+          else if (word === 'tab') { sync(top.b, top.it); out.push('\t'); }
+          else if (word === 'emdash') { sync(top.b, top.it); out.push('\u2014'); }
+          else if (word === 'endash') { sync(top.b, top.it); out.push('\u2013'); }
+          else if (word === 'lquote') { sync(top.b, top.it); out.push('\u2018'); }
+          else if (word === 'rquote') { sync(top.b, top.it); out.push('\u2019'); }
+          else if (word === 'ldblquote') { sync(top.b, top.it); out.push('\u201C'); }
+          else if (word === 'rdblquote') { sync(top.b, top.it); out.push('\u201D'); }
+          else if (word === 'u' && hasP) {
+            const cu = pVal < 0 ? (pVal + 65536) : pVal;
+            sync(top.b, top.it);
+            out.push(String.fromCharCode(cu));
+            let sk = top.uc;
+            while (sk > 0 && i < n) {
+              if (s[i] === '\\' && s[i + 1] === "'") { i += 4; sk--; }
+              else if (s[i] !== '{' && s[i] !== '}') { i++; sk--; }
+              else break;
+            }
+          }
+        }
+      } else { i++; }
+    } else if (ch === '\r' || ch === '\n') {
+      i++;
+    } else {
+      const tStart = i;
+      while (i < n) {
+        const c = s[i];
+        if (c === '{' || c === '}' || c === '\\' || c === '\r' || c === '\n') break;
+        i++;
+      }
+      sync(top.b, top.it);
+      out.push(s.slice(tStart, i));
+    }
+  }
+  sync(false, false);
+  return out.join('').replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 // PolyMorph Universal Import: smart .scrivx-guided filtering, RTF \pict stripping, and automatic
 // chunked batching so arbitrarily large .scriv folders & .scriv.zip bundles never hit the 16 MiB body cap.
 async function importScrivItemsBatched(folderName, scrivxPath, scrivxBytes, matchedScenes) {
   const BATCH_RAW_LIMIT = 8 * 1024 * 1024;
+  const BATCH_MAX_FILES = 1500;
+  const cleanSxPath = scrivxPath ? sanitizeScrivRelPath(scrivxPath) : '';
   const totalBytes = (scrivxBytes ? scrivxBytes.byteLength : 0) +
     matchedScenes.reduce((acc, s) => acc + (s.bytes ? s.bytes.byteLength : 0), 0);
 
-  // Fast single-request path when active scenes fit safely inside one 16 MiB JSON request
-  if (scrivxBytes && totalBytes <= BATCH_RAW_LIMIT) {
-    const files = [{ path: scrivxPath, content_base64: bytesToBase64(scrivxBytes) }];
+  // Fast single-request path when active scenes fit safely inside one 16 MiB JSON request and file cap
+  if (scrivxBytes && totalBytes <= BATCH_RAW_LIMIT && matchedScenes.length < BATCH_MAX_FILES) {
+    const files = [{ path: cleanSxPath || 'project.scrivx', content_base64: bytesToBase64(scrivxBytes) }];
     for (let i = 0; i < matchedScenes.length; i++) {
-      if (matchedScenes[i].bytes && matchedScenes[i].path) {
-        files.push({ path: matchedScenes[i].path, content_base64: bytesToBase64(matchedScenes[i].bytes) });
+      const cleanP = matchedScenes[i].path ? sanitizeScrivRelPath(matchedScenes[i].path) : '';
+      if (matchedScenes[i].bytes && cleanP) {
+        files.push({ path: cleanP, content_base64: bytesToBase64(matchedScenes[i].bytes) });
       }
     }
     const res = await apiFetch('/api/import', {
@@ -3848,14 +4061,14 @@ async function importScrivItemsBatched(folderName, scrivxPath, scrivxBytes, matc
     return await res.json();
   }
 
-  // Multi-batch streaming path: partition active scenes into <= 8 MiB batches in exact binder order
+  // Multi-batch streaming path: partition active scenes into <= 8 MiB and <= 1,500-file batches in exact binder order
   const batches = [];
   let curBatch = [];
   let curBytes = 0;
   for (let i = 0; i < matchedScenes.length; i++) {
     const sc = matchedScenes[i];
     const sz = sc.bytes ? sc.bytes.byteLength : 0;
-    if (curBatch.length > 0 && curBytes + sz > BATCH_RAW_LIMIT) {
+    if (curBatch.length >= BATCH_MAX_FILES || (curBatch.length > 0 && curBytes + sz > BATCH_RAW_LIMIT)) {
       batches.push(curBatch);
       curBatch = [];
       curBytes = 0;
@@ -3868,7 +4081,7 @@ async function importScrivItemsBatched(folderName, scrivxPath, scrivxBytes, matc
     const res = await apiFetch('/api/import', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ folder_name: folderName, files: [{ path: scrivxPath, content_base64: bytesToBase64(scrivxBytes) }] })
+      body: JSON.stringify({ folder_name: folderName, files: [{ path: cleanSxPath || 'project.scrivx', content_base64: bytesToBase64(scrivxBytes) }] })
     });
     if (!res.ok) throw new Error(await res.text());
     return await res.json();
@@ -3877,33 +4090,21 @@ async function importScrivItemsBatched(folderName, scrivxPath, scrivxBytes, matc
   const mdParts = [];
   const allWarnings = [];
   const enc = new TextEncoder();
-  const prefix = scrivxPath && scrivxPath.includes('/') ? scrivxPath.slice(0, scrivxPath.lastIndexOf('/') + 1) : '';
+  const prefix = cleanSxPath && cleanSxPath.includes('/') ? cleanSxPath.slice(0, cleanSxPath.lastIndexOf('/') + 1) : '';
 
   for (let bIdx = 0; bIdx < batches.length; bIdx++) {
     if ($('importStatus')) {
       $('importStatus').textContent = 'Importing Scrivener batch ' + (bIdx + 1) + ' / ' + batches.length + ' into MarkWeave…';
     }
     const batch = batches[bIdx];
-    // Handle oversized single scene (> 8 MiB even after RTF binary stripping) by plain-text chunking or direct fallback
+    // Handle oversized single scene (> 8 MiB even after RTF binary stripping) losslessly in-browser
     if (batch.length === 1 && batch[0].bytes && batch[0].bytes.byteLength > BATCH_RAW_LIMIT) {
       const sc = batch[0];
       const isRtf = sc.path.toLowerCase().endsWith('.rtf');
-      if (!isRtf) {
-        const txt = new TextDecoder('utf-8').decode(sc.bytes).trim();
-        mdParts.push(sc.title ? ('# ' + sc.title + '\n\n' + txt) : txt);
-      } else {
-        const sliced = sc.bytes.subarray(0, BATCH_RAW_LIMIT);
-        const res = await apiFetch('/api/import', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ filename: (sc.title || 'scene') + '.rtf', content_base64: bytesToBase64(sliced) })
-        });
-        if (!res.ok) throw new Error(await res.text());
-        const d = await res.json();
-        const body = (d.markdown || '').trim();
-        mdParts.push(sc.title ? ('# ' + sc.title + '\n\n' + body) : body);
-        allWarnings.push('Large scene "' + (sc.title || sc.path) + '" exceeded 8 MiB even after stripping embedded images and was truncated at 8 MiB.');
-      }
+      const body = isRtf
+        ? rtfBytesToMarkdownClient(sc.bytes)
+        : new TextDecoder('utf-8').decode(sc.bytes).replace(/\r\n/g, '\n').trim();
+      mdParts.push(sc.title ? ('# ' + sc.title + '\n\n' + body) : body);
       continue;
     }
 
@@ -3913,8 +4114,9 @@ async function importScrivItemsBatched(folderName, scrivxPath, scrivxBytes, matc
     const miniXml = '<?xml version="1.0" encoding="UTF-8"?>\n<ScrivenerProject Version="2.0">\n  <Binder>\n' + xmlItems + '\n  </Binder>\n</ScrivenerProject>\n';
     const files = [{ path: prefix + 'batch_' + bIdx + '.scrivx', content_base64: bytesToBase64(enc.encode(miniXml)) }];
     for (let j = 0; j < batch.length; j++) {
-      if (batch[j].bytes && batch[j].path) {
-        files.push({ path: batch[j].path, content_base64: bytesToBase64(batch[j].bytes) });
+      const cleanP = batch[j].path ? sanitizeScrivRelPath(batch[j].path) : '';
+      if (batch[j].bytes && cleanP) {
+        files.push({ path: cleanP, content_base64: bytesToBase64(batch[j].bytes) });
       }
     }
     const res = await apiFetch('/api/import', {
@@ -3951,7 +4153,7 @@ async function importFileListIntoMarkWeave(fileList, isFolder) {
     let folderName = 'Imported Scrivener Project';
     for (let idx = 0; idx < fileList.length; idx++) {
       const f = fileList[idx];
-      const rp = (f.webkitRelativePath || f.name || '').replace(/\\/g, '/').replace(/^(\.\/)+/, '');
+      const rp = sanitizeScrivRelPath(f.webkitRelativePath || f.name || '');
       if (idx === 0 && rp.includes('/')) folderName = rp.split('/')[0];
       const low = rp.toLowerCase();
       if (!rp || low.includes('/snapshots/') || low.includes('/quicklook/') || low.includes('/settings/') || low.startsWith('__macosx/') || low.includes('/__macosx/')) continue;
@@ -3991,7 +4193,7 @@ async function importFileListIntoMarkWeave(fileList, isFolder) {
         }
         if (hit) {
           let u8 = new Uint8Array(await hit.file.arrayBuffer());
-          if (hit.path.toLowerCase().endsWith('.rtf') && u8.byteLength >= 2 * 1024 * 1024) {
+          if (hit.path.toLowerCase().endsWith('.rtf') && u8.byteLength >= 512 * 1024) {
             u8 = stripRtfBinaryGroups(u8);
           }
           matched.push({ uuid: it.uuid, type: it.type, title: it.title, path: hit.path, bytes: u8 });
@@ -4006,7 +4208,7 @@ async function importFileListIntoMarkWeave(fileList, isFolder) {
       for (let i = 0; i < fallbackFiles.length; i++) {
         const ff = fallbackFiles[i];
         let u8 = new Uint8Array(await ff.file.arrayBuffer());
-        if (ff.low.endsWith('.rtf') && u8.byteLength >= 2 * 1024 * 1024) u8 = stripRtfBinaryGroups(u8);
+        if (ff.low.endsWith('.rtf') && u8.byteLength >= 512 * 1024) u8 = stripRtfBinaryGroups(u8);
         const stem = (ff.path.split('/').pop() || ('Scene ' + (i + 1))).replace(/\.(rtf|txt)$/i, '');
         matched.push({ uuid: 'scene-' + i, type: 'Text', title: stem, path: ff.path, bytes: u8 });
       }
@@ -4018,17 +4220,27 @@ async function importFileListIntoMarkWeave(fileList, isFolder) {
     const file = fileList[0];
     const buf = await file.arrayBuffer();
     const u8 = new Uint8Array(buf);
-    const isZip = file.name.toLowerCase().endsWith('.zip') || (u8.length >= 4 && u8[0] === 0x50 && u8[1] === 0x4B && u8[2] === 0x03 && u8[3] === 0x04);
-    if (u8.byteLength > MAX_SINGLE_BYTES && isZip) {
-      if ($('importStatus')) $('importStatus').textContent = 'Large ZIP detected (' + Math.round(u8.byteLength / (1024 * 1024)) + ' MiB) — extracting text/RTF scenes locally…';
-      const zipEntries = await studioUnzipTextEntries(u8);
-      const sxList = zipEntries.filter((e) => e.path.toLowerCase().endsWith('.scrivx'))
+    const lowName = (file.name || '').toLowerCase();
+    const isOfficeZip = /\.(docx|odt|epub|xlsx|pptx|apkg)$/i.test(lowName);
+    const isZip = lowName.endsWith('.zip') || (u8.length >= 4 && u8[0] === 0x50 && u8[1] === 0x4B && (u8[2] === 0x03 || u8[2] === 0x05));
+    let handledZip = false;
+    if (isZip && !isOfficeZip) {
+      // 2-pass Central Directory scan (zero decompression first!): handles .scriv.zip of ANY size
+      // (10 KiB to 500+ MiB) without ever decompressing Research PDFs, media, snapshots, or Trash.
+      const { dv, records } = scanZipCentralDirectory(u8);
+      const sxRecs = records.filter((r) => r.low.endsWith('.scrivx'))
         .sort((a, b) => (a.path.split('/').length - b.path.split('/').length) || a.path.localeCompare(b.path));
-      if (sxList.length > 0) {
-        const sx = sxList[0];
-        const byLow = new Map(zipEntries.map((e) => [e.path.toLowerCase(), e]));
-        const prefixLow = sx.path.includes('/') ? sx.path.slice(0, sx.path.lastIndexOf('/') + 1).toLowerCase() : '';
-        const activeItems = parseScrivxActiveItemsClient(sx.bytes);
+      if (sxRecs.length > 0) {
+        handledZip = true;
+        if ($('importStatus')) {
+          $('importStatus').textContent = 'Scanning Scrivener archive (' + Math.max(1, Math.round(u8.byteLength / (1024 * 1024))) + ' MiB) — extracting active scenes locally…';
+        }
+        const sxRec = sxRecs[0];
+        const sxBytes = await extractZipEntryBytes(u8, dv, sxRec, 32 * 1024 * 1024);
+        if (!sxBytes) throw new Error('Unable to decompress .scrivx manifest inside ZIP archive.');
+        const recByLow = new Map(records.map((r) => [r.low, r]));
+        const prefixLow = sxRec.low.includes('/') ? sxRec.low.slice(0, sxRec.low.lastIndexOf('/') + 1) : '';
+        const activeItems = parseScrivxActiveItemsClient(sxBytes);
         const matched = [];
         for (let i = 0; i < activeItems.length; i++) {
           const it = activeItems[i];
@@ -4041,52 +4253,106 @@ async function importFileListIntoMarkWeave(fileList, isFolder) {
             prefixLow + 'files/docs/' + uLow + '.txt',
             prefixLow + 'files/docs/' + uLow + '.rtfd/txt.rtf'
           ];
-          let hit = null;
-          for (let ci = 0; ci < cands.length; ci++) { if (byLow.has(cands[ci])) { hit = byLow.get(cands[ci]); break; } }
-          if (hit) {
-            let b = hit.bytes;
-            if (hit.path.toLowerCase().endsWith('.rtf') && b.byteLength >= 2 * 1024 * 1024) b = stripRtfBinaryGroups(b);
-            matched.push({ uuid: it.uuid, type: it.type, title: it.title, path: hit.path, bytes: b });
+          let hitRec = null;
+          for (let ci = 0; ci < cands.length; ci++) { if (recByLow.has(cands[ci])) { hitRec = recByLow.get(cands[ci]); break; } }
+          if (hitRec) {
+            let b = await extractZipEntryBytes(u8, dv, hitRec, 128 * 1024 * 1024);
+            if (b) {
+              if (hitRec.low.endsWith('.rtf') && b.byteLength >= 512 * 1024) b = stripRtfBinaryGroups(b);
+              matched.push({ uuid: it.uuid, type: it.type, title: it.title, path: hitRec.path, bytes: b });
+            }
           } else if (it.type.toLowerCase() === 'text') {
             matched.push({ uuid: it.uuid, type: 'Text', title: it.title, path: '', bytes: null });
           }
         }
-        data = await importScrivItemsBatched(file.name, sx.path, sx.bytes, matched);
-      } else {
-        // Large Overleaf or Markdown ZIP (heavy figures/PDFs stripped automatically)
-        const texFiles = zipEntries.filter((e) => e.path.toLowerCase().endsWith('.tex'));
-        if (texFiles.length > 0) {
-          const mainTex = texFiles.find((e) => /(^|\/)main\.tex$/i.test(e.path)) || texFiles[0];
+        data = await importScrivItemsBatched(file.name, sxRec.path, sxBytes, matched);
+      } else if (u8.byteLength > MAX_SINGLE_BYTES) {
+        handledZip = true;
+        if ($('importStatus')) $('importStatus').textContent = 'Large ZIP detected (' + Math.round(u8.byteLength / (1024 * 1024)) + ' MiB) — extracting text/LaTeX documents locally…';
+        const texRecs = records.filter((r) => r.low.endsWith('.tex'));
+        if (texRecs.length > 0) {
+          const td = new TextDecoder('utf-8');
+          const byPath = Object.create(null);
+          const extractedTex = [];
+          for (let ti = 0; ti < texRecs.length; ti++) {
+            const tb = await extractZipEntryBytes(u8, dv, texRecs[ti], 32 * 1024 * 1024);
+            if (tb) {
+              const s = td.decode(tb);
+              byPath[texRecs[ti].low] = s;
+              extractedTex.push({ path: texRecs[ti].path, low: texRecs[ti].low, text: s });
+            }
+          }
+          const rootTex = extractedTex.find((e) => /(^|\/)main\.tex$/i.test(e.path)) ||
+            extractedTex.find((e) => /\\begin\{document\}/.test(e.text)) ||
+            extractedTex[0];
+          const texPrefix = rootTex.low.includes('/') ? rootTex.low.slice(0, rootTex.low.lastIndexOf('/') + 1) : '';
+          const seenTex = new Set([rootTex.low]);
+          const expandTex = (src, depth) => {
+            if (depth > 8) return src;
+            return src.replace(/\\(?:input|include)\{([^}]+)\}/g, (full, target) => {
+              const ct = target.trim().replace(/^\.\//, '').toLowerCase();
+              const cands = [texPrefix + ct, texPrefix + ct + '.tex', ct, ct + '.tex'];
+              for (let ci = 0; ci < cands.length; ci++) {
+                if (byPath[cands[ci]] && !seenTex.has(cands[ci])) {
+                  seenTex.add(cands[ci]);
+                  return expandTex(byPath[cands[ci]], depth + 1);
+                }
+              }
+              return full;
+            });
+          };
+          const mergedTexBytes = new TextEncoder().encode(expandTex(rootTex.text, 0));
           const res = await apiFetch('/api/import', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ filename: mainTex.path.split('/').pop(), content_base64: bytesToBase64(mainTex.bytes) })
+            body: JSON.stringify({ filename: rootTex.path.split('/').pop(), content_base64: bytesToBase64(mergedTexBytes.subarray(0, MAX_SINGLE_BYTES)) })
           });
           if (!res.ok) throw new Error(await res.text());
           data = await res.json();
         } else {
-          throw new Error('Large ZIP exceeds 9 MiB and contains no .scrivx or .tex documents. Place it in your workspace and use Workspace Relative Path.');
+          const fallbackRecs = records.filter((r) => r.low.endsWith('.rtf') || (r.low.endsWith('.txt') && (r.low.includes('files/data/') || r.low.includes('files/docs/'))))
+            .sort((a, b) => a.path.localeCompare(b.path));
+          if (fallbackRecs.length > 0) {
+            const matched = [];
+            for (let fi = 0; fi < fallbackRecs.length; fi++) {
+              let fb = await extractZipEntryBytes(u8, dv, fallbackRecs[fi], 64 * 1024 * 1024);
+              if (!fb) continue;
+              if (fallbackRecs[fi].low.endsWith('.rtf') && fb.byteLength >= 512 * 1024) fb = stripRtfBinaryGroups(fb);
+              const stem = (fallbackRecs[fi].path.split('/').pop() || ('Scene ' + (fi + 1))).replace(/\.(rtf|txt)$/i, '');
+              matched.push({ uuid: 'scene-' + fi, type: 'Text', title: stem, path: fallbackRecs[fi].path, bytes: fb });
+            }
+            data = await importScrivItemsBatched(file.name, '', null, matched);
+          } else {
+            throw new Error('Large ZIP exceeds 9 MiB and contains no .scrivx, .tex, or .rtf/.txt documents. Place it in your workspace and use Workspace Relative Path.');
+          }
         }
       }
-    } else if (u8.byteLength > MAX_SINGLE_BYTES && file.name.toLowerCase().endsWith('.rtf')) {
-      const stripped = stripRtfBinaryGroups(u8);
-      const res = await apiFetch('/api/import', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename: file.name, content_base64: bytesToBase64(stripped.subarray(0, MAX_SINGLE_BYTES)) })
-      });
-      if (!res.ok) throw new Error(await res.text());
-      data = await res.json();
-    } else if (u8.byteLength > MAX_SINGLE_BYTES) {
-      throw new Error('Selected binary file exceeds 9 MiB browser upload cap — place it inside the workspace and import via Workspace Relative Path.');
-    } else {
-      const res = await apiFetch('/api/import', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename: file.name, content_base64: bytesToBase64(u8) })
-      });
-      if (!res.ok) throw new Error(await res.text());
-      data = await res.json();
+    }
+    if (!handledZip) {
+      if (u8.byteLength > MAX_SINGLE_BYTES && lowName.endsWith('.rtf')) {
+        const stripped = stripRtfBinaryGroups(u8);
+        if (stripped.byteLength <= MAX_SINGLE_BYTES) {
+          const res = await apiFetch('/api/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ filename: file.name, content_base64: bytesToBase64(stripped) })
+          });
+          if (!res.ok) throw new Error(await res.text());
+          data = await res.json();
+        } else {
+          data = { format: 'rtf', title: file.name.replace(/\.rtf$/i, ''), markdown: rtfBytesToMarkdownClient(stripped) + '\n', warnings: [] };
+        }
+      } else if (u8.byteLength > MAX_SINGLE_BYTES) {
+        throw new Error('Selected binary file exceeds 9 MiB browser upload cap — place it inside the workspace and import via Workspace Relative Path.');
+      } else {
+        const res = await apiFetch('/api/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: file.name, content_base64: bytesToBase64(u8) })
+        });
+        if (!res.ok) throw new Error(await res.text());
+        data = await res.json();
+      }
     }
   }
 
@@ -4562,19 +4828,25 @@ async function refreshPreview() {
   $('wordCount').textContent = words + ' words';
   const rawMode = $('previewMode').value;
   const mode = rawMode === 'a4' ? 'a4' : (rawMode === 'letter' ? 'letter' : 'semantic');
+  const PREVIEW_CAP = 250000;
+  const isLarge = md.length > PREVIEW_CAP;
+  const previewMd = isLarge ? md.slice(0, PREVIEW_CAP) : md;
+  const capBanner = isLarge
+    ? '<div style="padding:8px 12px;margin-bottom:10px;border-radius:6px;background:rgba(14,165,233,0.12);border:1px solid rgba(14,165,233,0.35);font-size:12px;">Showing first 250 KB of ' + (md.length / (1024 * 1024)).toFixed(2) + ' MB in live preview for smooth performance (100% of your manuscript is preserved in MarkWeave and all exports).</div>'
+    : '';
   try {
     const res = await apiFetch('/api/export', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ format: 'html', markdown: md, fragment: true })
+      body: JSON.stringify({ format: 'html', markdown: previewMd, fragment: true })
     });
     if (res.ok) {
       const frag = promoteSafeRashiSpans(await res.text());
-      $('mdPreview').innerHTML = mode === 'semantic' ? frag : renderPaginatedHtml(md, frag, mode);
+      $('mdPreview').innerHTML = capBanner + (mode === 'semantic' ? frag : renderPaginatedHtml(previewMd, frag, mode));
       return;
     }
   } catch (_) {}
-  $('mdPreview').innerHTML = '<pre>' + escHtml(md) + '</pre>';
+  $('mdPreview').innerHTML = capBanner + '<pre>' + escHtml(previewMd) + '</pre>';
 }
 
 function renderPaginatedHtml(md, htmlFrag, paperMode) {

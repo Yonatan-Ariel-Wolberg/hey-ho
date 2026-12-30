@@ -10606,29 +10606,51 @@ window.HH_ENGINES = (function () {
 
   function rtfBytesToMarkdown(u8) {
     const bytes = u8 instanceof Uint8Array ? u8 : new TextEncoder().encode(String(u8 || ''));
-    let s = '';
-    for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    const sParts = [];
+    const chSz = 0x8000;
+    for (let i = 0; i < bytes.length; i += chSz) {
+      sParts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chSz)));
+    }
+    const s = sParts.join('');
     const skipDests = new Set([
-      'fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'header', 'headerl', 'headerr',
-      'headerf', 'footer', 'footerl', 'footerr', 'footerf', 'listtable', 'listoverridetable',
-      'generator', 'expandedcolortbl', 'themedata', 'colorschememapping', 'datastore', 'latentstyles',
-      'mmathPr', 'xmlnstbl', 'rsidtbl', 'revtbl', 'pgdsctbl', 'ftnsep', 'ftnsepc', 'aftnsep', 'aftnsepc',
-      'object', 'objdata', 'fldinst', 'bkmkstart', 'bkmkend'
+      'fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'shppict', 'nonshppict',
+      'header', 'headerl', 'headerr', 'headerf', 'footer', 'footerl', 'footerr', 'footerf',
+      'listtable', 'listoverridetable', 'generator', 'expandedcolortbl', 'themedata',
+      'colorschememapping', 'datastore', 'latentstyles', 'mmathPr', 'xmlnstbl', 'rsidtbl',
+      'revtbl', 'pgdsctbl', 'ftnsep', 'ftnsepc', 'aftnsep', 'aftnsepc', 'object', 'objdata',
+      'fldinst', 'bkmkstart', 'bkmkend'
     ]);
     const stack = [{ bold: false, italic: false, uc: 1, skip: false }];
     let curBold = false, curItalic = false;
-    let out = '';
+    const out = [];
     function syncFmt(b, it) {
-      if (curItalic && !it) { out += '*'; curItalic = false; }
-      if (curBold && !b) { out += '**'; curBold = false; }
-      if (!curBold && b) { out += '**'; curBold = true; }
-      if (!curItalic && it) { out += '*'; curItalic = true; }
+      if (curItalic && !it) { out.push('*'); curItalic = false; }
+      if (curBold && !b) { out.push('**'); curBold = false; }
+      if (!curBold && b) { out.push('**'); curBold = true; }
+      if (!curItalic && it) { out.push('*'); curItalic = true; }
     }
     let i = 0;
     const n = s.length;
     while (i < n) {
-      const ch = s[i];
       const top = stack[stack.length - 1];
+      if (top.skip) {
+        let skDepth = 1;
+        while (i < n && skDepth > 0) {
+          const c = s[i];
+          if (c === '\\') { i += 2; continue; }
+          if (c === '{') { skDepth++; i++; }
+          else if (c === '}') { skDepth--; if (skDepth > 0) i++; }
+          else { i++; }
+        }
+        if (i < n && s[i] === '}') {
+          if (stack.length > 1) stack.pop();
+          const nt = stack[stack.length - 1];
+          if (!nt.skip) syncFmt(nt.bold, nt.italic);
+          i++;
+        }
+        continue;
+      }
+      const ch = s[i];
       if (ch === '{') {
         stack.push({ bold: top.bold, italic: top.italic, uc: top.uc, skip: top.skip });
         i++;
@@ -10642,16 +10664,16 @@ window.HH_ENGINES = (function () {
         if (i >= n) break;
         const c2 = s[i];
         if (c2 === '\\' || c2 === '{' || c2 === '}') {
-          if (!top.skip) { syncFmt(top.bold, top.italic); out += c2; }
+          syncFmt(top.bold, top.italic); out.push(c2);
           i++;
         } else if (c2 === '~') {
-          if (!top.skip) { syncFmt(top.bold, top.italic); out += ' '; }
+          syncFmt(top.bold, top.italic); out.push(' ');
           i++;
         } else if (c2 === '-' || c2 === '_') {
-          if (!top.skip) { syncFmt(top.bold, top.italic); out += (c2 === '_' ? '-' : ''); }
+          syncFmt(top.bold, top.italic); out.push(c2 === '_' ? '-' : '');
           i++;
         } else if (c2 === '\n' || c2 === '\r') {
-          if (!top.skip) { syncFmt(false, false); out += '\n'; }
+          syncFmt(false, false); out.push('\n');
           i++;
         } else if (c2 === '*') {
           top.skip = true;
@@ -10660,18 +10682,18 @@ window.HH_ENGINES = (function () {
           const hex = s.slice(i + 1, i + 3);
           const code = parseInt(hex, 16);
           if (!Number.isNaN(code)) {
-            if (!top.skip) { syncFmt(top.bold, top.italic); out += cp1252ToChar(code); }
+            syncFmt(top.bold, top.italic); out.push(cp1252ToChar(code));
             i += 3;
           } else { i++; }
-        } else if (/[a-zA-Z]/.test(c2)) {
+        } else if ((c2 >= 'a' && c2 <= 'z') || (c2 >= 'A' && c2 <= 'Z')) {
           let wEnd = i;
-          while (wEnd < n && /[a-zA-Z]/.test(s[wEnd])) wEnd++;
+          while (wEnd < n && ((s[wEnd] >= 'a' && s[wEnd] <= 'z') || (s[wEnd] >= 'A' && s[wEnd] <= 'Z'))) wEnd++;
           const word = s.slice(i, wEnd);
           i = wEnd;
           let neg = false;
           if (i < n && s[i] === '-') { neg = true; i++; }
           let pStart = i;
-          while (i < n && /[0-9]/.test(s[i])) i++;
+          while (i < n && s[i] >= '0' && s[i] <= '9') i++;
           const hasParam = i > pStart;
           const param = hasParam ? (neg ? -parseInt(s.slice(pStart, i), 10) : parseInt(s.slice(pStart, i), 10)) : null;
           if (i < n && s[i] === ' ') i++;
@@ -10680,23 +10702,22 @@ window.HH_ENGINES = (function () {
             top.skip = true;
           } else if (word === 'uc' && hasParam) {
             top.uc = Math.max(0, param);
-          } else if (!top.skip) {
+          } else {
             if (word === 'b') { top.bold = !hasParam || param !== 0; }
             else if (word === 'i') { top.italic = !hasParam || param !== 0; }
             else if (word === 'plain') { top.bold = false; top.italic = false; }
-            else if (word === 'par' || word === 'line') { syncFmt(false, false); out += '\n'; }
-            else if (word === 'tab') { syncFmt(top.bold, top.italic); out += '\t'; }
-            else if (word === 'emdash') { syncFmt(top.bold, top.italic); out += '\u2014'; }
-            else if (word === 'endash') { syncFmt(top.bold, top.italic); out += '\u2013'; }
-            else if (word === 'lquote') { syncFmt(top.bold, top.italic); out += '\u2018'; }
-            else if (word === 'rquote') { syncFmt(top.bold, top.italic); out += '\u2019'; }
-            else if (word === 'ldblquote') { syncFmt(top.bold, top.italic); out += '\u201C'; }
-            else if (word === 'rdblquote') { syncFmt(top.bold, top.italic); out += '\u201D'; }
+            else if (word === 'par' || word === 'line') { syncFmt(false, false); out.push('\n'); }
+            else if (word === 'tab') { syncFmt(top.bold, top.italic); out.push('\t'); }
+            else if (word === 'emdash') { syncFmt(top.bold, top.italic); out.push('\u2014'); }
+            else if (word === 'endash') { syncFmt(top.bold, top.italic); out.push('\u2013'); }
+            else if (word === 'lquote') { syncFmt(top.bold, top.italic); out.push('\u2018'); }
+            else if (word === 'rquote') { syncFmt(top.bold, top.italic); out.push('\u2019'); }
+            else if (word === 'ldblquote') { syncFmt(top.bold, top.italic); out.push('\u201C'); }
+            else if (word === 'rdblquote') { syncFmt(top.bold, top.italic); out.push('\u201D'); }
             else if (word === 'u' && hasParam) {
               const codeUnit = param < 0 ? (param + 65536) : param;
               syncFmt(top.bold, top.italic);
-              out += String.fromCharCode(codeUnit);
-              // Skip uc replacement chars
+              out.push(String.fromCharCode(codeUnit));
               let toSkip = top.uc;
               while (toSkip > 0 && i < n) {
                 if (s[i] === '\\' && s[i + 1] === "'") { i += 4; toSkip--; }
@@ -10711,12 +10732,18 @@ window.HH_ENGINES = (function () {
       } else if (ch === '\r' || ch === '\n') {
         i++;
       } else {
-        if (!top.skip) { syncFmt(top.bold, top.italic); out += ch; }
-        i++;
+        const tStart = i;
+        while (i < n) {
+          const c = s[i];
+          if (c === '{' || c === '}' || c === '\\' || c === '\r' || c === '\n') break;
+          i++;
+        }
+        syncFmt(top.bold, top.italic);
+        out.push(s.slice(tStart, i));
       }
     }
     syncFmt(false, false);
-    return out.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    return out.join('').replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   }
 
   function decodeScrivSceneBytes(u8, preferRtf) {
@@ -10736,8 +10763,7 @@ window.HH_ENGINES = (function () {
     }
     const ds = new DecompressionStream('deflate-raw');
     const writer = ds.writable.getWriter();
-    writer.write(compBytes);
-    writer.close();
+    const writeDone = (async () => { await writer.write(compBytes); await writer.close(); })().catch(() => {});
     const reader = ds.readable.getReader();
     const chunks = [];
     let total = 0;
@@ -10746,16 +10772,23 @@ window.HH_ENGINES = (function () {
       if (r.done) break;
       chunks.push(r.value);
       total += r.value.byteLength;
-      if (total > 64 * 1024 * 1024) throw new Error('ZIP entry exceeds 64 MiB safety ceiling');
+      if (total > 128 * 1024 * 1024) {
+        try { await reader.cancel(); } catch (_) {}
+        throw new Error('ZIP entry exceeds 128 MiB safety ceiling');
+      }
     }
+    await writeDone;
     const out = new Uint8Array(total);
     let pos = 0;
     for (let i = 0; i < chunks.length; i++) { out.set(chunks[i], pos); pos += chunks[i].byteLength; }
     return out;
   }
 
-  async function parseZipBytes(rawInput) {
-    const u8 = rawInput instanceof Uint8Array ? rawInput : new Uint8Array(rawInput || []);
+  function readZipUint64LE(dv, off) {
+    return dv.getUint32(off + 4, true) * 4294967296 + dv.getUint32(off, true);
+  }
+
+  function scanZipCentralDir(u8) {
     const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
     let eocd = -1;
     const minPos = Math.max(0, u8.length - 65557);
@@ -10763,52 +10796,135 @@ window.HH_ENGINES = (function () {
       if (dv.getUint32(p, true) === 0x06054b50) { eocd = p; break; }
     }
     if (eocd < 0) throw new Error('Invalid ZIP archive: End of Central Directory not found.');
-    const cdCount = dv.getUint16(eocd + 10, true);
-    const cdSize = dv.getUint32(eocd + 12, true);
-    const cdOff = dv.getUint32(eocd + 16, true);
-    if (cdCount > 8000) throw new Error('ZIP archive exceeds 8,000-entry safety cap.');
-    if (cdOff + cdSize > u8.length) throw new Error('Truncated ZIP central directory.');
+    let cdCount = dv.getUint16(eocd + 10, true);
+    let cdSize = dv.getUint32(eocd + 12, true);
+    let cdOff = dv.getUint32(eocd + 16, true);
+    if ((cdCount === 0xFFFF || cdSize === 0xFFFFFFFF || cdOff === 0xFFFFFFFF) && eocd >= 20 && dv.getUint32(eocd - 20, true) === 0x07064b50) {
+      const z64Off = readZipUint64LE(dv, eocd - 12);
+      if (z64Off >= 0 && z64Off + 56 <= u8.length && dv.getUint32(z64Off, true) === 0x06064b50) {
+        cdCount = readZipUint64LE(dv, z64Off + 32);
+        cdSize = readZipUint64LE(dv, z64Off + 40);
+        cdOff = readZipUint64LE(dv, z64Off + 48);
+      }
+    }
+    if (cdCount > 50000) throw new Error('ZIP archive exceeds 50,000-entry safety cap.');
+    if (cdOff < 0 || cdOff > u8.length) throw new Error('Truncated ZIP central directory.');
 
     const td = new TextDecoder('utf-8');
-    const entries = [];
+    const records = [];
     let ptr = cdOff;
-    let totalOut = 0;
-    const textExtRe = /\.(scrivx|rtf|txt|tex|md|markdown|bib|ris|csv|tsv|html|htm|xml|json)$/i;
     for (let idx = 0; idx < cdCount; idx++) {
       if (ptr + 46 > u8.length || dv.getUint32(ptr, true) !== 0x02014b50) break;
       const method = dv.getUint16(ptr + 10, true);
-      const compSize = dv.getUint32(ptr + 20, true);
-      const uncompSize = dv.getUint32(ptr + 24, true);
+      let compSize = dv.getUint32(ptr + 20, true);
+      let uncompSize = dv.getUint32(ptr + 24, true);
       const nameLen = dv.getUint16(ptr + 28, true);
       const extraLen = dv.getUint16(ptr + 30, true);
       const cmtLen = dv.getUint16(ptr + 32, true);
-      const lhOff = dv.getUint32(ptr + 42, true);
-      const name = td.decode(u8.subarray(ptr + 46, ptr + 46 + nameLen)).replace(/\\/g, '/');
+      let lhOff = dv.getUint32(ptr + 42, true);
+      const nameOff = ptr + 46;
+      const extraOff = nameOff + nameLen;
+      if (uncompSize === 0xFFFFFFFF || compSize === 0xFFFFFFFF || lhOff === 0xFFFFFFFF) {
+        let ep = extraOff;
+        const eEnd = Math.min(u8.length, extraOff + extraLen);
+        while (ep + 4 <= eEnd) {
+          const hid = dv.getUint16(ep, true);
+          const hsz = dv.getUint16(ep + 2, true);
+          ep += 4;
+          if (hid === 0x0001 && ep + hsz <= eEnd) {
+            let zp = ep;
+            if (uncompSize === 0xFFFFFFFF && zp + 8 <= ep + hsz) { uncompSize = readZipUint64LE(dv, zp); zp += 8; }
+            if (compSize === 0xFFFFFFFF && zp + 8 <= ep + hsz) { compSize = readZipUint64LE(dv, zp); zp += 8; }
+            if (lhOff === 0xFFFFFFFF && zp + 8 <= ep + hsz) { lhOff = readZipUint64LE(dv, zp); zp += 8; }
+            break;
+          }
+          ep += hsz;
+        }
+      }
+      const rawName = td.decode(u8.subarray(nameOff, nameOff + nameLen)).replace(/\\/g, '/');
       ptr += 46 + nameLen + extraLen + cmtLen;
-      if (!name || name.endsWith('/')) continue;
-      if (name.startsWith('/') || name.split('/').includes('..')) {
-        throw new Error('Blocked unsafe ZIP entry path: ' + name);
+      if (!rawName || rawName.endsWith('/')) continue;
+      if (rawName.startsWith('/') || rawName.split('/').includes('..')) {
+        throw new Error('Blocked unsafe ZIP entry path: ' + rawName);
       }
+      const name = rawName.replace(/^(\.\/)+/, '').replace(/\/+/g, '/');
       const low = name.toLowerCase();
-      if (low.startsWith('__macosx/') || low.includes('/__macosx/') || low.includes('/snapshots/') || low.includes('/quicklook/') || low.includes('/settings/')) continue;
-      if (!textExtRe.test(low)) continue;
-      if (lhOff + 30 > u8.length || dv.getUint32(lhOff, true) !== 0x04034b50) continue;
-      const lhNameLen = dv.getUint16(lhOff + 26, true);
-      const lhExtraLen = dv.getUint16(lhOff + 28, true);
-      const dataStart = lhOff + 30 + lhNameLen + lhExtraLen;
-      if (dataStart + compSize > u8.length) continue;
-      const compSlice = u8.subarray(dataStart, dataStart + compSize);
-      let fileBytes;
-      if (method === 0) {
-        fileBytes = compSlice;
-      } else if (method === 8) {
-        fileBytes = await inflateRawBytes(compSlice);
-      } else {
-        continue;
+      const base = name.split('/').pop() || name;
+      if (base.startsWith('._') || low.startsWith('__macosx/') || low.includes('/__macosx/') || low.includes('/snapshots/') || low.includes('/quicklook/') || low.includes('/settings/')) continue;
+      records.push({ name, low, method, compSize, uncompSize, lhOff });
+    }
+    return { dv, records };
+  }
+
+  async function extractZipRecordBytes(u8, dv, rec) {
+    if (!rec || rec.lhOff < 0 || rec.lhOff + 30 > u8.length || dv.getUint32(rec.lhOff, true) !== 0x04034b50) return null;
+    const dataStart = rec.lhOff + 30 + dv.getUint16(rec.lhOff + 26, true) + dv.getUint16(rec.lhOff + 28, true);
+    if (dataStart + rec.compSize > u8.length) return null;
+    const compSlice = u8.subarray(dataStart, dataStart + rec.compSize);
+    if (rec.method === 0) return compSlice;
+    if (rec.method === 8) return await inflateRawBytes(compSlice);
+    return null;
+  }
+
+  async function parseZipBytes(rawInput) {
+    const u8 = rawInput instanceof Uint8Array ? rawInput : new Uint8Array(rawInput || []);
+    const { dv, records } = scanZipCentralDir(u8);
+    // 2-pass .scrivx-first selective extraction: never decompress Research/Trash/Snapshots in large .scriv.zip bundles
+    const sxRecs = records.filter(r => r.low.endsWith('.scrivx'))
+      .sort((a, b) => (a.name.split('/').length - b.name.split('/').length) || a.name.localeCompare(b.name));
+    if (sxRecs.length > 0) {
+      const sxRec = sxRecs[0];
+      const sxBytes = await extractZipRecordBytes(u8, dv, sxRec);
+      if (sxBytes) {
+        const entries = [{ name: sxRec.name, bytes: sxBytes }];
+        const recByLow = Object.create(null);
+        for (let i = 0; i < records.length; i++) recByLow[records[i].low] = records[i];
+        const slashIdx = sxRec.low.lastIndexOf('/');
+        const prefixLow = slashIdx >= 0 ? sxRec.low.slice(0, slashIdx + 1) : '';
+        const items = parseScrivxBinderXml(sxBytes);
+        const extracted = new Set([sxRec.low]);
+        for (let i = 0; i < items.length; i++) {
+          const tLow = items[i].type.toLowerCase();
+          if (tLow !== 'text' && tLow !== 'folder') continue;
+          const uLow = items[i].uuid.toLowerCase();
+          const cands = [
+            prefixLow + 'files/data/' + uLow + '/content.rtf',
+            prefixLow + 'files/data/' + uLow + '/content.txt',
+            prefixLow + 'files/data/' + uLow + '/content.rtfd/txt.rtf',
+            prefixLow + 'files/docs/' + uLow + '.rtf',
+            prefixLow + 'files/docs/' + uLow + '.txt',
+            prefixLow + 'files/docs/' + uLow + '.rtfd/txt.rtf'
+          ];
+          for (let ci = 0; ci < cands.length; ci++) {
+            const rec = recByLow[cands[ci]];
+            if (rec && !extracted.has(rec.low)) {
+              extracted.add(rec.low);
+              const b = await extractZipRecordBytes(u8, dv, rec);
+              if (b) entries.push({ name: rec.name, bytes: b });
+              break;
+            }
+          }
+          const synRec = recByLow[prefixLow + 'files/data/' + uLow + '/synopsis.txt'];
+          if (synRec && !extracted.has(synRec.low)) {
+            extracted.add(synRec.low);
+            const sb = await extractZipRecordBytes(u8, dv, synRec);
+            if (sb) entries.push({ name: synRec.name, bytes: sb });
+          }
+        }
+        return entries;
       }
-      totalOut += Math.max(uncompSize, fileBytes.byteLength);
-      if (totalOut > 128 * 1024 * 1024) throw new Error('ZIP total extracted text exceeds 128 MiB safety ceiling.');
-      entries.push({ name, bytes: fileBytes });
+    }
+    const entries = [];
+    let totalOut = 0;
+    const textExtRe = /\.(scrivx|rtf|txt|tex|md|markdown|bib|ris|csv|tsv|html|htm|xml|json)$/i;
+    for (let idx = 0; idx < records.length; idx++) {
+      const rec = records[idx];
+      if (!textExtRe.test(rec.low)) continue;
+      const fileBytes = await extractZipRecordBytes(u8, dv, rec);
+      if (!fileBytes) continue;
+      totalOut += Math.max(rec.uncompSize, fileBytes.byteLength);
+      if (totalOut > 256 * 1024 * 1024) throw new Error('ZIP total extracted text exceeds 256 MiB safety ceiling.');
+      entries.push({ name: rec.name, bytes: fileBytes });
     }
     return entries;
   }
@@ -14274,7 +14390,6 @@ window.HH_APP = (function () {
     onMarkdownChanged();
     renderWordCanvas();
     syncMarkdownToLatex(false);
-    renderPreviews();
     if (state.activeTab === 'slides') renderSlides();
     if (state.activeTab === 'audit') renderAudits();
     if (state.activeTab === 'binder') renderNarrativeStudio();
@@ -15042,7 +15157,13 @@ window.HH_APP = (function () {
   }
 
   function renderPreviews() {
-    const html = ENG.renderFullPreviewHtml(state.markdown, state.tcMode);
+    const PREVIEW_CAP = 250000;
+    const isLarge = state.markdown.length > PREVIEW_CAP;
+    const slice = isLarge ? state.markdown.slice(0, PREVIEW_CAP) : state.markdown;
+    const banner = isLarge
+      ? '<div style="padding:8px 12px;margin-bottom:10px;border-radius:6px;background:rgba(14,165,233,0.12);border:1px solid rgba(14,165,233,0.35);font-size:12px;">Showing first 250 KB of ' + (state.markdown.length / (1024 * 1024)).toFixed(2) + ' MB in live preview for smooth scrolling (100% of your manuscript is preserved in MarkWeave and all exports).</div>'
+      : '';
+    const html = banner + ENG.renderFullPreviewHtml(slice, state.tcMode);
     if ($('md-live-preview')) $('md-live-preview').innerHTML = html;
     if ($('full-live-preview')) $('full-live-preview').innerHTML = html;
   }
@@ -15139,6 +15260,10 @@ window.HH_APP = (function () {
       renderLatexInspector();
       return;
     }
+    if (!force && state.markdown.length > 500000 && state.activeTab !== 'latex') {
+      updateLatexSyncBadge();
+      return;
+    }
     const tex = ENG.markdownToLatex(state.markdown, state.fontFamily, state.fontSizePt);
     state.latex = tex;
     state.latexDirty = false;
@@ -15148,7 +15273,9 @@ window.HH_APP = (function () {
   }
 
   function renderWordCanvas() {
-    const model = ENG.parseDocumentModel(state.markdown);
+    const PREVIEW_CAP = 250000;
+    const srcMd = state.markdown.length > PREVIEW_CAP ? state.markdown.slice(0, PREVIEW_CAP) : state.markdown;
+    const model = ENG.parseDocumentModel(srcMd);
     const stage = $('word-pages-stage');
     if (!stage) return;
     let html = '';
