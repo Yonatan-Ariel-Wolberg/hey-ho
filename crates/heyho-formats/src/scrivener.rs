@@ -596,13 +596,12 @@ fn decode_scrivx_xml(raw_xml: &[u8]) -> String {
     }
 }
 
+type ScrivBinderEntry = (String, String, Option<String>, String);
+
 /// Parses `<BinderItem>` records `(item_type, primary_id, alt_id, title)` from raw `.scrivx` XML
 /// bytes after fail-closed XXE/DTD rejection, tolerating UTF-16/CP1252, multiline tags, dual
 /// Scrivener 2/3 `UUID`+`ID` attributes, and skipping `TrashFolder` subtrees.
-fn parse_scrivx_binder_items(
-    raw_xml: &[u8],
-    ctx: &str,
-) -> Result<Vec<(String, String, Option<String>, String)>> {
+fn parse_scrivx_binder_items(raw_xml: &[u8], ctx: &str) -> Result<Vec<ScrivBinderEntry>> {
     reject_xml_dtd_and_entities(raw_xml, ctx)?;
     let xml_full = decode_scrivx_xml(raw_xml);
     let xml = xml_full.strip_prefix('\u{FEFF}').unwrap_or(&xml_full);
