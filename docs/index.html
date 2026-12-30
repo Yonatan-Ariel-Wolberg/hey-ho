@@ -10757,31 +10757,194 @@ window.HH_ENGINES = (function () {
     return decodeUtf8OrCp1252(bytes).replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
   }
 
-  async function inflateRawBytes(compBytes) {
-    if (typeof DecompressionStream !== 'function') {
-      throw new Error('This browser lacks DecompressionStream for compressed ZIP entries; please pick the unzipped .scriv folder instead.');
-    }
-    const ds = new DecompressionStream('deflate-raw');
-    const writer = ds.writable.getWriter();
-    const writeDone = (async () => { await writer.write(compBytes); await writer.close(); })().catch(() => {});
-    const reader = ds.readable.getReader();
-    const chunks = [];
-    let total = 0;
-    while (true) {
-      const r = await reader.read();
-      if (r.done) break;
-      chunks.push(r.value);
-      total += r.value.byteLength;
-      if (total > 128 * 1024 * 1024) {
-        try { await reader.cancel(); } catch (_) {}
-        throw new Error('ZIP entry exceeds 128 MiB safety ceiling');
+  function inflateRawPureJs(src, maxBytes) {
+    const bytes = src instanceof Uint8Array ? src : new Uint8Array(src || []);
+    let pos = 0, bitBuf = 0, bitCnt = 0;
+    function fill(n) {
+      while (bitCnt < n && pos < bytes.length) {
+        bitBuf = (bitBuf | (bytes[pos++] << bitCnt)) >>> 0;
+        bitCnt += 8;
       }
     }
-    await writeDone;
-    const out = new Uint8Array(total);
-    let pos = 0;
-    for (let i = 0; i < chunks.length; i++) { out.set(chunks[i], pos); pos += chunks[i].byteLength; }
-    return out;
+    function bits(n) {
+      if (n === 0) return 0;
+      fill(n);
+      if (bitCnt < n) throw new Error('Truncated DEFLATE stream');
+      const v = bitBuf & ((1 << n) - 1);
+      bitBuf >>>= n;
+      bitCnt -= n;
+      return v;
+    }
+    function buildHuff(lengths, count) {
+      let maxBits = 0;
+      const blCount = new Int32Array(16);
+      for (let i = 0; i < count; i++) {
+        const l = lengths[i];
+        if (l > 0) { blCount[l]++; if (l > maxBits) maxBits = l; }
+      }
+      if (maxBits === 0) return { table: new Int32Array(1), maxBits: 1, mask: 0 };
+      const nextCode = new Int32Array(16);
+      let code = 0;
+      for (let b = 1; b <= maxBits; b++) {
+        code = (code + blCount[b - 1]) << 1;
+        nextCode[b] = code;
+      }
+      const size = 1 << maxBits;
+      const table = new Int32Array(size);
+      for (let sym = 0; sym < count; sym++) {
+        const len = lengths[sym];
+        if (len === 0) continue;
+        let c = nextCode[len]++;
+        let rev = 0;
+        for (let k = 0; k < len; k++) { rev = (rev << 1) | (c & 1); c >>>= 1; }
+        const step = 1 << len;
+        const entry = (sym << 5) | len;
+        for (let idx = rev; idx < size; idx += step) table[idx] = entry;
+      }
+      return { table, maxBits, mask: size - 1 };
+    }
+    function decode(h) {
+      fill(h.maxBits);
+      const entry = h.table[bitBuf & h.mask];
+      const len = entry & 31;
+      if (!len || len > bitCnt) throw new Error('Invalid DEFLATE Huffman code');
+      bitBuf >>>= len;
+      bitCnt -= len;
+      return entry >>> 5;
+    }
+    const LEN_BASE = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+    const LEN_EXTRA = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+    const DIST_BASE = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+    const DIST_EXTRA = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+    const CL_ORDER = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+    const fixedLitLen = new Uint8Array(288);
+    for (let i = 0; i <= 143; i++) fixedLitLen[i] = 8;
+    for (let i = 144; i <= 255; i++) fixedLitLen[i] = 9;
+    for (let i = 256; i <= 279; i++) fixedLitLen[i] = 7;
+    for (let i = 280; i <= 287; i++) fixedLitLen[i] = 8;
+    const fixedDistLen = new Uint8Array(32).fill(5);
+    let fixedLitH = null, fixedDistH = null;
+
+    let out = new Uint8Array(Math.max(4096, Math.min(bytes.length * 4, 8 * 1024 * 1024)));
+    let oLen = 0;
+    function ensureOut(add) {
+      const need = oLen + add;
+      if (maxBytes && need > maxBytes) throw new Error('ZIP entry exceeds 128 MiB safety ceiling');
+      if (need <= out.length) return;
+      let nextCap = out.length * 2;
+      while (nextCap < need) nextCap *= 2;
+      if (maxBytes && nextCap > maxBytes) nextCap = maxBytes;
+      const grown = new Uint8Array(nextCap);
+      grown.set(out.subarray(0, oLen), 0);
+      out = grown;
+    }
+
+    let bfinal = 0;
+    while (!bfinal) {
+      bfinal = bits(1);
+      const btype = bits(2);
+      if (btype === 0) {
+        const skip = bitCnt & 7;
+        if (skip) { bitBuf >>>= skip; bitCnt -= skip; }
+        const len = bits(16);
+        const nlen = bits(16);
+        if ((len ^ 0xffff) !== nlen) throw new Error('Corrupt DEFLATE stored block length');
+        ensureOut(len);
+        let rem = len;
+        while (rem > 0 && bitCnt >= 8) {
+          out[oLen++] = bitBuf & 0xff;
+          bitBuf >>>= 8;
+          bitCnt -= 8;
+          rem--;
+        }
+        if (pos + rem > bytes.length) throw new Error('Truncated DEFLATE stored block');
+        out.set(bytes.subarray(pos, pos + rem), oLen);
+        oLen += rem;
+        pos += rem;
+      } else if (btype === 1 || btype === 2) {
+        let litH, distH;
+        if (btype === 1) {
+          if (!fixedLitH) { fixedLitH = buildHuff(fixedLitLen, 288); fixedDistH = buildHuff(fixedDistLen, 32); }
+          litH = fixedLitH; distH = fixedDistH;
+        } else {
+          const hlit = bits(5) + 257;
+          const hdist = bits(5) + 1;
+          const hclen = bits(4) + 4;
+          const clLens = new Uint8Array(19);
+          for (let i = 0; i < hclen; i++) clLens[CL_ORDER[i]] = bits(3);
+          const clH = buildHuff(clLens, 19);
+          const totalLens = hlit + hdist;
+          const allLens = new Uint8Array(totalLens);
+          let idx = 0;
+          while (idx < totalLens) {
+            const sym = decode(clH);
+            if (sym < 16) allLens[idx++] = sym;
+            else if (sym === 16) {
+              if (idx === 0) throw new Error('Invalid DEFLATE repeat code');
+              const rep = bits(2) + 3;
+              const prev = allLens[idx - 1];
+              for (let r = 0; r < rep && idx < totalLens; r++) allLens[idx++] = prev;
+            } else if (sym === 17) idx += bits(3) + 3;
+            else if (sym === 18) idx += bits(7) + 11;
+            else throw new Error('Invalid DEFLATE code-length symbol');
+          }
+          litH = buildHuff(allLens, hlit);
+          distH = buildHuff(allLens.subarray(hlit), hdist);
+        }
+        while (true) {
+          const sym = decode(litH);
+          if (sym < 256) { ensureOut(1); out[oLen++] = sym; }
+          else if (sym === 256) break;
+          else {
+            const li = sym - 257;
+            if (li < 0 || li >= 29) throw new Error('Invalid DEFLATE length symbol');
+            const length = LEN_BASE[li] + bits(LEN_EXTRA[li]);
+            const di = decode(distH);
+            if (di < 0 || di >= 30) throw new Error('Invalid DEFLATE distance symbol');
+            const dist = DIST_BASE[di] + bits(DIST_EXTRA[di]);
+            if (dist > oLen) throw new Error('Invalid DEFLATE back-reference distance');
+            ensureOut(length);
+            for (let k = 0; k < length; k++) { out[oLen] = out[oLen - dist]; oLen++; }
+          }
+        }
+      } else {
+        throw new Error('Invalid DEFLATE block type 3');
+      }
+    }
+    return out.subarray(0, oLen);
+  }
+
+  async function inflateRawBytes(compBytes) {
+    if (!compBytes || !compBytes.byteLength) return new Uint8Array(0);
+    const copy = compBytes.slice();
+    if (typeof DecompressionStream === 'function') {
+      try {
+        const ds = new DecompressionStream('deflate-raw');
+        const writer = ds.writable.getWriter();
+        const writeDone = (async () => { await writer.write(copy); await writer.close(); })().catch(() => {});
+        const reader = ds.readable.getReader();
+        const chunks = [];
+        let total = 0;
+        while (true) {
+          const r = await reader.read();
+          if (r.done) break;
+          chunks.push(r.value);
+          total += r.value.byteLength;
+          if (total > 128 * 1024 * 1024) {
+            try { await reader.cancel(); } catch (_) {}
+            throw new Error('ZIP entry exceeds 128 MiB safety ceiling');
+          }
+        }
+        await writeDone;
+        const out = new Uint8Array(total);
+        let pos = 0;
+        for (let i = 0; i < chunks.length; i++) { out.set(chunks[i], pos); pos += chunks[i].byteLength; }
+        return out;
+      } catch (err) {
+        if (String(err && err.message || '').includes('safety ceiling')) throw err;
+      }
+    }
+    return inflateRawPureJs(copy, 128 * 1024 * 1024);
   }
 
   function readZipUint64LE(dv, off) {
@@ -10883,32 +11046,70 @@ window.HH_ENGINES = (function () {
         const prefixLow = slashIdx >= 0 ? sxRec.low.slice(0, slashIdx + 1) : '';
         const items = parseScrivxBinderXml(sxBytes);
         const extracted = new Set([sxRec.low]);
+        let matchedBodyCount = 0;
         for (let i = 0; i < items.length; i++) {
           const tLow = items[i].type.toLowerCase();
-          if (tLow !== 'text' && tLow !== 'folder') continue;
-          const uLow = items[i].uuid.toLowerCase();
-          const cands = [
-            prefixLow + 'files/data/' + uLow + '/content.rtf',
-            prefixLow + 'files/data/' + uLow + '/content.txt',
-            prefixLow + 'files/data/' + uLow + '/content.rtfd/txt.rtf',
-            prefixLow + 'files/docs/' + uLow + '.rtf',
-            prefixLow + 'files/docs/' + uLow + '.txt',
-            prefixLow + 'files/docs/' + uLow + '.rtfd/txt.rtf'
-          ];
-          for (let ci = 0; ci < cands.length; ci++) {
-            const rec = recByLow[cands[ci]];
-            if (rec && !extracted.has(rec.low)) {
-              extracted.add(rec.low);
-              const b = await extractZipRecordBytes(u8, dv, rec);
-              if (b) entries.push({ name: rec.name, bytes: b });
-              break;
+          if (tLow !== 'text' && tLow !== 'folder' && tLow !== 'draftfolder') continue;
+          const idList = [items[i].uuid.toLowerCase()];
+          if (items[i].altId && items[i].altId.toLowerCase() !== idList[0]) idList.push(items[i].altId.toLowerCase());
+          let foundRec = null;
+          for (let ii = 0; ii < idList.length && !foundRec; ii++) {
+            const uLow = idList[ii];
+            const cands = [
+              prefixLow + 'files/data/' + uLow + '/content.rtf',
+              prefixLow + 'files/data/' + uLow + '/content.txt',
+              prefixLow + 'files/data/' + uLow + '/content.rtfd/txt.rtf',
+              prefixLow + 'files/docs/' + uLow + '.rtf',
+              prefixLow + 'files/docs/' + uLow + '.txt',
+              prefixLow + 'files/docs/' + uLow + '.rtfd/txt.rtf'
+            ];
+            for (let ci = 0; ci < cands.length; ci++) {
+              if (recByLow[cands[ci]]) { foundRec = recByLow[cands[ci]]; break; }
+            }
+            if (!foundRec) {
+              const sfxs = [
+                '/files/data/' + uLow + '/content.rtf',
+                '/files/data/' + uLow + '/content.txt',
+                '/files/data/' + uLow + '/content.rtfd/txt.rtf',
+                '/files/docs/' + uLow + '.rtf',
+                '/files/docs/' + uLow + '.txt',
+                '/files/docs/' + uLow + '.rtfd/txt.rtf'
+              ];
+              for (let si = 0; si < sfxs.length && !foundRec; si++) {
+                const sfx = sfxs[si];
+                foundRec = records.find(r => r.low.endsWith(sfx) || r.low === sfx.slice(1)) || null;
+              }
             }
           }
-          const synRec = recByLow[prefixLow + 'files/data/' + uLow + '/synopsis.txt'];
+          if (foundRec && !extracted.has(foundRec.low)) {
+            extracted.add(foundRec.low);
+            try {
+              const b = await extractZipRecordBytes(u8, dv, foundRec);
+              if (b && b.byteLength) { entries.push({ name: foundRec.name, bytes: b }); matchedBodyCount++; }
+            } catch (_) {}
+          }
+          const synRec = recByLow[prefixLow + 'files/data/' + idList[0] + '/synopsis.txt'];
           if (synRec && !extracted.has(synRec.low)) {
             extracted.add(synRec.low);
-            const sb = await extractZipRecordBytes(u8, dv, synRec);
-            if (sb) entries.push({ name: synRec.name, bytes: sb });
+            try {
+              const sb = await extractZipRecordBytes(u8, dv, synRec);
+              if (sb) entries.push({ name: synRec.name, bytes: sb });
+            } catch (_) {}
+          }
+        }
+        // Fallback if .scrivx IDs matched 0 bodies but scene .rtf/.txt files exist in archive
+        if (matchedBodyCount === 0) {
+          for (let ri = 0; ri < records.length; ri++) {
+            const rec = records[ri];
+            if (extracted.has(rec.low)) continue;
+            if ((rec.low.endsWith('.rtf') && !rec.low.endsWith('/notes.rtf') && !rec.low.endsWith('_notes.rtf')) ||
+                (rec.low.endsWith('.txt') && !rec.low.endsWith('/synopsis.txt') && (rec.low.includes('files/data/') || rec.low.includes('files/docs/')))) {
+              extracted.add(rec.low);
+              try {
+                const b = await extractZipRecordBytes(u8, dv, rec);
+                if (b && b.byteLength) entries.push({ name: rec.name, bytes: b });
+              } catch (_) {}
+            }
           }
         }
         return entries;
@@ -10935,8 +11136,19 @@ window.HH_ENGINES = (function () {
       .replace(/&apos;/g, "'").replace(/&amp;/g, '&');
   }
 
+  function decodeXmlBytes(rawXmlBytes) {
+    const b = rawXmlBytes instanceof Uint8Array ? rawXmlBytes : new Uint8Array(rawXmlBytes || []);
+    if (b.length >= 2 && b[0] === 0xFF && b[1] === 0xFE) {
+      try { return new TextDecoder('utf-16le').decode(b.subarray(2)).replace(/^\uFEFF/, ''); } catch (_) {}
+    }
+    if (b.length >= 2 && b[0] === 0xFE && b[1] === 0xFF) {
+      try { return new TextDecoder('utf-16be').decode(b.subarray(2)).replace(/^\uFEFF/, ''); } catch (_) {}
+    }
+    return decodeUtf8OrCp1252(b).replace(/^\uFEFF/, '');
+  }
+
   function parseScrivxBinderXml(rawXmlBytes) {
-    const xmlStr = decodeUtf8OrCp1252(rawXmlBytes).replace(/^\uFEFF/, '');
+    const xmlStr = decodeXmlBytes(rawXmlBytes);
     if (/<!\s*(DOCTYPE|ENTITY)\b/i.test(xmlStr)) {
       throw new Error('Blocked unsafe XML DOCTYPE/ENTITY declaration in .scrivx manifest.');
     }
@@ -10972,8 +11184,10 @@ window.HH_ENGINES = (function () {
         pos = gt + 1;
         continue;
       }
-      const uuidM = openTag.match(/\bUUID\s*=\s*["']([^"']*)["']/i) || openTag.match(/\bID\s*=\s*["']([^"']*)["']/i);
-      const uuid = uuidM ? uuidM[1] : '';
+      const uuidM = openTag.match(/\bUUID\s*=\s*["']([^"']*)["']/i);
+      const idM = openTag.match(/\bID\s*=\s*["']([^"']*)["']/i);
+      const uuid = (uuidM && uuidM[1]) || (idM && idM[1]) || '';
+      const altId = (uuidM && uuidM[1] && idM && idM[1] && uuidM[1].toLowerCase() !== idM[1].toLowerCase()) ? idM[1] : '';
       const bodyStart = gt + 1;
       const nextEnd = xmlStr.indexOf('</BinderItem>', bodyStart);
       const nextKids1 = xmlStr.indexOf('<Children>', bodyStart);
@@ -10991,6 +11205,7 @@ window.HH_ENGINES = (function () {
         items.push({
           type: itemType,
           uuid,
+          altId,
           title: titleM ? xmlUnescape(titleM[1]).trim() : uuid,
           synopsis: synM ? xmlUnescape(synM[1]).trim() : '',
           status: statM ? xmlUnescape(statM[1]).trim() : 'First Draft',
@@ -11034,27 +11249,46 @@ window.HH_ENGINES = (function () {
         const it = items[i];
         const tLow = it.type.toLowerCase();
         const isText = tLow === 'text';
-        const isFolder = tLow === 'folder';
+        const isFolder = tLow === 'folder' || tLow === 'draftfolder';
         if (!isText && !isFolder) continue;
-        const uLow = it.uuid.toLowerCase();
-        const cands = [
-          [prefixLow + 'files/data/' + uLow + '/content.rtf', true],
-          [prefixLow + 'files/data/' + uLow + '/content.txt', false],
-          [prefixLow + 'files/data/' + uLow + '/content.rtfd/txt.rtf', true],
-          [prefixLow + 'files/docs/' + uLow + '.rtf', true],
-          [prefixLow + 'files/docs/' + uLow + '.txt', false],
-          [prefixLow + 'files/docs/' + uLow + '.rtfd/txt.rtf', true]
-        ];
+        const idList = [it.uuid.toLowerCase()];
+        if (it.altId && it.altId.toLowerCase() !== idList[0]) idList.push(it.altId.toLowerCase());
         let body = '';
         let found = false;
-        for (let ci = 0; ci < cands.length; ci++) {
-          const hit = lookup[cands[ci][0]];
-          if (hit) { body = decodeScrivSceneBytes(hit, cands[ci][1]); found = true; break; }
+        for (let ii = 0; ii < idList.length && !found; ii++) {
+          const uLow = idList[ii];
+          const cands = [
+            [prefixLow + 'files/data/' + uLow + '/content.rtf', true],
+            [prefixLow + 'files/data/' + uLow + '/content.txt', false],
+            [prefixLow + 'files/data/' + uLow + '/content.rtfd/txt.rtf', true],
+            [prefixLow + 'files/docs/' + uLow + '.rtf', true],
+            [prefixLow + 'files/docs/' + uLow + '.txt', false],
+            [prefixLow + 'files/docs/' + uLow + '.rtfd/txt.rtf', true]
+          ];
+          for (let ci = 0; ci < cands.length; ci++) {
+            const hit = lookup[cands[ci][0]];
+            if (hit) { body = decodeScrivSceneBytes(hit, cands[ci][1]); found = true; break; }
+          }
+          if (!found) {
+            const sfxs = [
+              ['/files/data/' + uLow + '/content.rtf', true],
+              ['/files/data/' + uLow + '/content.txt', false],
+              ['/files/data/' + uLow + '/content.rtfd/txt.rtf', true],
+              ['/files/docs/' + uLow + '.rtf', true],
+              ['/files/docs/' + uLow + '.txt', false],
+              ['/files/docs/' + uLow + '.rtfd/txt.rtf', true]
+            ];
+            for (let si = 0; si < sfxs.length && !found; si++) {
+              const sfx = sfxs[si][0];
+              const hitEnt = clean.find(e => e.low.endsWith(sfx) || e.low === sfx.slice(1));
+              if (hitEnt) { body = decodeScrivSceneBytes(hitEnt.bytes, sfxs[si][1]); found = true; }
+            }
+          }
         }
         if (found && body) matchedBodies++;
         let syn = it.synopsis;
         if (!syn) {
-          const synBytes = lookup[prefixLow + 'files/data/' + uLow + '/synopsis.txt'];
+          const synBytes = lookup[prefixLow + 'files/data/' + idList[0] + '/synopsis.txt'];
           if (synBytes) syn = decodeUtf8OrCp1252(synBytes).trim();
         }
         if (isText || (isFolder && body)) {
@@ -11068,6 +11302,27 @@ window.HH_ENGINES = (function () {
             synopsis: syn || '',
             content: body
           });
+        }
+      }
+      // Fallback if .scrivx IDs matched 0 bodies while real scene .rtf/.txt files are present
+      if (matchedBodies === 0) {
+        const fbScenes = clean.filter(e =>
+          !e.low.includes('/snapshots/') && !e.low.includes('/quicklook/') && !e.low.includes('/settings/') &&
+          ((e.low.endsWith('.rtf') && !e.low.endsWith('/notes.rtf') && !e.low.endsWith('_notes.rtf')) ||
+           (e.low.endsWith('.txt') && !e.low.endsWith('/synopsis.txt') && (e.low.includes('files/data/') || e.low.includes('files/docs/'))))
+        ).sort((a, b) => a.path.localeCompare(b.path));
+        if (fbScenes.length > 0) {
+          docs.length = 0;
+          for (let i = 0; i < fbScenes.length; i++) {
+            const sc = fbScenes[i];
+            const stem = (sc.path.split('/').pop() || ('Scene ' + (i + 1))).replace(/\.(rtf|txt)$/i, '');
+            const body = decodeScrivSceneBytes(sc.bytes, sc.low.endsWith('.rtf'));
+            docs.push({
+              id: 'scriv-' + (i + 1), folder: 'Draft', title: stem, status: 'First Draft',
+              target: 1000, numbering: 'arabic', synopsis: '', content: body
+            });
+          }
+          matchedBodies = fbScenes.length;
         }
       }
       if (docs.length === 0 && items.length > 0) {

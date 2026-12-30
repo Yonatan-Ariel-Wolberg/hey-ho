@@ -568,13 +568,43 @@ fn resolve_scriv_rel_file(base: &Path, rel: &str) -> Result<Option<std::path::Pa
     }
 }
 
-/// Parses `<BinderItem>` records `(item_type, uuid_or_id, title)` from raw `.scrivx` XML bytes
-/// after fail-closed XXE/DTD rejection, stripping any UTF-8 BOM, tolerating multiline tags,
-/// and skipping `TrashFolder` subtrees.
-fn parse_scrivx_binder_items(raw_xml: &[u8], ctx: &str) -> Result<Vec<(String, String, String)>> {
+/// Decodes raw `.scrivx` XML bytes supporting UTF-16LE/BE BOM, UTF-8 (with optional BOM),
+/// and Windows-1252 fallback (strictly after XXE/DTD rejection).
+fn decode_scrivx_xml(raw_xml: &[u8]) -> String {
+    if raw_xml.len() >= 2 && raw_xml[0] == 0xFF && raw_xml[1] == 0xFE {
+        let units: Vec<u16> = raw_xml[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return char::decode_utf16(units)
+            .map(|r| r.unwrap_or('\u{FFFD}'))
+            .collect();
+    }
+    if raw_xml.len() >= 2 && raw_xml[0] == 0xFE && raw_xml[1] == 0xFF {
+        let units: Vec<u16> = raw_xml[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        return char::decode_utf16(units)
+            .map(|r| r.unwrap_or('\u{FFFD}'))
+            .collect();
+    }
+    let stripped = raw_xml.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw_xml);
+    match std::str::from_utf8(stripped) {
+        Ok(s) => s.to_string(),
+        Err(_) => stripped.iter().map(|&b| cp1252_to_char(b)).collect(),
+    }
+}
+
+/// Parses `<BinderItem>` records `(item_type, primary_id, alt_id, title)` from raw `.scrivx` XML
+/// bytes after fail-closed XXE/DTD rejection, tolerating UTF-16/CP1252, multiline tags, dual
+/// Scrivener 2/3 `UUID`+`ID` attributes, and skipping `TrashFolder` subtrees.
+fn parse_scrivx_binder_items(
+    raw_xml: &[u8],
+    ctx: &str,
+) -> Result<Vec<(String, String, Option<String>, String)>> {
     reject_xml_dtd_and_entities(raw_xml, ctx)?;
-    let xml_full = String::from_utf8(raw_xml.to_vec())
-        .map_err(|_| HeyHoError::InvalidFormat(format!("'{ctx}' is not valid UTF-8")))?;
+    let xml_full = decode_scrivx_xml(raw_xml);
     let xml = xml_full.strip_prefix('\u{FEFF}').unwrap_or(&xml_full);
 
     let mut out = Vec::new();
@@ -618,10 +648,16 @@ fn parse_scrivx_binder_items(raw_xml: &[u8], ctx: &str) -> Result<Vec<(String, S
                     pos = start + gt + 1;
                     continue;
                 }
-                // Support both Scrivener 3 (`UUID="..."`) and Scrivener 2 (`ID="..."`)
-                let uuid = extract_attr(open_tag, "UUID")
-                    .or_else(|| extract_attr(open_tag, "ID"))
-                    .unwrap_or_default();
+                // Support Scrivener 3 (`UUID="..."`), Scrivener 2 (`ID="..."`), and migrated
+                // bundles that carry BOTH attributes simultaneously.
+                let attr_uuid = extract_attr(open_tag, "UUID").filter(|s| !s.is_empty());
+                let attr_id = extract_attr(open_tag, "ID").filter(|s| !s.is_empty());
+                let (uuid, alt_id) = match (attr_uuid, attr_id) {
+                    (Some(u), Some(i)) if !u.eq_ignore_ascii_case(&i) => (u, Some(i)),
+                    (Some(u), _) => (u, None),
+                    (None, Some(i)) => (i, None),
+                    (None, None) => (String::new(), None),
+                };
                 let body_start = start + gt + 1;
                 let item_limit = xml[body_start..]
                     .find("</BinderItem>")
@@ -641,7 +677,7 @@ fn parse_scrivx_binder_items(raw_xml: &[u8], ctx: &str) -> Result<Vec<(String, S
                             Some(xml_unescape(&item_slice[t_start..t_start + t_end]))
                         })
                         .unwrap_or_else(|| uuid.clone());
-                    out.push((item_type, uuid, title));
+                    out.push((item_type, uuid, alt_id, title));
                 }
                 pos = body_start;
             }
@@ -708,7 +744,7 @@ pub fn import_scriv(scriv_path: &Path) -> Result<Vec<ScrivDocument>> {
     let items = parse_scrivx_binder_items(&raw_xml, &ctx)?;
 
     let mut docs = Vec::new();
-    for (item_type, uuid, title) in items {
+    for (item_type, uuid, alt_id, title) in items {
         let is_text = item_type.eq_ignore_ascii_case("Text");
         let is_folder = item_type.eq_ignore_ascii_case("Folder");
         if !is_text && !is_folder {
@@ -717,20 +753,26 @@ pub fn import_scriv(scriv_path: &Path) -> Result<Vec<ScrivDocument>> {
         // Jail UUID/ID-derived scene lookups inside `scriv_dir`, supporting Scrivener 3
         // (`Files/Data/<UUID>/content.{rtf,txt,rtfd/TXT.rtf}`) and Scrivener 2 / Hey-Ho Web
         // (`Files/Docs/<ID>.{rtf,txt,rtfd/TXT.rtf}`).
-        let candidates = [
-            (format!("Files/Data/{uuid}/content.rtf"), true),
-            (format!("Files/Data/{uuid}/content.txt"), false),
-            (format!("Files/Data/{uuid}/content.rtfd/TXT.rtf"), true),
-            (format!("Files/Docs/{uuid}.rtf"), true),
-            (format!("Files/Docs/{uuid}.txt"), false),
-            (format!("Files/Docs/{uuid}.rtfd/TXT.rtf"), true),
-        ];
+        let mut id_keys = vec![uuid.as_str()];
+        if let Some(ref alt) = alt_id {
+            id_keys.push(alt.as_str());
+        }
         let mut found_md: Option<String> = None;
-        for (rel, prefer_rtf) in &candidates {
-            if let Some(p) = resolve_scriv_rel_file(&scriv_dir, rel)? {
-                let raw_bytes = fs::read(&p)?;
-                found_md = Some(decode_scriv_scene_bytes(&raw_bytes, *prefer_rtf));
-                break;
+        'id_search: for id_key in id_keys {
+            let candidates = [
+                (format!("Files/Data/{id_key}/content.rtf"), true),
+                (format!("Files/Data/{id_key}/content.txt"), false),
+                (format!("Files/Data/{id_key}/content.rtfd/TXT.rtf"), true),
+                (format!("Files/Docs/{id_key}.rtf"), true),
+                (format!("Files/Docs/{id_key}.txt"), false),
+                (format!("Files/Docs/{id_key}.rtfd/TXT.rtf"), true),
+            ];
+            for (rel, prefer_rtf) in &candidates {
+                if let Some(p) = resolve_scriv_rel_file(&scriv_dir, rel)? {
+                    let raw_bytes = fs::read(&p)?;
+                    found_md = Some(decode_scriv_scene_bytes(&raw_bytes, *prefer_rtf));
+                    break 'id_search;
+                }
             }
         }
         if is_text {
@@ -757,15 +799,15 @@ pub fn import_scrivx_manifest_bytes(xml_bytes: &[u8], ctx: &str) -> Result<Vec<S
     let items = parse_scrivx_binder_items(xml_bytes, ctx)?;
     let mut docs: Vec<ScrivDocument> = items
         .iter()
-        .filter(|(t, _, _)| t.eq_ignore_ascii_case("Text"))
-        .map(|(_, uuid, title)| ScrivDocument {
+        .filter(|(t, _, _, _)| t.eq_ignore_ascii_case("Text"))
+        .map(|(_, uuid, _, title)| ScrivDocument {
             uuid: uuid.clone(),
             title: title.clone(),
             markdown: String::new(),
         })
         .collect();
     if docs.is_empty() {
-        for (item_type, uuid, title) in items {
+        for (item_type, uuid, _, title) in items {
             if !item_type.eq_ignore_ascii_case("TrashFolder") {
                 docs.push(ScrivDocument {
                     uuid,
@@ -828,38 +870,61 @@ pub fn import_scriv_from_files(files: &[(String, Vec<u8>)]) -> Result<Vec<ScrivD
         let ctx = sx_path.rsplit('/').next().unwrap_or("project.scrivx");
         let items = parse_scrivx_binder_items(sx_bytes, ctx)?;
         let mut docs = Vec::new();
-        for (item_type, uuid, title) in items {
+        for (item_type, uuid, alt_id, title) in items {
             let is_text = item_type.eq_ignore_ascii_case("Text");
             let is_folder = item_type.eq_ignore_ascii_case("Folder");
             if !is_text && !is_folder {
                 continue;
             }
-            let uuid_low = uuid.to_ascii_lowercase();
-            let candidates = [
-                (
-                    format!("{prefix_low}files/data/{uuid_low}/content.rtf"),
-                    true,
-                ),
-                (
-                    format!("{prefix_low}files/data/{uuid_low}/content.txt"),
-                    false,
-                ),
-                (
-                    format!("{prefix_low}files/data/{uuid_low}/content.rtfd/txt.rtf"),
-                    true,
-                ),
-                (format!("{prefix_low}files/docs/{uuid_low}.rtf"), true),
-                (format!("{prefix_low}files/docs/{uuid_low}.txt"), false),
-                (
-                    format!("{prefix_low}files/docs/{uuid_low}.rtfd/txt.rtf"),
-                    true,
-                ),
-            ];
+            let mut id_lows = vec![uuid.to_ascii_lowercase()];
+            if let Some(ref alt) = alt_id {
+                id_lows.push(alt.to_ascii_lowercase());
+            }
             let mut found_md: Option<String> = None;
-            for (key, prefer_rtf) in &candidates {
-                if let Some(raw) = lookup.get(key) {
-                    found_md = Some(decode_scriv_scene_bytes(raw, *prefer_rtf));
-                    break;
+            'id_loop: for id_low in &id_lows {
+                let candidates = [
+                    (
+                        format!("{prefix_low}files/data/{id_low}/content.rtf"),
+                        true,
+                    ),
+                    (
+                        format!("{prefix_low}files/data/{id_low}/content.txt"),
+                        false,
+                    ),
+                    (
+                        format!("{prefix_low}files/data/{id_low}/content.rtfd/txt.rtf"),
+                        true,
+                    ),
+                    (format!("{prefix_low}files/docs/{id_low}.rtf"), true),
+                    (format!("{prefix_low}files/docs/{id_low}.txt"), false),
+                    (
+                        format!("{prefix_low}files/docs/{id_low}.rtfd/txt.rtf"),
+                        true,
+                    ),
+                ];
+                for (key, prefer_rtf) in &candidates {
+                    if let Some(raw) = lookup.get(key) {
+                        found_md = Some(decode_scriv_scene_bytes(raw, *prefer_rtf));
+                        break 'id_loop;
+                    }
+                }
+                // Suffix fallback when archive nesting differs from `.scrivx` parent directory
+                let suffixes = [
+                    (format!("/files/data/{id_low}/content.rtf"), true),
+                    (format!("/files/data/{id_low}/content.txt"), false),
+                    (
+                        format!("/files/data/{id_low}/content.rtfd/txt.rtf"),
+                        true,
+                    ),
+                    (format!("/files/docs/{id_low}.rtf"), true),
+                    (format!("/files/docs/{id_low}.txt"), false),
+                    (format!("/files/docs/{id_low}.rtfd/txt.rtf"), true),
+                ];
+                for (sfx, prefer_rtf) in &suffixes {
+                    if let Some((_, raw)) = lookup.iter().find(|(k, _)| k.ends_with(sfx.as_str())) {
+                        found_md = Some(decode_scriv_scene_bytes(raw, *prefer_rtf));
+                        break 'id_loop;
+                    }
                 }
             }
             if is_text {
@@ -876,7 +941,19 @@ pub fn import_scriv_from_files(files: &[(String, Vec<u8>)]) -> Result<Vec<ScrivD
                 });
             }
         }
-        return Ok(docs);
+        let has_any_body = docs.iter().any(|d| !d.markdown.trim().is_empty());
+        let has_scene_files = normalized.iter().any(|(p, _)| {
+            let l = p.to_ascii_lowercase();
+            !l.contains("/snapshots/")
+                && !l.contains("/quicklook/")
+                && !l.contains("/settings/")
+                && (l.ends_with(".rtf")
+                    || (l.ends_with(".txt")
+                        && (l.contains("files/data/") || l.contains("files/docs/"))))
+        });
+        if has_any_body || (!docs.is_empty() && !has_scene_files) {
+            return Ok(docs);
+        }
     }
 
     // Fallback when RTF/TXT scene files were uploaded without a `.scrivx` manifest
@@ -1174,5 +1251,28 @@ mod tests {
         assert!(docs[0].markdown.contains("Plain markdown body"));
         assert_eq!(docs[1].title, "RTFD Scene");
         assert!(docs[1].markdown.contains("**RTFD**"));
+    }
+
+    #[test]
+    fn scriv_import_handles_cp1252_scrivx_and_dual_uuid_id() {
+        let mut xml_bytes = concat!(
+            "<?xml version=\"1.0\"?><ScrivenerProject><Binder>",
+            "<BinderItem UUID=\"U-NEW\" ID=\"42\" Type=\"Text\"><Title>Caf"
+        )
+        .as_bytes()
+        .to_vec();
+        xml_bytes.push(0xE9); // CP1252 'é'
+        xml_bytes.extend_from_slice(b"</Title></BinderItem></Binder></ScrivenerProject>");
+        let files = vec![
+            ("Book.scriv/Book.scrivx".to_string(), xml_bytes),
+            (
+                "Book.scriv/Files/Docs/42.rtf".to_string(),
+                br"{\rtf1\ansi Migrated Scrivener 2 to 3 {\b prose}.\par}".to_vec(),
+            ),
+        ];
+        let docs = import_scriv_from_files(&files).unwrap();
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].title, "Café");
+        assert!(docs[0].markdown.contains("**prose**"));
     }
 }

@@ -371,6 +371,7 @@ pub fn handle_connection(mut stream: TcpStream, state: &ServerState) -> Result<(
     };
 
     let (status, reason, ctype, resp_bytes) = process_request(&req, state);
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     write_response(&mut stream, status, reason, ctype, &resp_bytes)?;
     Ok(())
 }

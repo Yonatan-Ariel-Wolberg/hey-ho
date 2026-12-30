@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const CACHE_NAME = 'heyho-v11';
+const CACHE_NAME = 'heyho-v12';
 const PRECACHE_URLS = [
   './',
   './index.html',
